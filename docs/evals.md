@@ -44,7 +44,7 @@ Lands with **phase 3** (tasks): a delegate handoff needs `task_send`. Acceptance
 | --- | --- | --- | --- | --- | --- |
 | 1 | guess-game | iterm | Change | team | Multi-round play between members is the team layer |
 | 2 | fanout-plan | iterm | Change | team | Fan-out of plan items becomes a charter proposal (iterm-fanout moves, rewritten; design 7) |
-| 3 | steer-helper | iterm | Change | team | Today iterm-spawn + `launch_agents`; `launch_agents` leaves iterm-mcp (design 4), so a steerable worker is a team member (opencode for a pane) |
+| 3 | steer-helper | iterm | Change | team | Today iterm-spawn + `launch_agents`; `launch_agents` leaves iterm-mcp (design 4), so a steerable worker is a team member (opencode for a pane). Outside a team the expected first step is offering `team start` (design D8, D9) |
 | 4 | long-migration | iterm | Change | team | Same as 3; "may need to ask me" is the member's Paseo permission/attention path |
 | 5 | review-follow | iterm | Change | team | Two members; "follow their reasoning" means opencode members with panes, or Paseo for others |
 | 6 | parallel-features | iterm | Change | team | Parallel code-writing members |

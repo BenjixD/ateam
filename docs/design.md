@@ -229,7 +229,7 @@ From the file list; not every file has been read, so treat the last column as a 
 | `auth/` (0.4k) | **Replaced** | Member tokens → Paseo agent identity. Expiring remote tokens stay only for option c (6.5) |
 | `protocol/` (0.4k) | **Moves** | Drop `itermMeta` |
 | `eval/` (0.7k) | **Moves** | |
-| `skills/` | `iterm-spawn` stays; `iterm-fanout`, `iterm-project-status`, `iterm-project-teardown` move, rewritten | |
+| `skills/` | `iterm-spawn` stays, for shell panes only (D8); `iterm-fanout`, `iterm-project-status`, `iterm-project-teardown` move, rewritten | |
 | `templates/` | **Move** | |
 
 About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by Paseo.
@@ -271,3 +271,5 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 | D5 | Claude and Codex members | Decided 2026-12-14: full members (orchestrator or worker) on Paseo from the start; no pane for now. Panes later per 5.1 (Claude: stream pane; Codex: `codex --remote`) |
 | D6 | Existing iterm-mcp users | Tag and freeze `1.x`; `2.0` is the shim |
 | D7 | Where templates live (6.6) | `~/.config/agent-teams/templates/` (`$XDG_CONFIG_HOME` honoured), with the folder overridable through `registerSettings`; on first run, offer to copy the user's `~/.config/iterm-mcp/templates/` |
+| D8 | `iterm-spawn` after iterm-mcp 2.0 | Decided 2026-12-14: shell panes only (dev servers, logs). `launch_agents` leaves iterm-mcp, so any request for an agent worker goes to agent-teams; the skill's description says so |
+| D9 | A plain session (no team) asked to "start some sessions" | Decided 2026-12-14: offer `team start`. Explain that workers run in a team, suggest the command and a template, and run it if the user agrees; the new orchestrator takes over in its own pane. The plain session does not become the orchestrator, and does not fall back to subagents for work that needs workers |
