@@ -4,7 +4,11 @@ import { DEFAULT_ITERM_CLI, teamSettings, type TeamSettings } from './shared/set
 import { itermRunner } from './server/itermCli';
 import { TeamPlugin } from './server/team/plugin';
 import { TeamStore } from './server/team/store';
+import { launchMemberTool } from './server/team/launch';
+import { autoAllowTeamTool } from './server/team/permissions';
+import { agentCardTool, taskTools } from './server/team/taskTools';
 import { approveTeamTool } from './server/team/tools';
+import { TaskService, TaskStore } from './server/tasks';
 import { WindowManager } from './server/team/windows';
 import { setUpTemplates, templatesDir } from './server/teams/templates';
 
@@ -22,12 +26,14 @@ export default function contribute(server: PluginServerContext) {
   const folder = async () => templatesDir(process.env, (await read()).templatesFolder);
 
   const store = new TeamStore();
+  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, log });
   const plugin = new TeamPlugin({
     store,
     windows: new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log }),
     settings: read,
     templatesDir: folder,
-    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir)],
+    memberTools: () => taskTools(tasks),
+    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir), launchMemberTool({ store, tasks }), agentCardTool(tasks)],
     log,
   });
 
@@ -51,6 +57,16 @@ export default function contribute(server: PluginServerContext) {
   });
   server.addHook('agent.archive.after', async ({ agent }) => {
     await safely('agent.archive.after', () => plugin.onClosed(agent));
+  });
+
+  server.addHook('agent.turn.before', async ({ agent }) => {
+    await safely('agent.turn.before', async () => tasks.turnBefore(agent));
+  });
+  server.addHook('agent.turn.after', async ({ agent, outcome }, { paseo }) => {
+    await safely('agent.turn.after', () => tasks.turnAfter(paseo, agent, outcome.kind));
+  });
+  server.addHook('agent.permission.before', async ({ agent, request }, { paseo }) => {
+    await safely('agent.permission.before', () => autoAllowTeamTool(paseo, agent, request));
   });
 
   return () => stopWatching();

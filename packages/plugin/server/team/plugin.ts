@@ -20,8 +20,10 @@ export interface TeamPluginDeps {
   store: TeamStore;
   windows: WindowManager;
   settings: () => Promise<PluginSettingsValues>;
-  /** The tools an orchestrator gets (the charter approval). */
+  /** The tools an orchestrator gets on top of the member tools (charter approval, launching members). */
   orchestratorTools: (context: { templatesDir: () => Promise<string> }) => AgentToolDefinition[];
+  /** The tools every team member gets (the task tools). */
+  memberTools?: () => AgentToolDefinition[];
   templatesDir: () => Promise<string>;
   log?: (message: string) => void;
   now?: () => Date;
@@ -204,7 +206,10 @@ export class TeamPlugin {
       teamFile: this.deps.store.teamFilePath(id),
       templatesDir: await this.deps.templatesDir(),
     });
-    const tools = meta.label === ORCHESTRATOR_LABEL ? this.deps.orchestratorTools({ templatesDir: this.deps.templatesDir }) : [];
+    const tools = [
+      ...(this.deps.memberTools?.() ?? []),
+      ...(meta.label === ORCHESTRATOR_LABEL ? this.deps.orchestratorTools({ templatesDir: this.deps.templatesDir }) : []),
+    ];
     return {
       ...request,
       appendSystemPrompt: [...(request.appendSystemPrompt ?? []), prompt],
