@@ -2,7 +2,7 @@
 
 Copied from [`BenjixD/iterm-mcp` `docs/plans/paseo-migration.md`](https://github.com/BenjixD/iterm-mcp/blob/claude/gracious-feynman-aavuep/docs/plans/paseo-migration.md) at `2a02312` on 2026-12-14. This copy is the one to edit from now on. Paths such as `src/terminal/` refer to iterm-mcp.
 
-Status: proposal, no code changed; remote members added 2026-12-14 (section 6.5); all providers coordinate, iTerm for opencode only, 2026-12-14 (section 1). Facts about Paseo, opencode and Codex were read from their source on 2026-12-12 (Paseo `3167b62`, opencode `0530f79`, Codex `90404df`); each claim cites the file. Spike results go in [spikes.md](spikes.md).
+Status: proposal, no code changed; remote members added 2026-12-14 (section 6.5); all providers coordinate, iTerm for opencode only, 2026-12-14 (section 1); phase 0 spike results folded in 2026-12-14 (sections 3, 5.3, 6.1 to 6.3). Facts about Paseo, opencode and Codex were read from their source on 2026-12-12 (Paseo `3167b62`, opencode `0530f79`, Codex `90404df`); each claim cites the file. Spike results go in [spikes.md](spikes.md).
 
 ## 1. Goal
 
@@ -64,7 +64,7 @@ The plugin API covers what the team layer needs (`skills/paseo-plugin/SKILL.md`,
 | Telling the user | `server.notifications.send` |
 | Template folder, defaults | `registerSettings` |
 
-Paseo's built-in agent-to-agent tools (`create_agent`, `send_agent_prompt`, …) are off by default (`CHANGELOG.md:3865`). Leave them off for members: if the only team tools an agent has are the plugin's, the charter's rules about who may launch or message whom are enforced in code, not just written in the prompt.
+Paseo's built-in agent-to-agent tools (`create_agent`, `send_agent_prompt`, …) are **on** by default in 0.20.3 (`daemon.tools.groups.orchestration` defaults to `true`; S3). `team start` sets `daemon.tools.groups.orchestration=false`; plugin tools still arrive with it off (S3). Do not use `daemon.mcp.injectIntoAgents=false`: it removes plugin tools too. Keep them off for members: if the only team tools an agent has are the plugin's, the charter's rules about who may launch or message whom are enforced in code, not just written in the prompt.
 
 ## 4. iterm-mcp after the split
 
@@ -100,7 +100,7 @@ This replaces the idea of a "window manager" agent with deterministic code. An a
 ### 5.3 Following and steering
 
 - **Following:** the pane is the worker's own TUI, so the user sees everything the worker does, as it happens.
-- **Direct input:** what the user types goes into the same opencode session. If Paseo's timeline shows that turn (spike S2), `agent.turn.after` fires and the plugin can tell the orchestrator "the user steered coder-1" so its picture stays right.
+- **Direct input:** what the user types goes into the same opencode session. Paseo's timeline shows that turn and `agent.turn.after` fires (S2), so the plugin can tell the orchestrator "the user steered coder-1" so its picture stays right. Paseo's default send from the plugin (a non-agent sender) **interrupts** the running turn, which would cancel the user's own turn in the pane; every plugin send therefore sets `activeTurnBehavior: "queue"` (6.2).
 - **Reviews:** the orchestrator reviews through tasks (a worker's result arrives as a completed task with artifacts); the user reviews in the pane and can answer the worker there or tell the orchestrator.
 - **The orchestrator** is a Paseo agent too. As opencode (the default, 6.1) it has its own pane, and that pane is the user's main conversation; as Claude or Codex the user talks to it in Paseo.
 
@@ -108,7 +108,7 @@ This replaces the idea of a "window manager" agent with deterministic code. An a
 
 ### 6.1 Starting and manifesting a team
 
-1. `team start [<template>]` (plugin CLI command or Paseo screen): creates a Paseo workspace, creates the orchestrator agent with `metadata.team = { project, label: "orchestrator" }`, opens its pane (opencode only). By default the orchestrator runs as the opencode agent `orchestrator` (`~/.config/opencode/agents/orchestrator.md`: same tools as `build`, `anthropic/claude-opus-5-5#medium` to keep a long-lived orchestrator affordable), not the default `build`. If Paseo cannot select an opencode agent (spike S9), it passes that model and medium thinking directly. `team start --provider claude|codex` starts a Claude or Codex orchestrator instead, with no pane.
+1. `team start [<template>]` (plugin CLI command or Paseo screen): creates a Paseo workspace, creates the orchestrator agent with `metadata.team = { project, label: "orchestrator" }`, opens its pane (opencode only). By default the orchestrator runs as the opencode agent `orchestrator` (`~/.config/opencode/agents/orchestrator.md`: same tools as `build`, `anthropic/claude-opus-5-5#medium` to keep a long-lived orchestrator affordable), not the default `build`. Paseo selects the agent with `mode: "orchestrator"` but ignores the agent file's `model:` and uses its own default (S9), so `team start` always passes mode, model and thinking: `--provider opencode --mode orchestrator --model anthropic/claude-opus-5-5 --thinking medium`, or the create-call equivalent. `team start --provider claude|codex` starts a Claude or Codex orchestrator instead, with no pane.
 2. The orchestrator proposes a team from a template, as today (`docs/plans/team-templates.md` sections 2 to 4), with `codex` added to the member `agent` field (`claude` | `opencode` | `codex`). The user approves.
 3. `create_project` and `launch_member` (plugin tools) store the charter and create each `start: now` member as a Paseo agent: provider (opencode, Claude or Codex) and model from the charter, a Paseo worktree when `worktree: true`, the brief as its first prompt, its label and role in metadata. Panes open per section 5.2.
 
@@ -120,14 +120,14 @@ Keep the A2A data model: Task, states, messages, artifacts, Agent Cards. Change 
 | --- | --- |
 | `iterm-mcp-a2a` daemon is the only writer of tasks, over loopback HTTP | The plugin's server process is the only writer; tools run in it |
 | Caller from the calling pane or a member token | `execute`'s `agent` |
-| Assignee told by typing into its pane, or by opencode's API | `paseo.agents.ref(id)` → send a prompt (spike S4: queued if the agent is busy?) |
+| Assignee told by typing into its pane, or by opencode's API | `paseo.agents.ref(id)` → send a prompt with `{ activeTurnBehavior: "queue", sourceAgentId }` (S4: without `queue` each send interrupts the running turn). Queued messages arrive in order, but opencode and Codex may answer several in one turn, so task delivery must not assume one reply per message: the assignee reports through `task_update`, not by reply count |
 | Waiting: `task_wait`, Stop hook, pane monitor | `task_wait` as a plugin tool; `agent.turn.after` instead of the Stop hook and pane monitor |
 | Agent Card per member, on disk | Built from charter member + Paseo agent, served by a plugin tool; same shape |
 | Remote agents over A2A HTTP with expiring tokens | Paseo agents on other machines: section 6.5. Agents outside Paseo that speak A2A: **deferred** (decision D3) |
 
 ### 6.3 Approvals and external posting
 
-The three approval modes (`approve-all`, `orchestrator-only`, `everywhere`) and the communicator rules map to `agent.permission.before`: allow, deny or leave the prompt to the user, by the member's role and the charter. This replaces command-line flags and opencode permission rules built per launch (`src/agents/approval.ts`), and applies to every provider (S5). opencode's own `ask` prompts surface in its pane and in Paseo; Claude's and Codex's in Paseo.
+The three approval modes (`approve-all`, `orchestrator-only`, `everywhere`) and the communicator rules map to `agent.permission.before`: allow, deny or leave the prompt to the user, by the member's role and the charter. This replaces command-line flags and opencode permission rules built per launch (`src/agents/approval.ts`), and applies to every provider (S5). opencode's own `ask` prompts surface in its pane and in Paseo; Claude's and Codex's in Paseo. Claude and Codex raise a permission request for every plugin-tool call in their default modes (S3; names `mcp__paseo__<tool>` and `paseo.<tool>`); the plugin always allows its own team tools there, whatever the approval mode, so `task_send` never waits on a click. Answers take about 2 ms, so with a policy set the pane's own prompt is seldom seen.
 
 ### 6.4 Retire and resume
 
