@@ -2,7 +2,7 @@
 
 Copied from [`BenjixD/iterm-mcp` `docs/plans/paseo-migration.md`](https://github.com/BenjixD/iterm-mcp/blob/claude/gracious-feynman-aavuep/docs/plans/paseo-migration.md) at `2a02312` on 2026-12-14. This copy is the one to edit from now on. Paths such as `src/terminal/` refer to iterm-mcp.
 
-Status: proposal, no code changed; remote members added 2026-12-14 (section 6.5); all providers coordinate, iTerm for opencode only, 2026-12-14 (section 1); phase 0 spike results folded in 2026-12-14 (sections 3, 5.3, 6.1 to 6.3). Facts about Paseo, opencode and Codex were read from their source on 2026-12-12 (Paseo `3167b62`, opencode `0530f79`, Codex `90404df`); each claim cites the file. Spike results go in [spikes.md](spikes.md).
+Status: proposal, no code changed; remote members added 2026-12-14 (section 6.5); all providers coordinate, iTerm for opencode only, 2026-12-14 (section 1); phase 0 spike results folded in 2026-12-14 (sections 3, 5.3, 6.1 to 6.3); charter spec added 2026-12-14 (section 6.6, D7). Facts about Paseo, opencode and Codex were read from their source on 2026-12-12 (Paseo `3167b62`, opencode `0530f79`, Codex `90404df`); each claim cites the file. Spike results go in [spikes.md](spikes.md).
 
 ## 1. Goal
 
@@ -110,7 +110,7 @@ This replaces the idea of a "window manager" agent with deterministic code. An a
 
 1. `team start [<template>]` (plugin CLI command or Paseo screen): creates a Paseo workspace, creates the orchestrator agent with `metadata.team = { project, label: "orchestrator" }`, opens its pane (opencode only). By default the orchestrator runs as the opencode agent `orchestrator` (`~/.config/opencode/agents/orchestrator.md`: same tools as `build`, `anthropic/claude-opus-5-5#medium` to keep a long-lived orchestrator affordable), not the default `build`. Paseo selects the agent with `mode: "orchestrator"` but ignores the agent file's `model:` and uses its own default (S9), so `team start` always passes mode, model and thinking: `--provider opencode --mode orchestrator --model anthropic/claude-opus-5-5 --thinking medium`, or the create-call equivalent. `team start --provider claude|codex` starts a Claude or Codex orchestrator instead, with no pane.
 2. The orchestrator proposes a team from a template, as today (`docs/plans/team-templates.md` sections 2 to 4), with `codex` added to the member `agent` field (`claude` | `opencode` | `codex`). The user approves.
-3. `create_project` and `launch_member` (plugin tools) store the charter and create each `start: now` member as a Paseo agent: provider (opencode, Claude or Codex) and model from the charter, a Paseo worktree when `worktree: true`, the brief as its first prompt, its label and role in metadata. Panes open per section 5.2.
+3. `create_project` and `launch_member` (plugin tools) store the charter (6.6) and create each `start: now` member as a Paseo agent: provider (opencode, Claude or Codex) and model from the charter, a Paseo worktree when `worktree: true`, the brief as its first prompt, its label and role in metadata. Panes open per section 5.2.
 
 ### 6.2 Tasks and A2A
 
@@ -170,6 +170,47 @@ Paseo has archive and resume. The plugin keeps the policy: on a completed task w
 
 Start with option **a**: enough for remote workers that research or review and report back. Add **b** or **c** when a remote worker must send tasks itself.
 
+### 6.6 The charter
+
+The charter is the team the user approved: a copy of a template's settings and members, plus each member's state. iterm-mcp implements it today (`src/teams/`, the `Charter` type in `src/projects/types.ts`, format in `docs/plans/team-templates.md` sections 2 to 6); phase 2 ports it. This section is the target: what carries over unchanged, and what changes on Paseo.
+
+**Lifecycle (unchanged).** Template (user-owned, never edited) → draft (the orchestrator's adapted copy) → proposal shown to the user, listing what the draft changed → user approves → charter stored with `approvedAt` and every member `planned` → members move to `active` when launched and `retired` when closed, and can be added or removed mid-project with the user's yes. The charter is rendered into `TEAM.md`; the plugin also adds its text to every member's prompt (section 3).
+
+**Team settings (unchanged).**
+
+| Field | Meaning |
+| --- | --- |
+| `template` | Name of the template it came from |
+| `approval` | `approve-all` \| `orchestrator-only` \| `everywhere` (6.3) |
+| `retire` | Team default for finished members: `close` \| `keep`; `keep` overrides every member |
+| `external`, `externalTools`, `externalRead`, `destinations` | Posting outside the team: whether the communicator asks first, which MCP servers count as outside, which of their tools may run without asking, and where it may post |
+| `rules` | The template's text before its first member: team rules |
+| `changes` | What the draft changed from the template, one line each |
+| `approvedAt` | When the user approved it |
+| `members` | Below |
+
+**Member fields.**
+
+| Field | On Paseo |
+| --- | --- |
+| `id`, `role`, `kind`, `model`, `worktree`, `start` (`now` \| `on-demand`), `retire`, `context` | Unchanged |
+| `checks` (ids it reviews), `talksTo` (ids it may message) | Unchanged, including the rule: a member may send tasks only to the orchestrator and its links (both directions of `checks` and `talksTo`, `linksOf`). Now enforced by the plugin's `task_send`, which knows the caller (section 3) |
+| `agent` | `claude` \| `opencode` \| `codex` (was `claude` \| `opencode`). Default: the orchestrator's provider; a non-Anthropic `model` with no `agent` means `opencode`; `agent: claude` with a non-Anthropic model is an error |
+| `state` | `planned` \| `active` \| `retired`, unchanged |
+| **New:** `serverId`, `agentId` | The Paseo agent running the member, set at launch; always the pair (6.5). Replaces `Member.sessionId` (an iTerm pane) as the member's identity |
+| **New:** `paneSessionId` | The iTerm pane showing it; opencode members only (5.1), absent for Claude, Codex and remote members without SSH |
+| `resume` | Was `{ agent, sessionId, branch, retiredAt, summary }` for `claude --resume` / `opencode --session`. Becomes `{ serverId, agentId, branch, retiredAt, summary }`: resume is Paseo's unarchive (6.4), the same for every provider |
+
+**What changes on Paseo.**
+
+1. **Identity.** Members are found by `serverId` + `agentId`, never by pane. The pane is only a view and may not exist.
+2. **Approval is applied, not passed at launch.** Today the mode becomes command-line flags and opencode session rules at launch (`src/agents/approval.ts`, team-templates section 6). On Paseo the plugin applies it in `agent.permission.before`, by member role and charter, for all three providers; its own team tools are always allowed (6.3). The external-posting rules apply the same way, matching each provider's tool names (`mcp__<server>__<tool>`, `<server>_<tool>`, `<server>.<tool>`).
+3. **The orchestrator's half of a mode can be enforced.** iterm-mcp never launches the orchestrator, so its side of `approve-all` was only advice to the user. `team start` creates the orchestrator through Paseo, so the plugin can apply the mode to it too. Default stays `orchestrator-only`: the orchestrator's prompts go to the user.
+4. **Launch defaults.** iterm-mcp's default worker CLI (`$ITERM_MCP_AGENT_COMMAND`, else the orchestrator's own) becomes the orchestrator's Paseo provider. Model and thinking are always passed explicitly (S9).
+5. **Templates.** Format unchanged (team-templates section 2) apart from `codex`. Location: D7.
+
+**Storage.** iterm-mcp keeps the charter in `projects.json`. The plugin keeps it in its own state, written only by the plugin on the orchestrator's host (6.5), and mirrors the charter's id and member label into each agent's Paseo `metadata.team` so a member can be found from Paseo alone.
+
 ## 7. Module mapping
 
 From the file list; not every file has been read, so treat the last column as a first cut.
@@ -181,7 +222,7 @@ From the file list; not every file has been read, so treat the last column as a 
 | `agents/` (2.1k) | **Replaced by Paseo** | `AgentLauncher`, `commandLine`, `opencodeApi`, `opencodeCaller`, `ModelSwitcher`, `BriefWatcher`, `agentSessions`. `brief.ts` and `approval.ts` move, rewritten |
 | `a2a/` (2.8k) | **Mostly replaced** | HTTP server, JSON-RPC, SSE, daemon, client, keychain go unless A2A agents outside Paseo come back (D3), or remote members use option c (6.5). `stopHook*` → `agent.turn.after` |
 | `tasks/` (2.0k) | **Moves** | `TaskService`, `TaskStore`, `TaskWaiter`, `MailBox`, `views`. `WorkerMonitor`, `paneTasks` → Paseo status and hooks |
-| `projects/` (1.3k) | **Moves** | `Member.sessionId` becomes `paseoAgentId` plus an optional `paneSessionId` |
+| `projects/` (1.3k) | **Moves** | `Member.sessionId` becomes `serverId` + `agentId` plus an optional `paneSessionId` (6.6) |
 | `teams/` (0.6k) | **Moves as is** | Pure code |
 | `worktrees/` (0.6k) | **Moves, smaller** | `prepare` → Paseo worktrees; retire checks and `history` stay |
 | `events/` (0.7k) | **Moves** | Push to the user via Paseo notifications |
@@ -228,3 +269,4 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 | D4 | Does iterm-mcp know about Paseo? | No: it stays a generic iTerm shim with a CLI |
 | D5 | Claude and Codex members | Decided 2026-12-14: full members (orchestrator or worker) on Paseo from the start; no pane for now. Panes later per 5.1 (Claude: stream pane; Codex: `codex --remote`) |
 | D6 | Existing iterm-mcp users | Tag and freeze `1.x`; `2.0` is the shim |
+| D7 | Where templates live (6.6) | `~/.config/agent-teams/templates/` (`$XDG_CONFIG_HOME` honoured), with the folder overridable through `registerSettings`; on first run, offer to copy the user's `~/.config/iterm-mcp/templates/` |
