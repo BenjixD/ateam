@@ -50,7 +50,7 @@ export const send = defineAgentTool({
       for (let n = 1; n <= count; n++) {
         await ref.refresh();
         const statusBefore = ref.status;
-        await ref.send(`[spike S4 from ${agent.id}, message ${n} of ${count}] ${text}`);
+        await ref.send(`[spike S4 from ${agent.id}, message ${n} of ${count}] ${text}`, { activeTurnBehavior: "queue", sourceAgentId: agent.id });
         sent.push({ n, statusBefore });
         log("S4", "sent", { from: agent.id, to, n, statusBefore });
       }
