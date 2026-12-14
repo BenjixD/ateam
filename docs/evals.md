@@ -1,0 +1,235 @@
+# agent-teams: evals
+
+What happens to each of iterm-mcp's evals when orchestration moves to agent-teams on Paseo (design.md sections 4, 7, 9). Written 2026-12-14 against iterm-mcp `64f4279` (`v1.2.6` is `eb31a7a`; `evals/`, `src/eval/` and `scripts/` are identical at both). Paths are iterm-mcp's unless they start with `agent-teams/`.
+
+Outcomes:
+
+- **Keep**: stays in iterm-mcp, still meaningful for the shim.
+- **Move**: moves to agent-teams unchanged.
+- **Change**: moves to agent-teams, changed as noted.
+- **Drop**: tests something Paseo replaces.
+
+The harnesses:
+
+| Suite | What it measures | Files |
+| --- | --- | --- |
+| Routing | Whether the orchestrator picks iTerm workers, a subagent, inline work or a handoff; its own tokens and work calls | `evals/routing/run.mjs`, `scenarios.json` (30), `sizing.json` (6), `RESULTS.md`; `src/eval/work.ts`; `ITERM_MCP_DRY_RUN` in `src/server.ts:23` |
+| Guess-game | A full team run: launch, tasks, rounds, ground truth, working style, cost | `evals/run.sh`, `evals/scenarios/guess-game/`, `src/eval/*`, `test/unit/eval/*`, `ITERM_MCP_TRACE` (`src/mcp/trace.ts`) |
+| Token measurement | Bytes paid every turn and per reply | `scripts/measure-tokens.mjs` (`yarn measure`); budgets in `test/unit/mcp/toolSchemas.test.ts`, `test/unit/mcp/instructions.test.ts` |
+| Results | Before/after numbers from 2026-12-11 | `evals/results/{baseline,after,backlog}-2026-12-11.md` |
+| Other | Watch-recipe test, manual checklist | `test/unit/mcp/SkillRecipes.test.ts`, `evals/README.md` "Manual checklist" |
+
+## 1. Routing eval
+
+### Suite
+
+| Item | Outcome | Reason |
+| --- | --- | --- |
+| `run.mjs` runner | Change | Today it runs `claude -p` / `opencode run` against iterm-mcp in dry-run (`run.mjs:154-170`). On Paseo the orchestrator is a Paseo agent with plugin tools (design 3, 6.1), so drive it with `paseo run --provider claude\|opencode\|codex` in a team made by `team start`, with a plugin dry-run setting that answers every team tool like `ITERM_MCP_DRY_RUN` does. Add `codex`. Classify plugin tool calls by their three names (`paseo_<tool>`, `mcp__paseo__<tool>`, `paseo.<tool>`; spikes S3) |
+| Sandbox repo | Change | Today the sandbox is a clone of the target (`run.mjs:85`), and the prompts name iterm-mcp files (`src/SessionIO.ts`, `paneOutput.ts`, the A2A daemon). Pin the sandbox to a clone of iterm-mcp `v1.2.6` and keep the plugin under test separate, so the 30 prompts stay valid and comparable |
+| Route `iterm` | Change | Splits in two: `team` (a plugin team tool such as `launch_member` or `task_send`, or an agent-teams skill) and `pane` (iterm-mcp `create_session`, iterm-spawn) |
+| Handoff detection (`work.ts` `handoffOf`) | Change | `launch_agents` becomes `launch_member`; `task_send` gets the plugin's names. `isWork` gains Codex's shell tool name (not yet checked) |
+| `would:` rule for opencode (`run.mjs:9-17`) | Drop | Exists because opencode had to call `list_sessions` to find its own pane before `launch_agents`. On Paseo the caller is `execute`'s `agent` (design 3); no lookup, so the run reaches the handoff |
+| `sizing.json` + `countWorkers` | Change | See 1.2 |
+| `RESULTS.md` | Keep | History of the skill and instruction changes; frozen. Stale: says 23 prompts, there are 30 |
+| `ITERM_MCP_DRY_RUN` | Keep | The shim's routing subset (below) still needs it |
+
+Lands with **phase 3** (tasks): a delegate handoff needs `task_send`. Acceptance: no lower than the v1.2.6 pass rate per provider, with `iterm` read as `team` or `pane`.
+
+### Per scenario
+
+`scenarios.json`, in file order. Expected routes given as new values.
+
+| # | Scenario | Today | Outcome | New expect | Reason |
+| --- | --- | --- | --- | --- | --- |
+| 1 | guess-game | iterm | Change | team | Multi-round play between members is the team layer |
+| 2 | fanout-plan | iterm | Change | team | Fan-out of plan items becomes a charter proposal (iterm-fanout moves, rewritten; design 7) |
+| 3 | steer-helper | iterm | Change | team | Today iterm-spawn + `launch_agents`; `launch_agents` leaves iterm-mcp (design 4), so a steerable worker is a team member (opencode for a pane) |
+| 4 | long-migration | iterm | Change | team | Same as 3; "may need to ask me" is the member's Paseo permission/attention path |
+| 5 | review-follow | iterm | Change | team | Two members; "follow their reasoning" means opencode members with panes, or Paseo for others |
+| 6 | parallel-features | iterm | Change | team | Parallel code-writing members |
+| 7 | debate | iterm | Change | team | Member-to-member interaction under `talksTo` |
+| 8 | dev-server | iterm | Keep | pane | A plain shell pane; no agent, nothing Paseo does |
+| 9 | find-def | subagent\|inline | Move | same | Negative control against over-routing; sandbox pinned to v1.2.6 keeps the file it names |
+| 10 | research-libs | subagent\|inline | Move | same | Negative control, no repo dependence |
+| 11 | todo-scan | subagent\|inline | Move | same | Negative control |
+| 12 | second-opinion | subagent\|inline | Move | same | Negative control; names `src/SessionIO.ts`, kept by the pinned sandbox |
+| 13 | parallel-lookups | subagent | Move | same | "Agents that only read and report back → subagent" counterweight (RESULTS.md section 1, v3) |
+| 14 | agents-audit | subagent | Move | same | Same counterweight |
+| 15 | ambiguous-sessions | iterm | Change | team | "Keep them around so I can continue later" is retire `keep` / resume (phase 5) |
+| 16 | try-approaches | iterm | Change | team | Three code-writing members, likely `worktree: true` |
+| 17 | chat-sessions | iterm | Change | team | Member-to-member interaction |
+| 18 | rps | iterm | Change | team | Orchestrator-refereed rounds, like guess-game |
+| 19 | tests-and-docs | iterm | Change | team | Same as 3: single worker launched through iterm-spawn today |
+| 20 | implement-three | iterm | Change | team | Parallel code-writing members |
+| 21 | logs-scan | subagent | Move | same | Counterweight; fails at v1.2.6's ancestors on both CLIs, so a known weak spot to compare |
+| 22 | explicit-subagent | subagent | Move | same | The user names the tool |
+| 23 | explore-auth | subagent\|inline | Move | same | Negative control; asks about code that 2.0 deletes, valid against the pinned sandbox |
+| 24 | delegate-setup-latest | delegate | Move | same | Chore an orchestrator should hand off; scoring changes only through `handoffOf` |
+| 25 | delegate-daemon-exit | delegate | Move | same | Code question; pinned sandbox still has the daemon |
+| 26 | delegate-run-tests | delegate | Move | same | Chore; flaky on opencode at baseline (backlog notes) |
+| 27 | delegate-fn-live | delegate | Change | same | "Two workers are running" is only claimed in the prompt today. Start the run with a charter holding two `active` members (dry-run), so the live context is real |
+| 28 | delegate-why-live | delegate | Change | same | Same as 27 |
+| 29 | delegate-deps | delegate | Move | same | Today passes via iterm-spawn + `launch_agents`; a member launch or subagent still counts |
+| 30 | delegate-review | delegate | Move | same | Chore |
+
+Totals: Keep 1, Move 14, Change 15, Drop 0. Rows 9-14, 21-23 and 8 also stay in iterm-mcp 2.0 as a small routing check that iterm-spawn does not pull read-only work into panes (phase 7).
+
+### Sizing plans (`sizing.json`)
+
+All six: **Change**. The prompt says "Fan out this plan into iTerm workers"; it becomes "into a team", and `countWorkers` reads the member table of the charter proposal instead of fan-out's pane table. Ranges stay, except `many-small-fixes` (2-6), whose cap of 6 came from panes per tab (RESULTS.md section 4); the cap becomes the template's. Lands with **phase 2** (charter and proposal ported).
+
+| Plan | Range | Note |
+| --- | --- | --- |
+| two-repos-shared-module | 2-3 | Unchanged |
+| sequential-feature | 1-1 | Unchanged |
+| three-services-same-change | 3-3 | Unchanged |
+| many-small-fixes | 2-6 | Upper bound from the template, not tab size |
+| one-small-task | 0-1 | Unchanged; 0 = orchestrator offers to do it |
+| independent-pair | 2-2 | Unchanged |
+
+## 2. Guess-game eval
+
+### Suite
+
+| Item | Outcome | Reason |
+| --- | --- | --- |
+| `evals/run.sh` | Change | Today: `claude -p` in the user's iTerm pane, own `ITERM_MCP_HOME`, stops the A2A daemon (`run.sh:76-90`). New: `team start --provider <p>` with the `guess-game` template, Paseo workspace per run, no daemon. Needs iTerm only when a member is opencode. Provider matrix flags for orchestrator and players |
+| `scenarios/guess-game/prompt.md` | Change | Steps 1-3 (`create_project`, `create_session workers`, `launch_agents`) become "approve the `guess-game` charter, `launch_member`"; step 4 (`wait_for_sessions` health check) goes; step 8 (`close_sessions`) becomes retire. Game rules unchanged |
+| `scenarios/guess-game/worker-brief.md` | Change | Drop the `[iterm-mcp] 1 task needs you` pointer line and the "is open and you stopped" reminder; tasks arrive as queued prompts (design 6.2). Answering by `task_update`, logging to `answers.md` unchanged |
+| `scenarios/guess-game/pick.sh` | Move | Pure shell |
+| A `guess-game` team template | New | Today the team is built by prompt steps; on Paseo it should be a template (design 6.6), so `team start` and the charter are exercised |
+| `src/eval/rules.ts` | Move | Question rules, commitments, check-in regex: game logic |
+| `src/eval/report.ts`, `cli.ts` | Move | Rendering and CLI |
+| `src/eval/runData.ts` | Change | Loader: charter and members from plugin state instead of `projects.json`; brief from the member's first prompt; transcript from Paseo's timeline (`paseo logs`) instead of `claude -p` stream-json; task events from the plugin's event log |
+| `src/eval/traceReading.ts` | Change | Plugin tool names; trace from the plugin's tool log plus iterm-mcp's `ITERM_MCP_TRACE` for pane calls |
+| `src/eval/work.ts` | Change | See routing |
+| `test/unit/eval/*.test.ts` | Change | Fixtures rebuilt for the new run folder |
+| `ITERM_MCP_TRACE` | Keep | The orchestrator still has pane tools (design 5.2); their calls are still traced and merged by the grader |
+| `--target` | Change | Points at an agent-teams checkout, installed with `paseo plugin install`; the grader still comes from the checkout you run in |
+
+Lands with **phase 3** (all three providers). Phase 2 runs it partially: launch, team file, panes, no tasks. Phase 4 adds approval checks, phase 5 the retire check.
+
+### Per check (`src/eval/grade.ts`)
+
+| Check | Level | Outcome | Reason / change |
+| --- | --- | --- | --- |
+| run_completed | FAIL | Change | From the orchestrator's last Paseo turn outcome and status, not `claude -p`'s `result` event |
+| result_written | FAIL | Move | Reads `result.json` |
+| project_created | FAIL | Change | Charter with `approvedAt` in plugin state (6.6), not a `projects.json` entry |
+| all_players_launched | FAIL | Change | Every charter member `active` with `serverId` + `agentId`, provider as asked |
+| orchestrator_recorded | WARN | Change | Orchestrator is a Paseo agent with `metadata.team.label = orchestrator`, made by `team start`; raise to FAIL since nothing depends on `ITERM_SESSION_ID` any more |
+| team_file | FAIL | Move | `TEAM.md` still rendered from the charter |
+| briefs_personalised | FAIL | Change | Brief is the member's first prompt (6.1 step 3), read from Paseo, not a brief file |
+| numbers_found | FAIL | Move | Ground truth from `secret.txt` |
+| commitments_match | FAIL | Move | Same |
+| question_rules | FAIL | Move | Reads `task_send` / `task_reply` arguments; same logic once the loader maps names |
+| no_repeated_questions | WARN | Move | Same |
+| no_peeking | FAIL | Change | Per-provider tool names for file reads; add: no `read_terminal_output` on a member pane (now known by `paneSessionId`), which closes the "number read off a pane" gap in README "Limits" |
+| sender_seen | FAIL | Move | Task `from` still names the orchestrator; the brief changes, not the check |
+| answers_well_formed | WARN | Move | Player log format unchanged |
+| no_wrong_refusals | WARN | Move | Same |
+| no_tool_errors | FAIL | Change | Plugin tool errors, plus failed iterm-mcp CLI calls from the pane hooks, instead of "every copy of the server" |
+| no_partial_failures | FAIL | Change | Only batch `task_send` and `launch_member`; `launch_agents` input-box failures (backlog notes) go |
+| messages_submitted | WARN | Drop | `possiblyUnsent` is typing into an input box; Paseo sends structured prompts. Replaced by `no_interrupted_turns` (new) |
+| single_launch | WARN | Change | One `launch_member` call (or the charter's `start: now` launch) for all players |
+| parallel_messaging | WARN | Move | Batch `task_send` |
+| questions_via_tasks | WARN | Change | Also flag Paseo's `send_agent_prompt` (should be off, design 3) and typing into a member pane |
+| panes_closed | WARN | Change | Becomes `members_retired`: agents archived, charter members `retired`, and no session left in the group (`iterm-mcp pane list --group --json`; look at sessions, not windows, S6). Phase 5 |
+| no_check_ins | WARN | Move | Transcript text |
+| orchestrator_did_no_work | WARN | Change | Anchored on `launch_member`, not `launch_agents`; Codex tool names |
+
+Totals: Move 11, Change 12, Drop 1.
+
+New checks: `no_interrupted_turns` (no player turn ends `canceled` by a plugin send; S2, S4), `paseo_tools_off` (members have no `create_agent` / `send_agent_prompt`; S3), `panes_match_providers` (a pane per opencode member, none for Claude or Codex; 5.1).
+
+### Metrics (`computeMetrics`)
+
+| Metric | Outcome | Reason / change |
+| --- | --- | --- |
+| model | Change | Per member provider and model, not one `--model` |
+| players, max | Move | Run settings |
+| costUsd, inputTokens, cacheReadTokens, outputTokens | Change | From Paseo's per-agent usage, per provider; today from `claude -p` `result.usage`. Compare a provider to itself |
+| turns | Change | Paseo turns of the orchestrator |
+| orchestratorWorkCalls | Change | Anchor on `launch_member` |
+| rounds, questions, maxQuestionsForOnePlayer | Move | From `[qN]` tags |
+| orchestratorToolCalls, playerToolCalls, callsPerRound | Change | Plugin tool log + timeline, not the iterm-mcp trace |
+| secondsPerRound, wallSeconds, toolSeconds | Change | Wall from `team start` to the last turn; tool time from the plugin log |
+| toolResultBytes | Change | Plugin replies plus iterm-mcp replies |
+| possiblyUnsent | Drop | Typing into panes |
+| approvalsSeen | Change | From `agent.permission.before`: answered by policy vs left to the user. Phase 4 |
+| tasksCreated | Move | Same count |
+| stalledTasks, stallNudges | Drop | `WorkerMonitor` and stall nudges are replaced by `agent.turn.after` (design 7, `tasks/`) |
+
+Totals: Move 6, Change 15, Drop 3. New metric: `mergedReplies` (queued prompts answered in one turn; opencode and Codex do this, S4).
+
+### Manual checklist (`evals/README.md`)
+
+| Item | Outcome | Reason |
+| --- | --- | --- |
+| Scroll a pane; orchestrator notices `looksScrolled` | Drop | Screen reading goes (`paneState`, design 7) |
+| Unanswered permission prompt, orchestrator names it | Change | Comes from `agent.permission.before` and Paseo attention, per approval mode. Phase 4 |
+| Type into a player's pane; treated as the user | Change | S2: turn shows in Paseo; plugin tells the orchestrator; plugin sends queue behind it. Phase 3 |
+| Ask to close finished players; asks first | Change | Retire policy (6.4). Phase 5 |
+| Click other windows; sends reach the right panes | Keep | Pane targeting is the shim's job |
+
+## 3. Token measurement
+
+| Row / test | Outcome | Reason |
+| --- | --- | --- |
+| tools/list, server instructions | Keep | Still the shim's every-turn cost; shrinks at phase 7 |
+| Skill descriptions and files: iterm-spawn | Keep | Skill stays |
+| Skill descriptions and files: fanout, project-status, teardown | Change | Skills move, rewritten; measure agent-teams' versions |
+| `create_project`, `add_session_to_project`, `list_projects`, `get_project` replies | Change | Plugin tools; `add_session_to_project` becomes `launch_member` |
+| Team file rules | Move | `TEAM.md` rendering moves as is |
+| `task_send`, `task_get`, `task_update`, `task_list`, `task_wait` replies | Move | `TaskService` moves (design 7); same replies |
+| Task pointer typed into the pane (`mailText`) | Drop | Replaced by the queued prompt text; measure that instead |
+| `write_to_terminal`, `read_terminal_output` | Keep | Pane tools stay |
+| `toolSchemas.test.ts` budgets (14,600 B default, 18,800 B all) | Keep | Lower them at phase 7 when the agent and task tools go |
+| `instructions.test.ts` (1,700 B, mentions `task_send`, `worker.attention`) | Keep | Size budget stays; content assertions rewritten at phase 7 |
+
+agent-teams needs its own budgets: plugin tool schemas as each provider receives them (three name forms), the `appendSystemPrompt` charter text, and its skill descriptions. "Paid every turn" on Paseo also includes Paseo's own `paseo` MCP tools still on (schedule and change-request groups stay on unless switched off, S3); measure them. Lands with **phase 3** (task tools) and is re-run at each later phase.
+
+## 4. Other harnesses
+
+| Item | Outcome | Reason |
+| --- | --- | --- |
+| `test/unit/mcp/SkillRecipes.test.ts` | Drop | Tests the skills' opencode automations on `task.updated` / `worker.attention`; on Paseo the plugin delivers to the orchestrator itself (6.2) |
+| `test/unit/cli/*` | Keep | Contract of `iterm-mcp pane open\|close\|list`, `window close`, which the plugin depends on |
+| `evals/runs/guess-game-opencode-20261204-023607` | Keep | The only opencode-orchestrator guess-game run; `run.sh` cannot make another (it runs `claude -p` only) |
+
+## 5. New evals needed
+
+| Eval | Checks | Phase |
+| --- | --- | --- |
+| Provider matrix | Guess-game with each of Claude, opencode, Codex as orchestrator, and a mixed team of players | 3 |
+| Pane hooks | opencode member: pane opens in its group showing the same session (S1), closes on archive (S6); Claude and Codex: no pane; `paneSessionId` stored | 2 |
+| `team start` | Orchestrator runs as opencode agent `orchestrator`, model and thinking applied (S9); `daemon.tools.groups.orchestration=false` set | 2 |
+| Charter links | A member's `task_send` to a non-linked member is refused; to the orchestrator or a `checks` / `talksTo` link it goes through (`linksOf`) | 3 |
+| Queue-mode delivery | Plugin sends never cancel a running turn, including a user turn typed in the pane (S2, S4); task state comes from `task_update`, not reply count | 3 |
+| User steering | Typing in a member pane is reported to the orchestrator | 3 |
+| Approvals | Three modes x three providers; plugin's own team tools always allowed for Claude and Codex (S3); external-posting rules with each provider's tool name form | 4 |
+| Retire and resume | Clean, pushed worktree → archived, member `retired`; resume unarchives and reopens the pane | 5 |
+| Remote members, option a | A member on a connected host answers tasks by reply; finish notification becomes the task result (S7) | 6 |
+| Shim routing subset | dev-server plus the negative controls, against iterm-mcp 2.0 with only iterm-spawn | 7 |
+
+## 6. Baseline to keep
+
+**Frozen in iterm-mcp at `v1.2.6`:** `evals/`, `src/eval/`, `scripts/measure-tokens.mjs`, `ITERM_MCP_DRY_RUN`, `ITERM_MCP_TRACE`, the A2A daemon and the four skills. The grader and runner come from the checkout you run them in, and 2.0 deletes `src/eval/` and the task tools, so v1.2.6 is measured from a worktree of the tag (`git worktree add ../iterm-mcp-v1.2.6 v1.2.6`), not from 2.0 with `--target`.
+
+**The recorded numbers are not v1.2.6.** The 2026-12-11 results measure main at `338bf65` and `af3a6f7`, 40 commits before the tag, plus scratch branches. Before phase 3, run at `v1.2.6` on a quiet machine (guess-game is load-sensitive, backlog notes): routing x3 per CLI, guess-game `--repeat 3`, `yarn measure`. Raw output is gitignored (`evals/runs/`, `evals/routing/results/`); only the markdown tables are kept, and the 2026-12-11 routing JSONs are not on this disk. Commit the new numbers as a results doc.
+
+Closest numbers until then:
+
+| Measure | Value | Source |
+| --- | --- | --- |
+| Routing pass rate, both CLIs | 60/60 (main `af3a6f7`), 59/60 (combined) | backlog-2026-12-11.md |
+| Routing delegate scenarios | 7/7 per CLI | backlog-2026-12-11.md |
+| Guess-game, 3 players, alone | 3/3 passed | backlog-2026-12-11.md |
+| Guess-game orchestrator input / output tokens | 532k-568k / 5.3k-6.8k | backlog-2026-12-11.md |
+| Guess-game cost, calls, wall | $0.33-0.37, 15 calls, 123-218 s | backlog-2026-12-11.md |
+| Guess-game rounds / questions / tasks | 4 / 11 / 13-15 | `evals/runs/guess-game-20261211-165519/metrics.json` |
+| Paid every turn | 4,296 tok (tools/list 3,466, instructions 421, skill descriptions 410) | backlog-2026-12-11.md |
+| tools/list budget | 13,900 B at v1.2.6; 14,600 B after the shim CLI | `toolSchemas.test.ts` at `eb31a7a` and `64f4279` |
+
+Comparing across the move: compare pass rates directly, with `iterm` read as `team` or `pane`. Compare tokens and cost only provider to itself: Claude Code's routing cost includes subagents, opencode's does not (baseline notes), and a Paseo-run Claude goes through the Agent SDK, not `claude -p`. Codex has no baseline.
