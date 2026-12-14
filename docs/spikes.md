@@ -109,6 +109,19 @@ The orchestrator should run as the opencode agent `orchestrator` (`~/.config/ope
 
 **Pass:** the session runs as `orchestrator` on Opus at medium effort. **Record:** which flag or field worked, or that only the model fallback did.
 
+## S10: can the plugin take Paseo's own agent tools from team members only?
+
+`team start` used to set `daemon.tools.groups.orchestration=false`, which also removes `create_agent`, `send_agent_prompt` and the rest from every agent that is not on a team, and nothing turns it back on. Find a per-agent way, with `tools.groups.orchestration=true` on the daemon.
+
+Leads from the Paseo 0.20.3 source: (a) `agent.open.before`'s `tools` and `mcpServers` (they start empty for each plugin and hold only that plugin's additions, so they cannot filter built-ins; a plugin tool or server named like a Paseo one fails the open); (b) `config.toolPolicy` in `agent.create.before` (its only field is `preapproved`, a list of MCP tools to approve in advance, so it cannot remove a tool); (c) the per-provider `providers.<id>.paseoTools` (`enabled`, `disabledTools`) in the daemon config: not per agent, but a provider id can be a profile (`extends`) of a built-in provider; (d) `agent.permission.before` denying the tools (opencode raises no permission request for MCP tools, S3).
+
+1. Add `opencode-team`, `claude-team` and `codex-team` as profiles that `extend` the built-ins with `paseoTools.disabledTools` set to the orchestration group's 31 tools.
+2. Run one agent on each team provider and one on each plain provider, with `orchestration=true`. Ask each to call `list_agents` and `spike_whoami` on the `paseo` MCP server and say which are missing.
+3. Check that `paseoTools: { enabled: false }` also removes the plugin's tools (then it cannot be used).
+4. Switch the plugin to create members on the team providers (`agent.create.before`), start a team, and repeat step 2 for the orchestrator, hand-made members and plain agents. Check `approve_team` still reaches the orchestrator, and the pane and the roster still work.
+
+**Pass:** on all three providers, a team member has the plugin's tools and not `create_agent` and friends, and a plain agent on the same daemon keeps them.
+
 ## Results
 
 | # | Date | Paseo / opencode versions | Result | Notes |
@@ -122,3 +135,4 @@ The orchestrator should run as the opencode agent `orchestrator` (`~/.config/ope
 | S7 | | | Not run (needs a second Paseo host) | |
 | S8 | | | Not run (needs a second Paseo host) | |
 | S9 | 2026-12-14 | Paseo 0.20.3 / opencode v2.5.1 | **Pass**, with all three flags | `--mode orchestrator` selects the opencode agent (`opencode session export`: `agent: orchestrator`), but **the agent's own `model:` is not used**: without `--model` Paseo picked its default (`openai/gpt-6.3-astra-healthcare`, variant `default`; that run errored with `credit_balance_exhausted`). `paseo run --provider opencode --mode orchestrator --model anthropic/claude-opus-5-5 --thinking medium` gave agent `orchestrator`, model `anthropic/claude-opus-5-5`, variant `medium` (session export) and the user confirmed the TUI footer showed Orchestrator, Opus 5.5, medium. So team start must pass mode, model and thinking; the `orchestrator.md` front matter does not carry the model through Paseo. `paseo provider ls` lists the agent as a mode (`Build, Plan, orchestrator`). |
+| S10 | 2026-12-14 | Paseo 0.20.3 / opencode v2.5.1 / Claude Code 2.1.346 / Codex 0.177.4 | **Pass** (opencode, Claude, Codex), with a team provider per base provider | Leads (a), (b) and (d) are out: (a) `request.tools` / `mcpServers` hold only the plugin's own additions, and a name that collides with a Paseo tool or server fails the open; (b) `toolPolicy` only has `preapproved`; (d) not needed (not tried). **(c) works**: a provider profile with `paseoTools.disabledTools` = the 31 orchestration tools. With `orchestration=true`: `opencode-team`, `claude-team` and `codex-team` agents report `list_agents: tool not available` and `spike_whoami: ok`; plain `opencode`, `claude` and `codex` agents report both ok. `paseoTools.enabled=false` removes the plugin's tools too (opencode agent saw none of them), so the list has to name tools. Through the plugin: the orchestrator (`opencode-team/anthropic/claude-opus-5-5`, mode, model and thinking kept) called `approve_team`; hand-made opencode, Claude and Codex members in the team workspace were switched to their team provider and had no `list_agents`; plain agents in a separate directory kept it. Roster records the base provider (`opencode`), the pane opens for `opencode-team`, none for Claude or Codex. Costs: three extra providers in the daemon config and in Paseo's provider list (`opencode (team)`, ...), and the tool list is Paseo 0.20.3's (a tool added to the group later must be added to `ORCHESTRATION_TOOLS`). |
