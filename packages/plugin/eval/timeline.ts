@@ -16,7 +16,14 @@ export function toolBase(name: string): string {
   return name.replace(/^mcp__paseo__/, '').replace(/^paseo[_.]/, '');
 }
 
-export const isToolCall = (item: TimelineItem) => item.type === 'tool_call' && typeof item.name === 'string';
+/** A tool the agent called. `agent_message` is Paseo showing a queued message arriving (spike S4), not a call. */
+export const isToolCall = (item: TimelineItem) => item.type === 'tool_call' && typeof item.name === 'string' && item.name !== ARRIVAL;
+
+export const ARRIVAL = 'agent_message';
+
+/** The text of a message that arrived in the timeline: a queued task prompt shows as an `agent_message` tool_call. */
+export const arrivalText = (item: TimelineItem): string | undefined =>
+  item.type === 'tool_call' && item.name === ARRIVAL ? String(item.detail?.text ?? '') : undefined;
 
 export const toolCalls = (items: TimelineItem[], base?: string | RegExp): TimelineItem[] =>
   items.filter(item => isToolCall(item) && (base === undefined || (typeof base === 'string' ? toolBase(item.name!) === base : base.test(toolBase(item.name!)))));

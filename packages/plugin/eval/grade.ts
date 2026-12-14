@@ -8,7 +8,7 @@ import type { Check, Report, RunMetrics, Severity } from './report';
 import { AgentRun, RunData } from './runData';
 import { CHECK_IN, classifyQuestion, commitmentFor, normalise } from './rules';
 import {
-  INTERRUPTED, WORK_TOOL, assistantTexts, failed, isPaseoOrchestrationTool, isToolCall, outputOf, textOf, toolBase, toolCalls,
+  INTERRUPTED, WORK_TOOL, arrivalText, assistantTexts, failed, isPaseoOrchestrationTool, isToolCall, outputOf, textOf, toolBase, toolCalls,
 } from './timeline';
 
 /** A message the orchestrator sent a player: the task's first message or a later one (task_reply). */
@@ -54,17 +54,17 @@ export function sendCalls(tasks: Task[]): number[] {
 
 /**
  * Task answers a player gave together with another: opencode and Codex merge queued messages into one turn. Walks the
- * player's timeline: a `[task ...]` prompt (or a queued-message marker) adds to what is pending; a completed
+ * player's timeline: a `[task ...]` prompt (a queued message shows as an `agent_message` item) adds to what is pending; a completed
  * task_update answers one of them. Answering while two or more are pending counts.
  */
 export function mergedReplies(player: AgentRun): number {
   let pending = 0;
   let merged = 0;
   for (const item of player.items) {
-    const text = item.text ?? '';
-    if ((item.type === 'user_message' && /\[task T-\d+ /.test(text)) || /\[Message received\]/.test(text)) {
-      pending += (text.match(/\[task T-\d+ /g) ?? [null]).length;
-    } else if (isToolCall(item) && toolBase(item.name!) === 'task_update' && /completed/i.test(textOf(item))) {
+    const prompts = (arrivalText(item)?.match(/\[task T-\d+ /g) ?? []).length;
+    if (prompts) {
+      pending += prompts;
+    } else if (isToolCall(item) && toolBase(item.name!) === 'task_update' && /completed/i.test(JSON.stringify(item.detail?.input ?? item.detail ?? ''))) {
       if (pending >= 2) merged++;
       pending = Math.max(0, pending - 1);
     }

@@ -85,7 +85,7 @@ function makeRun(options: Options = {}): string {
   ]);
   const playerTimeline = (label: string) => [
     { type: 'user_message', text: `You are ${label} on guess: Player. Read the team file first.` },
-    { type: 'user_message', text: '[task T-1 from orchestrator]\n[commit] Reply' }, call('paseo_task_update'),
+    { type: 'tool_call', name: 'agent_message', status: 'completed', detail: { type: 'plain_text', text: '[task T-1 from orchestrator] [commit] Reply' } }, call('paseo_task_update'),
     ...(options.playerExtra ?? []),
   ];
   timeline('a-p1', playerTimeline('p1'));
@@ -141,9 +141,10 @@ describe('reading a run', () => {
 
   it('counts answers given together with another', () => {
     const player = { agentId: 'a', label: 'p1', provider: 'opencode', items: [
-      { type: 'user_message', text: '[task T-3 from orchestrator]\n[q1] x\n\n[task T-5 from orchestrator]\n[q2] y' },
+      { type: 'tool_call', name: 'agent_message', status: 'completed', detail: { type: 'plain_text', text: '[task T-3 from orchestrator] [q1] x' } },
+      { type: 'tool_call', name: 'agent_message', status: 'completed', detail: { type: 'plain_text', text: '[task T-5 from orchestrator] [q2] y' } },
       call('paseo_task_update', { detail: { input: { state: 'completed' } } }), call('paseo_task_update', { detail: { input: { state: 'completed' } } }),
-      { type: 'user_message', text: '[task T-6 from orchestrator]\n[q3] z' }, call('paseo_task_update', { detail: { input: { state: 'completed' } } }),
+      { type: 'tool_call', name: 'agent_message', status: 'completed', detail: { type: 'plain_text', text: '[task T-6 from orchestrator] [q3] z' } }, call('paseo_task_update', { detail: { input: { state: 'completed' } } }),
     ] };
     expect(mergedReplies(player)).toBe(1);
   });

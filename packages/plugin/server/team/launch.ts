@@ -28,6 +28,15 @@ export function memberProvider(member: CharterMember, orchestratorProvider: stri
   return model ? `${agent}/${model}` : agent;
 }
 
+/** `provider/model` for Paseo, which has no "default model" form: a provider with no model of ours gets the one Paseo's list marks as its default, else its first. */
+export async function withModel(paseo: PaseoApi, provider: string): Promise<string> {
+  if (provider.includes('/')) return provider;
+  const { models, error } = await paseo.providers.listModels(provider);
+  const choice = (models ?? []).find(model => model.isDefault) ?? (models ?? []).find(model => !model.legacy && model.isSelectable !== false) ?? models?.[0];
+  if (!choice) throw new Error(`No model to start ${provider} with${error ? ` (${error})` : ''}: give the member a model in the template.`);
+  return `${provider}/${choice.id}`;
+}
+
 function render(text: string, values: Record<string, string>): string {
   return text.replace(/\{\{(\w+)\}\}/g, (whole, key: string) => values[key] ?? whole);
 }
@@ -73,7 +82,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
   if (running) throw new Error(`${planned.id} is already on the team (agent ${running.agentId}); give it work with task_send.`);
 
   const orchestrator = team.members.find(m => m.label === ORCHESTRATOR_LABEL);
-  const provider = memberProvider(planned, orchestrator?.provider);
+  const provider = await withModel(paseo, memberProvider(planned, orchestrator?.provider));
   const prompt = firstPromptOf(team, planned.id, input, deps.store.teamFilePath(team.id));
 
   deps.tasks.expectLaunch(team.id, planned.id);

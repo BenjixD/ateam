@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'vitest';
-import { launchMember, launchMemberTool, memberProvider } from '../../server/team/launch';
+import { launchMember, launchMemberTool, memberProvider, withModel } from '../../server/team/launch';
 import { autoAllowTeamTool, isTeamToolRequest } from '../../server/team/permissions';
 import { hookAgent } from '../helpers/fakes';
 import { harness, member, type Harness } from '../helpers/tasks';
@@ -42,6 +42,13 @@ describe('launch_member', () => {
     expect(memberProvider(member('a'), 'opencode-team/anthropic/claude-opus-5-5')).toBe('opencode/anthropic/claude-sonnet-5-5');
     expect(memberProvider(member('a', { agent: 'codex' }), 'opencode')).toBe('codex');
     expect(memberProvider(member('a', { model: 'x/y' }), 'claude-team')).toBe('claude/x/y');
+  });
+
+  test('a provider with no model of ours gets the first current model Paseo lists', async () => {
+    h = harness([]);
+    expect(await withModel(h.paseo.api, 'codex')).toBe('codex/gpt-1');
+    expect(await withModel(h.paseo.api, 'opencode/a/b')).toBe('opencode/a/b');
+    await expect(withModel(h.paseo.api, 'claude')).rejects.toThrow(/give the member a model/);
   });
 
   test('waits until the member is on the roster, so a task_send right after finds it', async () => {

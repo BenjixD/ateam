@@ -85,6 +85,8 @@ export function renderReport(report: Report): string {
     '',
     '## Usage per agent',
     '',
+    "Paseo's last usage snapshot for each agent: running totals for opencode; for Claude the tokens are of the last turn and the cost a running total; Codex reports no cost. Compare the orchestrator with the iterm-mcp numbers, not the players across providers.",
+    '',
     '| Agent | Provider | Input | Cached | Output | Cost |',
     '| --- | --- | --- | --- | --- | --- |',
     ...usage.map(u => `| ${u.label} | ${u.provider} | ${u.inputTokens ?? ''} | ${u.cachedInputTokens ?? ''} | ${u.outputTokens ?? ''} | ${u.costUsd !== undefined ? `$${u.costUsd.toFixed(4)}` : ''} |`),

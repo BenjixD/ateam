@@ -164,7 +164,7 @@ async function oneRun(o: RunOptions): Promise<string> {
   await watcher.stop();
 
   await collect(o.client, dir, teamId, started.workspaceId);
-  if (!o.keep) await cleanUp(o.client, started.workspaceId, dir);
+  if (!o.keep) await cleanUp(o.client, started.workspaceId, teamId);
   return dir;
 }
 
@@ -261,16 +261,15 @@ async function collect(client: RunOptions['client'], dir: string, teamId: string
   writeFileSync(join(dir, 'agents.json'), JSON.stringify(summary, null, 2) + '\n');
 }
 
-/** Deletes the run's agents (which closes their panes) and archives its workspace. */
-async function cleanUp(client: RunOptions['client'], workspaceId: string, dir: string): Promise<void> {
+/** Deletes the run's agents (which closes their panes), archives its workspace and removes the team's state (the run folder has a copy). */
+async function cleanUp(client: RunOptions['client'], workspaceId: string, teamId: string): Promise<void> {
   const { entries } = await client.agents.list({ filter: { includeArchived: true } } as never);
   const ids = (entries as Array<{ agent: any }>).map(e => e.agent).filter(a => a.workspaceId === workspaceId).map(a => a.id);
   for (const id of ids) await run('paseo', ['delete', id]).catch(() => undefined);
   await sleep(1500);
   await client.workspaces.ref(workspaceId).archive().catch(error => process.stderr.write(`   could not archive the workspace: ${(error as Error).message}\n`));
-  process.stdout.write(`   cleaned up ${ids.length} agent(s) and the workspace\n`);
-  void dir;
-  void rmSync;
+  rmSync(join(stateDir(), 'teams', teamId), { recursive: true, force: true });
+  process.stdout.write(`   cleaned up ${ids.length} agent(s), the workspace and the team's state\n`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]).endsWith('run.mjs')) {

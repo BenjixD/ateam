@@ -80,6 +80,9 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
         return workspaceHandle(id);
       },
     },
+    providers: {
+      listModels: async (provider: string) => ({ provider, models: provider === 'codex' ? [{ id: 'gpt-old', label: 'old', legacy: true }, { id: 'gpt-1', label: 'one' }] : [] }),
+    },
     config: {
       get: async () => ({ requestId: 'r', config: { tools: { groups: { orchestration: true } }, providers: config.providers } }),
       patch: async (patch: { providers?: Record<string, unknown> }) => {
