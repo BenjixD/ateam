@@ -1,0 +1,1 @@
+Throwaway plugin for the agent-teams spikes. It logs agent lifecycle, turns and permissions to `~/.agent-teams-spike/log.jsonl`, gives agents a few `spike_*` tools, and can open an iTerm window on macOS for a new opencode agent. Do not install it anywhere you care about: with `permissions` set to `allow` or `deny` it answers every permission request.

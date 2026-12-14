@@ -1,0 +1,23 @@
+{
+  "name": "agent-teams-spike",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Throwaway Paseo plugin that answers the agent-teams spikes (docs/spikes.md). Not the real plugin.",
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "index.server.ts",
+    "server/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@getpaseo/client": "0.20.3",
+    "@getpaseo/plugin": "0.20.3",
+    "@getpaseo/protocol": "0.20.3",
+    "@types/node": "20.19.43",
+    "typescript": "5.9.3",
+    "zod": "4.4.3"
+  }
+}

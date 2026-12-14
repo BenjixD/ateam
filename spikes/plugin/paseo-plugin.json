@@ -1,0 +1,5 @@
+{
+  "id": "agent-teams-spike",
+  "name": "agent-teams spike",
+  "requirements": { "paseo": ">=0.20.3" }
+}
