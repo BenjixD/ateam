@@ -2,7 +2,7 @@
 
 Copied from [`BenjixD/iterm-mcp` `docs/plans/paseo-migration.md`](https://github.com/BenjixD/iterm-mcp/blob/claude/gracious-feynman-aavuep/docs/plans/paseo-migration.md) at `2a02312` on 2026-12-14. This copy is the one to edit from now on. Paths such as `src/terminal/` refer to iterm-mcp.
 
-Status: proposal, no code changed; remote members added 2026-12-14 (section 6.5). Facts about Paseo, opencode and Codex were read from their source on 2026-12-12 (Paseo `3167b62`, opencode `0530f79`, Codex `90404df`); each claim cites the file. Spike results go in [spikes.md](spikes.md).
+Status: proposal, no code changed; remote members added 2026-12-14 (section 6.5); all providers coordinate, iTerm for opencode only, 2026-12-14 (section 1). Facts about Paseo, opencode and Codex were read from their source on 2026-12-12 (Paseo `3167b62`, opencode `0530f79`, Codex `90404df`); each claim cites the file. Spike results go in [spikes.md](spikes.md).
 
 ## 1. Goal
 
@@ -10,9 +10,9 @@ iterm-mcp grew from an iTerm driver into an agent orchestrator: launching agents
 
 1. **iterm-mcp becomes the iTerm shim again.** Keep the pane tools; above all, creating and closing panes and windows.
 2. **The orchestration layer moves out**, to its own repo, [`BenjixD/agent-teams`](https://github.com/BenjixD/agent-teams), and is built on Paseo.
-3. **opencode first.** Paseo also runs Claude Code, with its own harness, but without a terminal view.
+3. **Every Paseo provider coordinates; only opencode gets iTerm (2026-12-14).** The orchestrator and members can be Claude Code, opencode or Codex agents: charter, roles, tasks, approvals and retire work the same for all three, through Paseo. The iTerm layer (a live pane per agent, typing into it) is built for opencode only for now; Claude and Codex agents are followed in Paseo (section 5.1).
 4. **The team layer sits on the orchestration layer:** starting the orchestrator, making a team from a template, roles, approvals and A2A tasks.
-5. **iTerm is how the user manages it:** every worker gets a pane, so the user can follow the conversations they care about, review alongside the orchestrator, and type into a worker directly.
+5. **iTerm is how the user manages it:** every opencode worker gets a pane (point 3), so the user can follow the conversations they care about, review alongside the orchestrator, and type into a worker directly.
 
 ## 2. Target shape
 
@@ -32,9 +32,11 @@ iterm-mcp grew from an iTerm driver into an agent orchestrator: launching agents
                                          │ agents, worktrees,       │
                                          │ permissions, events      │
                                          └──────┬───────────────────┘
-                                                │ opencode SDK over HTTP
+                                                │ provider harnesses
                                          ┌──────┴───────────────────┐
-                                         │ opencode serve           │
+                                         │ opencode serve (+ pane)  │
+                                         │ Claude Agent SDK         │
+                                         │ codex app-server         │
                                          └──────────────────────────┘
 ```
 
@@ -81,15 +83,17 @@ A small MCP server plus a CLI over the same code. The CLI is what the plugin cal
 
 ### 5.1 What a worker's pane runs
 
+Panes are built for opencode only for now. Claude and Codex members are full team members (tasks, approvals, retire) without a pane; the user follows them in Paseo's app or with `paseo attach <id>`. Their rows below record what a pane would take later.
+
 | Provider | Pane | Source |
 | --- | --- | --- |
 | **opencode** | The real opencode TUI on the same session: `opencode --server http://127.0.0.1:<port> --session <id>`. Paseo runs `opencode serve --port <random>` on loopback; the TUI's `--server` connects to a server URL and `--session` opens a session. With opencode 2.0.10 or later both Paseo and the TUI use opencode's background service, so `--server` is not needed (S1). | Paseo `providers/opencode/server-manager.ts:352`; opencode `cli-rs/crates/cli/src/args.rs:264,291` |
-| Claude (later) | No live TUI is possible: Paseo runs Claude through the Agent SDK. A stream pane (`paseo agent attach <id>` plus a prompt line that calls `paseo agent send`), or none. Taking over for real means archiving in Paseo, then `claude --resume`. | Paseo `providers/claude/agent.ts:4316`; `packages/cli/src/commands/agent/attach.ts` |
-| Codex (later) | Possible once Paseo starts `codex app-server` with `--listen unix://…`; then `codex --remote unix://…`. Today Paseo uses the stdio default. | Paseo `codex-app-server-agent.ts:8894`; Codex `app-server-transport/src/transport/mod.rs:123`, `cli/src/main.rs:965` |
+| Claude (no pane for now) | No live TUI is possible: Paseo runs Claude through the Agent SDK. A stream pane (`paseo agent attach <id>` plus a prompt line that calls `paseo agent send`), or none. Taking over for real means archiving in Paseo, then `claude --resume`. | Paseo `providers/claude/agent.ts:4316`; `packages/cli/src/commands/agent/attach.ts` |
+| Codex (no pane for now) | Possible once Paseo starts `codex app-server` with `--listen unix://…`; then `codex --remote unix://…`. Today Paseo uses the stdio default. | Paseo `codex-app-server-agent.ts:8894`; Codex `app-server-transport/src/transport/mod.rs:123`, `cli/src/main.rs:965` |
 
 ### 5.2 Who opens panes
 
-**Recommended: the plugin does it, not an agent.** On `agent.create.after` for a team member, the plugin looks up the opencode server port and session id, runs `iterm-mcp pane open --group <project> --title <label> -- opencode --server … --session …`, and stores the returned `sessionId` in the agent's metadata. On close or archive it runs `iterm-mcp pane close`. The orchestrator still has the iterm-mcp tools for ad-hoc layout ("put coder-2 in its own window"), but nothing depends on it remembering to open a pane.
+**Recommended: the plugin does it, not an agent.** On `agent.create.after` for an opencode team member (other providers get no pane, 5.1), the plugin looks up the opencode server port and session id, runs `iterm-mcp pane open --group <project> --title <label> -- opencode --server … --session …`, and stores the returned `sessionId` in the agent's metadata. On close or archive it runs `iterm-mcp pane close`. The orchestrator still has the iterm-mcp tools for ad-hoc layout ("put coder-2 in its own window"), but nothing depends on it remembering to open a pane.
 
 This replaces the idea of a "window manager" agent with deterministic code. An agent can still be given the job later; the CLI is the same either way.
 
@@ -98,15 +102,15 @@ This replaces the idea of a "window manager" agent with deterministic code. An a
 - **Following:** the pane is the worker's own TUI, so the user sees everything the worker does, as it happens.
 - **Direct input:** what the user types goes into the same opencode session. If Paseo's timeline shows that turn (spike S2), `agent.turn.after` fires and the plugin can tell the orchestrator "the user steered coder-1" so its picture stays right.
 - **Reviews:** the orchestrator reviews through tasks (a worker's result arrives as a completed task with artifacts); the user reviews in the pane and can answer the worker there or tell the orchestrator.
-- **The orchestrator** is a Paseo opencode agent too, with its own pane. That pane is the user's main conversation.
+- **The orchestrator** is a Paseo agent too. As opencode (the default, 6.1) it has its own pane, and that pane is the user's main conversation; as Claude or Codex the user talks to it in Paseo.
 
 ## 6. Team layer on Paseo
 
 ### 6.1 Starting and manifesting a team
 
-1. `team start [<template>]` (plugin CLI command or Paseo screen): creates a Paseo workspace, creates the orchestrator agent with `metadata.team = { project, label: "orchestrator" }`, opens its pane.
-2. The orchestrator proposes a team from a template, as today (`docs/plans/team-templates.md` sections 2 to 4). The user approves.
-3. `create_project` and `launch_member` (plugin tools) store the charter and create each `start: now` member as a Paseo agent: provider and model from the charter, a Paseo worktree when `worktree: true`, the brief as its first prompt, its label and role in metadata. Panes open per section 5.2.
+1. `team start [<template>]` (plugin CLI command or Paseo screen): creates a Paseo workspace, creates the orchestrator agent with `metadata.team = { project, label: "orchestrator" }`, opens its pane (opencode only). By default the orchestrator runs as the opencode agent `orchestrator` (`~/.config/opencode/agents/orchestrator.md`: same tools as `build`, `anthropic/claude-opus-5-5#medium` to keep a long-lived orchestrator affordable), not the default `build`. If Paseo cannot select an opencode agent (spike S9), it passes that model and medium thinking directly. `team start --provider claude|codex` starts a Claude or Codex orchestrator instead, with no pane.
+2. The orchestrator proposes a team from a template, as today (`docs/plans/team-templates.md` sections 2 to 4), with `codex` added to the member `agent` field (`claude` | `opencode` | `codex`). The user approves.
+3. `create_project` and `launch_member` (plugin tools) store the charter and create each `start: now` member as a Paseo agent: provider (opencode, Claude or Codex) and model from the charter, a Paseo worktree when `worktree: true`, the brief as its first prompt, its label and role in metadata. Panes open per section 5.2.
 
 ### 6.2 Tasks and A2A
 
@@ -123,11 +127,11 @@ Keep the A2A data model: Task, states, messages, artifacts, Agent Cards. Change 
 
 ### 6.3 Approvals and external posting
 
-The three approval modes (`approve-all`, `orchestrator-only`, `everywhere`) and the communicator rules map to `agent.permission.before`: allow, deny or leave the prompt to the user, by the member's role and the charter. This replaces command-line flags and opencode permission rules built per launch (`src/agents/approval.ts`). opencode's own `ask` prompts surface in its pane and in Paseo.
+The three approval modes (`approve-all`, `orchestrator-only`, `everywhere`) and the communicator rules map to `agent.permission.before`: allow, deny or leave the prompt to the user, by the member's role and the charter. This replaces command-line flags and opencode permission rules built per launch (`src/agents/approval.ts`), and applies to every provider (S5). opencode's own `ask` prompts surface in its pane and in Paseo; Claude's and Codex's in Paseo.
 
 ### 6.4 Retire and resume
 
-Paseo has archive and resume. The plugin keeps the policy: on a completed task with the worktree clean and pushed, archive the agent (its pane closes via 5.2), mark the charter member `retired` with the Paseo agent id as resume info. Resume = unarchive and reopen the pane.
+Paseo has archive and resume. The plugin keeps the policy: on a completed task with the worktree clean and pushed, archive the agent (its pane, if any, closes via 5.2), mark the charter member `retired` with the Paseo agent id as resume info. Resume = unarchive and, for opencode, reopen the pane.
 
 ### 6.5 Remote members
 
@@ -195,19 +199,20 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 | --- | --- | --- |
 | S1 | Can the plugin learn the opencode server URL and session id of a Paseo agent? Likely yes: the session id is in the agent's `runtimeInfo.sessionId` (Paseo `opencode-agent.ts:3639`), and with opencode 2.0.10 or later Paseo uses opencode's own background service from `~/.local/state/opencode/service.json` (Paseo `opencode/v2/service-selection.ts`), the server the opencode TUI connects to by default. Then the pane needs only `opencode --session <id>`; `PASEO_OPENCODE_SERVER_URL` pins a server explicitly | The pane's TUI shows the same session Paseo drives |
 | S2 | Two clients on one opencode session: when the user types in the pane, does Paseo's timeline show the turn and fire `agent.turn.after`? What happens if Paseo sends a prompt while the user's turn runs? | Turn visible; second prompt queued, not lost |
-| S3 | Are plugin `tools` delivered to opencode agents (`request.capabilities.tools`)? Paseo's opencode provider has `supportsNativePaseoTools` through its bridge (`opencode-agent.ts:1440`) | Tool calls arrive in `execute` with the right `agent` |
-| S4 | Does sending a prompt to a busy agent queue it? | Queued in order |
-| S5 | Can `agent.permission.before` answer opencode permission requests? | Allow and deny both work |
+| S3 | Are plugin `tools` delivered to opencode, Claude and Codex agents (`request.capabilities.tools`)? Paseo's opencode provider has `supportsNativePaseoTools` through its bridge (`opencode-agent.ts:1440`); Claude and Codex not yet checked | Tool calls arrive in `execute` with the right `agent`, for each provider |
+| S4 | Does sending a prompt to a busy agent queue it, for each provider? | Queued in order |
+| S5 | Can `agent.permission.before` answer opencode, Claude and Codex permission requests? | Allow and deny both work, for each provider |
 | S6 | Can the plugin's server process run the iterm-mcp CLI (Paseo daemon on the Mac, as the user, with Automation permission for iTerm)? | Pane opens from a hook |
 | S7 | An agent A's plugin creates on B through `hosts.client`: which plugins' `agent.open.before` run for it (B's only, as the docs imply)? Does A see its turns end? | B's hooks run; A gets the finish notification and can read the last message |
 | S8 | Can a plugin on B call a plugin RPC on A, through B's own connected host? (Decides option b in 6.5) | A typed call round-trips, with B's agent identity carried along |
+| S9 | Can Paseo create an opencode agent that runs a named opencode agent (`orchestrator`)? `paseo run` has `--model`, `--thinking` and a provider-specific `--mode`; check whether `--mode` (or the create call's equivalent) maps to opencode agents | The session runs as `orchestrator` with its model; otherwise `--model anthropic/claude-opus-5-5` with medium thinking takes effect |
 
 ## 9. Phases
 
-0. **Spikes** S1 to S6, on a throwaway plugin.
+0. **Spikes** S1 to S6 and S9, on a throwaway plugin.
 1. **iterm-mcp, additive:** `create_window`, `close_window`, pane groups, the CLI. Tag the last full release (`1.x`) before anything is removed.
-2. **agent-teams, skeleton:** plugin with `teams/`, charter and TEAM.md ported; `team start`; the window-manager hooks. Proves: orchestrator plus manually created opencode workers, each with a live pane.
-3. **Tasks:** port `tasks/` and `protocol/`; task tools via `defineAgentTool`; delivery and completion through Paseo.
+2. **agent-teams, skeleton:** plugin with `teams/`, charter and TEAM.md ported; `team start`; the window-manager hooks. Proves: orchestrator plus manually created opencode workers, each with a live pane, and a Claude and a Codex worker without one.
+3. **Tasks:** port `tasks/` and `protocol/`; task tools via `defineAgentTool`; delivery and completion through Paseo, for all three providers.
 4. **Approvals and external rules** via `agent.permission.before`.
 5. **Retire and resume, worktrees.**
 6. **Remote members, option a** (6.5), after S7. Options b or c when a remote worker needs to send tasks.
@@ -221,5 +226,5 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 | D2 | Who opens panes | Plugin hooks, deterministic (5.2); the orchestrator keeps the pane tools for ad-hoc layout |
 | D3 | Remote members | Paseo agents on other machines: design for them now (6.5: members identified by `serverId` plus `agentId`, one task writer) and build option a first. Agents outside Paseo over A2A HTTP: defer, keeping the A2A types so it can come back |
 | D4 | Does iterm-mcp know about Paseo? | No: it stays a generic iTerm shim with a CLI |
-| D5 | Claude workers | No pane until needed; then the stream pane (5.1) |
+| D5 | Claude and Codex members | Decided 2026-12-14: full members (orchestrator or worker) on Paseo from the start; no pane for now. Panes later per 5.1 (Claude: stream pane; Codex: `codex --remote`) |
 | D6 | Existing iterm-mcp users | Tag and freeze `1.x`; `2.0` is the shim |

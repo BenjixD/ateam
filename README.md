@@ -1,13 +1,13 @@
 # agent-teams
 
-Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchestrator, a team made from a template and approved by you (the charter), roles that check each other's work, approval modes, and tasks between members. Every worker gets an iTerm pane showing its real opencode session, so you can follow it, review it and type into it.
+Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchestrator, a team made from a template and approved by you (the charter), roles that check each other's work, approval modes, and tasks between members. Members can be Claude Code, opencode or Codex agents. Every opencode worker also gets an iTerm pane showing its real session, so you can follow it, review it and type into it; Claude and Codex workers are followed in Paseo for now.
 
 **Status: design and spikes. Nothing here is usable yet.**
 
 ## How it fits together
 
-- **[Paseo](https://github.com/getpaseo/paseo)** runs the agents (opencode first; Claude Code and Codex later), their worktrees and permissions.
-- **agent-teams** is a Paseo plugin. It adds the team layer: charter, roles, approvals, tasks and Agent Cards, and opens a pane per worker.
+- **[Paseo](https://github.com/getpaseo/paseo)** runs the agents (Claude Code, opencode and Codex), their worktrees and permissions.
+- **agent-teams** is a Paseo plugin. It adds the team layer for every provider: charter, roles, approvals, tasks and Agent Cards. It opens a pane per opencode worker.
 - **[iterm-mcp](https://github.com/BenjixD/iterm-mcp)** is the iTerm shim agent-teams calls to open and close panes and windows. Today it also contains the orchestration this repo replaces.
 
 ## Contents
@@ -15,7 +15,7 @@ Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchest
 | Path | What |
 | --- | --- |
 | [`docs/design.md`](docs/design.md) | The design: target shape, why a Paseo plugin, panes, tasks, approvals, remote members, what moves out of iterm-mcp, phases, open decisions |
-| [`docs/spikes.md`](docs/spikes.md) | The eight questions to answer on a Mac before building, with steps and a results table |
+| [`docs/spikes.md`](docs/spikes.md) | The nine questions to answer on a Mac before building, with steps and a results table |
 | [`spikes/plugin/`](spikes/plugin) | Throwaway Paseo plugin for those spikes. Not the real plugin |
 
 ## Next
