@@ -23,6 +23,7 @@ import { loadRun } from './runData';
 const run = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
+const scenario = join(root, 'eval', 'scenarios', 'guess-game');
 
 const USAGE = `Usage: npm run eval:guess-game -- [options]
 
@@ -128,14 +129,14 @@ async function oneRun(o: RunOptions): Promise<string> {
   for (let i = 1; i <= o.count; i++) mkdirSync(join(playersDir, `p${i}`), { recursive: true });
 
   const pick = join(dir, 'pick.sh');
-  copyFileSync(join(here, 'scenarios', 'guess-game', 'pick.sh'), pick);
+  copyFileSync(join(scenario, 'pick.sh'), pick);
   chmodSync(pick, 0o755);
-  const template = guessGameTemplate(readFileSync(join(root, 'templates', 'guess-game.md'), 'utf8'), o.players);
+  const template = guessGameTemplate(readFileSync(join(scenario, 'template.md'), 'utf8'), o.players);
   const templatePath = join(dir, 'guess-game.md');
   writeFileSync(templatePath, template);
   const values = { EVAL_DIR: dir, PLAYERS_DIR: playersDir, PICK: pick, PLAYERS: String(o.count), MAX: String(o.max), TEMPLATE: templatePath, TEAM_ID: teamId };
-  writeFileSync(join(dir, 'worker-brief.md'), render(readFileSync(join(here, 'scenarios', 'guess-game', 'worker-brief.md'), 'utf8'), values));
-  const prompt = render(readFileSync(join(here, 'scenarios', 'guess-game', 'prompt.md'), 'utf8'), values);
+  writeFileSync(join(dir, 'worker-brief.md'), render(readFileSync(join(scenario, 'worker-brief.md'), 'utf8'), values));
+  const prompt = render(readFileSync(join(scenario, 'prompt.md'), 'utf8'), values);
   writeFileSync(join(dir, 'prompt.md'), prompt);
 
   const commit = await run('git', ['-C', root, 'rev-parse', '--short', 'HEAD']).then(r => r.stdout.trim(), () => 'unknown');

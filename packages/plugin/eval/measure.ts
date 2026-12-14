@@ -3,10 +3,10 @@
 //   npm run measure            table
 //   npm run measure -- --json  machine-readable
 // Runs offline: the tools are built with a throwaway state folder and nothing is sent to Paseo.
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { z } from 'zod';
 import type { AgentToolDefinition } from '@getpaseo/plugin/server';
@@ -20,7 +20,6 @@ import { agentCardTool, taskTools } from '../server/team/taskTools';
 import { approveTeamTool } from '../server/team/tools';
 import { buildCharter, markCharterMember } from '../server/teams';
 import { parseTemplate } from '../server/teams/format';
-import { SHIPPED_TEMPLATES } from '../server/teams/shipped';
 import type { Team } from '../server/projects';
 
 const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
@@ -74,7 +73,7 @@ try {
   }
   for (const tool of orchestrator) add('each tool (opencode form)', `paseo_${tool.name}`, toolsList([tool], t => `paseo_${t}`));
 
-  const parsed = parseTemplate(SHIPPED_TEMPLATES['guess-game.md']);
+  const parsed = parseTemplate(readFileSync(fileURLToPath(new URL('../eval/scenarios/guess-game/template.md', import.meta.url)), 'utf8'));
   if (!parsed.template) throw new Error(parsed.errors.join('; '));
   const charter = buildCharter(parsed.template, undefined, '2026-01-01T00:00:00.000Z');
   charter.members.forEach(m => markCharterMember(charter, m.id, 'active', undefined, undefined));
