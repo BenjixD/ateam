@@ -8,7 +8,8 @@ import type { RosterMember, Team } from '../projects';
 import { readTeamMeta, readWorkspaceTeam, teamMetaValue, type TeamMeta } from './meta';
 import { buildTeamPrompt } from './prompt';
 import type { TeamStore } from './store';
-import { isOpencode, type WindowManager } from './windows';
+import { baseProvider, ensureTeamProviders, isOpencode, toTeamProvider } from './providers';
+import type { WindowManager } from './windows';
 
 export interface PluginSettingsValues {
   templatesFolder: string;
@@ -33,6 +34,8 @@ export class TeamPlugin {
   private readonly reserved = new Map<string, Set<string>>();
   /** Agents whose pane is being closed: closing and archiving an agent fire two hooks at once. */
   private readonly closing = new Set<string>();
+  /** The check that the team providers are in the Paseo config, while one is running: agents created together share it. */
+  private ensuring?: Promise<boolean>;
   private readonly log: (message: string) => void;
 
   constructor(private readonly deps: TeamPluginDeps) {
@@ -43,26 +46,52 @@ export class TeamPlugin {
     return (this.deps.now?.() ?? new Date()).toISOString();
   }
 
-  /** An agent created in a team's workspace joins the team: its `metadata.team` is set before it is saved. */
+  /**
+   * An agent created in a team's workspace joins the team: its `metadata.team` is set before it is saved. Every team member,
+   * whoever created it, is switched to the team provider of its own provider, which has no Paseo orchestration tools.
+   */
   async onCreateBefore(request: CreateRequest, paseo: PaseoApi): Promise<PluginHookResult<'agent.create.before'>> {
-    if (readTeamMeta(request.metadata)) return undefined;
+    let metadata = request.metadata;
+    if (!readTeamMeta(metadata)) {
+      const project = await this.workspaceTeam(request, paseo);
+      if (!project) return undefined;
+      const label = this.freeLabel(this.deps.store.idOf(project), request.config.title ?? '', request.config.provider);
+      this.log(`agent created in the workspace of team ${project}: joins as ${label}`);
+      metadata = { ...metadata, team: teamMetaValue({ project, label }) };
+    }
+    return {
+      config: await this.teamConfig(request.config, paseo),
+      ...(request.env ? { env: request.env } : {}),
+      metadata,
+    };
+  }
+
+  private async workspaceTeam(request: CreateRequest, paseo: PaseoApi): Promise<string | undefined> {
     if (!request.workspaceId) return undefined;
     const workspace = paseo.workspaces.ref(request.workspaceId);
     await workspace.refresh();
-    const project = readWorkspaceTeam(workspace.metadata);
-    if (!project) return undefined;
-    const label = this.freeLabel(this.deps.store.idOf(project), request.config.title ?? '', request.config.provider);
-    this.log(`agent created in the workspace of team ${project}: joins as ${label}`);
-    return {
-      config: request.config,
-      ...(request.env ? { env: request.env } : {}),
-      metadata: { ...request.metadata, team: teamMetaValue({ project, label }) },
-    };
+    return readWorkspaceTeam(workspace.metadata);
+  }
+
+  /** The config on the member's team provider. Fails the creation when the providers cannot be set up: a member must not start with Paseo's tools. */
+  private async teamConfig(config: CreateRequest['config'], paseo: PaseoApi): Promise<CreateRequest['config']> {
+    const provider = toTeamProvider(config.provider);
+    if (!provider) {
+      this.log(`provider ${config.provider} has no team provider: this member keeps Paseo's own agent tools`);
+      return config;
+    }
+    try {
+      const check = (this.ensuring ??= ensureTeamProviders(paseo).finally(() => { this.ensuring = undefined; }));
+      if (await check) this.log('added the team providers to the Paseo config');
+    } catch (error) {
+      throw new Error(`agent-teams could not set up its team providers: ${(error as Error).message}`);
+    }
+    return provider === config.provider ? config : { ...config, provider };
   }
 
   private freeLabel(teamId: string, title: string, provider: string): string {
     const taken = new Set([ORCHESTRATOR_LABEL, ...(this.deps.store.get(teamId)?.members.map(m => m.label) ?? []), ...(this.reserved.get(teamId) ?? [])]);
-    const base = title.trim() ? slugify(title) : `${provider.split('/')[0]}`;
+    const base = title.trim() ? slugify(title) : baseProvider(provider);
     let label = base;
     for (let n = 2; taken.has(label); n++) label = `${base}-${n}`;
     const set = this.reserved.get(teamId) ?? new Set<string>();
@@ -81,7 +110,7 @@ export class TeamPlugin {
       label: meta.label,
       serverId: team.serverId,
       agentId: agent.id,
-      provider: agent.provider,
+      provider: baseProvider(agent.provider),
       addedAt: this.now(),
     };
     this.record(team.id, member);

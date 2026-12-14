@@ -20,10 +20,9 @@ describe('orchestratorConfig', () => {
 });
 
 describe('startTeam', () => {
-  test('turns Paseo\'s own agent tools off, makes the workspace, and creates the orchestrator in it', async () => {
+  test('makes the workspace, marks it as the team\'s, and creates the orchestrator in it', async () => {
     const paseo = fakePaseo();
     const started = await startTeam(paseo.api, { ...input, template: 'feature-team' });
-    expect(paseo.calls.configPatch).toEqual([{ tools: { groups: { orchestration: false } } }]);
     expect(paseo.calls.workspaceCreate).toEqual([{ source: { kind: 'directory', path: '/repo' }, title: 'Big change' }]);
     expect(paseo.calls.workspaceMetadata).toEqual([{ team: { project: 'Big change' } }]);
     expect(paseo.calls.agentCreate).toEqual([expect.objectContaining({
@@ -31,21 +30,14 @@ describe('startTeam', () => {
       config: { provider: 'opencode/anthropic/claude-opus-5-5', modeId: 'orchestrator', thinkingOptionId: 'medium' },
       title: 'orchestrator',
       metadata: { team: { project: 'Big change', label: 'orchestrator' } },
-      prompt: expect.stringContaining('template "feature-team"'),
+      prompt: expect.stringContaining('template \"feature-team\"'),
     })]);
-    expect(started).toEqual({ project: 'Big change', workspaceId: 'wks_1', agentId: 'agent-1', provider: 'opencode/anthropic/claude-opus-5-5', orchestrationDisabled: true });
+    expect(started).toEqual({ project: 'Big change', workspaceId: 'wks_1', agentId: 'agent-1', provider: 'opencode/anthropic/claude-opus-5-5' });
   });
 
-  test('never touches daemon.mcp.injectIntoAgents', async () => {
+  test('changes no daemon setting: the plugin moves the members onto the team providers', async () => {
     const paseo = fakePaseo();
     await startTeam(paseo.api, input);
-    expect(JSON.stringify(paseo.calls.configPatch)).not.toContain('injectIntoAgents');
-  });
-
-  test('leaves the config alone when orchestration is already off', async () => {
-    const paseo = fakePaseo();
-    paseo.config.orchestration = false;
-    expect((await startTeam(paseo.api, input)).orchestrationDisabled).toBe(false);
     expect(paseo.calls.configPatch).toEqual([]);
   });
 

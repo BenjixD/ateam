@@ -17,7 +17,8 @@ export interface FakePaseo {
   agents: Map<string, FakeAgent>;
   workspaces: Map<string, { id: string; name: string; directory: string; metadata: Record<string, JsonValue> }>;
   calls: { configPatch: unknown[]; workspaceCreate: unknown[]; agentCreate: unknown[]; workspaceMetadata: unknown[] };
-  config: { orchestration?: boolean };
+  /** The daemon config as the plugin can see it. */
+  config: { providers: Record<string, unknown>; tools?: unknown; patchError?: Error };
   /** Make an agent known to the fake, with the session id appearing after `sessionAfter` refreshes. */
   addAgent(id: string, options?: { sessionId?: string | null; sessionAfter?: number }): FakeAgent;
 }
@@ -26,7 +27,7 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
   const agents = new Map<string, FakeAgent>();
   const workspaces: FakePaseo['workspaces'] = new Map();
   const calls: FakePaseo['calls'] = { configPatch: [], workspaceCreate: [], agentCreate: [], workspaceMetadata: [] };
-  const config: FakePaseo['config'] = {};
+  const config: FakePaseo['config'] = { providers: {} };
   let created = 0;
 
   const agentRef = (id: string) => {
@@ -67,8 +68,13 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
       },
     },
     config: {
-      get: async () => ({ requestId: 'r', config: { tools: { groups: { orchestration: config.orchestration ?? true } } } }),
-      patch: async (patch: { tools?: { groups?: { orchestration?: boolean } } }) => { calls.configPatch.push(patch); config.orchestration = patch.tools?.groups?.orchestration ?? config.orchestration; return { requestId: 'r', config: {} }; },
+      get: async () => ({ requestId: 'r', config: { tools: { groups: { orchestration: true } }, providers: config.providers } }),
+      patch: async (patch: { providers?: Record<string, unknown> }) => {
+        calls.configPatch.push(patch);
+        if (config.patchError) throw config.patchError;
+        config.providers = { ...config.providers, ...patch.providers };
+        return { requestId: 'r', config: { providers: config.providers } };
+      },
     },
   } as unknown as PaseoApi;
 

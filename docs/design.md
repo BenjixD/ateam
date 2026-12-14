@@ -64,7 +64,7 @@ The plugin API covers what the team layer needs (`skills/paseo-plugin/SKILL.md`,
 | Telling the user | `server.notifications.send` |
 | Template folder, defaults | `registerSettings` |
 
-Paseo's built-in agent-to-agent tools (`create_agent`, `send_agent_prompt`, …) are **on** by default in 0.20.3 (`daemon.tools.groups.orchestration` defaults to `true`; S3). `team start` sets `daemon.tools.groups.orchestration=false`; plugin tools still arrive with it off (S3). Do not use `daemon.mcp.injectIntoAgents=false`: it removes plugin tools too. Keep them off for members: if the only team tools an agent has are the plugin's, the charter's rules about who may launch or message whom are enforced in code, not just written in the prompt.
+Paseo's built-in agent-to-agent tools (`create_agent`, `send_agent_prompt`, …) are **on** by default in 0.20.3 (`daemon.tools.groups.orchestration` defaults to `true`; S3), and a team member must not have them: if the only team tools an agent has are the plugin's, the charter's rules about who may launch or message whom are enforced in code, not just written in the prompt. The plugin does not switch them off daemon-wide (that would also take them from every agent that is not on a team). Paseo's tool policy is per provider id, not per agent, so the plugin adds three provider profiles to the daemon config, `opencode-team`, `claude-team` and `codex-team`, that `extend` the built-ins with `paseoTools.disabledTools` set to the orchestration group's tools, and `agent.create.before` moves every team member (the orchestrator, and any agent created in the team's workspace) onto the team provider of its own provider, keeping the model, mode and thinking. Plugin tools still arrive (S10); a plain `opencode`, `claude` or `codex` agent is unchanged. Do not use `paseoTools.enabled=false` (it removes the plugin's tools too) or `daemon.mcp.injectIntoAgents=false` (same). A custom provider profile has no team provider and keeps Paseo's tools; the log says so.
 
 ## 4. iterm-mcp after the split
 
@@ -247,10 +247,11 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 | S7 | An agent A's plugin creates on B through `hosts.client`: which plugins' `agent.open.before` run for it (B's only, as the docs imply)? Does A see its turns end? | B's hooks run; A gets the finish notification and can read the last message |
 | S8 | Can a plugin on B call a plugin RPC on A, through B's own connected host? (Decides option b in 6.5) | A typed call round-trips, with B's agent identity carried along |
 | S9 | Can Paseo create an opencode agent that runs a named opencode agent (`orchestrator`)? `paseo run` has `--model`, `--thinking` and a provider-specific `--mode`; check whether `--mode` (or the create call's equivalent) maps to opencode agents | The session runs as `orchestrator` with its model; otherwise `--model anthropic/claude-opus-5-5` with medium thinking takes effect |
+| S10 | Can the plugin take Paseo's own agent tools from team members only, without the daemon-wide `tools.groups.orchestration=false`? Leads: the `tools` / `mcpServers` of `agent.open.before`, `config.toolPolicy`, the per-provider `paseoTools`, and denying the tools in `agent.permission.before` | A team member has the plugin's tools and not `create_agent`, a plain agent on the same daemon keeps them, for each provider |
 
 ## 9. Phases
 
-0. **Spikes** S1 to S6 and S9, on a throwaway plugin.
+0. **Spikes** S1 to S6, S9 and S10, on a throwaway plugin.
 1. **iterm-mcp, additive:** `create_window`, `close_window`, pane groups, the CLI. Tag the last full release (`1.x`) before anything is removed.
 2. **agent-teams, skeleton:** plugin with `teams/`, charter and TEAM.md ported; `team start`; the window-manager hooks. Proves: orchestrator plus manually created opencode workers, each with a live pane, and a Claude and a Codex worker without one.
 3. **Tasks:** port `tasks/` and `protocol/`; task tools via `defineAgentTool`; delivery and completion through Paseo, for all three providers.

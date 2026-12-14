@@ -60,7 +60,6 @@ async function main(argv: string[]): Promise<number> {
     if (values.json) process.stdout.write(JSON.stringify(started) + '\n');
     else {
       process.stdout.write(`Team ${started.project}: workspace ${started.workspaceId}, orchestrator ${started.agentId} (${started.provider}).\n`);
-      if (started.orchestrationDisabled) process.stdout.write('Set daemon.tools.groups.orchestration=false (Paseo\'s own agent tools are off for every agent on this daemon).\n');
     }
     return 0;
   } finally {

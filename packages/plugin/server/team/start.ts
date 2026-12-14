@@ -1,5 +1,5 @@
 // `team start`: a Paseo workspace for the team, and its orchestrator. Runs against any Paseo client (the plugin's or the SDK's).
-// The plugin's hooks do the rest: they record the team when the orchestrator is created and open its pane.
+// The plugin's hooks do the rest: they move the orchestrator onto the team provider (no Paseo agent tools), record the team and open its pane.
 import type { PaseoApi } from '@getpaseo/client';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { teamMetaValue } from './meta';
@@ -28,8 +28,6 @@ export interface StartedTeam {
   workspaceId: string;
   agentId: string;
   provider: string;
-  /** Whether `tools.groups.orchestration` had to be switched off. */
-  orchestrationDisabled: boolean;
 }
 
 export const OPENCODE_ORCHESTRATOR = { model: 'anthropic/claude-opus-5-5', mode: 'orchestrator', thinking: 'medium' } as const;
@@ -56,11 +54,6 @@ export function orchestratorConfig(input: StartTeamInput) {
 export async function startTeam(paseo: PaseoApi, input: StartTeamInput): Promise<StartedTeam> {
   const config = orchestratorConfig(input);
 
-  // Paseo's built-in agent tools stay off: the team's tools are the plugin's, so who may start or message whom is enforced in code.
-  const current = (await paseo.config.get()).config;
-  const orchestrationDisabled = current.tools?.groups?.orchestration !== false;
-  if (orchestrationDisabled) await paseo.config.patch({ tools: { groups: { orchestration: false } } });
-
   const workspace = await paseo.workspaces.create({ source: { kind: 'directory', path: input.directory }, title: input.project });
   await workspace.setMetadata({ team: { project: input.project } });
   const agent = await workspace.agents.create({
@@ -69,5 +62,5 @@ export async function startTeam(paseo: PaseoApi, input: StartTeamInput): Promise
     metadata: { team: teamMetaValue({ project: input.project, label: ORCHESTRATOR_LABEL }) },
     ...(firstPrompt(input.template) ? { prompt: firstPrompt(input.template) } : {}),
   });
-  return { project: input.project, workspaceId: workspace.id, agentId: agent.id, provider: config.provider, orchestrationDisabled };
+  return { project: input.project, workspaceId: workspace.id, agentId: agent.id, provider: config.provider };
 }

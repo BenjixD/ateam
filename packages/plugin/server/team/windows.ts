@@ -22,8 +22,6 @@ export interface WindowManagerOptions {
 
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-export const isOpencode = (provider: string) => provider === 'opencode' || provider.startsWith('opencode/');
-
 export class WindowManager {
   private readonly poll: { attempts: number; intervalMs: number };
   private readonly sleep: (ms: number) => Promise<void>;

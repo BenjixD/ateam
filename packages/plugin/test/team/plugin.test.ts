@@ -87,11 +87,62 @@ describe('agent.create.before: agents created in a team workspace join the team'
     expect(result).toMatchObject({ metadata: { 'linear.issue': 'ABC-1', ...teamMeta('coder-one') } });
   });
 
-  test('leaves an agent with its own metadata.team, a workspace without a team, and no workspace alone', async () => {
-    expect(await plugin.onCreateBefore(request({ metadata: teamMeta('orchestrator') }) as never, paseo.api)).toBeUndefined();
+  test('keeps the metadata.team an agent brings, and leaves a workspace without a team and no workspace alone', async () => {
+    expect(await plugin.onCreateBefore(request({ metadata: teamMeta('orchestrator') }) as never, paseo.api)).toMatchObject({ metadata: teamMeta('orchestrator') });
     paseo.workspaces.set('wks_2', { id: 'wks_2', name: 'Other', directory: '/o', metadata: {} });
     expect(await plugin.onCreateBefore(request({ workspaceId: 'wks_2' }) as never, paseo.api)).toBeUndefined();
     expect(await plugin.onCreateBefore(request({ workspaceId: null }) as never, paseo.api)).toBeUndefined();
+  });
+});
+
+describe('agent.create.before: members run on the team provider, without Paseo\'s agent tools', () => {
+  const create = (config: object, metadata: object = {}) => plugin.onCreateBefore({ config, workspaceId: 'wks_1', metadata } as never, paseo.api) as Promise<{ config: { provider: string; model?: string }; metadata: Record<string, unknown> }>;
+
+  test.each([['opencode', 'opencode-team'], ['claude', 'claude-team'], ['codex', 'codex-team']])('a %s agent in the team workspace is created as %s, and the profiles are put in the Paseo config', async (provider, team) => {
+    const result = await create({ provider, model: 'm', title: 'a' });
+    expect(result.config).toMatchObject({ provider: team, model: 'm' });
+    expect(Object.keys(paseo.config.providers)).toEqual(['opencode-team', 'claude-team', 'codex-team']);
+  });
+
+  test('the orchestrator, which carries its team metadata already, is moved too', async () => {
+    const result = await create({ provider: 'opencode', modeId: 'orchestrator', thinkingOptionId: 'medium', model: 'anthropic/claude-opus-5-5' }, teamMeta('orchestrator'));
+    expect(result.config).toEqual({ provider: 'opencode-team', modeId: 'orchestrator', thinkingOptionId: 'medium', model: 'anthropic/claude-opus-5-5' });
+    expect(result.metadata).toEqual(teamMeta('orchestrator'));
+  });
+
+  test('a provider written with its model is moved with the model kept', async () => {
+    expect((await create({ provider: 'opencode/anthropic/claude-opus-5-5' })).config.provider).toBe('opencode-team/anthropic/claude-opus-5-5');
+  });
+
+  test('the Paseo config is changed once, and never touches the daemon-wide tool settings', async () => {
+    await create({ provider: 'claude' });
+    await create({ provider: 'codex' });
+    expect(paseo.calls.configPatch).toHaveLength(1);
+    expect(Object.keys(paseo.calls.configPatch[0] as object)).toEqual(['providers']);
+  });
+
+  test('agents created together share one check', async () => {
+    await Promise.all([create({ provider: 'claude', title: 'a' }), create({ provider: 'claude', title: 'b' }), create({ provider: 'opencode', title: 'c' })]);
+    expect(paseo.calls.configPatch).toHaveLength(1);
+  });
+
+  test('a custom provider profile has no team provider: it is left alone and the log says so', async () => {
+    const result = await create({ provider: 'my-profile', title: 'a' });
+    expect(result.config.provider).toBe('my-profile');
+    expect(logs.join('\n')).toContain('my-profile has no team provider');
+  });
+
+  test('when the profiles cannot be added the creation fails, instead of making a member with Paseo\'s tools', async () => {
+    paseo.config.patchError = new Error('denied');
+    await expect(create({ provider: 'claude' })).rejects.toThrow('agent-teams could not set up its team providers: denied');
+    paseo.config.patchError = undefined;
+    expect((await create({ provider: 'claude' })).config.provider).toBe('claude-team');
+  });
+
+  test('an agent outside any team keeps its provider and the config is not touched', async () => {
+    paseo.workspaces.set('wks_2', { id: 'wks_2', name: 'Other', directory: '/o', metadata: {} });
+    expect(await plugin.onCreateBefore({ config: { provider: 'claude' }, workspaceId: 'wks_2', metadata: {} } as never, paseo.api)).toBeUndefined();
+    expect(paseo.calls.configPatch).toEqual([]);
   });
 });
 
@@ -107,6 +158,13 @@ describe('agent.create.after: pane for opencode members', () => {
     expect(cli).toEqual([['pane', 'open', '--group', 'big-change', '--title', 'coder-1', '--cwd', '/repo/a', '--', 'opencode', '--session', 'ses_w1']]);
     expect(store.get('big-change')!.members).toEqual([expect.objectContaining({ label: 'coder-1', serverId: 'srv_test', agentId: 'w1', provider: 'opencode', paneSessionId: 'PANE-1' })]);
     expect(paseo.agents.get('w1')!.setMetadataCalls).toEqual([teamMeta('coder-1', { paneSessionId: 'PANE-1' })]);
+  });
+
+  test('an agent on the team provider counts as its base provider, in the roster and for the pane', async () => {
+    await plugin.onCreateAfter(member('w1', 'opencode-team', 'coder-1'), paseo.api);
+    await plugin.onCreateAfter(member('w2', 'claude-team', 'helper'), paseo.api);
+    expect(cli).toHaveLength(1);
+    expect(store.get('big-change')!.members.map(m => [m.label, m.provider])).toEqual([['coder-1', 'opencode'], ['helper', 'claude']]);
   });
 
   test('a provider id with a model (opencode/anthropic/...) counts as opencode', async () => {
