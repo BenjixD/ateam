@@ -2,6 +2,7 @@
 // agent-teams CLI: `agent-teams team start [<template>]`. Paseo 0.20.3 has no plugin CLI commands, so this talks to the daemon
 // through the public SDK; the plugin (installed in the daemon) does the rest from its hooks.
 import { createPaseoClient } from '@getpaseo/client';
+import { readFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { startTeam, type OrchestratorProvider } from '../server/team/start';
@@ -18,6 +19,7 @@ Options:
   --mode <m>            Default: orchestrator for opencode
   --thinking <t>        Default: medium for opencode
   --url <ws-url>        Paseo daemon (default: $PASEO_URL or ws://127.0.0.1:6767/ws)
+  --prompt-file <path>  Use this file as the orchestrator's first prompt instead of asking the user to approve the template (unattended runs)
   --json                Print the result as JSON
   -h, --help
 `;
@@ -28,7 +30,7 @@ async function main(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       dir: { type: 'string' }, project: { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' },
-      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   const [group, action, template, ...extra] = positionals;
@@ -52,6 +54,7 @@ async function main(argv: string[]): Promise<number> {
       directory,
       project: values.project ?? basename(directory),
       template,
+      ...(values['prompt-file'] ? { prompt: readFileSync(values['prompt-file'], 'utf8') } : {}),
       provider: provider as OrchestratorProvider,
       model: values.model,
       mode: values.mode,

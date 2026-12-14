@@ -13,6 +13,8 @@ export interface StartTeamInput {
   project: string;
   /** A template name for the orchestrator to propose to the user. */
   template?: string;
+  /** Replaces the first prompt: for unattended runs (the eval), where nobody answers the orchestrator's request for approval. */
+  prompt?: string;
   /** Default `opencode`, the provider with a pane; `claude` and `codex` start a pane-less orchestrator. */
   provider?: OrchestratorProvider;
   /** Absent: for opencode `anthropic/claude-opus-5-5`, else the provider's own default. */
@@ -60,7 +62,7 @@ export async function startTeam(paseo: PaseoApi, input: StartTeamInput): Promise
     config,
     title: ORCHESTRATOR_LABEL,
     metadata: { team: teamMetaValue({ project: input.project, label: ORCHESTRATOR_LABEL }) },
-    ...(firstPrompt(input.template) ? { prompt: firstPrompt(input.template) } : {}),
+    ...((input.prompt ?? firstPrompt(input.template)) ? { prompt: input.prompt ?? firstPrompt(input.template) } : {}),
   });
   return { project: input.project, workspaceId: workspace.id, agentId: agent.id, provider: config.provider };
 }
