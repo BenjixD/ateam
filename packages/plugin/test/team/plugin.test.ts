@@ -1,0 +1,277 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import type { PluginSessionOpenRequest } from '@getpaseo/plugin/server';
+import { buildCharter } from '../../server/teams';
+import { parseTemplate } from '../../server/teams/format';
+import { TeamPlugin, type PluginSettingsValues } from '../../server/team/plugin';
+import { TeamStore } from '../../server/team/store';
+import { approveTeamTool } from '../../server/team/tools';
+import { WindowManager, type CliRunner } from '../../server/team/windows';
+import { fakePaseo, hookAgent, type FakePaseo } from '../helpers/fakes';
+
+let root: string;
+let store: TeamStore;
+let paseo: FakePaseo;
+let cli: string[][];
+let cliFails: boolean;
+let settings: PluginSettingsValues;
+let paneCount: number;
+let plugin: TeamPlugin;
+const logs: string[] = [];
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'agent-teams-plugin-'));
+  store = new TeamStore(join(root, 'teams'));
+  paseo = fakePaseo('srv_test');
+  paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Big change', directory: '/repo', metadata: { team: { project: 'Big change' } } });
+  cli = [];
+  cliFails = false;
+  paneCount = 0;
+  settings = { templatesFolder: '', openPanes: true };
+  logs.length = 0;
+  const run: CliRunner = async args => {
+    cli.push(args);
+    if (cliFails) throw new Error('iterm-mcp exited 1');
+    return args[1] === 'open' ? `PANE-${++paneCount}\n` : '';
+  };
+  plugin = new TeamPlugin({
+    store,
+    windows: new WindowManager({ run, poll: { attempts: 3, intervalMs: 0 }, sleep: async () => {} }),
+    settings: async () => settings,
+    templatesDir: async () => join(root, 'templates'),
+    orchestratorTools: ({ templatesDir }) => [approveTeamTool(store, templatesDir, () => new Date('2026-12-14T10:00:00Z'))],
+    log: message => logs.push(message),
+    now: () => new Date('2026-12-14T10:00:00Z'),
+  });
+});
+
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const teamMeta = (label: string, extra: object = {}) => ({ team: { project: 'Big change', label, ...extra } });
+const member = (id: string, provider: string, label: string, extra: object = {}) => {
+  paseo.addAgent(id);
+  return hookAgent({ id, provider, metadata: teamMeta(label), ...extra });
+};
+
+describe('agent.create.before: agents created in a team workspace join the team', () => {
+  const request = (overrides: Record<string, unknown> = {}) => ({ config: { provider: 'opencode/x', title: 'Coder One' } as never, workspaceId: 'wks_1', ...overrides });
+
+  const labelFor = async (overrides: Record<string, unknown>) => {
+    const result = (await plugin.onCreateBefore(request(overrides) as never, paseo.api)) as unknown as { metadata: { team: { label: string } } };
+    return result.metadata.team.label;
+  };
+
+  test('sets metadata.team from the workspace, with a label made from the title', async () => {
+    const result = await plugin.onCreateBefore(request() as never, paseo.api);
+    expect(result).toMatchObject({ metadata: teamMeta('coder-one') });
+  });
+
+  test('without a title the label comes from the provider, and a taken label gets a number', async () => {
+    const labels: unknown[] = [];
+    for (let n = 0; n < 3; n++) {
+      labels.push(await labelFor({ config: { provider: 'claude/sonnet' } }));
+    }
+    expect(labels).toEqual(['claude', 'claude-2', 'claude-3']);
+  });
+
+  test('a label already on the roster is taken, and so is orchestrator', async () => {
+    await plugin.onCreateAfter(member('a1', 'claude', 'coder'), paseo.api);
+    expect(await labelFor({ config: { provider: 'claude', title: 'coder' } })).toBe('coder-2');
+    expect(await labelFor({ config: { provider: 'claude', title: 'orchestrator' } })).toBe('orchestrator-2');
+  });
+
+  test('keeps metadata the caller set', async () => {
+    const result = await plugin.onCreateBefore(request({ metadata: { 'linear.issue': 'ABC-1' } }) as never, paseo.api);
+    expect(result).toMatchObject({ metadata: { 'linear.issue': 'ABC-1', ...teamMeta('coder-one') } });
+  });
+
+  test('leaves an agent with its own metadata.team, a workspace without a team, and no workspace alone', async () => {
+    expect(await plugin.onCreateBefore(request({ metadata: teamMeta('orchestrator') }) as never, paseo.api)).toBeUndefined();
+    paseo.workspaces.set('wks_2', { id: 'wks_2', name: 'Other', directory: '/o', metadata: {} });
+    expect(await plugin.onCreateBefore(request({ workspaceId: 'wks_2' }) as never, paseo.api)).toBeUndefined();
+    expect(await plugin.onCreateBefore(request({ workspaceId: null }) as never, paseo.api)).toBeUndefined();
+  });
+});
+
+describe('agent.create.after: pane for opencode members', () => {
+  test('the first agent records the team from its workspace', async () => {
+    await plugin.onCreateAfter(member('orch-1', 'opencode', 'orchestrator'), paseo.api);
+    expect(store.get('big-change')).toMatchObject({ id: 'big-change', name: 'Big change', workspaceId: 'wks_1', directory: '/repo', serverId: 'srv_test' });
+    expect(readFileSync(store.teamFilePath('big-change'), 'utf8')).toContain('| orchestrator |');
+  });
+
+  test('an opencode member gets a pane in the team group, kept in the roster and in the agent\'s metadata', async () => {
+    await plugin.onCreateAfter(member('w1', 'opencode', 'coder-1', { cwd: '/repo/a' }), paseo.api);
+    expect(cli).toEqual([['pane', 'open', '--group', 'big-change', '--title', 'coder-1', '--cwd', '/repo/a', '--', 'opencode', '--session', 'ses_w1']]);
+    expect(store.get('big-change')!.members).toEqual([expect.objectContaining({ label: 'coder-1', serverId: 'srv_test', agentId: 'w1', provider: 'opencode', paneSessionId: 'PANE-1' })]);
+    expect(paseo.agents.get('w1')!.setMetadataCalls).toEqual([teamMeta('coder-1', { paneSessionId: 'PANE-1' })]);
+  });
+
+  test('a provider id with a model (opencode/anthropic/...) counts as opencode', async () => {
+    await plugin.onCreateAfter(member('w1', 'opencode/anthropic/claude-opus-5-5', 'orchestrator'), paseo.api);
+    expect(cli).toHaveLength(1);
+  });
+
+  test.each(['claude', 'codex'])('a %s member is on the roster and gets no pane', async provider => {
+    await plugin.onCreateAfter(member('w2', provider, 'helper'), paseo.api);
+    expect(cli).toEqual([]);
+    expect(store.get('big-change')!.members).toEqual([expect.objectContaining({ label: 'helper', provider, agentId: 'w2' })]);
+    expect(store.get('big-change')!.members[0].paneSessionId).toBeUndefined();
+    expect(paseo.agents.get('w2')!.setMetadataCalls).toEqual([]);
+  });
+
+  test('agents that are not on a team, and background agents, are ignored', async () => {
+    paseo.addAgent('x1');
+    await plugin.onCreateAfter(hookAgent({ id: 'x1' }), paseo.api);
+    await plugin.onCreateAfter(member('x2', 'opencode', 'helper', { background: true }), paseo.api);
+    expect(cli).toEqual([]);
+    expect(store.list()).toEqual([]);
+  });
+
+  test('openPanes off: the member joins without a pane', async () => {
+    settings = { ...settings, openPanes: false };
+    await plugin.onCreateAfter(member('w1', 'opencode', 'coder-1'), paseo.api);
+    expect(cli).toEqual([]);
+    expect(store.get('big-change')!.members).toHaveLength(1);
+  });
+
+  test('a failing CLI is logged and the member stays on the roster', async () => {
+    cliFails = true;
+    await plugin.onCreateAfter(member('w1', 'opencode', 'coder-1'), paseo.api);
+    expect(store.get('big-change')!.members[0]).toMatchObject({ label: 'coder-1', agentId: 'w1' });
+    expect(logs.join('\n')).toContain('could not open a pane: iterm-mcp exited 1');
+  });
+
+  test('the same agent seen twice is one member; a team started again replaces its orchestrator', async () => {
+    const first = member('o1', 'opencode', 'orchestrator');
+    await plugin.onCreateAfter(first, paseo.api);
+    await plugin.onCreateAfter(first, paseo.api);
+    expect(store.get('big-change')!.members).toHaveLength(1);
+    await plugin.onCreateAfter(member('o2', 'opencode', 'orchestrator'), paseo.api);
+    expect(store.get('big-change')!.members).toEqual([expect.objectContaining({ label: 'orchestrator', agentId: 'o2' })]);
+  });
+
+  test('with a charter, a member it lists becomes active with its agent and pane', async () => {
+    await plugin.onCreateAfter(member('o1', 'opencode', 'orchestrator'), paseo.api);
+    const template = parseTemplate(readFileSync(join(__dirname, '../../templates/solo-review.md'), 'utf8')).template!;
+    store.update('big-change', team => { team.charter = buildCharter(template); });
+    await plugin.onCreateAfter(member('c1', 'opencode', 'coder'), paseo.api);
+    const coder = store.get('big-change')!.charter!.members.find(m => m.id === 'coder')!;
+    expect(coder).toMatchObject({ state: 'active', serverId: 'srv_test', agentId: 'c1', paneSessionId: 'PANE-2' });
+    expect(store.get('big-change')!.charter!.members.map(m => m.id)).not.toContain('orchestrator');
+  });
+});
+
+describe('agent.close.after and agent.archive.after: the pane closes', () => {
+  test('closing runs `pane close <id>` once and clears the pane id; a repeat does nothing', async () => {
+    const agent = member('w1', 'opencode', 'coder-1');
+    await plugin.onCreateAfter(agent, paseo.api);
+    cli.length = 0;
+    await plugin.onClosed(agent);
+    expect(cli).toEqual([['pane', 'close', 'PANE-1']]);
+    expect(store.get('big-change')!.members[0].paneSessionId).toBeUndefined();
+    await plugin.onClosed(agent);
+    expect(cli).toHaveLength(1);
+  });
+
+  test('close and archive firing together close the pane once', async () => {
+    const agent = member('w1', 'opencode', 'coder-1');
+    await plugin.onCreateAfter(agent, paseo.api);
+    cli.length = 0;
+    await Promise.all([plugin.onClosed(agent), plugin.onClosed(agent)]);
+    expect(cli).toEqual([['pane', 'close', 'PANE-1']]);
+  });
+
+  test('falls back to the pane id in the agent\'s metadata when the roster has none', async () => {
+    await plugin.onClosed(hookAgent({ id: 'w9', metadata: teamMeta('coder-9', { paneSessionId: 'PANE-77' }) }));
+    expect(cli).toEqual([['pane', 'close', 'PANE-77']]);
+  });
+
+  test('a claude member and a non-member close nothing', async () => {
+    const agent = member('w2', 'claude', 'helper');
+    await plugin.onCreateAfter(agent, paseo.api);
+    await plugin.onClosed(agent);
+    await plugin.onClosed(hookAgent({ id: 'x' }));
+    expect(cli).toEqual([]);
+  });
+
+  test('a CLI failure is logged and the pane id is kept so a retry can close it', async () => {
+    const agent = member('w1', 'opencode', 'coder-1');
+    await plugin.onCreateAfter(agent, paseo.api);
+    cliFails = true;
+    await plugin.onClosed(agent);
+    expect(logs.join('\n')).toContain('could not close pane PANE-1');
+    expect(store.get('big-change')!.members[0].paneSessionId).toBe('PANE-1');
+  });
+
+  test('closing one member leaves the others\' panes', async () => {
+    const one = member('w1', 'opencode', 'coder-1');
+    const two = member('w2', 'opencode', 'coder-2');
+    await plugin.onCreateAfter(one, paseo.api);
+    await plugin.onCreateAfter(two, paseo.api);
+    cli.length = 0;
+    await plugin.onClosed(one);
+    expect(cli).toEqual([['pane', 'close', 'PANE-1']]);
+    expect(store.get('big-change')!.members.find(m => m.label === 'coder-2')!.paneSessionId).toBe('PANE-2');
+  });
+});
+
+describe('agent.open.before: the team in the prompt', () => {
+  const openRequest = (overrides: Partial<PluginSessionOpenRequest> = {}): PluginSessionOpenRequest => ({
+    agentId: 'w1', workspaceId: 'wks_1', provider: 'opencode', cwd: '/repo', reason: 'create', purpose: 'interactive', title: null,
+    background: false, labels: {}, metadata: teamMeta('coder-1'), appendSystemPrompt: ['existing'], tools: [], env: {}, mcpServers: {}, ...overrides,
+  });
+  const solo = () => parseTemplate(readFileSync(join(__dirname, '../../templates/solo-review.md'), 'utf8')).template!;
+
+  test('a member gets its place, the TEAM.md path and the rule for workers, after what was already there', async () => {
+    const out = await plugin.onOpenBefore(openRequest());
+    expect(out.appendSystemPrompt![0]).toBe('existing');
+    expect(out.appendSystemPrompt).toHaveLength(2);
+    const text = out.appendSystemPrompt![1];
+    expect(text).toContain('You are coder-1 on the team "Big change"');
+    expect(text).toContain(store.teamFilePath('big-change'));
+    expect(text).toContain('You don\'t hand work to other agents');
+    expect(out.tools).toEqual([]);
+  });
+
+  test('with a charter: its rules, the member\'s role and brief, and who it may message', async () => {
+    await plugin.onCreateAfter(member('o1', 'opencode', 'orchestrator'), paseo.api);
+    store.update('big-change', team => { team.charter = buildCharter(solo()); });
+    const out = await plugin.onOpenBefore(openRequest({ metadata: teamMeta('reviewer') }));
+    const text = out.appendSystemPrompt!.at(-1)!;
+    expect(text).toMatch(/You are reviewer on the team "Big change": /);
+    expect(text).toContain('## Charter');
+    expect(text).toContain('Template: solo-review');
+    expect(text).toContain('You may message directly: orchestrator, coder.');
+  });
+
+  test('the orchestrator gets approve_team and the templates folder; a worker does not get the tool', async () => {
+    const out = await plugin.onOpenBefore(openRequest({ metadata: teamMeta('orchestrator') }));
+    expect(out.tools.map(t => t.name)).toEqual(['approve_team']);
+    expect(out.appendSystemPrompt!.at(-1)).toContain(join(root, 'templates'));
+    expect(out.appendSystemPrompt!.at(-1)).toContain('call approve_team');
+  });
+
+  test('once there is a charter the orchestrator is told to keep within it', async () => {
+    await plugin.onCreateAfter(member('o1', 'opencode', 'orchestrator'), paseo.api);
+    store.update('big-change', team => { team.charter = buildCharter(solo()); });
+    const out = await plugin.onOpenBefore(openRequest({ metadata: teamMeta('orchestrator') }));
+    expect(out.appendSystemPrompt!.at(-1)).toContain('approved the charter "solo-review"');
+  });
+
+  test('a reopened agent has the current charter, since the text is not saved on it', async () => {
+    await plugin.onCreateAfter(member('c1', 'opencode', 'coder'), paseo.api);
+    expect((await plugin.onOpenBefore(openRequest({ metadata: teamMeta('coder') }))).appendSystemPrompt!.at(-1)).not.toContain('## Charter');
+    store.update('big-change', team => { team.charter = buildCharter(solo()); });
+    expect((await plugin.onOpenBefore(openRequest({ metadata: teamMeta('coder'), reason: 'resume' }))).appendSystemPrompt!.at(-1)).toContain('## Charter');
+  });
+
+  test('agents that are not on a team, and background agents, are untouched', async () => {
+    const plain = openRequest({ metadata: {} });
+    expect(await plugin.onOpenBefore(plain)).toBe(plain);
+    const background = openRequest({ background: true });
+    expect(await plugin.onOpenBefore(background)).toBe(background);
+  });
+});

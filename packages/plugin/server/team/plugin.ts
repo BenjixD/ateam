@@ -1,0 +1,185 @@
+// What the plugin does on Paseo's hooks, with Paseo, the store and the iTerm CLI passed in so tests can fake them.
+import type { PaseoApi } from '@getpaseo/client';
+import type { PluginHookAgent, PluginHookRequests, PluginHookResult, PluginSessionOpenRequest } from '@getpaseo/plugin/server';
+import type { AgentToolDefinition } from '@getpaseo/plugin/server';
+import { markCharterMember } from '../teams/charter';
+import { slugify, ORCHESTRATOR_LABEL } from '../shared';
+import type { RosterMember, Team } from '../projects';
+import { readTeamMeta, readWorkspaceTeam, teamMetaValue, type TeamMeta } from './meta';
+import { buildTeamPrompt } from './prompt';
+import type { TeamStore } from './store';
+import { isOpencode, type WindowManager } from './windows';
+
+export interface PluginSettingsValues {
+  templatesFolder: string;
+  openPanes: boolean;
+}
+
+export interface TeamPluginDeps {
+  store: TeamStore;
+  windows: WindowManager;
+  settings: () => Promise<PluginSettingsValues>;
+  /** The tools an orchestrator gets (the charter approval). */
+  orchestratorTools: (context: { templatesDir: () => Promise<string> }) => AgentToolDefinition[];
+  templatesDir: () => Promise<string>;
+  log?: (message: string) => void;
+  now?: () => Date;
+}
+
+type CreateRequest = PluginHookRequests['agent.create.before'];
+
+export class TeamPlugin {
+  /** Labels promised to agents being created, until their record is saved. */
+  private readonly reserved = new Map<string, Set<string>>();
+  /** Agents whose pane is being closed: closing and archiving an agent fire two hooks at once. */
+  private readonly closing = new Set<string>();
+  private readonly log: (message: string) => void;
+
+  constructor(private readonly deps: TeamPluginDeps) {
+    this.log = deps.log ?? (() => {});
+  }
+
+  private now(): string {
+    return (this.deps.now?.() ?? new Date()).toISOString();
+  }
+
+  /** An agent created in a team's workspace joins the team: its `metadata.team` is set before it is saved. */
+  async onCreateBefore(request: CreateRequest, paseo: PaseoApi): Promise<PluginHookResult<'agent.create.before'>> {
+    if (readTeamMeta(request.metadata)) return undefined;
+    if (!request.workspaceId) return undefined;
+    const workspace = paseo.workspaces.ref(request.workspaceId);
+    await workspace.refresh();
+    const project = readWorkspaceTeam(workspace.metadata);
+    if (!project) return undefined;
+    const label = this.freeLabel(this.deps.store.idOf(project), request.config.title ?? '', request.config.provider);
+    this.log(`agent created in the workspace of team ${project}: joins as ${label}`);
+    return {
+      config: request.config,
+      ...(request.env ? { env: request.env } : {}),
+      metadata: { ...request.metadata, team: teamMetaValue({ project, label }) },
+    };
+  }
+
+  private freeLabel(teamId: string, title: string, provider: string): string {
+    const taken = new Set([ORCHESTRATOR_LABEL, ...(this.deps.store.get(teamId)?.members.map(m => m.label) ?? []), ...(this.reserved.get(teamId) ?? [])]);
+    const base = title.trim() ? slugify(title) : `${provider.split('/')[0]}`;
+    let label = base;
+    for (let n = 2; taken.has(label); n++) label = `${base}-${n}`;
+    const set = this.reserved.get(teamId) ?? new Set<string>();
+    set.add(label);
+    this.reserved.set(teamId, set);
+    return label;
+  }
+
+  /** Records the member on its team, then opens its pane (opencode members only) and records that too. */
+  async onCreateAfter(agent: PluginHookAgent, paseo: PaseoApi, signal?: AbortSignal): Promise<void> {
+    const meta = readTeamMeta(agent.metadata);
+    if (!meta || agent.background) return;
+    const team = await this.ensureTeam(paseo, agent, meta);
+    this.reserved.get(team.id)?.delete(meta.label);
+    const member: RosterMember = {
+      label: meta.label,
+      serverId: team.serverId,
+      agentId: agent.id,
+      provider: agent.provider,
+      addedAt: this.now(),
+    };
+    this.record(team.id, member);
+
+    if (!isOpencode(agent.provider) || !(await this.deps.settings()).openPanes) return;
+    try {
+      const paneId = await this.deps.windows.open(paseo, { agentId: agent.id, group: team.id, title: meta.label, cwd: agent.cwd }, signal);
+      if (!paneId) return;
+      this.record(team.id, { ...member, paneSessionId: paneId });
+      await paseo.agents.ref(agent.id).setMetadata({ team: teamMetaValue({ ...meta, paneSessionId: paneId }) });
+      this.log(`${meta.label}: pane ${paneId} in group ${team.id}`);
+    } catch (error) {
+      this.log(`${meta.label}: could not open a pane: ${(error as Error).message}`);
+    }
+  }
+
+  /** The team the agent belongs to; created from its workspace when this is the first agent seen for it. */
+  private async ensureTeam(paseo: PaseoApi, agent: PluginHookAgent, meta: TeamMeta): Promise<Team> {
+    const id = this.deps.store.idOf(meta.project);
+    const known = this.deps.store.get(id);
+    if (known) return known;
+    const workspace = agent.workspaceId ? paseo.workspaces.ref(agent.workspaceId) : undefined;
+    await workspace?.refresh();
+    const team: Team = {
+      id,
+      name: meta.project,
+      workspaceId: agent.workspaceId ?? '',
+      directory: workspace?.directory ?? agent.cwd,
+      serverId: (await paseo.hosts.list()).self.serverId,
+      createdAt: this.now(),
+      members: [],
+    };
+    this.deps.store.save(team);
+    return team;
+  }
+
+  /** Adds or replaces the roster entry (by agent, or by label for a team started again), and the charter member's state. */
+  private record(teamId: string, member: RosterMember): void {
+    this.deps.store.update(teamId, team => {
+      const at = team.members.findIndex(m => m.agentId === member.agentId || m.label === member.label);
+      const previous = at >= 0 ? team.members[at] : undefined;
+      const entry = { ...previous, ...member, addedAt: previous?.agentId === member.agentId ? previous.addedAt : member.addedAt };
+      if (!member.paneSessionId) delete entry.paneSessionId;
+      if (at >= 0) team.members[at] = entry;
+      else team.members.push(entry);
+      if (team.charter && member.label !== ORCHESTRATOR_LABEL) markCharterMember(team.charter, member.label, 'active', undefined, entry);
+    });
+  }
+
+  /** Closes the member's pane. Runs for both close and archive; a repeat finds no pane id and does nothing. */
+  async onClosed(agent: PluginHookAgent): Promise<void> {
+    const meta = readTeamMeta(agent.metadata);
+    if (!meta || this.closing.has(agent.id)) return;
+    this.closing.add(agent.id);
+    try {
+      await this.closePane(agent, meta);
+    } finally {
+      this.closing.delete(agent.id);
+    }
+  }
+
+  private async closePane(agent: PluginHookAgent, meta: TeamMeta): Promise<void> {
+    const teamId = this.deps.store.idOf(meta.project);
+    const member = this.deps.store.get(teamId)?.members.find(m => m.agentId === agent.id);
+    const paneId = member?.paneSessionId ?? meta.paneSessionId;
+    try {
+      await this.deps.windows.close(agent.id, paneId);
+    } catch (error) {
+      this.log(`${meta.label}: could not close pane ${paneId}: ${(error as Error).message}`);
+      return;
+    }
+    if (paneId) {
+      this.log(`${meta.label}: closed pane ${paneId}`);
+      this.deps.store.update(teamId, team => {
+        const entry = team.members.find(m => m.agentId === agent.id);
+        if (entry) delete entry.paneSessionId;
+        const planned = team.charter?.members.find(m => m.agentId === agent.id);
+        if (planned) delete planned.paneSessionId;
+      });
+    }
+  }
+
+  /** Adds the team's text (and, for the orchestrator, its tools) to a team member's session. */
+  async onOpenBefore(request: PluginSessionOpenRequest): Promise<PluginSessionOpenRequest> {
+    const meta = readTeamMeta(request.metadata);
+    if (!meta || request.background) return request;
+    const id = this.deps.store.idOf(meta.project);
+    const prompt = buildTeamPrompt({
+      meta,
+      team: this.deps.store.get(id),
+      teamFile: this.deps.store.teamFilePath(id),
+      templatesDir: await this.deps.templatesDir(),
+    });
+    const tools = meta.label === ORCHESTRATOR_LABEL ? this.deps.orchestratorTools({ templatesDir: this.deps.templatesDir }) : [];
+    return {
+      ...request,
+      appendSystemPrompt: [...(request.appendSystemPrompt ?? []), prompt],
+      tools: [...request.tools.filter(t => !tools.some(own => own.name === t.name)), ...tools],
+    };
+  }
+}

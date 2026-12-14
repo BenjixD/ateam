@@ -1,0 +1,35 @@
+{
+  "name": "agent-teams",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Paseo plugin: teams of agents with a charter, panes for opencode members, and the team's rules in every member's prompt.",
+  "type": "module",
+  "bin": {
+    "agent-teams": "dist/agent-teams.mjs"
+  },
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "index.server.ts",
+    "server/",
+    "shared/",
+    "templates/",
+    "dist/"
+  ],
+  "scripts": {
+    "gen:templates": "node scripts/gen-templates.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "npm run gen:templates && npm run typecheck && esbuild bin/agent-teams.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/agent-teams.mjs"
+  },
+  "devDependencies": {
+    "@getpaseo/client": "0.20.3",
+    "@getpaseo/plugin": "0.20.3",
+    "@getpaseo/protocol": "0.20.3",
+    "@types/node": "20.19.43",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4",
+    "zod": "4.4.3"
+  }
+}

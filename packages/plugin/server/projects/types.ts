@@ -1,0 +1,108 @@
+// The shapes of the team state the plugin keeps. Ported from iterm-mcp's projects/types.ts; the members are Paseo agents
+// (`serverId` + `agentId`), the pane is only a view of one (design 6.6).
+import type { Retire, RoleKind } from './roleKind';
+
+/** How workers' permission prompts are handled; one mode per team (design 6.3). */
+export type ApprovalMode = 'approve-all' | 'orchestrator-only' | 'everywhere';
+
+/** Which Paseo provider runs a member. */
+export type AgentProvider = 'claude' | 'opencode' | 'codex';
+
+/** Where a charter member is: not started, running, or finished and closed (can be resumed). */
+export type CharterMemberState = 'planned' | 'active' | 'retired';
+
+/** How to bring a retired member back: Paseo's unarchive of this agent, the same for every provider (design 6.4). */
+export interface ResumeInfo {
+  serverId: string;
+  agentId: string;
+  branch?: string;
+  retiredAt: string;
+  /** The last task message, one sentence. */
+  summary?: string;
+}
+
+/** One member of the approved team, from its template. */
+export interface CharterMember {
+  /** The label the member launches under (`coder-1`). */
+  id: string;
+  role: string;
+  kind?: RoleKind;
+  /** Absent: the default worker model. */
+  model?: string;
+  /** Absent: the orchestrator's provider. */
+  agent?: AgentProvider;
+  worktree: boolean;
+  /** Ids this member reviews or challenges. */
+  checks: string[];
+  /** Ids it may message directly besides the orchestrator and its reviewer links (`linksOf`); the pair is symmetric. Absent: none. */
+  talksTo?: string[];
+  start: 'now' | 'on-demand';
+  /** Closes when its task is done, or stays. Absent: its kind's default, else the team's (`resolveRetire`). */
+  retire?: Retire;
+  /** The template's text for this member: placed at the top of its brief. */
+  context?: string;
+  state: CharterMemberState;
+  /** The Paseo agent running the member, set at launch; always the pair. */
+  serverId?: string;
+  agentId?: string;
+  /** The iTerm pane showing it; opencode members only. */
+  paneSessionId?: string;
+  /** Set once retired. */
+  resume?: ResumeInfo;
+}
+
+export type DestinationService = 'slack' | 'jira' | 'confluence' | 'github';
+
+/** Where the communicator may post, per service (`slack`: `channels`, `dm`, `threads-only`; `jira`: `site`, `project`, `epic`, `backlog`, `issue-types`, `may`; ...). A service with nothing is draft only. */
+export type Destinations = Partial<Record<DestinationService, Record<string, string | string[] | boolean>>>;
+
+/** The team the user approved: a copy of a template's settings and members, kept in the plugin's state and rendered into TEAM.md. */
+export interface Charter {
+  /** The template's name. */
+  template: string;
+  approval: ApprovalMode;
+  retire: Retire;
+  /** Posting outside the team (Slack, Atlassian, GitHub comments): the communicator asks the user (`ask`) or not (`auto`). */
+  external: 'ask' | 'auto';
+  /** MCP server names that count as outside the team. */
+  externalTools: string[];
+  /** Tool globs of those servers that may run without asking. */
+  externalRead: string[];
+  /** Where the communicator may post; absent or empty: it only drafts. */
+  destinations?: Destinations;
+  /** The template's text before its first member, copied as the team rules. */
+  rules?: string;
+  /** What the orchestrator changed from the template, one line each. */
+  changes?: string[];
+  /** When the user approved it (ISO 8601). */
+  approvedAt?: string;
+  members: CharterMember[];
+}
+
+/** A Paseo agent on the team, with or without a charter entry. The orchestrator is one too. */
+export interface RosterMember {
+  label: string;
+  serverId: string;
+  agentId: string;
+  provider: string;
+  role?: string;
+  roleKind?: RoleKind;
+  model?: string;
+  /** The iTerm pane showing it; opencode members only. */
+  paneSessionId?: string;
+  addedAt: string;
+}
+
+/** What the plugin keeps for one team. The id is the project name, which also names the pane group. */
+export interface Team {
+  id: string;
+  name: string;
+  description?: string;
+  workspaceId: string;
+  directory: string;
+  serverId: string;
+  /** The approved team, once the user approved a template. */
+  charter?: Charter;
+  createdAt: string;
+  members: RosterMember[];
+}
