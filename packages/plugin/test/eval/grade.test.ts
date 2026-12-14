@@ -28,6 +28,8 @@ interface Options {
   outcome?: string;
   openTask?: boolean;
   answerAsker?: string;
+  /** A question to p1 that the orchestrator cancelled before it was answered. */
+  canceledQuestion?: boolean;
 }
 
 /** A finished, passing run on disk, with changes. */
@@ -69,6 +71,10 @@ function makeRun(options: Options = {}): string {
   question('p2', '[commit] Reply with the commitment you printed during setup.');
   question('p1', options.question ?? '[q1] would I eat this many meals a day?');
   question('p2', '[q1] does a dog have this many legs?');
+  if (options.canceledQuestion) {
+    const task = store.create('guess', { from: 'orchestrator', to: 'p1', message: '[q9] does a bird have this many legs?' });
+    store.update('guess', task.id, { by: 'orchestrator', state: 'TASK_STATE_CANCELED', message: 'disregard' } as never);
+  }
 
   const agents = [
     { agentId: 'a-o', title: 'orchestrator', provider: 'opencode-team/x', metadata: { team: { project: 'guess', label: 'orchestrator', paneSessionId: 'pane-o' } } },
@@ -148,6 +154,15 @@ describe('reading a run', () => {
     ] };
     expect(mergedReplies(player)).toBe(1);
   });
+
+  it('does not count a cancelled task as pending', () => {
+    const arrive = (text: string) => ({ type: 'tool_call', name: 'agent_message', status: 'completed', detail: { type: 'plain_text', text } });
+    const player = { agentId: 'a', label: 'p1', provider: 'opencode', items: [
+      arrive('[task T-3 from orchestrator] [q1] x'), arrive('[task T-3 canceled by orchestrator] disregard it'),
+      arrive('[task T-5 from orchestrator] [q2] y'), call('paseo_task_update', { detail: { input: { state: 'completed' } } }),
+    ] };
+    expect(mergedReplies(player)).toBe(0);
+  });
 });
 
 describe('grade', () => {
@@ -187,6 +202,15 @@ describe('grade', () => {
 
   it('fails when an answer is attributed to someone else', () => {
     expect(check(result({ answerAsker: 'user' }), 'sender_seen').pass).toBe(false);
+  });
+
+  it('does not hold a question the orchestrator cancelled before it was answered against the player', () => {
+    expect(check(result({ canceledQuestion: true }), 'sender_seen').pass).toBe(true);
+  });
+
+  it('does not count a player answering a task cancelled a moment before as a tool error', () => {
+    const race = call('paseo_task_update', { status: 'failed', error: 'Tool call failed', detail: { output: 'UnsupportedOperationError: T-5 is already canceled; a finished task cannot change' } });
+    expect(check(result({ playerExtra: [race] }), 'no_tool_errors').pass).toBe(true);
   });
 
   it('fails a failed team tool call and a batch with an error entry', () => {

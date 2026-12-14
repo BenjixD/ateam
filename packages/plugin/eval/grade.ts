@@ -17,6 +17,8 @@ export interface SentMessage {
   to: string;
   text: string;
   at: string;
+  /** The task's final state: a task cancelled before its player answered is not owed an answer. */
+  canceled: boolean;
 }
 
 const check = (id: string, pass: boolean, severity: Severity, detail: string): Check => ({ id, pass, severity, detail });
@@ -35,7 +37,7 @@ export function messagesSent(tasks: Task[]): SentMessage[] {
     if (!meta || meta.from !== ORCHESTRATOR_LABEL || meta.to === ORCHESTRATOR_LABEL) return [];
     return (task.history ?? [])
       .filter(m => fromOf(m) === ORCHESTRATOR_LABEL)
-      .map(m => ({ taskId: task.id, to: meta.to, text: textOfMessage(m), at: meta.createdAt }));
+      .map(m => ({ taskId: task.id, to: meta.to, text: textOfMessage(m), at: meta.createdAt, canceled: /CANCELED/i.test(String(task.status?.state)) }));
   });
 }
 
@@ -55,15 +57,17 @@ export function sendCalls(tasks: Task[]): number[] {
 /**
  * Task answers a player gave together with another: opencode and Codex merge queued messages into one turn. Walks the
  * player's timeline: a `[task ...]` prompt (a queued message shows as an `agent_message` item) adds to what is pending; a completed
- * task_update answers one of them. Answering while two or more are pending counts.
+ * task_update answers one of them; a cancel notice takes one away. Answering while two or more are pending counts.
  */
 export function mergedReplies(player: AgentRun): number {
   let pending = 0;
   let merged = 0;
   for (const item of player.items) {
-    const prompts = (arrivalText(item)?.match(/\[task T-\d+ /g) ?? []).length;
-    if (prompts) {
-      pending += prompts;
+    const arrived = arrivalText(item);
+    const prompts = (arrived?.match(/\[task T-\d+ from /g) ?? []).length;
+    const cancels = (arrived?.match(/\[task T-\d+ canceled by /g) ?? []).length;
+    if (prompts || cancels) {
+      pending = Math.max(0, pending + prompts - cancels);
     } else if (isToolCall(item) && toolBase(item.name!) === 'task_update' && /completed/i.test(JSON.stringify(item.detail?.input ?? item.detail ?? ''))) {
       if (pending >= 2) merged++;
       pending = Math.max(0, pending - 1);
@@ -179,7 +183,7 @@ function checkPlayerAnswers({ run, sent }: GradeContext): Check[] {
   const logged = new Map(run.players.map(p => [p.label, new Set(p.answers.filter(a => a.asker.toLowerCase() === ORCHESTRATOR_LABEL).map(a => a.tag.replace(/[[\]]/g, '').toLowerCase()))]));
   const unlogged = sent.flatMap(m => {
     const tag = tagOf(m.text);
-    return tag && logged.has(m.to) && !logged.get(m.to)!.has(tag) ? [`${m.to} ${tag}`] : [];
+    return tag && !m.canceled && logged.has(m.to) && !logged.get(m.to)!.has(tag) ? [`${m.to} ${tag}`] : [];
   });
   const oddAnswers = answers.filter(a => !/^(yes|no|unclear|not allowed)\b/i.test(a.answer));
   const refused = answers.filter(a => /^not allowed\b/i.test(a.answer) && classifyQuestion(a.question).kind === 'ok');
@@ -200,7 +204,8 @@ const TEAM_TOOLS = /^(task_send|task_get|task_list|task_update|task_reply|task_c
 
 function checkToolHealth({ run }: GradeContext): Check[] {
   const calls = run.agents.flatMap(a => toolCalls(a.items, TEAM_TOOLS).map(item => ({ agent: a.label, item })));
-  const errors = calls.filter(c => failed(c.item));
+  // A player answering a task the orchestrator cancelled a moment before is a race, not a fault.
+  const errors = calls.filter(c => failed(c.item) && !/is already canceled/.test(outputOf(c.item)));
   const partial = calls.filter(c => !failed(c.item) && /"error":\s*"|\\"error\\":/.test(outputOf(c.item)));
   return [
     check('no_tool_errors', errors.length === 0, 'fail',
