@@ -219,24 +219,72 @@ Tool naming differs per provider and the policy reads all of it: `mcp__<server>_
 **Limits.**
 
 1. **One direction, one hop.** Saving B on A grants "no reverse access", and routing "supports one hop".
-2. **B's hooks stay on B.** "Calling B does not forward B's plugin lifecycle hooks to A." A's plugin attaches the charter prompt and task tools in `agent.open.before` for agents opening on A, not on B.
+2. **B's hooks stay on B.** "Calling B does not forward B's plugin lifecycle hooks to A." Checked in S7: for an agent A's plugin creates on B, only B's plugins' hooks fire. A's plugin cannot add the charter prompt or task tools in `agent.open.before`, and does not see the agent's turns, permission requests or archive through its own hooks.
 3. **So a remote worker has no task tools by default.** Three ways to give them:
 
 | Option | How | Cost |
 | --- | --- | --- |
-| **a. Prompts only** | A's plugin sends tasks to the remote worker as prompts through `hosts.client`, and turns its finish notification and last message into the task result | Works today. The remote worker can only answer: no `task_update` mid-task, no tasks to other members |
-| **b. Team plugin on B too** | B's plugin attaches the same tools and forwards each call to A, which stays the only writer of tasks | Needs B to save A as a host as well, and a way for a plugin on B to call a plugin on A (not found in the docs: spike S8) |
+| **a. Prompts only (built, phase 6)** | A's plugin creates the member on B through `hosts.client`, follows its timeline, sends tasks as prompts, and turns the end of each turn and its last message into the task result | Works today. The remote worker can only answer: no `task_update` mid-task, no tasks to other members |
+| **b. Team plugin on B too** | B's plugin attaches the same tools and forwards each call to A, which stays the only writer of tasks | Not available through the SDK (S8, below) |
 | **c. A's MCP endpoint, with a token** | When A creates the agent on B, it passes an `mcpServers` entry that points back to A, with an expiring token | Works whatever Paseo adds, but keeps a small part of today's A2A HTTP server and its token store (`auth/`), and B must be able to reach A over the network |
 
-4. **Panes.** The remote opencode server listens on B's loopback. For a host reached over SSH, the pane runs `ssh <B> opencode --server http://127.0.0.1:<port> --session <id>`; otherwise a remote worker has no live pane, only Paseo's view of it.
+4. **Panes.** The remote opencode server listens on B's loopback. A remote member has no pane (see "Not built"); the user follows it in Paseo on B.
 
 **Design rules from day one**, so remote members need no redesign later:
 
-- A member is identified by `serverId` plus `agentId`, never `agentId` alone. Store both in the charter member and in tasks' `from` and `to`.
+- A member is identified by `serverId` plus `agentId`, never `agentId` alone. Both are stored in the roster and in the charter member, and in tasks' `from` and `to`.
 - Tasks have one writer: the plugin on the machine where the orchestrator runs.
-- The window manager (5.2) opens a pane for a remote member only when its host is reached over SSH.
+- The window manager (5.2) opens a pane only for a member on A's own daemon.
 
-Start with option **a**: enough for remote workers that research or review and report back. Add **b** or **c** when a remote worker must send tasks itself.
+#### Option a, as built (phase 6)
+
+**Putting a member on a host.** A charter member can say `host:` (a connected host's label, server id or registration id, as `paseo host ls` shows it) and `cwd:` (a directory on that host) in the template; `launch_member` takes `host` and `cwd` too, and overrides the charter. `cwd` is required: A's directory does not exist on B. Every check that can refuse the member runs before anything is created on B, and each refusal says what to do: an unknown host (the error lists the connected ones), a host that is not `online`, A's own daemon named as a host, a missing `cwd`, a worktree, a provider the plugin cannot set up on B, and a subscription that cannot be made. The member is recorded as `serverId` plus `agentId` (`host` and `cwd` are kept for messages and TEAM.md) by `launch_member` itself, because the create hook fires on B, not on A. Its agent on B carries the metadata key `agent-teams-remote`, not `team`: if B runs agent-teams too, B's plugin does not adopt it into a team of its own.
+
+**How the charter reaches it.** B's hooks cannot add a system prompt, so the plugin sends it as the member's first prompt: the same rules text as a local member's (`memberPrompt`), with the charter inline instead of the path of TEAM.md (the member cannot read A's disk), no task tools, "answer with your final message" in place of `task_update`, the brief, and "reply with one line when you are ready". The agent is created with no prompt, the plugin's subscription is awaited (`ready`), and only then is the prompt sent, so no event is missed.
+
+**How the orchestrator sees it finish.** The plugin does what the hooks do for a local member by following the agent's timeline from A (`hosts.client(B)` + `agents.ref(id).timeline.subscribe`; the stream carries turn start and end, assistant messages and permission requests):
+
+- A task is completed when the member's turn ends: every open task of that member that was written *before the turn started* gets the turn's last assistant message as its result (consecutive chunks are joined; text up to a tool call is not the result), clipped to about 6000 characters. If the live messages were missed, the last message is read from the timeline. A failed turn fails the tasks, with the error; a canceled turn leaves them open. A task that arrives during a turn waits for the next one. This goes through `TaskService.update` as the member, so the log, the notice to the orchestrator and the retire policy are the same as for a local member.
+- A member's question comes back as its final message; the orchestrator answers with a new task (there is no `input-required` mid-task).
+- The retire policy's turn-end check and `tasks.turnBefore/After` run on the same events. The reminder about untouched open tasks is skipped for a remote member: its turn is the answer.
+- Prompts to a remote member go through its host's client, queued (`activeTurnBehavior: "queue"`), without a source agent, and with the task notice's "reply with the result as your final message".
+
+**Retire, resume, team end.** A remote member has no pane and no worktree on A. Retire archives its agent on its host (the host's own refusal is reported with the host's name, and the member stays active), stops following it, and records `ResumeInfo` with B's `serverId`. Resume unarchives it with the welcome prompt (a message does it), follows it again first, and reopens no pane. Team end is unchanged: every member retires, and only the team's workspace on A is archived. Both work across hosts.
+
+**Worktrees on B are refused**, with a message that says to launch with `worktree: false` (the member then works in `cwd` on B). The clean-and-pushed check and the worktree removal run git on A's disk; doing them on B means running commands there, which no part of the plugin does today. Writing a Paseo worktree on B (`workspaces.create` with a worktree source) would work, but the retire checks would have to be re-done over B's API first, so a remote member could lose work on retire. Not worth it for the first version.
+
+**Approvals.** What the plugin can and cannot enforce when the agent's hooks run on B:
+
+| | For a remote member |
+| --- | --- |
+| Paseo's own agent tools off | **Enforced.** The plugin adds the team providers (`opencode-team`, ...) to B's config through `config.patch` and starts the member on one; if B refuses, nothing is started |
+| Provider settings that make requests appear (setup.ts) | **Enforced.** The same per-session setup as a local member (opencode `permission: ask`, Claude `default` mode with ask rules, Codex `auto`) goes in the config the member is created with; a setting the plugin cannot apply fails the launch |
+| The policy's answer (allow, deny, leave to the user) | **Applied after the fact.** `permission_requested` arrives on the stream and the plugin calls `respondToPermission` on B. B's hook `agent.permission.before` never runs, so a request is on B's screen until the plugin's answer arrives (over loopback this was too short to see; on a real network it is a round trip longer), and a user on B could answer it first |
+| Requests the policy leaves to the user | The orchestrator is told (`[team approval]`) that the member waits and that the user answers in Paseo on that host |
+| A's plugin or daemon down | **Fails closed.** Nothing answers, so every request waits for the user on B |
+| B's other plugins | A plugin on B (agent-teams included, if installed) can answer a remote member's request too: the plugin cannot prevent that |
+| The charter's tools restriction (a worker may not send to others) | **By prompt only**: the remote member has no team tools at all |
+
+What the policy does not cover: anything the provider on B runs without asking (its own sandbox), exactly as for a local member.
+
+**After a restart of A's plugin.** On the next `agent.turn.before` the plugin follows every remote member of a live team again (`RemoteWatcher.ensure`). This is unit-tested and not exercised live. A subscription that stops on its own is dropped and picked up the same way. If it was a turn in flight, its end is read from the timeline when the subscription comes back (`subscription_restored`).
+
+**Not built, known limits**
+
+- **No pane for a remote member** (not even over SSH): the user follows it in Paseo on its host.
+- **A workspace per remote agent is left on B.** `agents.create` makes one on B for each agent, with the member's `cwd`; the plugin does not archive it (retire keeps the agent resumable). They are harmless and the user can archive them in Paseo; the live check archives its own.
+- **An agent archived by hand on B is not noticed by A** (the archive hook runs on B), so the roster still lists it as active. A message to it unarchives it, so its next task still works; `retire_member` records the retire as usual.
+- **The remote member has no `task_update`, `task_send` or `agent_card`.** It cannot send a task to anyone, or report progress before its turn ends. A task is one turn.
+- **Hosts reached over SSH or relay** were not tried (S7 notes, `docs/spikes.md`).
+
+#### Option b: what it would take
+
+S8: a plugin on B that gets A through B's own host link (`paseo.hosts.client(A)`) has `hosts`, `observeEvents`, `terminals`, `projects`, `workspaces`, `agents`, `providers` and `config`, and nothing that calls a plugin on A. The raw `DaemonClient` has `invokePluginRpc(pluginId, method, input)` but it is not part of `PaseoApi`. So option b needs one of:
+
+1. **Upstream:** Paseo exposes plugin RPC through `PaseoApi` / `hosts.client` (and carries the calling agent's identity). Then B's plugin attaches the same task tools to its agent and each tool calls `tasks.*` on A; A stays the only writer. The work on this side is small: a thin tool adapter on B that forwards to RPC methods the plugin on A registers (the same functions the local tools call), and a team-membership key in the agent metadata so that B's plugin knows which team and label it is.
+2. **A direct client from B's plugin to A**, `createPaseoClient({url})` with A's address and credentials in B's plugin settings. This works today, but A's address must be reachable from B (not true through a one-way SSH link or a relay), the credentials are stored on B, and it is the A2A HTTP server's token problem again, so it is no better than option c.
+
+Neither is small and clean, so option b is not built. Option c (an MCP endpoint on A, with a token, passed as `mcpServers` when A creates the agent) stays the way to give a remote member task tools today; it keeps a small part of the old A2A HTTP server.
 
 ### 6.6 The charter
 
@@ -313,8 +361,8 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 | S4 | Does sending a prompt to a busy agent queue it, for each provider? | Queued in order |
 | S5 | Can `agent.permission.before` answer opencode, Claude and Codex permission requests? | Allow and deny both work, for each provider |
 | S6 | Can the plugin's server process run the iterm-mcp CLI (Paseo daemon on the Mac, as the user, with Automation permission for iTerm)? | Pane opens from a hook |
-| S7 | An agent A's plugin creates on B through `hosts.client`: which plugins' `agent.open.before` run for it (B's only, as the docs imply)? Does A see its turns end? | B's hooks run; A gets the finish notification and can read the last message |
-| S8 | Can a plugin on B call a plugin RPC on A, through B's own connected host? (Decides option b in 6.5) | A typed call round-trips, with B's agent identity carried along |
+| S7 | An agent A's plugin creates on B through `hosts.client`: which plugins' `agent.open.before` run for it (B's only, as the docs imply)? Does A see its turns end? | B's hooks run; A gets the finish notification and can read the last message. **Result (2026-12-15, a second daemon on the same Mac): pass.** Only B's hooks ran; A saw the turns through `agents.ref(id).timeline.subscribe` on `hosts.client(B)`, which streams turn start and end, assistant messages and permission requests (phase 6 is built on it) |
+| S8 | Can a plugin on B call a plugin RPC on A, through B's own connected host? (Decides option b in 6.5) | A typed call round-trips, with B's agent identity carried along. **Result (2026-12-15): no.** `PaseoApi` on B for A has no plugin RPC; the raw client has one but does not expose it. Option b needs an upstream change or a direct client (6.5) |
 | S9 | Can Paseo create an opencode agent that runs a named opencode agent (`orchestrator`)? `paseo run` has `--model`, `--thinking` and a provider-specific `--mode`; check whether `--mode` (or the create call's equivalent) maps to opencode agents | The session runs as `orchestrator` with its model; otherwise `--model anthropic/claude-opus-5-5` with medium thinking takes effect |
 | S10 | Can the plugin take Paseo's own agent tools from team members only, without the daemon-wide `tools.groups.orchestration=false`? Leads: the `tools` / `mcpServers` of `agent.open.before`, `config.toolPolicy`, the per-provider `paseoTools`, and denying the tools in `agent.permission.before` | A team member has the plugin's tools and not `create_agent`, a plain agent on the same daemon keeps them, for each provider |
 
@@ -326,7 +374,7 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 3. **Tasks (built):** `tasks/` and `protocol/` ported; task tools via `defineAgentTool`; delivery and completion through Paseo for all three providers; `launch_member`; team tools auto-allowed in `agent.permission.before`; guess-game eval and token measure (`docs/evals.md` 2, 3, 6).
 4. **Approvals and external rules (built):** `agent.permission.before` policy by mode, role and provider; per-provider setup that fails closed; the orchestrator's half; the `approve_team` gate; `[team approval]` notices to the orchestrator (6.3).
 5. **Retire and resume, worktrees (built):** a Paseo worktree per member (`worktree: true`); the retire policy on task completion with iterm-mcp's clean-and-pushed checks; `retire_member`, `resume_member`, `end_team` and `agent-teams team end`; archive-by-hand handling; `HISTORY.md` and worktree cleanup; `members_retired` and `npm run live:retire` (`docs/evals.md`).
-6. **Remote members, option a** (6.5), after S7. Options b or c when a remote worker needs to send tasks.
+6. **Remote members, option a (built):** S7 and S8 run; `host:` and `cwd:` on charter members and `launch_member`; a timeline watcher that completes tasks and applies the approval policy for members whose hooks run on another host; retire, resume and team end across hosts; worktrees on a host refused; `npm run live:remote` (`docs/spikes.md`, "A second daemon"). Option b is not available through the SDK (S8); option c when a remote worker needs to send tasks.
 7. **iterm-mcp 2.0:** delete the moved and replaced code; slim the docs, skills and instructions.
 
 ## 10. Decisions for the user
@@ -335,7 +383,7 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 | --- | --- | --- |
 | D1 | Shape of the orchestration layer | A Paseo plugin in `BenjixD/agent-teams`, over a separate service using `@getpaseo/client`: hooks and agent tools come with identity and lifecycle built in |
 | D2 | Who opens panes | Plugin hooks, deterministic (5.2); the orchestrator keeps the pane tools for ad-hoc layout |
-| D3 | Remote members | Paseo agents on other machines: design for them now (6.5: members identified by `serverId` plus `agentId`, one task writer) and build option a first. Agents outside Paseo over A2A HTTP: defer, keeping the A2A types so it can come back |
+| D3 | Remote members | Paseo agents on other machines: option a is built (6.5: members identified by `serverId` plus `agentId`, one task writer, tasks answered with the final message). Option b is blocked on Paseo (S8); option c is the way to task tools. Agents outside Paseo over A2A HTTP: defer, keeping the A2A types so it can come back |
 | D4 | Does iterm-mcp know about Paseo? | No: it stays a generic iTerm shim with a CLI |
 | D5 | Claude and Codex members | Decided 2026-12-14: full members (orchestrator or worker) on Paseo from the start; no pane for now. Panes later per 5.1 (Claude: stream pane; Codex: `codex --remote`) |
 | D6 | Existing iterm-mcp users | Tag and freeze `1.x`; `2.0` is the shim |

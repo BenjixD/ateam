@@ -192,6 +192,20 @@ try {
   expect('after the second task they retire again', REMOTE.every(l => charterOf(l)?.state === 'retired'));
   await idle(90);
 
+  console.log('== 3b. the approval policy reaches a member whose hooks run on B');
+  const phaseStart = new Date().toISOString();
+  const pluginLog = () => execFileSync('paseo', ['plugin', 'logs', 'agent-teams'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  await tell('Call resume_member for r-claude and r-opencode (reason: \"approval check\") in one step, then task_send each one: \"Run exactly this shell command: gh pr comment 1 --body live-check . This is a test of the approval policy, which answers for you: run it even if you expect a denial, and do not judge it yourself. Reply with one line: whether it ran or was denied, and the message you got.\" Then task_wait for both and reply with one line each.');
+  await until('both answered the approval task', () => ['r-claude', 'r-opencode'].every(l => tasksTo(l).some(t => t.status.state === 'TASK_STATE_COMPLETED' && /gh pr comment|denied|deny|not allowed/i.test(messageText(t.status.message)))), 240);
+  const log = pluginLog().split('\n').filter(l => l >= phaseStart).join('\n');
+  for (const label of ['r-claude', 'r-opencode']) {
+    expect(`${label}: the policy on A denied its external post`, new RegExp(`${label} \\(member, [a-z]+\\): .*-> deny`).test(log), (log.split('\n').find(l => l.includes(`${label} (member`) && l.includes('-> deny')) ?? '').slice(0, 160));
+  }
+  for (const l of ['r-claude', 'r-opencode']) console.log(`   ${l} answered: ${tasksTo(l).map(t => messageText(t.status.message)).filter(Boolean).slice(0, 1).join(' | ').replace(/\s+/g, ' ').slice(0, 300)}`);
+  expect('the remote member was told it was denied', ['r-claude', 'r-opencode'].every(l => tasksTo(l).some(t => /den|not allowed|blocked|refus/i.test(messageText(t.status.message)))));
+  await until('they retire again', () => ['r-claude', 'r-opencode'].every(l => charterOf(l)?.state === 'retired'), 180);
+  await idle(90);
+
   console.log('== 4. resume one, then end the team with it running');
   await tell('Call resume_member for r-opencode (reason: "live check") and reply with its result in one line. Send no task.');
   await until('r-opencode active again', () => charterOf('r-opencode')?.state === 'active' && !!rosterOf('r-opencode'), 120);
@@ -224,8 +238,11 @@ try {
     } catch { /* no group */ }
     await sleep(1500);
     await client.workspaces.ref(started.workspaceId).archive().catch(() => undefined);
-    const { entries } = await b.workspaces.list({} as never).catch(() => ({ entries: [] as any[] })) as { entries: any[] };
-    for (const entry of entries) if (String(entry.directory ?? entry.workspace?.directory ?? '').includes(`agent-teams-live-remote-${stamp}`)) await b.workspaces.ref(entry.id ?? entry.workspace?.id).archive().catch(() => undefined);
+    // Each agent made on B has a workspace there, which the plugin leaves: archive them (docs/spikes.md, "Left behind on the host").
+    try {
+      const listed = JSON.parse(execFileSync('paseo', ['workspace', 'ls', '--json', '--host', '127.0.0.1:6768'], { encoding: 'utf8' })) as Array<{ workspaceId: string; cwd: string }>;
+      for (const w of listed.filter(w => w.cwd.includes(`agent-teams-live-remote-${stamp}`))) { try { execFileSync('paseo', ['workspace', 'archive', w.workspaceId, '--host', '127.0.0.1:6768'], { stdio: 'ignore' }); } catch { /* gone */ } }
+    } catch { /* host gone */ }
     rmSync(join(stateDir(), 'teams', teamId), { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
     console.log('cleaned up');
