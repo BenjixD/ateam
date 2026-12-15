@@ -51,6 +51,23 @@ describe('startTeam', () => {
     expect(paseo.calls.configPatch).toEqual([]);
   });
 
+  test('a request passed on by a plain session comes first in the orchestrator\'s prompt, with or without a template', async () => {
+    const paseo = fakePaseo();
+    await startTeam(paseo.api, { ...input, task: 'Kick off workers for docs/plan.md' });
+    await startTeam(paseo.api, { ...input, template: 'feature-team', task: 'Kick off workers for docs/plan.md' });
+    const prompts = (paseo.calls.agentCreate as any[]).map(call => call.prompt as string);
+    expect(prompts[0]).toMatch(/^The user's request, passed on by the session that started this team:\n\nKick off workers for docs\/plan.md\n\nPick the template that fits/);
+    expect(prompts[1]).toMatch(/Kick off workers for docs\/plan.md\n\nThe user started this team with the template "feature-team"/);
+    expect(firstPrompt(undefined, '  ')).toBeUndefined();
+  });
+
+  test('extra MCP servers go on the orchestrator\'s config', async () => {
+    const paseo = fakePaseo();
+    const mcpServers = { 'iterm-mcp': { type: 'stdio' as const, command: 'node', args: ['stub.mjs'] } };
+    await startTeam(paseo.api, { ...input, mcpServers });
+    expect(paseo.calls.agentCreate[0]).toEqual(expect.objectContaining({ config: expect.objectContaining({ mcpServers }) }));
+  });
+
   test('without a template the orchestrator gets no first prompt', async () => {
     const paseo = fakePaseo();
     await startTeam(paseo.api, input);

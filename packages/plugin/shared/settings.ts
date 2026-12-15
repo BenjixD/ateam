@@ -11,6 +11,8 @@ export const settingsSchema = z.object({
   itermCli: z.string().default(DEFAULT_ITERM_CLI),
   /** Open a pane for every opencode team member. */
   openPanes: z.boolean().default(true),
+  /** Every team tool answers without acting (the routing eval). Never for real work. */
+  dryRun: z.boolean().default(false),
 });
 
 export type TeamSettings = z.output<typeof settingsSchema>;

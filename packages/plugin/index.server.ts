@@ -12,6 +12,7 @@ import { endTeamRpc, endTeamTool, resumeMemberTool, retireMemberTool } from './s
 import { Retirer } from './server/team/retire';
 import { type Deliver, queueDelivery, TaskService, TaskStore } from './server/tasks';
 import { RemoteHosts, RemoteWatcher } from './server/team/remote';
+import { withDryRun } from './server/team/dryRun';
 import { WindowManager } from './server/team/windows';
 import { setUpTemplates, templatesDir } from './server/teams/templates';
 
@@ -19,7 +20,7 @@ const log = (message: string) => console.log(`[agent-teams] ${message}`);
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(teamSettings);
-  const defaults: TeamSettings = { templatesFolder: '', itermCli: DEFAULT_ITERM_CLI, openPanes: true };
+  const defaults: TeamSettings = { templatesFolder: '', itermCli: DEFAULT_ITERM_CLI, openPanes: true, dryRun: false };
   const read = async (): Promise<TeamSettings> => {
     const state = await settings.read();
     if (state.status === 'ready') return state.values;
@@ -39,14 +40,15 @@ export default function contribute(server: PluginServerContext) {
   const watcher = new RemoteWatcher({ store, tasks, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log });
   const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };
   retirer = new Retirer({ store, tasks, windows, remote, openPanes: async () => (await read()).openPanes, log });
+  const dryRun = async () => (await read()).dryRun;
   const plugin = new TeamPlugin({
     store,
     windows,
     retirer,
     settings: read,
     templatesDir: folder,
-    memberTools: () => taskTools(tasks),
-    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir), launchMemberTool({ store, tasks, remote, templatesDir: folder }), agentCardTool(tasks), retireMemberTool(store, retirer), resumeMemberTool(store, retirer), endTeamTool(store, retirer)],
+    memberTools: () => taskTools(tasks).map(tool => withDryRun(tool, dryRun)),
+    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir), launchMemberTool({ store, tasks, remote, templatesDir: folder }), agentCardTool(tasks), retireMemberTool(store, retirer), resumeMemberTool(store, retirer), endTeamTool(store, retirer)].map(tool => withDryRun(tool, dryRun)),
     log,
   });
 

@@ -20,6 +20,15 @@ export interface PromptInput {
   remoteHost?: string;
 }
 
+/**
+ * What decides between a member, a subagent and doing it yourself. Always in view, as iterm-mcp's server instructions were, because the
+ * skills only load once the model has chosen. docs/orchestrator-agent.md has the same rules for an orchestrator that is not in a team yet.
+ */
+export const ROUTING_RULES = [
+  'You plan, assign and report; you do not do the work. Do not read code, search the repo or run builds, tests, git or gh yourself, and do not answer a question about the code from your own reading: every file you read is paid for again on every turn. Send it to a member with task_send (propose one if none fits), or to a read-only subagent for a lookup, and answer from its summary.',
+  'Use members, not subagents, when the user asks for other sessions, agents or workers to do something themselves, when the work writes code or runs long, or when the user may want to follow or steer it. Use subagents to search, read, analyse or summarise, or when the user names one. A plain shell pane (dev server, log tail) is the iterm-spawn skill. Skills: team-start (propose and start members), team-status (news, messages, closing a member), team-end.',
+].join('\n\n');
+
 function orchestratorPrompt({ meta, team, teamFile, templatesDir }: PromptInput): string {
   const charter = team?.charter;
   return [
@@ -30,6 +39,7 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir }: PromptInput)
     `Paseo's own agent tools (create_agent, send_agent_prompt, ...) are off for this team. Start a charter member with ${LAUNCH_TOOL} (provider, model and brief come from the charter), then give it work with task_send. Work reaches members only as tasks; each answers with task_update. Their changes arrive as prompts, or call task_wait. agent_card shows who is who.`,
     `A member that closes when done (the charter's "When done" column) retires on its own once its task is completed and its worktree is clean and pushed; you are told, or told why it stays. ${RETIRE_TOOL} retires one yourself, ${RESUME_TOOL} brings a retired one back (it keeps its conversation and branch), and ${END_TOOL} winds the team down, only when the user asks for it.`,
     'When a prompt starting "[team approval]" arrives, a member is waiting for the user to allow something. Tell the user in a line; you cannot answer it and must not try another way around it.',
+    ROUTING_RULES,
     'The user watches your session and may type to you at any time; their instructions come first.',
   ].join('\n\n');
 }

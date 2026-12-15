@@ -62,6 +62,20 @@ async function paseoTools(): Promise<Array<{ name: string; description?: string;
   return [...manifest.tools].map(([name, tool]: [string, any]) => ({ name, description: tool.description, inputSchema: serializePaseoToolInputParameters(tool) }));
 }
 
+/** A skill pays twice: its name and description sit in the model's skill list every turn, and its whole file comes in when the skill loads. */
+function measureSkills(): void {
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const files: Array<[string, string]> = ['team-start', 'team-status', 'team-end'].map(name => [name, join(root, 'skills', name, 'SKILL.md')]);
+  files.push(['iterm-spawn (D8 fixture, shell panes only)', join(root, 'eval', 'routing', 'fixtures', 'iterm-spawn', 'SKILL.md')]);
+  const texts = files.map(([name, file]) => [name, readFileSync(file, 'utf8')] as const);
+  for (const [name, text] of texts) {
+    const front = text.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '';
+    add('every turn: skill list (name + description)', name, `- ${name.split(' ')[0]}: ${front.match(/^description: (.*)$/m)?.[1] ?? ''}`);
+  }
+  for (const [name, text] of texts) add('when loaded: whole skill file', name, text);
+}
+measureSkills();
+
 const dir = mkdtempSync(join(tmpdir(), 'agent-teams-measure-'));
 try {
   const store = new TeamStore(join(dir, 'teams'));
@@ -107,10 +121,12 @@ const memberPrompt = rows.find(r => r.name.startsWith('member p1'));
 const orchPrompt = rows.find(r => r.name.startsWith('orchestrator, charter'));
 const paseoRow = rows.find(r => r.group === 'every turn: Paseo tools still on');
 const sum = (...r: Array<Row | undefined>) => r.reduce((n, x) => n + (x?.bytes ?? 0), 0);
+const skillList = rows.filter(r => r.group.startsWith('every turn: skill list') && !r.name.startsWith('iterm-spawn'));
+const skillFiles = rows.filter(r => r.group.startsWith('when loaded') && !r.name.startsWith('iterm-spawn'));
 const totals = { member: sum(memberForm, memberPrompt, paseoRow), orchestrator: sum(orchForm, orchPrompt, paseoRow) };
 
 if (process.argv.includes('--json')) {
-  console.log(JSON.stringify({ rows, paidEveryTurn: { member: { bytes: totals.member, tokens: tokens(totals.member) }, orchestrator: { bytes: totals.orchestrator, tokens: tokens(totals.orchestrator) } } }, null, 2));
+  console.log(JSON.stringify({ rows, skills: { listedEveryTurn: { bytes: sum(...skillList), tokens: tokens(sum(...skillList)) }, allLoaded: { bytes: sum(...skillFiles), tokens: tokens(sum(...skillFiles)) } }, paidEveryTurn: { member: { bytes: totals.member, tokens: tokens(totals.member) }, orchestrator: { bytes: totals.orchestrator, tokens: tokens(totals.orchestrator) } } }, null, 2));
 } else {
   const width = Math.max(...rows.map(r => r.name.length).filter(n => n < 80), 40);
   let group = '';
@@ -119,6 +135,7 @@ if (process.argv.includes('--json')) {
     const name = row.name.length > 80 ? `${row.name.slice(0, 77)}...` : row.name;
     console.log(`  ${name.padEnd(width)} ${num(row.bytes).padStart(8)} B ${num(row.bytes === null ? null : tokens(row.bytes)).padStart(7)} tok${row.note ? `  ${row.note}` : ''}`);
   }
+  console.log(`\nTHE THREE TEAM SKILLS: ~${num(tokens(sum(...skillList)))} tokens (${num(sum(...skillList))} B) of listing every turn; ~${num(tokens(sum(...skillFiles)))} tokens (${num(sum(...skillFiles))} B) if all three are loaded`);
   console.log(`\nPAID EVERY TURN (opencode form): member ~${num(tokens(totals.member))} tokens (${num(totals.member)} B), orchestrator ~${num(tokens(totals.orchestrator))} tokens (${num(totals.orchestrator)} B)`);
   console.log('  = plugin tools + system prompt + Paseo tools still on. Per-provider form differs only by name length; see rows above.');
 }
