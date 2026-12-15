@@ -23,19 +23,16 @@ Results: `docs/results/baseline-v1.2.6-2026-12-14.md` (routing 178/180, guess-ga
 - Paseo plugin `agent-teams` installed from `~/projects/agent-teams/packages/plugin`, built from `main` `59dbc20`. The spike plugin `agent-teams-spike` is still installed.
 - Skills `team-start`, `team-status`, `team-end` linked in `~/.claude/skills` (opencode reads it too).
 - `~/.config/opencode/agents/orchestrator.md` has the body from `docs/orchestrator-agent.md`; the old file is `orchestrator.md.bak-20261215`.
-- iterm-mcp main checkout is **still at 1.x** (`64f4279`, built). `v2.0.0` is merged on GitHub but not pulled, built or tagged.
-- Old skill links `iterm-fanout`, `iterm-project-status`, `iterm-project-teardown` are still in `~/.claude/skills`.
-- iterm-mcp projects (agent-teams phases, sandbox-stacks, sandbox-stacks-step1, sandbox-stacks-crd-smoke) are deleted; their files are in `~/.iterm-mcp/archive/`. All iterm-mcp event automations and the sandbox-stacks daily reminder are deleted. Kept: the `iterm-mcp health` and `PR review watch` automations.
+- iterm-mcp main checkout is at 2.0 (`72aefcf`, clean build, tagged `v2.0.0`): 11 tools, CLI unchanged.
+- Old skill links removed; `iterm-spawn` (shell panes only) stays.
+- iterm-mcp projects (agent-teams phases, sandbox-stacks, sandbox-stacks-step1, sandbox-stacks-crd-smoke) are deleted; their files are in `~/.iterm-mcp/archive/`. All iterm-mcp event automations and the sandbox-stacks daily reminder are deleted. The `iterm-mcp health` automation is deleted too (it only kept the 1.x event feed alive). Kept: `PR review watch`.
 - Worktrees kept: `~/projects/iterm-mcp-v1.2.6` (baseline), `~/projects/iterm-mcp-wt/split-first` (unrelated, older).
 
-## Left to do
+## Switch-over (done 2026-12-15)
 
-1. **Switch iterm-mcp to 2.0:** `cd ~/projects/iterm-mcp && git pull && yarn install && yarn build`, `git tag v2.0.0 && git push origin v2.0.0`.
-2. **Remove the old skill links:** `node ~/projects/agent-teams/packages/plugin/dist/agent-teams.mjs skills install --for claude --replace-iterm`. Keep `iterm-spawn`.
-3. **`iterm-mcp health` automation:** check what it calls; change or remove it if it relies on 1.x tools.
-4. **Restart opencode and Claude Code sessions** so they load the 11-tool iterm-mcp server and the new skills.
-5. **Smoke test:** `team start` with one opencode member; its pane opens through the 2.0 CLI.
-6. Optional: `npm link` in `packages/plugin` so `agent-teams` is on the PATH. Remove the spike plugin when it is no longer needed.
+iterm-mcp 2.0 pulled, clean-built and tagged `v2.0.0`; old skill links removed; `iterm-mcp health` automation deleted. Smoke test: `team start` in a throwaway repo, one opencode member added with `paseo run --workspace`, both panes opened in the team's group through the 2.0 CLI, `team end` retired the member, closed the panes and archived the workspace.
+
+Left for the user: restart opencode and Claude Code sessions so they load the 11-tool server and the new skills. Optional: `npm link` in `packages/plugin` so `agent-teams` is on the PATH; remove the spike plugin when no longer needed.
 
 ## Sandbox-stacks on agent-teams
 
