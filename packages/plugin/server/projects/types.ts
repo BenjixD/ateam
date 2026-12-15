@@ -21,6 +21,17 @@ export interface ResumeInfo {
   summary?: string;
 }
 
+/** A member's own git worktree: a Paseo workspace of kind worktree on a branch of the repository (design 6.4). */
+export interface WorktreeInfo {
+  /** The worktree's directory, where the member works. */
+  path: string;
+  branch: string;
+  /** The main checkout of the repository the worktree belongs to. */
+  repo: string;
+  /** The Paseo workspace of the worktree: archived with it. */
+  workspaceId?: string;
+}
+
 /** One member of the approved team, from its template. */
 export interface CharterMember {
   /** The label the member launches under (`coder-1`). */
@@ -49,6 +60,8 @@ export interface CharterMember {
   paneSessionId?: string;
   /** Set once retired. */
   resume?: ResumeInfo;
+  /** Its worktree, once launched in one (kept after it retired: the branch comes back on resume). The member's `worktree` is only the wish. */
+  checkout?: WorktreeInfo;
 }
 
 export type DestinationService = 'slack' | 'jira' | 'confluence' | 'github';
@@ -90,6 +103,8 @@ export interface RosterMember {
   model?: string;
   /** The iTerm pane showing it; opencode members only. */
   paneSessionId?: string;
+  /** Its own worktree, when it was launched with one. */
+  worktree?: WorktreeInfo;
   addedAt: string;
 }
 
@@ -104,5 +119,7 @@ export interface Team {
   /** The approved team, once the user approved a template. */
   charter?: Charter;
   createdAt: string;
+  /** Set when the team was wound down (`end_team`). */
+  endedAt?: string;
   members: RosterMember[];
 }

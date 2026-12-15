@@ -6,6 +6,9 @@ import type { TeamMeta } from './meta';
 
 export const APPROVE_TOOL = 'approve_team';
 export const LAUNCH_TOOL = 'launch_member';
+export const RETIRE_TOOL = 'retire_member';
+export const RESUME_TOOL = 'resume_member';
+export const END_TOOL = 'end_team';
 
 export interface PromptInput {
   meta: TeamMeta;
@@ -23,6 +26,7 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir }: PromptInput)
       ? `The user approved the charter "${charter.template}" (in the team file). Keep the team within it, and tell the user before you change it.`
       : `The team has no approved charter yet. The templates are in ${templatesDir} (INDEX.md lists them; never edit them). Propose one to the user in the conversation (name the template, say who is on it and what you would change), end your turn, and call ${APPROVE_TOOL} with the template name after their yes. The plugin checks that the user said yes and refuses otherwise.`,
     `Paseo's own agent tools (create_agent, send_agent_prompt, ...) are off for this team. Start a charter member with ${LAUNCH_TOOL} (provider, model and brief come from the charter), then give it work with task_send. Work reaches members only as tasks; each answers with task_update. Their changes arrive as prompts, or call task_wait. agent_card shows who is who.`,
+    `A member that closes when done (the charter's "When done" column) retires on its own once its task is completed and its worktree is clean and pushed; you are told, or told why it stays. ${RETIRE_TOOL} retires one yourself, ${RESUME_TOOL} brings a retired one back (it keeps its conversation and branch), and ${END_TOOL} winds the team down, only when the user asks for it.`,
     'When a prompt starting "[team approval]" arrives, a member is waiting for the user to allow something. Tell the user in a line; you cannot answer it and must not try another way around it.',
     'The user watches your session and may type to you at any time; their instructions come first.',
   ].join('\n\n');

@@ -86,6 +86,7 @@ export function markCharterMember(charter: Charter, label: string, state: Charte
         member.agentId = launched.agentId;
         if (launched.paneSessionId) member.paneSessionId = launched.paneSessionId;
         else delete member.paneSessionId;
+        if (launched.worktree) member.checkout = launched.worktree;
       }
     }
   } else if (launched && state === 'active') {
@@ -102,6 +103,7 @@ export function markCharterMember(charter: Charter, label: string, state: Charte
       serverId: launched.serverId,
       agentId: launched.agentId,
       ...(launched.paneSessionId ? { paneSessionId: launched.paneSessionId } : {}),
+      ...(launched.worktree ? { checkout: launched.worktree } : {}),
     });
   }
 }

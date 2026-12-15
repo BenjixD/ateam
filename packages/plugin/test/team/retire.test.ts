@@ -1,0 +1,479 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { Retirer } from '../../server/team/retire';
+import { endTeamTool, resumeMemberTool, retireMemberTool } from '../../server/team/retireTools';
+import type { WindowManager } from '../../server/team/windows';
+import { createMemberWorktree, planWorktree, realPath } from '../../server/worktrees';
+import { hookAgent } from '../helpers/fakes';
+import { commitFile, git, makeRepo, type TestRepo } from '../helpers/repo';
+import { harness, member, type Harness } from '../helpers/tasks';
+
+let h: Harness;
+let r: TestRepo;
+let retirer: Retirer;
+let panes: { closed: Array<{ agentId: string; pane?: string }>; opened: Array<{ agentId: string; cwd: string }>; closeError?: Error };
+let timers: Array<{ fn: () => void; ms: number; canceled: boolean }>;
+let repoRoot: string;
+
+const windows = () => ({
+  close: async (agentId: string, pane?: string) => {
+    if (panes.closeError) throw panes.closeError;
+    panes.closed.push({ agentId, pane });
+  },
+  open: async (_paseo: unknown, request: { agentId: string; cwd: string }) => {
+    panes.opened.push(request);
+    return `PANE-${panes.opened.length + 1}`;
+  },
+}) as unknown as WindowManager;
+
+interface Options {
+  labels?: string[];
+  retire?: 'close' | 'keep';
+  provider?: string;
+}
+
+/** A team with an orchestrator and members that each work in a real git worktree (made through the fake Paseo). */
+async function setup(options: Options = {}): Promise<void> {
+  const labels = options.labels ?? ['coder'];
+  repoRoot = realPath(mkdtempSync(join(tmpdir(), 'agent-teams-retire-')));
+  r = makeRepo(repoRoot);
+  panes = { closed: [], opened: [] };
+  timers = [];
+  h = harness([], labels.map(label => member(label, { kind: 'developer', worktree: true, agent: options.provider as never })), {
+    service: { onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) },
+  });
+  h.paseo.worktreeRoot = r.worktrees;
+  h.paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Guess', directory: r.repo, metadata: {} });
+  retirer = new Retirer({
+    store: h.store, tasks: h.service, windows: windows(), openPanes: async () => true,
+    now: () => new Date('2026-12-14T10:00:00Z'),
+    schedule: (fn, ms) => {
+      const timer = { fn, ms, canceled: false };
+      timers.push(timer);
+      return () => { timer.canceled = true; };
+    },
+  });
+  const team = h.store.get('guess')!;
+  team.charter!.retire = options.retire ?? 'close';
+  team.directory = r.repo;
+  for (const label of labels) {
+    const plan = await planWorktree({ directory: r.repo, label, project: 'Guess' });
+    const worktree = await createMemberWorktree(h.paseo.api, plan, { project: 'Guess', label, directory: r.repo });
+    h.paseo.addAgent(`a-${label}`, { provider: options.provider ?? 'opencode' });
+    team.members.push({ label, serverId: 'srv_1', agentId: `a-${label}`, provider: options.provider ?? 'opencode', roleKind: 'developer', paneSessionId: 'PANE-1', worktree, addedAt: 'now' });
+    const planned = team.charter!.members.find(m => m.id === label)!;
+    Object.assign(planned, { agentId: `a-${label}`, serverId: 'srv_1', paneSessionId: 'PANE-1', checkout: worktree });
+  }
+  h.store.save(team);
+}
+
+afterEach(() => {
+  h?.cleanup();
+  if (repoRoot) rmSync(repoRoot, { recursive: true, force: true });
+});
+
+const agentOf = (label: string) => hookAgent({ id: `a-${label}`, metadata: { team: { project: 'Guess', label } } });
+const worktreeOf = (label: string) => h.store.get('guess')!.members.find(m => m.label === label)!.worktree!;
+const charterOf = (label: string) => h.store.get('guess')!.charter!.members.find(m => m.id === label)!;
+const toOrchestrator = () => [...h.paseo.sends.filter(s => s.agentId === 'a-orchestrator').map(s => s.text), ...notes()];
+const notes = () => {
+  const path = join(h.store.folder('guess'), 'notes.json');
+  return existsSync(path) ? [readFileSync(path, 'utf8')] : [];
+};
+const history = () => readFileSync(join(h.store.folder('guess'), 'HISTORY.md'), 'utf8');
+
+/** The orchestrator gives `label` a task and the member completes it. */
+async function giveAndComplete(label: string, message = 'Added a.txt and pushed feat/coder'): Promise<string> {
+  const [{ taskId }] = (await h.call('orchestrator', 'task_send', { to: label, message: 'do it' })).json;
+  await h.call(label, 'task_update', { taskId, state: 'completed', message });
+  return taskId;
+}
+
+describe('automatic retire', () => {
+  beforeEach(() => setup());
+
+  test('a member with a clean, pushed worktree retires at the end of its turn: pane closed, agent archived, worktree removed, charter updated', async () => {
+    const wt = worktreeOf('coder');
+    commitFile(wt.path, 'a.txt', true);
+    await giveAndComplete('coder', 'Added a.txt, PR https://github.com/o/r/pull/7');
+    expect(h.paseo.calls.archive).toEqual([]);
+
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+
+    expect(panes.closed).toEqual([{ agentId: 'a-coder', pane: 'PANE-1' }]);
+    expect(h.paseo.calls.archive).toEqual(['a-coder']);
+    expect(existsSync(wt.path)).toBe(false);
+    expect(git(r.repo, 'branch', '--list', 'feat/coder')).toContain('feat/coder');
+    const team = h.store.get('guess')!;
+    expect(team.members.map(m => m.label)).toEqual(['orchestrator']);
+    expect(charterOf('coder')).toMatchObject({
+      state: 'retired',
+      resume: { serverId: 'srv_1', agentId: 'a-coder', branch: 'feat/coder', retiredAt: '2026-12-14T10:00:00.000Z', summary: 'Added a.txt, PR https://github.com/o/r/pull/7' },
+      checkout: { branch: 'feat/coder' },
+    });
+    expect(history()).toContain('coder retired: Added a.txt');
+    const told = toOrchestrator().join('\n');
+    expect(told).toContain('coder finished: Added a.txt');
+    expect(told).toContain('worktree removed');
+    expect(told).toContain('branch feat/coder, PR https://github.com/o/r/pull/7');
+    expect(told).toContain('resume_member');
+    expect(h.store.teamFilePath('guess') && readFileSync(h.store.teamFilePath('guess'), 'utf8')).toContain('coder: retired');
+  });
+
+  test('it does not retire in the middle of the turn that completed the task', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await giveAndComplete('coder');
+    expect(h.store.get('guess')!.members.map(m => m.label)).toContain('coder');
+    expect(h.paseo.calls.archive).toEqual([]);
+  });
+
+  test('uncommitted work: it stays, the orchestrator is told once, and it retires once fixed', async () => {
+    const wt = worktreeOf('coder');
+    commitFile(wt.path, 'a.txt', true);
+    writeFileSync(join(wt.path, 'wip.txt'), 'x');
+    await giveAndComplete('coder');
+
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(panes.closed).toEqual([]);
+    expect(charterOf('coder').state).toBe('active');
+    expect(existsSync(wt.path)).toBe(true);
+    const told = toOrchestrator().join('\n');
+    expect(told.match(/coder finished but stays open: it has uncommitted or untracked files: commit them \(or discard them\) first\. It retires once that is fixed\./g)).toHaveLength(1);
+    expect(timers.filter(t => !t.canceled)).toHaveLength(1);
+
+    commitFile(wt.path, 'wip.txt', true);
+    timers.filter(t => !t.canceled).at(-1)!.fn();
+    for (let waited = 0; !h.paseo.calls.archive.length && waited < 5000; waited += 20) await new Promise(resolve => setTimeout(resolve, 20));
+    expect(h.paseo.calls.archive).toEqual(['a-coder']);
+    expect(charterOf('coder').state).toBe('retired');
+  });
+
+  test('unpushed work: it stays and the orchestrator is told which branch to push', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', false);
+    await giveAndComplete('coder');
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(toOrchestrator().join('\n')).toContain('coder finished but stays open: branch feat/coder is not on origin: push it');
+  });
+
+  test('a member that still holds another open task does not retire', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await h.call('orchestrator', 'task_send', { to: 'coder', message: 'second' });
+    await giveAndComplete('coder');
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(charterOf('coder').state).toBe('active');
+  });
+
+  test('a pane that cannot be closed leaves the member as it was', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await giveAndComplete('coder');
+    panes.closeError = new Error('iterm is gone');
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(h.store.get('guess')!.members.map(m => m.label)).toContain('coder');
+    expect(charterOf('coder')).toMatchObject({ state: 'active' });
+    expect(charterOf('coder').resume).toBeUndefined();
+    expect(toOrchestrator().join('\n')).toContain('its pane could not be closed (iterm is gone)');
+  });
+
+  test('an agent that cannot be archived leaves the member as it was', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await giveAndComplete('coder');
+    h.paseo.archiveError = new Error('daemon said no');
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+    expect(charterOf('coder').state).toBe('active');
+    expect(existsSync(worktreeOf('coder').path)).toBe(true);
+    expect(toOrchestrator().join('\n')).toContain('its agent could not be archived (daemon said no)');
+  });
+});
+
+describe('the retire policy', () => {
+  test('keep (the team default) never retires a finished member', async () => {
+    await setup({ retire: 'keep' });
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await giveAndComplete('coder');
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(charterOf('coder').state).toBe('active');
+  });
+
+  test('a member with retire: keep stays even when the team closes; one with retire: close goes when the team keeps nothing by kind', async () => {
+    await setup({ labels: ['coder', 'reviewer'] });
+    const team = h.store.get('guess')!;
+    team.charter!.members.find(m => m.id === 'coder')!.retire = 'keep';
+    h.store.save(team);
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    commitFile(worktreeOf('reviewer').path, 'b.txt', true);
+    await giveAndComplete('coder');
+    await giveAndComplete('reviewer');
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+    await retirer.onTurnEnd(h.paseo.api, agentOf('reviewer'));
+    expect(charterOf('coder').state).toBe('active');
+    expect(charterOf('reviewer').state).toBe('retired');
+  });
+
+  test('a member without a worktree retires with nothing to check', async () => {
+    await setup();
+    const team = h.store.get('guess')!;
+    delete team.members.find(m => m.label === 'coder')!.worktree;
+    h.store.save(team);
+    await giveAndComplete('coder');
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+    expect(h.paseo.calls.archive).toEqual(['a-coder']);
+    expect(toOrchestrator().join('\n')).not.toContain('worktree removed');
+  });
+});
+
+describe('retire_member', () => {
+  beforeEach(() => setup());
+  const run = (tool: ReturnType<typeof retireMemberTool>, as: string, input: Record<string, unknown>) =>
+    tool.execute(tool.input.parse(input), { agent: agentOf(as), paseo: h.paseo.api, signal: new AbortController().signal });
+
+  test('only the orchestrator may call it', async () => {
+    const result = await run(retireMemberTool(h.store, retirer), 'coder', { member: 'coder' });
+    expect(result).toMatchObject({ isError: true, text: 'Only the orchestrator can call retire_member.' });
+  });
+
+  test('retires a member whose worktree is clean and pushed, whatever its policy', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    const result = await run(retireMemberTool(h.store, retirer), 'orchestrator', { member: 'coder' });
+    expect(result.isError).toBeUndefined();
+    expect(JSON.parse(result.text!)).toMatchObject({ label: 'coder', retired: true, worktree: 'removed', branch: 'feat/coder' });
+    expect(charterOf('coder').state).toBe('retired');
+  });
+
+  test('says why when the worktree is not clean and pushed, and closes nothing', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', false);
+    const result = await run(retireMemberTool(h.store, retirer), 'orchestrator', { member: 'coder' });
+    expect(result).toMatchObject({ isError: true });
+    expect(result.text).toContain('branch feat/coder is not on origin: push it');
+    expect(h.paseo.calls.archive).toEqual([]);
+  });
+
+  test('open tasks keep it open unless they are canceled with it', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await h.call('orchestrator', 'task_send', { to: 'coder', message: 'unfinished' });
+    const refused = await run(retireMemberTool(h.store, retirer), 'orchestrator', { member: 'coder' });
+    expect(refused).toMatchObject({ isError: true });
+    expect(refused.text).toContain('it still holds open tasks (T-1)');
+    expect(charterOf('coder').state).toBe('active');
+
+    const done = await run(retireMemberTool(h.store, retirer), 'orchestrator', { member: 'coder', cancelOpenTasks: true });
+    expect(JSON.parse(done.text!)).toMatchObject({ retired: true, openTasks: ['T-1'] });
+    expect((await h.call('orchestrator', 'task_get', { taskId: 'T-1' })).json.state).toBe('canceled');
+  });
+
+  test('an unknown member and the orchestrator are refused', async () => {
+    expect((await run(retireMemberTool(h.store, retirer), 'orchestrator', { member: 'nobody' })).text).toContain('not on the team');
+    expect((await run(retireMemberTool(h.store, retirer), 'orchestrator', { member: 'orchestrator' })).text).toContain('end the team instead');
+  });
+
+  test('another member\'s worktree inside this one is a reason to keep', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    const team = h.store.get('guess')!;
+    team.members.push({ label: 'tester', serverId: 'srv_1', agentId: 'a-tester', provider: 'claude', addedAt: 'now', worktree: { path: join(worktreeOf('coder').path, 'sub'), branch: 'x', repo: r.repo } });
+    h.store.save(team);
+    const result = await run(retireMemberTool(h.store, retirer), 'orchestrator', { member: 'coder' });
+    expect(result.text).toContain('another member works in it');
+  });
+});
+
+describe('archived by hand', () => {
+  beforeEach(() => setup());
+
+  test('the charter member becomes retired with its resume info, the worktree is removed when clean and pushed, the orchestrator is told', async () => {
+    const wt = worktreeOf('coder');
+    commitFile(wt.path, 'a.txt', true);
+    await retirer.onArchived(h.paseo.api, agentOf('coder'));
+    expect(charterOf('coder')).toMatchObject({ state: 'retired', resume: { agentId: 'a-coder', branch: 'feat/coder' } });
+    expect(h.store.get('guess')!.members.map(m => m.label)).toEqual(['orchestrator']);
+    expect(existsSync(wt.path)).toBe(false);
+    expect(toOrchestrator().join('\n')).toContain('coder was archived in Paseo');
+    expect(history()).toContain('coder retired (archived by hand)');
+  });
+
+  test('a worktree with uncommitted work is kept and reported; open tasks stay assigned and are listed', async () => {
+    const wt = worktreeOf('coder');
+    writeFileSync(join(wt.path, 'wip.txt'), 'x');
+    await h.call('orchestrator', 'task_send', { to: 'coder', message: 'unfinished' });
+    await retirer.onArchived(h.paseo.api, agentOf('coder'));
+    expect(existsSync(wt.path)).toBe(true);
+    expect(charterOf('coder').state).toBe('retired');
+    const told = toOrchestrator().join('\n');
+    expect(told).toContain(`Its worktree ${wt.path} was kept: it has uncommitted or untracked files`);
+    expect(told).toContain('It still holds a task (T-1): resume it to hand it back, or task_cancel.');
+    expect((await h.call('orchestrator', 'task_get', { taskId: 'T-1' })).json.state).not.toBe('canceled');
+  });
+
+  test('an agent the plugin retired itself is not handled a second time', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await retirer.retire(h.paseo.api, 'guess', 'coder', { cause: 'requested' });
+    const before = toOrchestrator().length;
+    await retirer.onArchived(h.paseo.api, agentOf('coder'));
+    expect(toOrchestrator()).toHaveLength(before);
+    expect(history().match(/coder retired/g)).toHaveLength(1);
+  });
+
+  test('the orchestrator and agents outside a team are ignored', async () => {
+    await retirer.onArchived(h.paseo.api, agentOf('orchestrator'));
+    await retirer.onArchived(h.paseo.api, hookAgent({ id: 'stranger' }));
+    expect(h.store.get('guess')!.members).toHaveLength(2);
+  });
+});
+
+describe.each(['opencode', 'claude', 'codex'])('resume (%s)', provider => {
+  beforeEach(() => setup({ provider }));
+
+  test('unarchives the agent, makes the worktree again on its branch, marks it active and tells it why', async () => {
+    const wt = worktreeOf('coder');
+    commitFile(wt.path, 'a.txt', true);
+    await giveAndComplete('coder', 'Added a.txt');
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+    expect(existsSync(wt.path)).toBe(false);
+    h.paseo.sends.length = 0;
+
+    const outcome = await retirer.resume(h.paseo.api, 'guess', 'coder', 'the reviewer found a bug');
+
+    expect(h.paseo.calls.unarchive).toEqual(['a-coder']);
+    expect(existsSync(wt.path)).toBe(true);
+    expect(git(wt.path, 'branch', '--show-current').trim()).toBe('feat/coder');
+    expect(existsSync(join(wt.path, 'a.txt'))).toBe(true);
+    const team = h.store.get('guess')!;
+    const back = team.members.find(m => m.label === 'coder')!;
+    expect(back).toMatchObject({ agentId: 'a-coder', worktree: { path: wt.path, branch: 'feat/coder' } });
+    expect(back.worktree!.workspaceId).not.toBe(wt.workspaceId);
+    expect(charterOf('coder')).toMatchObject({ state: 'active', agentId: 'a-coder' });
+    expect(charterOf('coder').resume).toBeUndefined();
+    const [send] = h.paseo.sends;
+    expect(send).toMatchObject({ agentId: 'a-coder', options: { activeTurnBehavior: 'queue' } });
+    expect(send.text).toContain('You are back on the team "Guess", brought back by the orchestrator: the reviewer found a bug.');
+    expect(send.text).toContain(`Your worktree is ${wt.path} on the branch feat/coder`);
+    expect(outcome.paneSessionId).toBe(provider === 'opencode' ? 'PANE-2' : undefined);
+    expect(panes.opened).toHaveLength(provider === 'opencode' ? 1 : 0);
+    if (provider === 'opencode') expect(panes.opened[0].cwd).toBe(wt.path);
+    expect(h.paseo.agents.get('a-coder')!.metadata.team).toMatchObject({ project: 'Guess', label: 'coder' });
+  });
+
+  test('a retired member can be retired and resumed again', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await retirer.retire(h.paseo.api, 'guess', 'coder', { cause: 'requested' });
+    await retirer.resume(h.paseo.api, 'guess', 'coder');
+    const retired = await retirer.retire(h.paseo.api, 'guess', 'coder', { cause: 'requested' });
+    expect(retired.retired).toBe(true);
+  });
+});
+
+describe('resume: what is refused', () => {
+  beforeEach(() => setup());
+  const resume = (member: string) => retirer.resume(h.paseo.api, 'guess', member);
+
+  test('a member that is on the team, one that was never launched, and one that is not on the charter', async () => {
+    await expect(resume('coder')).rejects.toThrow('coder is on the team already');
+    const team = h.store.get('guess')!;
+    team.charter!.members.push(member('later', { state: 'planned' }));
+    h.store.save(team);
+    await expect(resume('later')).rejects.toThrow('later is planned, not retired: start it with launch_member');
+    await expect(resume('ghost')).rejects.toThrow('ghost is not on the charter');
+  });
+
+  test('a branch that is gone, or checked out elsewhere, is reported and nothing is left half done', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await retirer.retire(h.paseo.api, 'guess', 'coder', { cause: 'requested' });
+    git(r.repo, 'branch', '-D', 'feat/coder');
+    await expect(resume('coder')).rejects.toThrow(/feat\/coder of coder is gone/);
+    expect(h.store.get('guess')!.members.map(m => m.label)).toEqual(['orchestrator']);
+    expect(charterOf('coder').state).toBe('retired');
+    expect(h.paseo.calls.unarchive).toEqual([]);
+  });
+
+  test('a message that cannot be delivered puts it back to retired and removes the worktree made for it', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await retirer.retire(h.paseo.api, 'guess', 'coder', { cause: 'requested' });
+    h.paseo.sendError = new Error('daemon gone');
+    await expect(resume('coder')).rejects.toThrow(/Could not bring coder back: .*daemon gone/);
+    expect(charterOf('coder').state).toBe('retired');
+    expect(h.store.get('guess')!.members.map(m => m.label)).toEqual(['orchestrator']);
+  });
+
+  test('the tool is the orchestrator\'s, and hands the tasks it still held back to the member', async () => {
+    const tool = resumeMemberTool(h.store, retirer);
+    const as = (label: string, input: object) => tool.execute(tool.input.parse(input), { agent: agentOf(label), paseo: h.paseo.api, signal: new AbortController().signal });
+    expect((await as('coder', { member: 'coder' })).isError).toBe(true);
+    await h.call('orchestrator', 'task_send', { to: 'coder', message: 'unfinished' });
+    await retirer.onArchived(h.paseo.api, agentOf('coder'));
+    h.paseo.sends.length = 0;
+    const result = await as('orchestrator', { member: 'coder', reason: 'finish the task' });
+    expect(JSON.parse(result.text!)).toMatchObject({ label: 'coder', openTasks: ['T-1'] });
+    expect(h.paseo.sends[0].text).toContain('T-1');
+    expect(h.paseo.sends[0].text).toContain('unfinished');
+  });
+});
+
+describe('end the team', () => {
+  beforeEach(() => setup({ labels: ['coder', 'tester'] }));
+
+  test('retires every member, cancels their open tasks, archives the workspace and records the end', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    commitFile(worktreeOf('tester').path, 'b.txt', true);
+    await h.call('orchestrator', 'task_send', { to: 'tester', message: 'never finished' });
+
+    const outcome = await retirer.endTeam(h.paseo.api, 'guess');
+
+    expect(outcome).toMatchObject({ closed: ['coder', 'tester'], kept: [], worktreesKept: [], workspaceArchived: true });
+    expect(h.paseo.calls.archive.sort()).toEqual(['a-coder', 'a-tester']);
+    expect(h.paseo.calls.workspaceArchive).toContain('wks_1');
+    expect(h.store.get('guess')!.endedAt).toBe('2026-12-14T10:00:00.000Z');
+    expect(charterOf('tester').state).toBe('retired');
+    expect((await h.call('orchestrator', 'task_get', { taskId: 'T-1' })).json.state).toBe('canceled');
+    expect(history()).toContain('team ended: 2 members retired');
+  });
+
+  test('a member that cannot be closed is reported with the reason; the workspace and the orchestrator stay', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    commitFile(worktreeOf('tester').path, 'b.txt', false);
+
+    const outcome = await retirer.endTeam(h.paseo.api, 'guess');
+
+    expect(outcome.closed).toEqual(['coder']);
+    expect(outcome.kept).toEqual([{ label: 'tester', reason: 'branch feat/tester is not on origin: push it' }]);
+    expect(outcome.workspaceArchived).toBe(false);
+    expect(h.paseo.calls.workspaceArchive).not.toContain('wks_1');
+    expect(h.store.get('guess')!.endedAt).toBeUndefined();
+    expect(existsSync(worktreeOf('tester').path)).toBe(true);
+
+    git(worktreeOf('tester').path, 'push', '-q', 'origin', 'HEAD');
+    const again = await retirer.endTeam(h.paseo.api, 'guess');
+    expect(again).toMatchObject({ closed: ['tester'], kept: [], workspaceArchived: true });
+  });
+
+  test('a worktree Paseo will not remove is kept and listed, and the team still ends', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    git(r.repo, 'worktree', 'lock', worktreeOf('tester').path);
+    commitFile(worktreeOf('tester').path, 'b.txt', true);
+    const outcome = await retirer.endTeam(h.paseo.api, 'guess');
+    expect(outcome.kept).toEqual([{ label: 'tester', reason: 'the worktree is locked' }]);
+    expect(outcome.workspaceArchived).toBe(false);
+  });
+
+  test('from the tool the workspace is archived after a delay, so the answer is delivered first', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    commitFile(worktreeOf('tester').path, 'b.txt', true);
+    const tool = endTeamTool(h.store, retirer, 3_000);
+    const result = await tool.execute(tool.input.parse({}), { agent: agentOf('orchestrator'), paseo: h.paseo.api, signal: new AbortController().signal });
+    expect(JSON.parse(result.text!)).toMatchObject({ closed: ['coder', 'tester'], workspaceArchived: true });
+    expect(h.paseo.calls.workspaceArchive).not.toContain('wks_1');
+    const timer = timers.find(t => t.ms === 3_000)!;
+    timer.fn();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(h.paseo.calls.workspaceArchive).toContain('wks_1');
+    const refused = await tool.execute(tool.input.parse({}), { agent: agentOf('coder'), paseo: h.paseo.api, signal: new AbortController().signal });
+    expect(refused.isError).toBe(true);
+  });
+});
+

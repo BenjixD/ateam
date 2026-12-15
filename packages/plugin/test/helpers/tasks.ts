@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentToolContext, AgentToolDefinition } from '@getpaseo/plugin/server';
 import type { Charter, CharterMember, RosterMember, Team } from '../../server/projects';
-import { TaskService, TaskStore } from '../../server/tasks';
+import { TaskService, type TaskServiceDeps, TaskStore } from '../../server/tasks';
 import { taskTools } from '../../server/team/taskTools';
 import { TeamStore } from '../../server/team/store';
 import { fakePaseo, hookAgent, type FakePaseo } from './fakes';
@@ -34,7 +34,7 @@ export interface Harness {
 }
 
 /** A team "Guess" with an orchestrator, `labels` as members and the given charter (none: no link rules). */
-export function harness(labels: string[], members?: CharterMember[], options: { sleep?: (ms: number) => Promise<void>; pollMs?: number } = {}): Harness {
+export function harness(labels: string[], members?: CharterMember[], options: { sleep?: (ms: number) => Promise<void>; pollMs?: number; service?: Partial<TaskServiceDeps> } = {}): Harness {
   const root = mkdtempSync(join(tmpdir(), 'agent-teams-tasks-'));
   const store = new TeamStore(join(root, 'teams'));
   const team: Team = {
@@ -44,7 +44,7 @@ export function harness(labels: string[], members?: CharterMember[], options: { 
   };
   store.save(team);
   const paseo = fakePaseo('srv_1');
-  const service = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, pollMs: options.pollMs ?? 5, ...(options.sleep ? { sleep: options.sleep } : {}) });
+  const service = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, pollMs: options.pollMs ?? 5, ...(options.sleep ? { sleep: options.sleep } : {}), ...options.service });
   const tools = new Map<string, AgentToolDefinition>(taskTools(service).map(tool => [tool.name, tool]));
   return {
     root, store, paseo, service,

@@ -24,6 +24,7 @@
     "eval:guess-game": "esbuild eval/run.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/run.mjs && node eval-dist/run.mjs",
     "live:approvals": "esbuild eval/live/approvals.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/live-approvals.mjs && node eval-dist/live-approvals.mjs",
     "live:approve-team": "esbuild eval/live/approve-team.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/live-approve-team.mjs && node eval-dist/live-approve-team.mjs",
+    "live:retire": "esbuild eval/live/retire.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/live-retire.mjs && node eval-dist/live-retire.mjs",
     "measure": "esbuild eval/measure.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/measure.mjs && node eval-dist/measure.mjs"
   },
   "devDependencies": {

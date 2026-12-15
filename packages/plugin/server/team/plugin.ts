@@ -4,13 +4,15 @@ import type { PluginHookAgent, PluginHookRequests, PluginHookResult, PluginSessi
 import type { AgentToolDefinition } from '@getpaseo/plugin/server';
 import { markCharterMember } from '../teams/charter';
 import { slugify, ORCHESTRATOR_LABEL } from '../shared';
-import type { RosterMember, Team } from '../projects';
+import type { RosterMember, Team, WorktreeInfo } from '../projects';
+import { readWorkspaceWorktree } from '../worktrees';
 import { readTeamMeta, readWorkspaceTeam, teamMetaValue, type TeamMeta } from './meta';
 import { buildTeamPrompt } from './prompt';
 import type { TeamStore } from './store';
 import type { PolicyProvider } from './policy';
 import { baseProvider, ensureTeamProviders, isOpencode, toTeamProvider } from './providers';
 import { approvalSetup, needsStrictSetup } from './setup';
+import type { Retirer } from './retire';
 import type { WindowManager } from './windows';
 
 export interface PluginSettingsValues {
@@ -27,6 +29,8 @@ export interface TeamPluginDeps {
   /** The tools every team member gets (the task tools). */
   memberTools?: () => AgentToolDefinition[];
   templatesDir: () => Promise<string>;
+  /** Retires a member the user archived in Paseo (design 6.4). */
+  retirer?: Pick<Retirer, 'onArchived'>;
   log?: (message: string) => void;
   now?: () => Date;
 }
@@ -120,11 +124,13 @@ export class TeamPlugin {
     if (!meta || agent.background) return;
     const team = await this.ensureTeam(paseo, agent, meta);
     this.reserved.get(team.id)?.delete(meta.label);
+    const worktree = await this.worktreeOf(paseo, agent, team);
     const member: RosterMember = {
       label: meta.label,
       serverId: team.serverId,
       agentId: agent.id,
       provider: baseProvider(agent.provider),
+      ...(worktree ? { worktree } : {}),
       addedAt: this.now(),
     };
     this.record(team.id, member);
@@ -138,6 +144,20 @@ export class TeamPlugin {
       this.log(`${meta.label}: pane ${paneId} in group ${team.id}`);
     } catch (error) {
       this.log(`${meta.label}: could not open a pane: ${(error as Error).message}`);
+    }
+  }
+
+  /** The worktree the agent was created in, when it is a member's own (`launch_member`): its workspace says so in its metadata. */
+  private async worktreeOf(paseo: PaseoApi, agent: PluginHookAgent, team: Team): Promise<WorktreeInfo | undefined> {
+    if (!agent.workspaceId || agent.workspaceId === team.workspaceId) return undefined;
+    try {
+      const workspace = paseo.workspaces.ref(agent.workspaceId);
+      await workspace.refresh();
+      const info = readWorkspaceWorktree(workspace.metadata);
+      return info ? { path: workspace.directory ?? agent.cwd, branch: info.branch, repo: info.repo, workspaceId: agent.workspaceId } : undefined;
+    } catch (error) {
+      this.log(`could not read the workspace of ${agent.id}: ${(error as Error).message}`);
+      return undefined;
     }
   }
 
@@ -170,8 +190,21 @@ export class TeamPlugin {
       if (!member.paneSessionId) delete entry.paneSessionId;
       if (at >= 0) team.members[at] = entry;
       else team.members.push(entry);
+      delete team.endedAt;
       if (team.charter && member.label !== ORCHESTRATOR_LABEL) markCharterMember(team.charter, member.label, 'active', undefined, entry);
     });
+  }
+
+  /**
+   * `agent.archive.after`: a member the user archived by hand is retired (marked on the charter, its worktree removed if that
+   * loses nothing, the orchestrator told), then its pane closes. An agent the plugin retired is not on the roster any more.
+   */
+  async onArchived(agent: PluginHookAgent, paseo: PaseoApi): Promise<void> {
+    try {
+      await this.deps.retirer?.onArchived(paseo, agent);
+    } finally {
+      await this.onClosed(agent);
+    }
   }
 
   /** Closes the member's pane. Runs for both close and archive; a repeat finds no pane id and does nothing. */

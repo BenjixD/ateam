@@ -110,7 +110,7 @@ This replaces the idea of a "window manager" agent with deterministic code. An a
 
 1. `team start [<template>]` (plugin CLI command or Paseo screen): creates a Paseo workspace, creates the orchestrator agent with `metadata.team = { project, label: "orchestrator" }`, opens its pane (opencode only). By default the orchestrator runs as the opencode agent `orchestrator` (`~/.config/opencode/agents/orchestrator.md`: same tools as `build`, `anthropic/claude-opus-5-5#medium` to keep a long-lived orchestrator affordable), not the default `build`. Paseo selects the agent with `mode: "orchestrator"` but ignores the agent file's `model:` and uses its own default (S9), so `team start` always passes mode, model and thinking: `--provider opencode --mode orchestrator --model anthropic/claude-opus-5-5 --thinking medium`, or the create-call equivalent. `team start --provider claude|codex` starts a Claude or Codex orchestrator instead, with no pane.
 2. The orchestrator proposes a team from a template, as today (`docs/plans/team-templates.md` sections 2 to 4), with `codex` added to the member `agent` field (`claude` | `opencode` | `codex`). The user approves.
-3. `approve_team` (plugin tool) stores the charter (6.6) and `launch_member` creates a charter member as a Paseo agent: provider (opencode, Claude or Codex) and model from the charter, the brief as its first prompt, its label and role in metadata. Panes open per section 5.2. Built in phase 3 except worktrees (`worktree: true` is accepted and ignored with a note; phase 5).
+3. `approve_team` (plugin tool) stores the charter (6.6) and `launch_member` creates a charter member as a Paseo agent: provider (opencode, Claude or Codex) and model from the charter, the brief as its first prompt, its label and role in metadata. Panes open per section 5.2. Built in phase 3; `worktree: true` (charter member or argument) gives the member its own Paseo worktree and branch (phase 5, 6.4).
 
 ### 6.2 Tasks and A2A
 
@@ -183,7 +183,23 @@ Tool naming differs per provider and the policy reads all of it: `mcp__<server>_
 
 ### 6.4 Retire and resume
 
-Paseo has archive and resume. The plugin keeps the policy: on a completed task with the worktree clean and pushed, archive the agent (its pane, if any, closes via 5.2), mark the charter member `retired` with the Paseo agent id as resume info. Resume = unarchive and, for opencode, reopen the pane.
+**Built in phase 5** (`server/team/retire.ts`, `retireTools.ts`, `server/worktrees/`).
+
+**Worktrees.** `launch_member` with `worktree: true` (the charter member's wish, or the argument) creates a Paseo worktree workspace (`workspaces.create` with `source.kind: 'worktree'`, `action: 'branch-off'` from the team directory's HEAD) and starts the agent in it, for all three providers; for opencode the pane opens there too. Paseo shows these workspaces in its UI and puts them under `~/.paseo/worktrees/<hash>/<slug>`, not iterm-mcp's `<repo>-wt/<label>`. Naming is iterm-mcp's: slug `<label>` on branch `feat/<label>`, else `<project>-<label>` and `feat/<project>-<label>` when that is taken; a branch is never reused silently, and launching fails in a directory that is not a git repository with a commit. The worktree workspace carries `metadata.team = { project, worktree }`, which the plugin reads when the agent is created, so the roster entry (`worktree: { path, branch, repo, workspaceId }`) is never racy. The charter member keeps the same record as `checkout` after it retires, to resume from.
+
+**Retire policy.** `retire: close | keep` (team default, per member; `keep` overrides; defaults by kind: developer and research close, reviewer, watcher and communicator keep). When a task completes, the member is checked again at the end of its turn (never mid-turn) and retires if the policy is `close` and it has no other open task. It retires only if its worktree is clean and pushed (iterm-mcp's checks, same messages: uncommitted or untracked files, unpushed commits, a branch with no upstream). When it is not, the member stays open and the orchestrator gets one notice per reason (`[team] <label> finished but stays open: <reason>. It retires once that is fixed.`); the plugin rechecks after a minute and at the member's next turn end. A member with no worktree has nothing to check and retires on the policy alone.
+
+**Retire** = close the pane (opencode), archive the Paseo agent, mark the charter member `retired` with `resume = { serverId, agentId, branch, retiredAt, summary }` (the summary is the first line of its completion message), update `TEAM.md`, remove the worktree (Paseo's worktree archive, which keeps the branch and itself refuses a dirty directory; the plugin's own check runs first), add a line to `HISTORY.md` and tell the orchestrator what happened, with the branch and any PR link. If the pane or the agent cannot be closed the member goes back to `active` and the orchestrator is told why. The orchestrator can also retire a member itself with `retire_member`.
+
+**Open tasks.** A member with open tasks never retires by itself. `retire_member` refuses while it has some unless `cancelOpenTasks: true`, which cancels them and tells the senders; `end_team` cancels them. A member archived by hand keeps its open tasks: the notice says so, and `resume_member` hands them back (`task_cancel` drops them instead). Reason: archiving is the user's act and should not lose work; retiring on purpose is the orchestrator's decision about its own tasks.
+
+**Archived by hand.** `agent.archive.after` on a team member that is still on the roster marks the charter member `retired` with resume info, removes the roster entry (the pane closes through the existing hook), removes its worktree only if clean and pushed (else keeps it and says why), writes `HISTORY.md` and tells the orchestrator. An agent the plugin retired itself is not handled twice.
+
+**Resume** (`resume_member`). Paseo unarchives the agent when a message is sent to it, so the plugin sends the "you are back" prompt (why it is back, its open tasks) in queue mode. If the worktree directory is gone it is recreated first from the member's branch (`action: 'checkout'`; the workspace id is new, the agent keeps the old one). Then the charter member is `active` again, the roster entry is back, and for opencode the pane reopens in the worktree. A failed send puts the member back to `retired`. Same for all three providers; a retired member cannot be launched again with `launch_member`, only resumed.
+
+**Never delete work.** Worktree removal (retire, archive by hand, team end) is refused for uncommitted or unpushed work; the directory and branch stay and the reason goes to the orchestrator. Branches are never deleted. `git worktree remove` is never forced.
+
+**Team end** (`end_team` tool, `agent-teams team end [<project>]`, which calls the plugin's `team.end` RPC). Every member retires under the checks above (open tasks are cancelled; the team is ending). What could not be closed is reported with the reason, and the team keeps running (exit 1 from the CLI). When everyone closed, the team is marked ended, `HISTORY.md` gets a line and the team workspace is archived (from the tool, a few seconds after the answer, so the orchestrator can read it). This replaces iterm-mcp's teardown for teams.
 
 ### 6.5 Remote members
 
@@ -251,7 +267,8 @@ The charter is the team the user approved: a copy of a template's settings and m
 | `state` | `planned` \| `active` \| `retired`, unchanged |
 | **New:** `serverId`, `agentId` | The Paseo agent running the member, set at launch; always the pair (6.5). Replaces `Member.sessionId` (an iTerm pane) as the member's identity |
 | **New:** `paneSessionId` | The iTerm pane showing it; opencode members only (5.1), absent for Claude, Codex and remote members without SSH |
-| `resume` | Was `{ agent, sessionId, branch, retiredAt, summary }` for `claude --resume` / `opencode --session`. Becomes `{ serverId, agentId, branch, retiredAt, summary }`: resume is Paseo's unarchive (6.4), the same for every provider |
+| `resume` | Was `{ agent, sessionId, branch, retiredAt, summary }` for `claude --resume` / `opencode --session`. Becomes `{ serverId, agentId, branch, retiredAt, summary }`: resume is Paseo's unarchive (6.4), the same for every provider. Built in phase 5 |
+| **New:** `checkout` | Where its worktree was (`{ path, branch, repo, workspaceId }`), kept after retire for resume. Built in phase 5 |
 
 **What changes on Paseo.**
 
@@ -276,7 +293,7 @@ From the file list; not every file has been read, so treat the last column as a 
 | `tasks/` (2.0k) | **Moves** | `TaskService`, `TaskStore`, `TaskWaiter`, `MailBox`, `views`. `WorkerMonitor`, `paneTasks` → Paseo status and hooks |
 | `projects/` (1.3k) | **Moves** | `Member.sessionId` becomes `serverId` + `agentId` plus an optional `paneSessionId` (6.6) |
 | `teams/` (0.6k) | **Moves as is** | Pure code |
-| `worktrees/` (0.6k) | **Moves, smaller** | `prepare` → Paseo worktrees; retire checks and `history` stay |
+| `worktrees/` (0.6k) | **Moves, smaller (built, phase 5)** | `prepare` → Paseo worktrees (`server/worktrees/prepare.ts` names and creates them); retire checks, cleanup and `history` stay |
 | `events/` (0.7k) | **Moves** | Push to the user via Paseo notifications |
 | `auth/` (0.4k) | **Replaced** | Member tokens → Paseo agent identity. Expiring remote tokens stay only for option c (6.5) |
 | `protocol/` (0.4k) | **Moves** | Drop `itermMeta` |
@@ -308,7 +325,7 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 2. **agent-teams, skeleton:** plugin with `teams/`, charter and TEAM.md ported; `team start`; the window-manager hooks. Proves: orchestrator plus manually created opencode workers, each with a live pane, and a Claude and a Codex worker without one.
 3. **Tasks (built):** `tasks/` and `protocol/` ported; task tools via `defineAgentTool`; delivery and completion through Paseo for all three providers; `launch_member`; team tools auto-allowed in `agent.permission.before`; guess-game eval and token measure (`docs/evals.md` 2, 3, 6).
 4. **Approvals and external rules (built):** `agent.permission.before` policy by mode, role and provider; per-provider setup that fails closed; the orchestrator's half; the `approve_team` gate; `[team approval]` notices to the orchestrator (6.3).
-5. **Retire and resume, worktrees.**
+5. **Retire and resume, worktrees (built):** a Paseo worktree per member (`worktree: true`); the retire policy on task completion with iterm-mcp's clean-and-pushed checks; `retire_member`, `resume_member`, `end_team` and `agent-teams team end`; archive-by-hand handling; `HISTORY.md` and worktree cleanup; `members_retired` and `npm run live:retire` (`docs/evals.md`).
 6. **Remote members, option a** (6.5), after S7. Options b or c when a remote worker needs to send tasks.
 7. **iterm-mcp 2.0:** delete the moved and replaced code; slim the docs, skills and instructions.
 

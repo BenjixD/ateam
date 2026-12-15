@@ -4,9 +4,10 @@
 // orchestrator a prompt that approves the guess-game template and plays the game, answers the requests the
 // approval policy leaves to the user and, when the orchestrator is done, collects the team's state, every
 // agent's timeline and usage into the run folder, grades it (grade.ts) and removes the test agents and workspace.
+// Before it collects, it ends the team as the user would (`agent-teams team end`): every player retires, the workspace is archived.
 //
 // Run it from a terminal on your Mac, after `paseo plugin install "$PWD"` in packages/plugin. opencode players get a pane
-// in the team's iTerm group (the plugin opens it); the runner closes them when it deletes the agents.
+// in the team's iTerm group (the plugin opens it); ending the team closes them.
 import { execFile } from 'node:child_process';
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -15,7 +16,9 @@ import { promisify } from 'node:util';
 import { parseArgs } from 'node:util';
 import { createPaseoClient } from '@getpaseo/client';
 import { slugify, stateDir } from '../server/shared';
+import { endTeamViaDaemon } from '../server/team/endClient';
 import { startTeam, type OrchestratorProvider } from '../server/team/start';
+import { DEFAULT_ITERM_CLI } from '../shared/settings';
 import { grade } from './grade';
 import { renderReport } from './report';
 import { loadRun } from './runData';
@@ -82,15 +85,16 @@ async function main(argv: string[]): Promise<number> {
   if (![orchestrator, ...cycle].every(p => PROVIDERS.includes(p))) { process.stderr.write(`providers are ${PROVIDERS.join(', ')}\n`); return 2; }
   const players = Array.from({ length: count }, (_, i) => cycle[i % cycle.length]);
 
+  const url = values.url ?? process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws';
   const client = createPaseoClient({
-    url: values.url ?? process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws',
+    url,
     ...(process.env.PASEO_PASSWORD ? { password: process.env.PASEO_PASSWORD } : {}),
   });
   await client.connect();
   let passed = 0;
   try {
     for (let n = 1; n <= repeat; n++) {
-      const dir = await oneRun({ client, count, max, players, orchestrator, timeLimit, keep: Boolean(values.keep), n, repeat });
+      const dir = await oneRun({ client, count, max, players, orchestrator, timeLimit, keep: Boolean(values.keep), url, n, repeat });
       const report = grade(loadRun(dir));
       writeFileSync(join(dir, 'report.md'), renderReport(report));
       writeFileSync(join(dir, 'report.json'), JSON.stringify(report, null, 2) + '\n');
@@ -113,6 +117,7 @@ interface RunOptions {
   orchestrator: Provider;
   timeLimit: number;
   keep: boolean;
+  url: string;
   n: number;
   repeat: number;
 }
@@ -163,6 +168,7 @@ async function oneRun(o: RunOptions): Promise<string> {
   await sleep(3000);
   await watcher.stop();
 
+  await endTeam(dir, project, teamId, o.url);
   await collect(o.client, dir, teamId, started.workspaceId);
   if (!o.keep) await cleanUp(o.client, started.workspaceId, teamId);
   return dir;
@@ -245,6 +251,22 @@ async function waitForOrchestrator(client: RunOptions['client'], agentId: string
   void watcher;
 }
 
+/** Ends the team the way the user does (the plugin's `team.end`, which `agent-teams team end` calls), then lists what is left of its iTerm group. */
+async function endTeam(dir: string, project: string, teamId: string, url: string): Promise<void> {
+  try {
+    const outcome = await endTeamViaDaemon(project, url);
+    writeFileSync(join(dir, 'end.json'), JSON.stringify(outcome, null, 2) + '\n');
+    process.stdout.write(`   team ended: ${outcome.closed.length} retired${outcome.kept.length ? `, ${outcome.kept.length} stay (${outcome.kept.map(k => `${k.label}: ${k.reason}`).join('; ')})` : ''}, workspace ${outcome.workspaceArchived ? 'archived' : 'kept'}\n`);
+  } catch (error) {
+    writeFileSync(join(dir, 'end.json'), JSON.stringify({ error: (error as Error).message }) + '\n');
+    process.stdout.write(`   could not end the team: ${(error as Error).message}\n`);
+  }
+  await sleep(3000);
+  const cli = process.env.ITERM_MCP_CLI ?? DEFAULT_ITERM_CLI;
+  const panes = await run('node', [cli, 'pane', 'list', '--group', teamId, '--json']).then(r => r.stdout, error => JSON.stringify({ error: (error as Error).message }));
+  writeFileSync(join(dir, 'panes.json'), panes.trim() + '\n');
+}
+
 /** Copies what the grader reads into the run folder: the team's state, and every agent's timeline. */
 async function collect(client: RunOptions['client'], dir: string, teamId: string, workspaceId: string): Promise<void> {
   const state = join(stateDir(), 'teams', teamId);
@@ -256,7 +278,7 @@ async function collect(client: RunOptions['client'], dir: string, teamId: string
   for (const agent of agents) {
     const out = await run('paseo', ['logs', agent.id, '--json', '--tail', '10000'], { maxBuffer: 256 * 1024 * 1024 }).then(r => r.stdout, () => '{}');
     writeFileSync(join(dir, 'timelines', `${agent.id}.json`), out);
-    summary.push({ agentId: agent.id, title: agent.title, provider: agent.provider, status: agent.status, metadata: agent.metadata, mode: agent.currentModeId, usage: agent.lastUsage ?? null });
+    summary.push({ agentId: agent.id, title: agent.title, provider: agent.provider, status: agent.status, archivedAt: agent.archivedAt ?? null, metadata: agent.metadata, mode: agent.currentModeId, usage: agent.lastUsage ?? null });
   }
   writeFileSync(join(dir, 'agents.json'), JSON.stringify(summary, null, 2) + '\n');
 }

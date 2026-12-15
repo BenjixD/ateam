@@ -17,6 +17,8 @@ import { buildTeamPrompt } from '../server/team/prompt';
 import { ORCHESTRATION_TOOLS } from '../server/team/providers';
 import { TeamStore } from '../server/team/store';
 import { agentCardTool, taskTools } from '../server/team/taskTools';
+import { Retirer } from '../server/team/retire';
+import { endTeamTool, resumeMemberTool, retireMemberTool } from '../server/team/retireTools';
 import { approveTeamTool } from '../server/team/tools';
 import { buildCharter, markCharterMember } from '../server/teams';
 import { parseTemplate } from '../server/teams/format';
@@ -65,7 +67,9 @@ try {
   const store = new TeamStore(join(dir, 'teams'));
   const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store });
   const member = taskTools(tasks);
-  const orchestrator = [...member, approveTeamTool(store, async () => dir), launchMemberTool({ store, tasks }), agentCardTool(tasks)];
+  // Only the tools' schemas are measured: the retirer never runs.
+  const retirer = new Retirer({ store, tasks, windows: {} as never, openPanes: async () => false });
+  const orchestrator = [...member, approveTeamTool(store, async () => dir), launchMemberTool({ store, tasks }), agentCardTool(tasks), retireMemberTool(store, retirer), resumeMemberTool(store, retirer), endTeamTool(store, retirer)];
 
   for (const [form, name] of FORMS) {
     add('every turn: plugin tools', `members: ${member.length} tools, ${form}`, toolsList(member, name));

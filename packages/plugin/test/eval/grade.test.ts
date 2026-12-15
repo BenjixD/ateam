@@ -30,6 +30,12 @@ interface Options {
   answerAsker?: string;
   /** A question to p1 that the orchestrator cancelled before it was answered. */
   canceledQuestion?: boolean;
+  /** The runner did not end the team: the players are still on the roster and running. */
+  notEnded?: boolean;
+  /** Left over after the team ended. */
+  panesLeft?: number;
+  /** Players that stayed open when the team ended (listed by `end`), and so are not retired or archived. */
+  stayed?: string[];
 }
 
 /** A finished, passing run on disk, with changes. */
@@ -55,10 +61,20 @@ function makeRun(options: Options = {}): string {
     charter: { template: 'guess-game', approval: 'approve-all', retire: 'never' as never, external: 'ask', externalTools: [], externalRead: [], approvedAt: '2026-12-14T10:00:00.000Z', members: [] },
     members: [
       { label: 'orchestrator', serverId: 's', agentId: 'a-o', provider: 'opencode-team/x', paneSessionId: 'pane-o', addedAt: '' },
-      { label: 'p1', serverId: 's', agentId: 'a-p1', provider: 'opencode-team/x', paneSessionId: 'pane-1', addedAt: '' },
-      { label: 'p2', serverId: 's', agentId: 'a-p2', provider: options.p2Provider ?? 'claude-team/x', addedAt: '' },
+      ...labels.filter(label => options.notEnded || options.stayed?.includes(label)).map(label =>
+        ({ label, serverId: 's', agentId: `a-${label}`, provider: label === 'p1' ? 'opencode-team/x' : options.p2Provider ?? 'claude-team/x', ...(label === 'p1' ? { paneSessionId: 'pane-1' } : {}), addedAt: '' })),
     ],
   };
+  team.charter!.members = labels.map(label => ({
+    id: label, role: 'Player', worktree: false, checks: [], start: 'now' as const, serverId: 's', agentId: `a-${label}`,
+    state: options.notEnded || options.stayed?.includes(label) ? 'active' as const : 'retired' as const,
+    ...(options.notEnded || options.stayed?.includes(label) ? {} : { resume: { serverId: 's', agentId: `a-${label}`, retiredAt: '2026-12-14T11:00:00.000Z' } }),
+  }));
+  const ended = !options.notEnded;
+  if (ended) {
+    writeFileSync(join(dir, 'end.json'), JSON.stringify({ closed: labels.filter(l => !options.stayed?.includes(l)), kept: (options.stayed ?? []).map(label => ({ label, reason: 'it has uncommitted or untracked files' })), worktreesKept: [], workspaceArchived: !options.stayed?.length }));
+    writeFileSync(join(dir, 'panes.json'), JSON.stringify(Array.from({ length: options.panesLeft ?? 0 }, (_, i) => ({ sessionId: `pane-${i}` }))));
+  }
   mkdirSync(join(dir, 'team'), { recursive: true });
   writeFileSync(join(dir, 'team', 'team.json'), JSON.stringify(team));
   writeFileSync(join(dir, 'team', 'TEAM.md'), '| orchestrator | x |\n| p1 | x |\n| p2 | x |\n');
@@ -76,10 +92,11 @@ function makeRun(options: Options = {}): string {
     store.update('guess', task.id, { by: 'orchestrator', state: 'TASK_STATE_CANCELED', message: 'disregard' } as never);
   }
 
+  const archived = (label: string) => (options.notEnded || options.stayed?.includes(label) ? {} : { archivedAt: '2026-12-14T11:00:00.000Z' });
   const agents = [
     { agentId: 'a-o', title: 'orchestrator', provider: 'opencode-team/x', metadata: { team: { project: 'guess', label: 'orchestrator', paneSessionId: 'pane-o' } } },
-    { agentId: 'a-p1', title: 'p1', provider: 'opencode-team/x', metadata: { team: { project: 'guess', label: 'p1', paneSessionId: 'pane-1' } } },
-    { agentId: 'a-p2', title: 'p2', provider: options.p2Provider ?? 'claude-team/x', metadata: { team: { project: 'guess', label: 'p2', ...(options.p2Pane === null || options.p2Pane === undefined ? {} : { paneSessionId: options.p2Pane }) } } },
+    { agentId: 'a-p1', title: 'p1', provider: 'opencode-team/x', ...archived('p1'), metadata: { team: { project: 'guess', label: 'p1', paneSessionId: 'pane-1' } } },
+    { agentId: 'a-p2', title: 'p2', provider: options.p2Provider ?? 'claude-team/x', ...archived('p2'), metadata: { team: { project: 'guess', label: 'p2', ...(options.p2Pane === null || options.p2Pane === undefined ? {} : { paneSessionId: options.p2Pane }) } } },
   ];
   writeFileSync(join(dir, 'agents.json'), JSON.stringify(agents));
   mkdirSync(join(dir, 'timelines'));
@@ -106,6 +123,39 @@ function makeRun(options: Options = {}): string {
 
 const result = (options?: Options) => grade(loadRun(makeRun(options)));
 const check = (report: ReturnType<typeof grade>, id: string) => report.checks.find(c => c.id === id)!;
+
+describe('members_retired', () => {
+  it('passes when every player retired, its agent is archived and no session is left', () => {
+    expect(check(result(), 'members_retired')).toMatchObject({ pass: true, severity: 'warn' });
+    expect(check(result(), 'all_players_launched').pass).toBe(true);
+    expect(check(result(), 'team_file').pass).toBe(true);
+  });
+
+  it('fails when the team was not ended', () => {
+    const c = check(result({ notEnded: true }), 'members_retired');
+    expect(c.pass).toBe(false);
+    expect(c.detail).toContain('did not end the team');
+    expect(c.detail).toContain('not retired on the charter: p1, p2');
+    expect(c.detail).toContain('not archived: p1, p2');
+  });
+
+  it('fails when a session is left in the group', () => {
+    const c = check(result({ panesLeft: 1 }), 'members_retired');
+    expect(c).toMatchObject({ pass: false });
+    expect(c.detail).toContain('1 session(s) left in the team\'s group');
+  });
+
+  it('names the players that stayed open and why', () => {
+    const c = check(result({ stayed: ['p2'] }), 'members_retired');
+    expect(c.pass).toBe(false);
+    expect(c.detail).toContain('stay open: p2 (it has uncommitted or untracked files)');
+    expect(c.detail).toContain('not retired on the charter: p2');
+  });
+
+  it('a run that was never ended still counts its players as launched', () => {
+    expect(check(result({ notEnded: true }), 'all_players_launched').pass).toBe(true);
+  });
+});
 
 describe('rules', () => {
   it('flags digits, number words and maths-like questions', () => {

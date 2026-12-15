@@ -1,4 +1,4 @@
-export { TaskService, queueDelivery, type Deliver } from './TaskService';
+export { TaskService, queueDelivery, type Deliver, type TaskServiceDeps } from './TaskService';
 export { TaskStore } from './TaskStore';
 export { MailBox } from './MailBox';
 export { Presence } from './Presence';

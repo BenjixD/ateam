@@ -39,13 +39,15 @@ export const queueDelivery: Deliver = async (paseo, target, text, source) => {
   });
 };
 
-interface TaskServiceDeps {
+export interface TaskServiceDeps {
   store: TaskStore;
   teams: TeamStore;
   deliver?: Deliver;
   mail?: MailBox;
   presence?: Presence;
   now?: () => number;
+  /** A member's task became completed (`message` is its result): the retire policy listens (design 6.4). */
+  onCompleted?: (event: { team: Team; label: string; taskId: string; message: string }) => void;
   sleep?: (ms: number) => Promise<void>;
   /** How often task_wait looks at the event log. Default 250. */
   pollMs?: number;
@@ -122,6 +124,7 @@ export class TaskService {
   private readonly waiter: TaskWaiter;
   private readonly now: () => number;
   private readonly log: (message: string) => void;
+  private readonly onCompleted?: TaskServiceDeps['onCompleted'];
   /** Open tasks already reminded about: id -> the status timestamp of the reminder. */
   private readonly reminded = new Map<string, string>();
   /** Notes about the user steering a worker, kept for the orchestrator until it can read them. */
@@ -137,6 +140,7 @@ export class TaskService {
     this.presence = deps.presence ?? new Presence();
     this.now = deps.now ?? Date.now;
     this.log = deps.log ?? (() => {});
+    this.onCompleted = deps.onCompleted;
     this.waiter = new TaskWaiter({
       store: this.store,
       readTask: (caller, taskId) => this.readTask(caller, taskId),
@@ -392,6 +396,13 @@ export class TaskService {
       const warning = await this.tell(paseo, caller.team, meta.from, { immediate: false });
       if (warning) result.warning = warning;
     }
+    if (state === 'completed') {
+      try {
+        this.onCompleted?.({ team: caller.team, label: caller.label, taskId, message: message ?? '' });
+      } catch (error) {
+        this.log(`could not note the completion of ${taskId}: ${(error as Error).message}`);
+      }
+    }
     return result;
   }
 
@@ -443,6 +454,45 @@ export class TaskService {
     } finally {
       this.presence.waitEnded(caller.agentId);
     }
+  }
+
+  /** The tasks assigned to `label` that are not finished. */
+  openTasksOf(teamId: string, label: string): Task[] {
+    return this.store.list(teamId, { to: label }).filter(task => isOpen(task.status.state));
+  }
+
+  /** Cancels the open tasks assigned to `label` (it is leaving the team) and tells their senders. Returns the task ids. */
+  async cancelOpenTasks(paseo: PaseoApi, team: Team, label: string, reason: string): Promise<string[]> {
+    const open = this.openTasksOf(team.id, label);
+    for (const task of open) {
+      this.store.update(team.id, task.id, { by: ORCHESTRATOR_LABEL, state: toTaskState('canceled'), message: reason });
+      const sender = teamMeta(task).from;
+      this.mail.notify(team.id, sender, task.id);
+      const warning = await this.tell(paseo, team, sender, { immediate: false });
+      if (warning) this.log(warning);
+    }
+    return open.map(task => task.id);
+  }
+
+  /** Queues `text` for `label` as the plugin's own prompt, followed by the tasks still open for it. Throws if it cannot be queued. */
+  async welcomeBack(paseo: PaseoApi, team: Team, label: string, text: string): Promise<string[]> {
+    const member = this.memberOf(team, label);
+    if (!member) throw new Error(`${label} is not on the team.`);
+    const open = this.openTasksOf(team.id, label).reverse();
+    const prompt = [text, ...(open.length ? [noticePrompt(label, open)] : [])].join('\n\n');
+    this.presence.expectTurn(member.agentId);
+    await this.deliver(paseo, member, prompt);
+    if (open.length) {
+      this.mail.markRead(team.id, label, open.map(task => task.id));
+      this.mail.pushed(team.id, label, open.map(task => task.id));
+    }
+    return open.map(task => task.id);
+  }
+
+  /** Tells the orchestrator something happened: at once if it is idle, else in its task_wait result or after its turn. */
+  async notifyOrchestrator(paseo: PaseoApi, team: Team, text: string): Promise<void> {
+    this.addNote(team.id, text);
+    await this.notifyNotes(paseo, team);
   }
 
   /** Agent Card(s): one member's, or the whole team's. */

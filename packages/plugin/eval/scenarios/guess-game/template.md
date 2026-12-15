@@ -3,6 +3,7 @@ format: 1
 name: guess-game
 description: Three players each hold a secret number; the orchestrator finds them with everyday yes/no questions, only through tasks. The guess-game eval's team
 approval: approve-all
+retire: keep
 ---
 The team plays a guessing game. Each player picks a secret number and keeps it to
 itself. The orchestrator has to find every player's number, but may never ask
