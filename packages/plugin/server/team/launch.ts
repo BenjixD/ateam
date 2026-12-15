@@ -66,7 +66,7 @@ export function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchIn
   const destinations = member.kind === 'communicator' ? destinationsBrief(team.charter!.destinations) : undefined;
   const text = [
     `You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`,
-    worktree ? `You work in your own git worktree ${worktree.path} on the branch ${worktree.branch}; stay in it. Commit your work, push the branch and open a pull request before you report a task done: your worktree is only closed once everything is pushed.` : undefined,
+    worktree ? `You work in your own git worktree ${worktree.path} on the branch ${worktree.branch}; stay in it. Commit your work and push the branch before you report a task done (and open a pull request when the repository is on GitHub): your worktree is only closed once everything is pushed.` : undefined,
     member.context,
     given,
     destinations,

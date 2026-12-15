@@ -108,13 +108,13 @@ All six: **Change**. The prompt says "Fan out this plan into iTerm workers"; it 
 | `ITERM_MCP_TRACE` | Keep | The orchestrator still has pane tools (design 5.2); their calls are still traced and merged by the grader |
 | `--target` | Change | Points at an agent-teams checkout, installed with `paseo plugin install`; the grader still comes from the checkout you run in |
 
-Lands with **phase 3** (all three providers). Phase 2 runs it partially: launch, team file, panes, no tasks. Phase 4 adds approval checks, phase 5 the retire check.
+Lands with **phase 3** (all three providers). Phase 2 runs it partially: launch, team file, panes, no tasks. Phase 4 adds approval checks, phase 5 the retire check (built, below).
 
 **Built in phase 3** (`packages/plugin/eval/`, one command: `npm run eval:guess-game -- --players 3 [--providers opencode,claude,codex] [--repeat N]`):
 
 - The runner starts a team on the running daemon from `eval/scenarios/guess-game/template.md` (a copy with `agent:` / `model:` per player), with an unattended orchestrator prompt (`team start --prompt-file`). The orchestrator plays only through tasks. The runner acts as the user: it allows players' permission requests and records usage. It then collects the run folder (task log from the plugin's `tasks/*.json`, agents' timelines from `paseo logs`, `lastUsage`), grades it, and deletes its agents, workspace, panes and team state.
 - The template is kept with the eval, not in the shipped `templates/`, so the samples test lists only real templates.
-- New checks: `no_interrupted_turns`, `paseo_tools_off`, `panes_match_providers`; also `tasks_closed` (warn). `members_retired` waits for phase 5; `messages_submitted` has no counterpart (there are no typed pane pointers).
+- New checks: `no_interrupted_turns`, `paseo_tools_off`, `panes_match_providers`; also `tasks_closed` (warn). `members_retired` landed in phase 5; `messages_submitted` has no counterpart (there are no typed pane pointers).
 - A task the orchestrator cancelled before its player answered is not owed an answer (`sender_seen`), and a player answering a task cancelled a moment before is a race, not a `no_tool_errors` fault. `question_rules` still fails the orchestrator for a number word in a question even if it cancels it.
 - New metrics: `mergedReplies` (answers given together with another: opencode and Codex merge queued messages into one turn, S4), `tasksCreated`, `approvalsSeen`, `totalCostUsd` (all agents).
 - Paseo reports usage per agent as a last snapshot: running totals for opencode, the last turn's tokens and a running cost for Claude, no cost for Codex. Compare the orchestrator, not the players across providers.
@@ -122,6 +122,11 @@ Lands with **phase 3** (all three providers). Phase 2 runs it partially: launch,
 **Phase 4** (approvals). The guess-game template is `approval: approve-all`, and the runner starts its orchestrator with `--unattended` (no one says yes to `approve_team`); it still answers whatever the policy leaves to the user. `approvalsSeen` counts requests the runner saw pending, which includes ones the plugin allowed a few ms later, so 0 to 2 per run is normal. Run on 2026-12-14 at machine load 6 to 11 (other opencode sessions running; iterm-mcp's baseline worker had not finished): `--players 3` opencode, 4 of 6 runs passed. The 2 failures were the orchestrator's play, not the policy (it reported a wrong number for one player; it put "five" in a question): the plugin log shows every team tool and shell call allowed. Cost per run $0.21 to $0.27 for the orchestrator, 44 to 66 s. `npm run measure`: paid every turn, member ~2,875 tok (was ~2,783), orchestrator ~2,894 (was ~2,814): the member prompt grew by the posting rule (2,121 B to 2,490 B) and the orchestrator's by the `[team approval]` and approval-gate text.
 
 Live checks of the policy are `npm run live:approvals -- <mode> [providers]` (a worker and a communicator per provider, a fake external MCP server named `atlassian` whose tools do nothing, nothing posted anywhere) and `npm run live:approve-team -- <provider>`; results are in the phase 4 PR.
+
+**Built in phase 5:**
+
+- `members_retired` (WARN) in `eval/grade.ts`: after the run the runner ends the team as the user does (the plugin's `team.end`, the call `agent-teams team end` makes) and writes `end.json` and the sessions left in the team's iTerm group (`panes.json`). The check passes when every launched player is `retired` on the charter with resume info, its agent is archived, nothing stayed open and no session is left in the group. Players that retired are found through the charter, so `all_players_launched` and `team_file` still see them. The guess-game template says `retire: keep` so players are not retired mid-game; ending the team retires them.
+- `npm run live:retire` (`eval/live/retire.ts`) is the Retire and resume eval. It runs on this Mac in a throwaway repo whose `origin` is a local bare repo and checks, from the plugin's state, Paseo, git and iTerm: a worktree per member for opencode, Claude and Codex (the agent's cwd and the opencode pane's cwd), automatic retire of a clean, pushed member (agent archived, pane closed, worktree removed, branch kept), no retire of a member with an uncommitted file (and the orchestrator told why), resume of each provider, a member archived by hand, `team end` refusing while a member is dirty and then archiving the workspace, and what is left (worktrees, panes, charter, HISTORY.md).
 
 ### Per check (`src/eval/grade.ts`)
 
@@ -148,7 +153,7 @@ Live checks of the policy are `npm run live:approvals -- <mode> [providers]` (a 
 | single_launch | WARN | Change | One `launch_member` call (or the charter's `start: now` launch) for all players |
 | parallel_messaging | WARN | Move | Batch `task_send` |
 | questions_via_tasks | WARN | Change | Also flag Paseo's `send_agent_prompt` (should be off, design 3) and typing into a member pane |
-| panes_closed | WARN | Change | Becomes `members_retired`: agents archived, charter members `retired`, and no session left in the group (`iterm-mcp pane list --group --json`; look at sessions, not windows, S6). Phase 5 |
+| panes_closed | WARN | Change | Became `members_retired` (built, phase 5): agents archived, charter members `retired`, and no session left in the group (`iterm-mcp pane list --group --json`; look at sessions, not windows, S6) |
 | no_check_ins | WARN | Move | Transcript text |
 | orchestrator_did_no_work | WARN | Change | Anchored on `launch_member`, not `launch_agents`; Codex tool names |
 
@@ -183,7 +188,7 @@ Totals: Move 6, Change 15, Drop 3. New metric: `mergedReplies` (queued prompts a
 | Scroll a pane; orchestrator notices `looksScrolled` | Drop | Screen reading goes (`paneState`, design 7) |
 | Unanswered permission prompt, orchestrator names it | Change | Comes from `agent.permission.before` and Paseo attention, per approval mode. Phase 4 |
 | Type into a player's pane; treated as the user | Change | S2: turn shows in Paseo; plugin tells the orchestrator; plugin sends queue behind it. Phase 3 |
-| Ask to close finished players; asks first | Change | Retire policy (6.4). Phase 5 |
+| Ask to close finished players; asks first | Change | Retire policy (6.4): a finished member retires by itself when its worktree is clean and pushed; the orchestrator is told, never asked. Built in phase 5 |
 | Click other windows; sends reach the right panes | Keep | Pane targeting is the shim's job |
 
 ## 3. Token measurement
@@ -236,7 +241,7 @@ agent-teams needs its own budgets: plugin tool schemas as each provider receives
 | Queue-mode delivery | Plugin sends never cancel a running turn, including a user turn typed in the pane (S2, S4); task state comes from `task_update`, not reply count | 3 |
 | User steering | Typing in a member pane is reported to the orchestrator | 3 |
 | Approvals | Three modes x three providers; plugin's own team tools always allowed for Claude and Codex (S3); external-posting rules with each provider's tool name form | 4 |
-| Retire and resume | Clean, pushed worktree → archived, member `retired`; resume unarchives and reopens the pane | 5 |
+| Retire and resume | Clean, pushed worktree → archived, member `retired`; resume unarchives and reopens the pane | 5 (built: `npm run live:retire`, below) |
 | Remote members, option a | A member on a connected host answers tasks by reply; finish notification becomes the task result (S7) | 6 |
 | Shim routing subset | dev-server plus the negative controls, against iterm-mcp 2.0 with only iterm-spawn | 7 |
 
