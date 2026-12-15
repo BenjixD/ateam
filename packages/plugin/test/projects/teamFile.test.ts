@@ -112,7 +112,7 @@ describe('TEAM.md: worktrees and retired members', () => {
     const text = withCharter(team => {
       team.members.push(member('coder-1', { worktree: { path: '/wt/coder-1', branch: 'feat/coder-1', repo: '/repo' } }));
       markCharterMember(team.charter!, 'coder-1', 'active', undefined, team.members[1]);
-      markCharterMember(team.charter!, 'reviewer', 'retired', { serverId: 'srv_1', agentId: 'a-r', branch: 'feat/reviewer', retiredAt: '2026-12-11T15:30:00.000Z', summary: 'Reviewed the PR' });
+      markCharterMember(team.charter!, 'reviewer-1', 'retired', { serverId: 'srv_1', agentId: 'a-r', branch: 'feat/reviewer', retiredAt: '2026-12-11T15:30:00.000Z', summary: 'Reviewed the PR' });
     });
     expect(text).toContain('## Worktrees and retired members');
     expect(text).toContain('- coder-1: worktree /wt/coder-1, branch feat/coder-1');
