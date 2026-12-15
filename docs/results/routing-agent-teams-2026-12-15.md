@@ -86,6 +86,10 @@ The one miss: Codex on `sequential-feature` proposed two coders and a reviewer f
 - **Handoffs** are now `launch_member`, `task_send`, a subagent or a team proposal. On the `delegate` scenarios Claude and opencode handed off (a subagent, or a proposal of a member after reading the team file and the templates) and did no work of their own, in all 42 runs.
 - **New:** Codex. Run it before relying on `team-start` there.
 
+## After the rebase
+
+The branch was rebased onto `main` after phase 6 (remote members) merged, which changed `launch_member` and the plugin's wiring. Typecheck, build and the 783 unit tests pass. The full eval was not run again (the $40 line); a smoke of four runs on the rebased code (`delegate-fn-live` and `fanout-plan`, Claude and opencode, one each, $0.66, load 93 because other work was running) passed 4/4.
+
 ## Not done
 
 - Codex was run once per scenario (as asked), so its rates have no variance estimate. The six failures are one cause, so a second run would likely land near 24 of 30.
