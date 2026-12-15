@@ -1,0 +1,93 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { TaskStore } from '../../server/tasks/TaskStore';
+import { MailBox, mailText } from '../../server/tasks/MailBox';
+import { decodeCursor, encodeCursor } from '../../server/tasks/EventLog';
+
+let root: string;
+let store: TaskStore;
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'agent-teams-store-')); store = new TaskStore(id => join(root, id)); });
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+describe('TaskStore', () => {
+  test('numbers tasks T-1, T-2, ... and keeps them across a new store (restart)', () => {
+    store.create('t', { from: 'orchestrator', to: 'a', message: 'one' });
+    store.create('t', { from: 'orchestrator', to: 'b', message: 'two' });
+    const again = new TaskStore(id => join(root, id));
+    expect(again.get('t', 'T-2')?.history?.[0].parts[0].text).toBe('two');
+    expect(again.create('t', { from: 'orchestrator', to: 'a', message: 'three' }).id).toBe('T-3');
+  });
+
+  test('an update sets the state and message; a message from the assignee is ROLE_AGENT', () => {
+    store.create('t', { from: 'orchestrator', to: 'a', message: 'q' });
+    const task = store.update('t', 'T-1', { by: 'a', state: 'TASK_STATE_COMPLETED', message: 'yes' });
+    expect(task.status).toMatchObject({ state: 'TASK_STATE_COMPLETED' });
+    expect(task.history!.map(m => m.role)).toEqual(['ROLE_USER', 'ROLE_AGENT']);
+  });
+
+  test('a finished task refuses changes; an unknown task and unsafe ids are errors or absent', () => {
+    store.create('t', { from: 'orchestrator', to: 'a', message: 'q' });
+    store.update('t', 'T-1', { by: 'a', state: 'TASK_STATE_FAILED', message: 'no' });
+    expect(() => store.update('t', 'T-1', { by: 'a', message: 'more' })).toThrow('can\'t be changed');
+    expect(() => store.update('t', 'T-9', { by: 'a', message: 'x' })).toThrow('TaskNotFoundError');
+    expect(store.get('t', '../team')).toBeUndefined();
+    expect(() => store.create('../x', { from: 'a', to: 'b', message: 'x' })).toThrow('Invalid team id');
+  });
+
+  test('list filters by sender, assignee and state, newest change first', async () => {
+    store.create('t', { from: 'orchestrator', to: 'a', message: '1' });
+    store.create('t', { from: 'orchestrator', to: 'b', message: '2' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    store.update('t', 'T-1', { by: 'a', state: 'TASK_STATE_COMPLETED', message: 'done' });
+    expect(store.list('t').map(t => t.id)).toEqual(['T-1', 'T-2']);
+    expect(store.list('t', { to: 'b' }).map(t => t.id)).toEqual(['T-2']);
+    expect(store.list('t', { states: ['TASK_STATE_COMPLETED'] }).map(t => t.id)).toEqual(['T-1']);
+  });
+
+  test('every change writes a log line and a task.updated event with growing sequence numbers', () => {
+    store.create('t', { from: 'orchestrator', to: 'a', message: 'hello there' });
+    store.update('t', 'T-1', { by: 'a', state: 'TASK_STATE_COMPLETED', message: 'ok' });
+    const log = readFileSync(store.logPath('t'), 'utf8').trim().split('\n');
+    expect(log).toHaveLength(2);
+    expect(log[0]).toContain('orchestrator → a');
+    expect(log[1]).toContain('completed');
+    const events = store.events('t').entries();
+    expect(events.map(e => [e.seq, e.name])).toEqual([[1, 'task.updated'], [2, 'task.updated']]);
+    expect(new TaskStore(id => join(root, id)).events('t').lastSeq()).toBe(2);
+  });
+
+  test('artifacts are added with ids, and a repeated id is refused', () => {
+    store.create('t', { from: 'orchestrator', to: 'a', message: 'q' });
+    const task = store.update('t', 'T-1', { by: 'a', artifacts: [{ name: 'branch', parts: [{ text: 'feat/x' }], artifactId: 'x1' }] });
+    expect(task.artifacts).toHaveLength(1);
+    expect(() => store.update('t', 'T-1', { by: 'a', artifacts: [{ name: 'again', parts: [{ text: 'y' }], artifactId: 'x1' }] })).toThrow('already exists');
+  });
+});
+
+describe('cursors', () => {
+  test('round trip, and a foreign cursor is not accepted', () => {
+    expect(decodeCursor(encodeCursor(7))).toBe(7);
+    expect(decodeCursor('nonsense')).toBeUndefined();
+  });
+});
+
+describe('MailBox', () => {
+  test('a change is unread until read; a new change makes it unread again', () => {
+    const mail = new MailBox();
+    mail.notify('t', 'a', 'T-1');
+    expect(mail.unread('t', 'a').map(i => i.taskId)).toEqual(['T-1']);
+    mail.markRead('t', 'a', ['T-1']);
+    expect(mail.unread('t', 'a')).toEqual([]);
+    mail.notify('t', 'a', 'T-1');
+    expect(mail.unread('t', 'a')).toHaveLength(1);
+    expect(mail.unread('t', 'b')).toEqual([]);
+  });
+
+  test('mailText names the tasks, shortening long lists', () => {
+    expect(mailText(['T-1'])).toBe('[agent-teams] 1 task needs you (T-1): task_list');
+    expect(mailText(['T-1', 'T-2', 'T-3', 'T-4', 'T-5', 'T-6'])).toContain('T-1, T-2, T-3, T-4, T-5 +1 more');
+    expect(mailText([], ['T-2'])).toContain('T-2 is open and you stopped');
+  });
+});

@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import type { PluginSessionOpenRequest } from '@getpaseo/plugin/server';
+import { defineAgentTool, type PluginSessionOpenRequest } from '@getpaseo/plugin/server';
+import { z } from 'zod';
 import { buildCharter } from '../../server/teams';
 import { parseTemplate } from '../../server/teams/format';
 import { TeamPlugin, type PluginSettingsValues } from '../../server/team/plugin';
@@ -41,6 +42,7 @@ beforeEach(() => {
     windows: new WindowManager({ run, poll: { attempts: 3, intervalMs: 0 }, sleep: async () => {} }),
     settings: async () => settings,
     templatesDir: async () => join(root, 'templates'),
+    memberTools: () => [defineAgentTool({ name: 'task_send', description: 'x', input: z.object({}), execute: () => ({ text: '' }) })],
     orchestratorTools: ({ templatesDir }) => [approveTeamTool(store, templatesDir, () => new Date('2026-12-14T10:00:00Z'))],
     log: message => logs.push(message),
     now: () => new Date('2026-12-14T10:00:00Z'),
@@ -291,7 +293,7 @@ describe('agent.open.before: the team in the prompt', () => {
     expect(text).toContain('You are coder-1 on the team "Big change"');
     expect(text).toContain(store.teamFilePath('big-change'));
     expect(text).toContain('You don\'t hand work to other agents');
-    expect(out.tools).toEqual([]);
+    expect(out.tools.map(t => t.name)).toEqual(['task_send']);
   });
 
   test('with a charter: its rules, the member\'s role and brief, and who it may message', async () => {
@@ -305,9 +307,9 @@ describe('agent.open.before: the team in the prompt', () => {
     expect(text).toContain('You may message directly: orchestrator, coder.');
   });
 
-  test('the orchestrator gets approve_team and the templates folder; a worker does not get the tool', async () => {
+  test('the orchestrator gets approve_team and the templates folder; a worker gets only the member tools', async () => {
     const out = await plugin.onOpenBefore(openRequest({ metadata: teamMeta('orchestrator') }));
-    expect(out.tools.map(t => t.name)).toEqual(['approve_team']);
+    expect(out.tools.map(t => t.name)).toEqual(['task_send', 'approve_team']);
     expect(out.appendSystemPrompt!.at(-1)).toContain(join(root, 'templates'));
     expect(out.appendSystemPrompt!.at(-1)).toContain('call approve_team');
   });

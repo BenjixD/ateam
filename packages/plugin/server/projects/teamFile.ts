@@ -19,7 +19,7 @@ function rosterRow(member: RosterMember, charter?: Charter): string {
   const team = charter
     ? ` ${cell(member.model ?? planned?.model)} | ${isOrchestrator ? 'active' : planned?.state ?? 'active'} | ${isOrchestrator ? '—' : describeRetire(retireOf(charter, member.label, member.roleKind))} | ${isOrchestrator ? '—' : describeLinks(charter, member.label)} |`
     : ` ${cell(member.model)} |`;
-  return `| ${cell(member.label)} | ${cell(member.role ?? (isOrchestrator ? ORCHESTRATOR_ROLE : undefined))} |${team} ${cell(member.provider)} | ${cell(`${member.serverId}/${member.agentId}`)} | ${cell(member.paneSessionId)} |`;
+  return `| ${cell(member.label)} | ${cell(member.role ?? planned?.role ?? (isOrchestrator ? ORCHESTRATOR_ROLE : undefined))} |${team} ${cell(member.provider)} | ${cell(`${member.serverId}/${member.agentId}`)} | ${cell(member.paneSessionId)} |`;
 }
 
 /** Charter members with no agent on the team: not started yet, or retired. */

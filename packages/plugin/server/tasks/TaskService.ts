@@ -1,0 +1,543 @@
+import type { PaseoApi } from '@getpaseo/client';
+import type { PluginHookAgent } from '@getpaseo/plugin/server';
+import { describeLinks, linksOf, type RosterMember, type Team } from '../projects';
+import { type Args, ORCHESTRATOR_LABEL, str, textOrFile } from '../shared';
+import {
+  isInterruptedState, isTerminalState, type MemberRef, messageText, type Part, type Task, TASK_STATE_NAMES, type TaskState, type TaskStateName,
+  teamMeta, toTaskState, toTaskStateName, UPDATE_STATES,
+} from '../protocol';
+import { readTeamMeta } from '../team/meta';
+import type { TeamStore } from '../team/store';
+import { buildAgentCard, buildAgentCards } from './agentCard';
+import { MailBox, mailText } from './MailBox';
+import { noticePrompt } from './notices';
+import { Presence } from './Presence';
+import { type ArtifactInput, type MessageContent, TaskStore } from './TaskStore';
+import { TaskWaiter } from './TaskWaiter';
+import type { Caller } from './types';
+import { taskView } from './views';
+
+/**
+ * The task rules, in the plugin process: who may do what to a task, what each member is told and when, paging. The tools
+ * and the turn hooks both call it; it is the only writer of tasks. The caller is a member of a team (see Caller), never
+ * named by the call's arguments.
+ */
+
+/** States that need a message (the question, the result, the reason), and whose change the sender must act on. */
+const MESSAGE_STATES: readonly TaskStateName[] = ['input-required', 'auth-required', 'completed', 'failed', 'rejected'];
+
+const DEFAULT_PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 100;
+
+/** Queues `text` as a prompt for `target`, as coming from `source` (never interrupting its running turn: design 6.2). */
+export type Deliver = (paseo: PaseoApi, target: RosterMember, text: string, source?: MemberRef) => Promise<void>;
+
+export const queueDelivery: Deliver = async (paseo, target, text, source) => {
+  await paseo.agents.ref(target.agentId).send(text, {
+    activeTurnBehavior: 'queue',
+    ...(source ? { sourceAgentId: source.agentId, sourceAgentServerId: source.serverId } : {}),
+  });
+};
+
+interface TaskServiceDeps {
+  store: TaskStore;
+  teams: TeamStore;
+  deliver?: Deliver;
+  mail?: MailBox;
+  presence?: Presence;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  /** How often task_wait looks at the event log. Default 250. */
+  pollMs?: number;
+  log?: (message: string) => void;
+}
+
+const isOpen = (state: TaskState) => !isTerminalState(state);
+
+/** A whole number, 0 or more, or undefined if not given. */
+function optionalCount(value: unknown, name: string): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0) throw new Error(`${name} must be a whole number, 0 or more`);
+  return n;
+}
+
+/** An opaque page token: where the next page starts, and the last task of this page (to find our place if the list shifted). */
+function encodePageToken(offset: number, lastId: string): string {
+  return Buffer.from(JSON.stringify({ o: offset, id: lastId })).toString('base64url');
+}
+
+function decodePageToken(token: string): { offset: number; lastId: string } {
+  try {
+    const { o, id } = JSON.parse(Buffer.from(token, 'base64url').toString('utf8'));
+    if (Number.isInteger(o) && o >= 0 && typeof id === 'string') return { offset: o, lastId: id };
+  } catch {
+    // falls through to the error
+  }
+  throw new Error('Invalid pageToken: pass the nextPageToken a previous task_list returned.');
+}
+
+/** One `{ name, description?, text? | url? | data? }` from task_update, as an A2A Artifact with one Part. */
+export function toArtifactInput(raw: unknown, index: number): ArtifactInput {
+  const a = raw as Args | null;
+  if (!a || typeof a !== 'object') throw new Error(`artifacts[${index}] must be an object`);
+  const name = str(a.name, `artifacts[${index}].name`, { required: true })!;
+  const description = str(a.description, `artifacts[${index}].description`);
+  const given = (['text', 'url', 'data'] as const).filter(k => a[k] !== undefined && a[k] !== null);
+  if (given.length !== 1) throw new Error(`artifacts[${index}] ("${name}") needs exactly one of text, url or data`);
+  const kind = given[0];
+  if (kind !== 'data' && typeof a[kind] !== 'string') throw new Error(`artifacts[${index}].${kind} must be a string`);
+  const part: Part = { [kind]: a[kind] };
+  return { name, ...(description ? { description } : {}), parts: [part] };
+}
+
+/** The assignee labels in `to`: a label, a list of labels, or either one JSON-encoded in a string. */
+function assigneeLabels(raw: unknown): string[] {
+  let value = raw;
+  if (typeof value === 'string' && /^\s*(["[])/.test(value)) {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      // not JSON: a label that happens to start with a bracket or quote
+    }
+  }
+  if (value === undefined || value === null) return [];
+  const list = Array.isArray(value) ? value : [value];
+  return list.map(v => String(v).trim()).filter(Boolean);
+}
+
+export interface SendResult {
+  taskId?: string;
+  to: string;
+  error?: string;
+  warning?: string;
+}
+
+export class TaskService {
+  readonly store: TaskStore;
+  readonly mail: MailBox;
+  readonly presence: Presence;
+  private readonly teams: TeamStore;
+  private readonly deliver: Deliver;
+  private readonly waiter: TaskWaiter;
+  private readonly now: () => number;
+  private readonly log: (message: string) => void;
+  /** Open tasks already reminded about: id -> the status timestamp of the reminder. */
+  private readonly reminded = new Map<string, string>();
+  /** Notes about the user steering a worker, kept for the orchestrator until it can read them. */
+  private readonly notes = new Map<string, string[]>();
+  /** `<team>/<label>` of members being launched: their first turn is the plugin's, not the user's. */
+  private readonly launching = new Set<string>();
+
+  constructor(deps: TaskServiceDeps) {
+    this.store = deps.store;
+    this.teams = deps.teams;
+    this.deliver = deps.deliver ?? queueDelivery;
+    this.mail = deps.mail ?? new MailBox();
+    this.presence = deps.presence ?? new Presence();
+    this.now = deps.now ?? Date.now;
+    this.log = deps.log ?? (() => {});
+    this.waiter = new TaskWaiter({
+      store: this.store,
+      readTask: (caller, taskId) => this.readTask(caller, taskId),
+      now: this.now,
+      sleep: deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms))),
+      pollMs: deps.pollMs ?? 250,
+    });
+  }
+
+  /** The member a tool call comes from, found from the agent's team metadata. Throws if the agent is not on a recorded team. */
+  caller(agent: Pick<PluginHookAgent, 'id' | 'metadata'>): Caller {
+    const meta = readTeamMeta(agent.metadata);
+    if (!meta) throw new Error('You are not a member of a team, so you can not use the team tools.');
+    const team = this.teams.get(this.teams.idOf(meta.project));
+    if (!team) throw new Error(`Team ${meta.project} is not recorded yet; try again in a moment.`);
+    return { team, label: meta.label, agentId: agent.id };
+  }
+
+  private memberOf(team: Team, label: string): RosterMember | undefined {
+    return team.members.find(m => m.label === label);
+  }
+
+  private refOf(team: Team, label: string): MemberRef | undefined {
+    const member = this.memberOf(team, label);
+    return member ? { serverId: member.serverId, agentId: member.agentId } : undefined;
+  }
+
+  private loadTask(caller: Caller, taskId: string): Task {
+    const task = this.store.get(caller.team.id, taskId);
+    if (!task) throw new Error(`TaskNotFoundError: no task ${taskId} in team ${caller.team.id}.`);
+    return task;
+  }
+
+  /** True for the orchestrator, the sender and the assignee of the task. */
+  canSee(caller: Caller, task: Task): boolean {
+    const meta = teamMeta(task);
+    return caller.label === ORCHESTRATOR_LABEL || caller.label === meta.from || caller.label === meta.to;
+  }
+
+  /** The task, if it exists and `caller` may read it: the sender, the assignee or the orchestrator. */
+  readTask(caller: Caller, taskId: string): Task {
+    const task = this.loadTask(caller, taskId);
+    if (!this.canSee(caller, task)) throw new Error(`Not allowed: ${taskId} is between ${teamMeta(task).from} and ${teamMeta(task).to}; only they and the orchestrator may read it.`);
+    return task;
+  }
+
+  /** The tasks `caller` has read: whatever changed for it so far is no longer unread. */
+  private markRead(caller: Caller, taskIds: string[]): void {
+    if (taskIds.length) this.mail.markRead(caller.team.id, caller.label, taskIds);
+  }
+
+  /** Whether the caller is allowed to hand a task to `assignee`, and why not. */
+  assigneeProblem(caller: Caller, assignee: string): string | undefined {
+    const { team } = caller;
+    if (assignee === caller.label) return `You can't send a task to yourself (${assignee}).`;
+    if (!this.memberOf(team, assignee)) {
+      const planned = team.charter?.members.find(m => m.id === assignee);
+      if (planned) return `${assignee} is on the charter but not started${caller.label === ORCHESTRATOR_LABEL ? ': start it with launch_member first' : '; ask the orchestrator to start it'}.`;
+      return `${assignee} is not a member of team ${team.name}.`;
+    }
+    return this.linkProblem(caller, assignee);
+  }
+
+  /**
+   * Workers don't hand work to each other. In a team with a charter, a worker may task_send only the orchestrator, the
+   * members it checks or that check it, and its `talks-to` pairs (`linksOf`). A team without a charter has no links to
+   * check against, so it is unrestricted. Replies and updates on a task are not sends, so they never come here.
+   */
+  private linkProblem(caller: Caller, assignee: string): string | undefined {
+    const { charter } = caller.team;
+    if (!charter || caller.label === ORCHESTRATOR_LABEL || assignee === ORCHESTRATOR_LABEL) return undefined;
+    if (linksOf(charter, caller.label).includes(assignee)) return undefined;
+    return `You may send tasks only to ${describeLinks(charter, caller.label)}, not to ${assignee}. Send it to the orchestrator; it decides who does it.`;
+  }
+
+  /**
+   * task_send: one task per (assignee, message), each answered with `{ taskId, to }` or `{ to, error }`. `to` is a label
+   * or a list of them with `message` (or `messageFile`); `messages` is one `{ to, message }` per recipient.
+   */
+  async sendMany(paseo: PaseoApi, caller: Caller, args: Args): Promise<SendResult[]> {
+    const entries: Array<{ to: string; message: string }> = [];
+    const seen = new Set<string>();
+    const add = (to: string[], message: string) => {
+      for (const label of to) {
+        const key = JSON.stringify([label, message]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        entries.push({ to: label, message });
+      }
+    };
+    if (args.messages !== undefined && args.messages !== null) {
+      if (!Array.isArray(args.messages)) throw new Error('messages must be an array of { to, message }');
+      args.messages.forEach((raw, i) => {
+        const entry = raw as Args | null;
+        if (!entry || typeof entry !== 'object') throw new Error(`messages[${i}] must be an object with to and message`);
+        const to = assigneeLabels(entry.to);
+        if (to.length === 0) throw new Error(`messages[${i}].to is required: a member label, or a list of them`);
+        add(to, textOrFile(entry, 'message', { prefix: `messages[${i}].`, required: true })!);
+      });
+    }
+    const single = assigneeLabels(args.to);
+    if (single.length > 0) add(single, textOrFile(args, 'message', { required: true })!);
+    if (entries.length === 0) throw new Error('to is required: a member label, or a list of them (or pass messages: [{ to, message }])');
+
+    const contextId = str(args.contextId, 'contextId');
+    return Promise.all(entries.map(({ to, message }) => this.sendOne(paseo, caller, to, message, contextId)));
+  }
+
+  /** Creates one task from `caller` for `assignee` and queues it as a prompt. No `taskId` in the result means it was not created. */
+  async sendOne(paseo: PaseoApi, caller: Caller, assignee: string, message: MessageContent, contextId?: string): Promise<SendResult> {
+    const problem = this.assigneeProblem(caller, assignee);
+    if (problem) return { to: assignee, error: problem };
+    let task: Task;
+    try {
+      task = this.store.create(caller.team.id, {
+        from: caller.label,
+        to: assignee,
+        fromRef: this.refOf(caller.team, caller.label),
+        toRef: this.refOf(caller.team, assignee),
+        message,
+        ...(contextId ? { contextId } : {}),
+      });
+    } catch (error) {
+      return { to: assignee, error: (error as Error).message };
+    }
+    this.mail.notify(caller.team.id, assignee, task.id);
+    const warning = await this.tell(paseo, caller.team, assignee, { immediate: true });
+    return { taskId: task.id, to: assignee, ...(warning ? { warning } : {}) };
+  }
+
+  /**
+   * Tells `label` about what it has unread. A waiting member gets it in its task_wait result; a running one at the end of
+   * its turn, unless `immediate` (new work for it: the prompt is queued behind the running turn). Returns a warning when
+   * the prompt could not be queued; the task is kept and the member is pointed at it after its next turn.
+   */
+  private async tell(paseo: PaseoApi, team: Team, label: string, { immediate }: { immediate: boolean }): Promise<string | undefined> {
+    const member = this.memberOf(team, label);
+    if (!member) return `${label} is not running, so it was not told; the task is kept.`;
+    if (this.presence.isWaiting(member.agentId)) return undefined;
+    if (!immediate && this.presence.isRunning(member.agentId)) return undefined;
+    return this.flush(paseo, team, label, member);
+  }
+
+  /** Queues one prompt with everything `label` has unread, and marks it read. */
+  private async flush(paseo: PaseoApi, team: Team, label: string, member: RosterMember): Promise<string | undefined> {
+    const unread = this.mail.unread(team.id, label);
+    const tasks = unread.map(item => this.store.get(team.id, item.taskId)).filter((t): t is Task => Boolean(t));
+    if (tasks.length === 0) return undefined;
+    const text = noticePrompt(label, tasks);
+    const others = new Set(tasks.map(t => (teamMeta(t).from === label ? teamMeta(t).to : teamMeta(t).from)));
+    const source = others.size === 1 ? this.refOf(team, [...others][0]) : undefined;
+    this.presence.expectTurn(member.agentId);
+    try {
+      await this.deliver(paseo, member, text, source);
+    } catch (error) {
+      const message = (error as Error).message;
+      this.log(`could not queue a prompt for ${label}: ${message}`);
+      return `${label} could not be reached (${message}); the task is kept.`;
+    }
+    const ids = tasks.map(t => t.id);
+    this.mail.markRead(team.id, label, ids);
+    this.mail.pushed(team.id, label, ids);
+    return undefined;
+  }
+
+  /** task_get: the task as `taskView`, if `caller` may read it. */
+  get(caller: Caller, args: Args) {
+    const taskId = str(args.taskId, 'taskId', { required: true })!;
+    const task = this.readTask(caller, taskId);
+    this.markRead(caller, [taskId]);
+    return taskView(task, optionalCount(args.historyLength, 'historyLength'));
+  }
+
+  /** task_list, as A2A ListTasks: the tasks the caller may see, newest update first, one page at a time. */
+  list(caller: Caller, args: Args) {
+    const contextId = str(args.contextId, 'contextId');
+    const from = str(args.from, 'from');
+    const to = str(args.to, 'to');
+    const rawState = str(args.state, 'state');
+    if (rawState !== undefined && !TASK_STATE_NAMES.includes(rawState as TaskStateName)) throw new Error(`state must be one of ${TASK_STATE_NAMES.join(', ')}`);
+    const after = str(args.statusTimestampAfter, 'statusTimestampAfter');
+    if (after !== undefined && Number.isNaN(Date.parse(after))) throw new Error('statusTimestampAfter must be an ISO 8601 timestamp, e.g. 2026-12-05T10:00:00Z');
+
+    let pageSize = DEFAULT_PAGE_SIZE;
+    if (args.pageSize !== undefined && args.pageSize !== null) {
+      pageSize = Number(args.pageSize);
+      if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE) throw new Error(`pageSize must be a whole number from 1 to ${MAX_PAGE_SIZE}`);
+    }
+    const historyLength = optionalCount(args.historyLength, 'historyLength');
+    const includeArtifacts = args.includeArtifacts === true;
+    const pageToken = str(args.pageToken, 'pageToken');
+    const token = pageToken === undefined ? undefined : decodePageToken(pageToken);
+
+    const matching = this.store.list(caller.team.id, {
+      ...(contextId ? { contextId } : {}),
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+      ...(rawState ? { states: [toTaskState(rawState as TaskStateName)] } : {}),
+      ...(after ? { statusTimestampAfter: after } : {}),
+    }).filter(t => this.canSee(caller, t));
+
+    let start = 0;
+    if (token) {
+      const seenAt = matching.findIndex(t => t.id === token.lastId);
+      start = Math.max(token.offset, seenAt + 1);
+    }
+    const page = matching.slice(start, start + pageSize);
+    const end = start + page.length;
+    this.markRead(caller, page.map(t => t.id));
+    return {
+      tasks: page.map(t => {
+        const { artifacts, ...view } = taskView(t, historyLength);
+        return includeArtifacts ? { ...view, artifacts } : view;
+      }),
+      nextPageToken: end < matching.length ? encodePageToken(end, page[page.length - 1].id) : '',
+      pageSize,
+      totalSize: matching.length,
+    };
+  }
+
+  /** task_update: the assignee's state, message and artifacts; the sender is told when it must act. */
+  async update(paseo: PaseoApi, caller: Caller, args: Args) {
+    const taskId = str(args.taskId, 'taskId', { required: true })!;
+    const task = this.loadTask(caller, taskId);
+    const meta = teamMeta(task);
+    if (caller.label !== meta.to) throw new Error(`Not allowed: only the assignee (${meta.to}) can update ${taskId}.`);
+    if (!isOpen(task.status.state)) throw new Error(`UnsupportedOperationError: ${taskId} is already ${toTaskStateName(task.status.state)}; a finished task can't be updated.`);
+
+    const rawState = str(args.state, 'state');
+    if (rawState !== undefined && !UPDATE_STATES.includes(rawState as TaskStateName)) {
+      throw new Error(`state must be one of ${UPDATE_STATES.join(', ')}`);
+    }
+    const state = rawState as TaskStateName | undefined;
+    const message = str(args.message, 'message');
+    if (state && MESSAGE_STATES.includes(state) && !message) {
+      throw new Error(`state ${state} needs a message: ${state === 'input-required' || state === 'auth-required' ? 'the question' : state === 'completed' ? 'the one-sentence result' : 'the reason'}.`);
+    }
+    if (args.artifacts !== undefined && !Array.isArray(args.artifacts)) throw new Error('artifacts must be an array');
+    const artifacts = (args.artifacts as unknown[] | undefined)?.map(toArtifactInput);
+    if (!state && !message && !artifacts?.length) throw new Error('Nothing to update: pass state, message or artifacts.');
+
+    const updated = this.store.update(caller.team.id, taskId, {
+      by: caller.label,
+      ...(state ? { state: toTaskState(state) } : {}),
+      ...(message ? { message } : {}),
+      ...(artifacts?.length ? { artifacts } : {}),
+    });
+    // The assignee has just seen everything the task holds.
+    this.markRead(caller, [taskId]);
+    const result: Record<string, unknown> = { taskId, state: toTaskStateName(updated.status.state) };
+    if (state && MESSAGE_STATES.includes(state)) {
+      this.mail.notify(caller.team.id, meta.from, taskId);
+      const warning = await this.tell(paseo, caller.team, meta.from, { immediate: false });
+      if (warning) result.warning = warning;
+    }
+    return result;
+  }
+
+  /** task_reply: adds `message` to an open task as its sender or the orchestrator, and queues it for the assignee. */
+  async reply(paseo: PaseoApi, caller: Caller, args: Args) {
+    const taskId = str(args.taskId, 'taskId', { required: true })!;
+    const message = textOrFile(args, 'message', { required: true })!;
+    const task = this.loadTask(caller, taskId);
+    const meta = teamMeta(task);
+    if (caller.label !== meta.from && caller.label !== ORCHESTRATOR_LABEL) throw new Error(`Not allowed: only the sender (${meta.from}) or the orchestrator can reply to ${taskId}.`);
+    if (caller.label === meta.to) throw new Error(`You are the assignee of ${taskId}; task_reply is for its sender. Answer with task_update (state: completed, message: the answer).`);
+    if (!isOpen(task.status.state)) throw new Error(`UnsupportedOperationError: ${taskId} is already ${toTaskStateName(task.status.state)}; send a new task instead.`);
+    const updated = this.store.update(caller.team.id, taskId, {
+      by: caller.label,
+      message,
+      ...(isInterruptedState(task.status.state) ? { state: toTaskState('working') } : {}),
+    });
+    this.mail.notify(caller.team.id, meta.to, taskId);
+    const warning = await this.tell(paseo, caller.team, meta.to, { immediate: true });
+    return { taskId, state: toTaskStateName(updated.status.state), ...(warning ? { warning } : {}) };
+  }
+
+  /** task_cancel: cancels an open task as its sender or the orchestrator, and tells the assignee to stop. */
+  async cancel(paseo: PaseoApi, caller: Caller, args: Args) {
+    const taskId = str(args.taskId, 'taskId', { required: true })!;
+    const reason = str(args.reason, 'reason');
+    const task = this.loadTask(caller, taskId);
+    const meta = teamMeta(task);
+    if (caller.label !== meta.from && caller.label !== ORCHESTRATOR_LABEL) throw new Error(`Not allowed: only the sender (${meta.from}) or the orchestrator can cancel ${taskId}.`);
+    if (!isOpen(task.status.state)) throw new Error(`TaskNotCancelableError: ${taskId} is already ${toTaskStateName(task.status.state)}.`);
+    const updated = this.store.update(caller.team.id, taskId, {
+      by: caller.label,
+      state: toTaskState('canceled'),
+      ...(reason ? { message: reason } : {}),
+    });
+    this.mail.notify(caller.team.id, meta.to, taskId);
+    const warning = await this.tell(paseo, caller.team, meta.to, { immediate: true });
+    return { taskId, state: toTaskStateName(updated.status.state), ...(warning ? { warning } : {}) };
+  }
+
+  /** task_wait: news on the tasks the caller sent or was assigned (the orchestrator: all), or on `taskIds`. */
+  async wait(caller: Caller, args: Args, signal?: AbortSignal) {
+    this.presence.waitStarted(caller.agentId);
+    try {
+      const result = await this.waiter.wait(caller, args, signal);
+      this.markRead(caller, result.changed.map(task => task.id));
+      const notes = this.drainNotes(caller);
+      return notes.length ? { ...result, notes } : result;
+    } finally {
+      this.presence.waitEnded(caller.agentId);
+    }
+  }
+
+  /** Agent Card(s): one member's, or the whole team's. */
+  agentCards(caller: Caller, label?: string) {
+    const { team } = caller;
+    if (label) {
+      const card = buildAgentCard(team, label);
+      if (!card) throw new Error(`${label} is not a member of team ${team.name}.`);
+      return card;
+    }
+    return buildAgentCards(team).map(entry => entry.card);
+  }
+
+  /* ---- turn hooks ---- */
+
+  /** A member is being created with a first prompt: that turn is not the user's. */
+  expectLaunch(teamId: string, label: string): void {
+    this.launching.add(`${teamId}/${label}`);
+  }
+
+  /** `agent.turn.before`: the agent is running. A worker's turn that nobody asked for is the user steering it. */
+  turnBefore(agent: Pick<PluginHookAgent, 'id' | 'metadata'>): void {
+    const { plugin } = this.presence.turnStarted(agent.id, this.now());
+    const meta = readTeamMeta(agent.metadata);
+    if (!meta || meta.label === ORCHESTRATOR_LABEL) return;
+    const teamId = this.teams.idOf(meta.project);
+    if (plugin || this.launching.delete(`${teamId}/${meta.label}`)) return;
+    this.addNote(teamId, `[agent-teams] The user is steering ${meta.label} directly (a turn typed into its session). Expect its tasks to take longer or change.`);
+  }
+
+  /**
+   * `agent.turn.after`, in place of a Stop hook and a pane monitor: points the member at what it still has unread, and
+   * reminds it once about open tasks it did not touch this turn.
+   */
+  async turnAfter(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>, outcome: 'completed' | 'failed' | 'canceled'): Promise<void> {
+    const { startedAt, plugin } = this.presence.turnEnded(agent.id);
+    const meta = readTeamMeta(agent.metadata);
+    if (!meta) return;
+    const team = this.teams.get(this.teams.idOf(meta.project));
+    const member = team && this.memberOf(team, meta.label);
+    if (!team || !member || member.agentId !== agent.id) return;
+    const label = meta.label;
+
+    if (label === ORCHESTRATOR_LABEL) await this.flushNotes(paseo, team, member);
+    else if (!plugin) await this.notifyNotes(paseo, team);
+    if (this.mail.unread(team.id, label).length) {
+      const warning = await this.flush(paseo, team, label, member);
+      if (warning) this.log(warning);
+      return;
+    }
+    if (label === ORCHESTRATOR_LABEL || outcome !== 'completed') return;
+    const open = this.store.list(team.id, { to: label, states: ['TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING'] })
+      .filter(task => this.reminded.get(task.id) !== task.status.timestamp)
+      // A task that arrived during the turn is queued for the next one, not ignored by this one.
+      .filter(task => startedAt === undefined || Date.parse(task.status.timestamp ?? '') < startedAt)
+      .reverse();
+    if (open.length === 0) return;
+    for (const task of open) this.reminded.set(task.id, task.status.timestamp ?? '');
+    this.presence.expectTurn(member.agentId);
+    try {
+      await this.deliver(paseo, member, mailText([], open.map(task => task.id)));
+    } catch (error) {
+      this.log(`could not remind ${label}: ${(error as Error).message}`);
+    }
+  }
+
+  private addNote(teamId: string, note: string): void {
+    const list = this.notes.get(teamId) ?? [];
+    list.push(note);
+    this.notes.set(teamId, list);
+  }
+
+  private drainNotes(caller: Caller): string[] {
+    if (caller.label !== ORCHESTRATOR_LABEL) return [];
+    const notes = this.notes.get(caller.team.id) ?? [];
+    this.notes.delete(caller.team.id);
+    return notes;
+  }
+
+  /** Queues the notes about user steering for the orchestrator, unless it is running or waiting (it reads them in its wait result, or after its turn). */
+  async notifyNotes(paseo: PaseoApi, team: Team): Promise<void> {
+    const orchestrator = this.memberOf(team, ORCHESTRATOR_LABEL);
+    if (!orchestrator || this.presence.isRunning(orchestrator.agentId) || this.presence.isWaiting(orchestrator.agentId)) return;
+    await this.flushNotes(paseo, team, orchestrator);
+  }
+
+  private async flushNotes(paseo: PaseoApi, team: Team, orchestrator: RosterMember): Promise<void> {
+    const notes = this.notes.get(team.id) ?? [];
+    if (notes.length === 0) return;
+    this.notes.delete(team.id);
+    this.presence.expectTurn(orchestrator.agentId);
+    try {
+      await this.deliver(paseo, orchestrator, [...new Set(notes)].join('\n'));
+    } catch (error) {
+      this.log(`could not tell the orchestrator about the user: ${(error as Error).message}`);
+    }
+  }
+}

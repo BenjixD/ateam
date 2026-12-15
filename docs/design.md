@@ -110,20 +110,31 @@ This replaces the idea of a "window manager" agent with deterministic code. An a
 
 1. `team start [<template>]` (plugin CLI command or Paseo screen): creates a Paseo workspace, creates the orchestrator agent with `metadata.team = { project, label: "orchestrator" }`, opens its pane (opencode only). By default the orchestrator runs as the opencode agent `orchestrator` (`~/.config/opencode/agents/orchestrator.md`: same tools as `build`, `anthropic/claude-opus-5-5#medium` to keep a long-lived orchestrator affordable), not the default `build`. Paseo selects the agent with `mode: "orchestrator"` but ignores the agent file's `model:` and uses its own default (S9), so `team start` always passes mode, model and thinking: `--provider opencode --mode orchestrator --model anthropic/claude-opus-5-5 --thinking medium`, or the create-call equivalent. `team start --provider claude|codex` starts a Claude or Codex orchestrator instead, with no pane.
 2. The orchestrator proposes a team from a template, as today (`docs/plans/team-templates.md` sections 2 to 4), with `codex` added to the member `agent` field (`claude` | `opencode` | `codex`). The user approves.
-3. `create_project` and `launch_member` (plugin tools) store the charter (6.6) and create each `start: now` member as a Paseo agent: provider (opencode, Claude or Codex) and model from the charter, a Paseo worktree when `worktree: true`, the brief as its first prompt, its label and role in metadata. Panes open per section 5.2.
+3. `approve_team` (plugin tool) stores the charter (6.6) and `launch_member` creates a charter member as a Paseo agent: provider (opencode, Claude or Codex) and model from the charter, the brief as its first prompt, its label and role in metadata. Panes open per section 5.2. Built in phase 3 except worktrees (`worktree: true` is accepted and ignored with a note; phase 5).
 
 ### 6.2 Tasks and A2A
 
-Keep the A2A data model: Task, states, messages, artifacts, Agent Cards. Change the transport.
+Keep the A2A data model: Task, states, messages, artifacts, Agent Cards. Change the transport. **Built in phase 3** (`packages/plugin/server/{protocol,tasks}`, tools in `server/team/{taskTools,launch}.ts`).
 
 | Today | On Paseo |
 | --- | --- |
-| `iterm-mcp-a2a` daemon is the only writer of tasks, over loopback HTTP | The plugin's server process is the only writer; tools run in it |
-| Caller from the calling pane or a member token | `execute`'s `agent` |
-| Assignee told by typing into its pane, or by opencode's API | `paseo.agents.ref(id)` → send a prompt with `{ activeTurnBehavior: "queue", sourceAgentId }` (S4: without `queue` each send interrupts the running turn). Queued messages arrive in order, but opencode and Codex may answer several in one turn, so task delivery must not assume one reply per message: the assignee reports through `task_update`, not by reply count |
-| Waiting: `task_wait`, Stop hook, pane monitor | `task_wait` as a plugin tool; `agent.turn.after` instead of the Stop hook and pane monitor |
-| Agent Card per member, on disk | Built from charter member + Paseo agent, served by a plugin tool; same shape |
+| `iterm-mcp-a2a` daemon is the only writer of tasks, over loopback HTTP | The plugin's server process is the only writer; tools run in it. No file lock: every write is synchronous in that one process |
+| Caller from the calling pane or a member token | `execute`'s `agent`, resolved to a label through `metadata.team` and the team's roster. A tool has no `from` argument |
+| Assignee told by typing into its pane, or by opencode's API | `paseo.agents.ref(id)` → send a prompt with `{ activeTurnBehavior: "queue", sourceAgentId }` (S4: without `queue` each send interrupts the running turn). The prompt carries the whole task text and the `task_update` hint. Queued messages arrive in order, but opencode and Codex answer several in one turn, so nothing assumes one reply per message: the assignee reports through `task_update`. The eval counts such answers as `mergedReplies` |
+| Waiting: `task_wait`, Stop hook, pane monitor | `task_wait` (default 50 s, max 60) with a cursor over `events.jsonl`; `agent.turn.after` instead of the Stop hook and pane monitor (below) |
+| Agent Card per member, on disk | `agent_card` tool (orchestrator): built from the charter member and the roster entry, same shape. Mail (the unread-news pointer) is in memory and lost on a plugin restart |
 | Remote agents over A2A HTTP with expiring tokens | Paseo agents on other machines: section 6.5. Agents outside Paseo that speak A2A: **deferred** (decision D3) |
+
+Data. A task file `tasks/<id>.json` in the team's folder (`~/.local/state/agent-teams/teams/<team>/`) is a plain A2A task. The plugin's own fields (`from`, `to` labels, `fromRef` / `toRef` = `{serverId, agentId}`, `createdAt`) are under `metadata["https://github.com/BenjixD/agent-teams/a2a/extensions/team/v1"]` instead of iterm-mcp's `itermMeta`. `events.jsonl` (`task.updated`, cursor `{v:2, s}`) and `a2a-log.md` sit beside them; the eval's grader reads these as the task log.
+
+Tools. Every member: `task_send`, `task_get`, `task_list`, `task_update`, `task_reply`, `task_cancel`, `task_wait`. Orchestrator only: `agent_card`, `launch_member`, `approve_team`. Names per provider are `paseo_<tool>` (opencode), `mcp__paseo__<tool>` (Claude), `paseo.<tool>` (Codex).
+
+Links. A member may `task_send` only to the orchestrator and to its links in the charter (`linksOf`: what it checks, what checks it, `talks-to` pairs); the orchestrator may send to anyone. A charter member that is not launched yet gets an error that points to `launch_member`. A team with no charter has no link rule.
+
+Notices (replace the Stop hook and the pane monitor), all queued sends:
+- When the assignee sets input-required, auth-required, completed, failed or rejected, the sender is told (and the assignee when the sender cancels). A sender inside `task_wait` gets it in the tool result; a running sender gets it at its `agent.turn.after`; an idle sender at once.
+- `agent.turn.after` also points a member at unread mail and reminds it once about open tasks that were already open before the turn.
+- A turn nobody asked for on a worker (the user typed into its pane) is noted for the orchestrator as "The user is steering <label>"; a launch's first turn is not.
 
 ### 6.3 Approvals and external posting
 
@@ -254,7 +265,7 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 0. **Spikes** S1 to S6, S9 and S10, on a throwaway plugin.
 1. **iterm-mcp, additive:** `create_window`, `close_window`, pane groups, the CLI. Tag the last full release (`1.x`) before anything is removed.
 2. **agent-teams, skeleton:** plugin with `teams/`, charter and TEAM.md ported; `team start`; the window-manager hooks. Proves: orchestrator plus manually created opencode workers, each with a live pane, and a Claude and a Codex worker without one.
-3. **Tasks:** port `tasks/` and `protocol/`; task tools via `defineAgentTool`; delivery and completion through Paseo, for all three providers.
+3. **Tasks (built):** `tasks/` and `protocol/` ported; task tools via `defineAgentTool`; delivery and completion through Paseo for all three providers; `launch_member`; team tools auto-allowed in `agent.permission.before`; guess-game eval and token measure (`docs/evals.md` 2, 3, 6).
 4. **Approvals and external rules** via `agent.permission.before`.
 5. **Retire and resume, worktrees.**
 6. **Remote members, option a** (6.5), after S7. Options b or c when a remote worker needs to send tasks.

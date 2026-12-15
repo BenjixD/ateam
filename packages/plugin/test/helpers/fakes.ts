@@ -17,6 +17,12 @@ export interface FakePaseo {
   agents: Map<string, FakeAgent>;
   workspaces: Map<string, { id: string; name: string; directory: string; metadata: Record<string, JsonValue> }>;
   calls: { configPatch: unknown[]; workspaceCreate: unknown[]; agentCreate: unknown[]; workspaceMetadata: unknown[] };
+  /** Every `ref(id).send(text, options)`. */
+  sends: Array<{ agentId: string; text: string; options: Record<string, unknown> | undefined }>;
+  /** Every `ref(id).respondToPermission(...)`. */
+  permissionResponses: Array<{ agentId: string; requestId: string; response: unknown }>;
+  /** Makes `send` fail with this error. */
+  sendError?: Error;
   /** The daemon config as the plugin can see it. */
   config: { providers: Record<string, unknown>; tools?: unknown; patchError?: Error };
   /** Make an agent known to the fake, with the session id appearing after `sessionAfter` refreshes. */
@@ -28,6 +34,8 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
   const workspaces: FakePaseo['workspaces'] = new Map();
   const calls: FakePaseo['calls'] = { configPatch: [], workspaceCreate: [], agentCreate: [], workspaceMetadata: [] };
   const config: FakePaseo['config'] = { providers: {} };
+  const sends: FakePaseo['sends'] = [];
+  const permissionResponses: FakePaseo['permissionResponses'] = [];
   let created = 0;
 
   const agentRef = (id: string) => {
@@ -37,6 +45,11 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
       get runtimeInfo() { return agent.sessionId && agent.refreshes > agent.sessionAfter ? { sessionId: agent.sessionId } : null; },
       refresh: async () => { agent.refreshes++; return null; },
       setMetadata: async (patch: Record<string, JsonValue>) => { agent.setMetadataCalls.push(patch); agent.metadata = { ...agent.metadata, ...patch }; },
+      send: async (text: string, options?: Record<string, unknown>) => {
+        if (fake.sendError) throw fake.sendError;
+        sends.push({ agentId: id, text, options });
+      },
+      respondToPermission: async ({ requestId, response }: { requestId: string; response: unknown }) => { permissionResponses.push({ agentId: id, requestId, response }); },
     };
   };
   const workspaceHandle = (id: string) => {
@@ -67,6 +80,9 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
         return workspaceHandle(id);
       },
     },
+    providers: {
+      listModels: async (provider: string) => ({ provider, models: provider === 'codex' ? [{ id: 'gpt-old', label: 'old', legacy: true }, { id: 'gpt-1', label: 'one' }] : [] }),
+    },
     config: {
       get: async () => ({ requestId: 'r', config: { tools: { groups: { orchestration: true } }, providers: config.providers } }),
       patch: async (patch: { providers?: Record<string, unknown> }) => {
@@ -79,7 +95,7 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
   } as unknown as PaseoApi;
 
   const fake: FakePaseo = {
-    api, agents, workspaces, calls, config,
+    api, agents, workspaces, calls, config, sends, permissionResponses,
     addAgent(id, options = {}) {
       const agent: FakeAgent = { id, sessionId: options.sessionId === undefined ? `ses_${id}` : options.sessionId, sessionAfter: options.sessionAfter ?? 0, refreshes: 0, metadata: {}, setMetadataCalls: [] };
       agents.set(id, agent);

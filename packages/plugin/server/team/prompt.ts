@@ -5,6 +5,7 @@ import { ORCHESTRATOR_LABEL } from '../shared';
 import type { TeamMeta } from './meta';
 
 export const APPROVE_TOOL = 'approve_team';
+export const LAUNCH_TOOL = 'launch_member';
 
 export interface PromptInput {
   meta: TeamMeta;
@@ -21,7 +22,7 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir }: PromptInput)
     charter
       ? `The user approved the charter "${charter.template}" (in the team file). Keep the team within it, and tell the user before you change it.`
       : `The team has no approved charter yet. The templates are in ${templatesDir} (INDEX.md lists them; never edit them). Propose one to the user, say what you would change, and only after their yes call ${APPROVE_TOOL} with the template name.`,
-    'Paseo\'s own agent tools (create_agent, send_agent_prompt, ...) are off for this team. Members join the team when they are created in this workspace; the user creates them for now.',
+    `Paseo's own agent tools (create_agent, send_agent_prompt, ...) are off for this team. Start a charter member with ${LAUNCH_TOOL} (provider, model and brief come from the charter), then give it work with task_send. Work reaches members only as tasks; each answers with task_update. Their changes arrive as prompts, or call task_wait. agent_card shows who is who.`,
     'The user watches your session and may type to you at any time; their instructions come first.',
   ].join('\n\n');
 }
@@ -35,6 +36,7 @@ function memberPrompt({ meta, team, teamFile }: PromptInput): string {
     ...(charter ? [renderCharter(charter).join('\n'), `You may message directly: ${describeLinks(charter, meta.label)}.`] : []),
     ...(planned?.context ? [`Your brief:\n${planned.context}`] : []),
     WORKERS_DONT_ORCHESTRATE,
+    'Your work arrives as tasks, as a prompt starting "[task T-n from ...]". Do it, then answer with task_update (taskId, state "completed", message = the result), not in the conversation. If you need an answer first, task_update with state "input-required" and the question, then end your turn.',
   ].join('\n\n');
 }
 

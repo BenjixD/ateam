@@ -110,6 +110,15 @@ All six: **Change**. The prompt says "Fan out this plan into iTerm workers"; it 
 
 Lands with **phase 3** (all three providers). Phase 2 runs it partially: launch, team file, panes, no tasks. Phase 4 adds approval checks, phase 5 the retire check.
 
+**Built in phase 3** (`packages/plugin/eval/`, one command: `npm run eval:guess-game -- --players 3 [--providers opencode,claude,codex] [--repeat N]`):
+
+- The runner starts a team on the running daemon from `eval/scenarios/guess-game/template.md` (a copy with `agent:` / `model:` per player), with an unattended orchestrator prompt (`team start --prompt-file`). The orchestrator plays only through tasks. The runner acts as the user: it allows players' permission requests and records usage. It then collects the run folder (task log from the plugin's `tasks/*.json`, agents' timelines from `paseo logs`, `lastUsage`), grades it, and deletes its agents, workspace, panes and team state.
+- The template is kept with the eval, not in the shipped `templates/`, so the samples test lists only real templates.
+- New checks: `no_interrupted_turns`, `paseo_tools_off`, `panes_match_providers`; also `tasks_closed` (warn). `members_retired` waits for phase 5; `messages_submitted` has no counterpart (there are no typed pane pointers).
+- A task the orchestrator cancelled before its player answered is not owed an answer (`sender_seen`), and a player answering a task cancelled a moment before is a race, not a `no_tool_errors` fault. `question_rules` still fails the orchestrator for a number word in a question even if it cancels it.
+- New metrics: `mergedReplies` (answers given together with another: opencode and Codex merge queued messages into one turn, S4), `tasksCreated`, `approvalsSeen`, `totalCostUsd` (all agents).
+- Paseo reports usage per agent as a last snapshot: running totals for opencode, the last turn's tokens and a running cost for Claude, no cost for Codex. Compare the orchestrator, not the players across providers.
+
 ### Per check (`src/eval/grade.ts`)
 
 | Check | Level | Outcome | Reason / change |
@@ -188,6 +197,20 @@ Totals: Move 6, Change 15, Drop 3. New metric: `mergedReplies` (queued prompts a
 | `toolSchemas.test.ts` budgets (14,600 B default, 18,800 B all) | Keep | Lower them at phase 7 when the agent and task tools go |
 | `instructions.test.ts` (1,700 B, mentions `task_send`, `worker.attention`) | Keep | Size budget stays; content assertions rewritten at phase 7 |
 
+**Built in phase 3** (`npm run measure` in `packages/plugin`, offline: it builds the tool definitions and imports the installed Paseo server's own tool manifest). Per turn, in tokens at ~4 bytes each:
+
+| What | Bytes | Tokens |
+| --- | --- | --- |
+| Member task tools (7), opencode names | 4,054 | ~1,014 |
+| Orchestrator tools (10: the 7 plus `agent_card`, `launch_member`, `approve_team`) | 5,519 | ~1,380 |
+| Member prompt (charter, role, rules) | 2,121 | ~530 |
+| Orchestrator prompt | 781 (charter approved), 957 (before) | ~195-240 |
+| Paseo's own tools still on (11 schedule tools; change-request tools not included) | 4,955 | ~1,239 |
+| **Paid every turn, member** | | **~2,783** |
+| **Paid every turn, orchestrator** | | **~2,814** |
+
+Claude and Codex name forms differ by at most 42 bytes. The iterm-mcp figure is 4,296 tok (section 6). Switching off Paseo's schedule tools would save a further ~1,239 tok per turn; they stay on because that changes the user's daemon config for every agent (S3).
+
 agent-teams needs its own budgets: plugin tool schemas as each provider receives them (three name forms), the `appendSystemPrompt` charter text, and its skill descriptions. "Paid every turn" on Paseo also includes Paseo's own `paseo` MCP tools still on (schedule and change-request groups stay on unless switched off, S3); measure them. Lands with **phase 3** (task tools) and is re-run at each later phase.
 
 ## 4. Other harnesses
@@ -202,7 +225,7 @@ agent-teams needs its own budgets: plugin tool schemas as each provider receives
 
 | Eval | Checks | Phase |
 | --- | --- | --- |
-| Provider matrix | Guess-game with each of Claude, opencode, Codex as orchestrator, and a mixed team of players | 3 |
+| Provider matrix | Guess-game with each of Claude, opencode, Codex as orchestrator, and a mixed team of players | 3 (players: built; orchestrator: opencode only so far) |
 | Pane hooks | opencode member: pane opens in its group showing the same session (S1), closes on archive (S6); Claude and Codex: no pane; `paneSessionId` stored | 2 |
 | `team start` | Orchestrator runs as opencode agent `orchestrator`, model and thinking applied (S9); `daemon.tools.groups.orchestration=false` set | 2 |
 | Charter links | A member's `task_send` to a non-linked member is refused; to the orchestrator or a `checks` / `talksTo` link it goes through (`linksOf`) | 3 |
@@ -231,5 +254,16 @@ Closest numbers until then:
 | Guess-game rounds / questions / tasks | 4 / 11 / 13-15 | `evals/runs/guess-game-20261211-165519/metrics.json` |
 | Paid every turn | 4,296 tok (tools/list 3,466, instructions 421, skill descriptions 410) | backlog-2026-12-11.md |
 | tools/list budget | 13,900 B at v1.2.6; 14,600 B after the shim CLI | `toolSchemas.test.ts` at `eb31a7a` and `64f4279` |
+
+**agent-teams phase 3, live on Paseo 0.20.3, 2026-12-14** (Mac under varying load, load average 7-90 from other work; orchestrator on opencode `anthropic/claude-opus-5-5`, thinking medium; the iterm-mcp numbers above are a Claude Code orchestrator, so compare cost and tokens only roughly). 3 players, 1-10:
+
+| Players | Runs | Passed | Rounds / questions / tasks | Orchestrator input / output tokens | Orchestrator cost | Wall |
+| --- | --- | --- | --- | --- | --- | --- |
+| 3 x opencode | 3 | 3/3 | 3-4 / 9-10 / 12-13 | 288k-349k / 2.4k-2.6k | $0.20-0.24 | 44-56 s |
+| opencode, Claude, Codex | 6 | 3/6 (see below) | 3-4 / 9-12 / 12-15 in the 3 that passed | 342k-404k / 2.5k-2.9k | $0.22-0.26 | 66-247 s |
+
+Cost of a whole 3-opencode-player game, all four agents: $0.43-0.52. Each game made 12-15 tasks, 0 interrupted turns, 0 Paseo tools used by members, no merged replies; in the mixed games Claude and Codex players asked Paseo for 9-13 permission prompts (shell), all allowed by the runner, none for team tools. A clean 3-player game is 13-15 orchestrator tool calls, as in iterm-mcp.
+
+The 3 mixed failures were not plugin faults: (1) the orchestrator's guess was wrong after asking an ambiguous question ("could a person wear this many shoes") that a Codex player answered literally; (2) the orchestrator put a number word ("five-seat") in a question, `question_rules` fails that even though it cancelled the tasks; (3) the machine was at load 80-90 when something else started, a Claude player took 90-180 s per answer, and the orchestrator hit the 15 min limit after cancelling three slow tasks. Mixed provider runs under load are slow, not wrong. The two grader cases in (2) and (3) (a cancelled task not owed an answer, a cancel race is not a tool error) were fixed after seeing them, so those runs' reports still show the old failures. The v1.2.6 baseline from the other worker is separate.
 
 Comparing across the move: compare pass rates directly, with `iterm` read as `team` or `pane`. Compare tokens and cost only provider to itself: Claude Code's routing cost includes subagents, opencode's does not (baseline notes), and a Paseo-run Claude goes through the Agent SDK, not `claude -p`. Codex has no baseline.
