@@ -34,11 +34,11 @@ export function describeRequest(request: AgentPermissionRequest): string {
   return clip(`${request.name}: ${what}`.replace(/\s+/g, ' ').trim(), 240);
 }
 
-export const approvalNotice = (label: string, request: AgentPermissionRequest, verdict: Verdict) =>
+export const approvalNotice = (label: string, request: AgentPermissionRequest, verdict: Verdict, host?: string) =>
   [
     `[team approval] ${label} is waiting for the user's yes or no: ${describeRequest(request)}.`,
     `Why it is the user's: ${verdict.reason}.`,
-    `Tell the user in a line, so they can answer in Paseo or in ${label}'s pane. You cannot answer it for them and must not try another way around it; ${label} carries on once they answer. If the user already has, ignore this.`,
+    `Tell the user in a line, so they can answer ${host ? `in Paseo on ${host}, where ${label} runs` : `in Paseo or in ${label}'s pane`}. You cannot answer it for them and must not try another way around it; ${label} carries on once they answer. If the user already has, ignore this.`,
   ].join('\n');
 
 export interface PermissionDeps {
@@ -52,8 +52,12 @@ export class PermissionPolicy {
 
   constructor(private readonly deps: PermissionDeps) {}
 
-  /** Applies the policy to a team member's request. Returns the verdict, or undefined for an agent that is not on a team (or runs a provider the policy does not know). */
-  async onPermission(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata' | 'provider'>, request: AgentPermissionRequest): Promise<Verdict | undefined> {
+  /**
+   * Applies the policy to a team member's request. Returns the verdict, or undefined for an agent that is not on a team (or runs
+   * a provider the policy does not know). `paseo` reaches the agent; for a member on another host it is that host's client, and
+   * `home` (this daemon's) is where the orchestrator is told (`host` names the host in the notice).
+   */
+  async onPermission(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata' | 'provider'>, request: AgentPermissionRequest, remote?: { home: PaseoApi; host: string }): Promise<Verdict | undefined> {
     const meta = readTeamMeta(agent.metadata);
     const provider = baseProvider(agent.provider);
     if (!meta || !POLICY_PROVIDERS.includes(provider)) return undefined;
@@ -68,13 +72,13 @@ export class PermissionPolicy {
     } else if (verdict.action === 'deny') {
       await ref.respondToPermission({ requestId: request.id, response: { behavior: 'deny', message: verdict.message } });
     } else if (role !== 'orchestrator') {
-      await this.tellOrchestrator(paseo, meta.project, meta.label, request, verdict);
+      await this.tellOrchestrator(remote?.home ?? paseo, meta.project, meta.label, request, verdict, remote?.host);
     }
     return verdict;
   }
 
   /** Queues a prompt for the orchestrator: a member is waiting for the user. A failure is logged and does not touch the request. */
-  private async tellOrchestrator(paseo: PaseoApi, project: string, label: string, request: AgentPermissionRequest, verdict: Verdict): Promise<void> {
+  private async tellOrchestrator(paseo: PaseoApi, project: string, label: string, request: AgentPermissionRequest, verdict: Verdict, host?: string): Promise<void> {
     const key = `${project}:${request.id}`;
     if (this.told.has(key)) return;
     this.told.add(key);
@@ -84,7 +88,7 @@ export class PermissionPolicy {
       return;
     }
     try {
-      await paseo.agents.ref(orchestrator.agentId).send(approvalNotice(label, request, verdict), { activeTurnBehavior: 'queue' });
+      await paseo.agents.ref(orchestrator.agentId).send(approvalNotice(label, request, verdict, host), { activeTurnBehavior: 'queue' });
     } catch (error) {
       this.deps.log?.(`${label}: could not tell the orchestrator about a request left to the user: ${(error as Error).message}`);
     }

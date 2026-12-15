@@ -18,6 +18,9 @@ export interface TemplateMember {
   worktree: boolean;
   /** Ids it reviews or challenges (a group id is expanded to its members). */
   checks: string[];
+  /** A connected Paseo host to run it on (label or server id), and the directory there. Absent: this machine. */
+  host?: string;
+  cwd?: string;
   /** Ids it may `task_send` directly (a group id is expanded to its members); the pair is symmetric. */
   talksTo: string[];
   start: 'now' | 'on-demand';
@@ -162,7 +165,7 @@ export function parseTemplate(source: string): ParseResult {
   if (firstMember < 0) fail(lines.length, 'the template has no member: add "## <id>" sections');
 
   // Expand x<N> and check ids.
-  const memberKeys = new Set(['role', 'kind', 'model', 'agent', 'worktree', 'checks', 'talks-to', 'start', 'retire']);
+  const memberKeys = new Set(['role', 'kind', 'model', 'agent', 'worktree', 'host', 'cwd', 'checks', 'talks-to', 'start', 'retire']);
   const members: TemplateMember[] = [];
   const checkLines = new Map<string, number>();
   const talkLines = new Map<string, number>();
@@ -198,6 +201,10 @@ export function parseTemplate(source: string): ParseResult {
     }
     const worktreeField = section.fields.get('worktree');
     if (worktreeField?.value && worktreeField.value !== 'yes' && worktreeField.value !== 'no') fail(worktreeField.line, `worktree must be yes or no (not "${worktreeField.value}")`);
+    const host = section.fields.get('host')?.value || undefined;
+    const cwd = section.fields.get('cwd')?.value || undefined;
+    if (cwd && !host) fail(section.fields.get('cwd')!.line, 'cwd is the directory on a host: add "host:" too');
+    if (host && worktreeField?.value === 'yes') fail(worktreeField.line, `${id} runs on host ${host}, where the plugin makes no worktree: use worktree: no`);
     const startField = section.fields.get('start');
     if (startField?.value && startField.value !== 'now' && startField.value !== 'on-demand') fail(startField.line, `start must be now or on-demand (not "${startField.value}")`);
     const retireField = section.fields.get('retire');
@@ -224,6 +231,8 @@ export function parseTemplate(source: string): ParseResult {
         ...(model ? { model } : {}),
         ...(agent ? { agent } : {}),
         worktree: worktreeField?.value === 'yes',
+        ...(host ? { host } : {}),
+        ...(cwd ? { cwd } : {}),
         checks: list(checksField?.value),
         talksTo: list(talksField?.value),
         start: startField?.value === 'on-demand' ? 'on-demand' : 'now',

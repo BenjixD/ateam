@@ -10,7 +10,8 @@ import { agentCardTool, taskTools } from './server/team/taskTools';
 import { approveTeamTool } from './server/team/tools';
 import { endTeamRpc, endTeamTool, resumeMemberTool, retireMemberTool } from './server/team/retireTools';
 import { Retirer } from './server/team/retire';
-import { TaskService, TaskStore } from './server/tasks';
+import { type Deliver, queueDelivery, TaskService, TaskStore } from './server/tasks';
+import { RemoteHosts, RemoteWatcher } from './server/team/remote';
 import { WindowManager } from './server/team/windows';
 import { setUpTemplates, templatesDir } from './server/teams/templates';
 
@@ -29,10 +30,15 @@ export default function contribute(server: PluginServerContext) {
 
   const store = new TeamStore();
   let retirer: Retirer;
-  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, log, onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) });
+  const hosts = new RemoteHosts();
+  // A prompt for a member on a connected host goes through that host's client (design 6.5).
+  const deliver: Deliver = async (paseo, target, text, source) => queueDelivery(await hosts.apiFor(paseo, target.serverId), target, text, source);
+  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, deliver, log, onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) });
   const permissions = new PermissionPolicy({ store, log });
   const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
-  retirer = new Retirer({ store, tasks, windows, openPanes: async () => (await read()).openPanes, log });
+  const watcher = new RemoteWatcher({ store, tasks, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log });
+  const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };
+  retirer = new Retirer({ store, tasks, windows, remote, openPanes: async () => (await read()).openPanes, log });
   const plugin = new TeamPlugin({
     store,
     windows,
@@ -40,7 +46,7 @@ export default function contribute(server: PluginServerContext) {
     settings: read,
     templatesDir: folder,
     memberTools: () => taskTools(tasks),
-    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir), launchMemberTool({ store, tasks }), agentCardTool(tasks), retireMemberTool(store, retirer), resumeMemberTool(store, retirer), endTeamTool(store, retirer)],
+    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir), launchMemberTool({ store, tasks, remote, templatesDir: folder }), agentCardTool(tasks), retireMemberTool(store, retirer), resumeMemberTool(store, retirer), endTeamTool(store, retirer)],
     log,
   });
 
@@ -71,8 +77,10 @@ export default function contribute(server: PluginServerContext) {
     return retirer.endTeam(paseo, teamId);
   });
 
-  server.addHook('agent.turn.before', async ({ agent }) => {
+  server.addHook('agent.turn.before', async ({ agent }, { paseo }) => {
     await safely('agent.turn.before', async () => tasks.turnBefore(agent));
+    // Members on connected hosts are followed again after a restart of this daemon, once any hook gives the plugin a client.
+    void safely('remote members', () => watcher.ensure(paseo));
   });
   server.addHook('agent.turn.after', async ({ agent, outcome }, { paseo }) => {
     await safely('agent.turn.after', () => tasks.turnAfter(paseo, agent, outcome.kind));

@@ -2,10 +2,10 @@
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent, PluginHookRequests, PluginHookResult, PluginSessionOpenRequest } from '@getpaseo/plugin/server';
 import type { AgentToolDefinition } from '@getpaseo/plugin/server';
-import { markCharterMember } from '../teams/charter';
 import { slugify, ORCHESTRATOR_LABEL } from '../shared';
 import type { RosterMember, Team, WorktreeInfo } from '../projects';
 import { readWorkspaceWorktree } from '../worktrees';
+import { recordMember } from './roster';
 import { readTeamMeta, readWorkspaceTeam, teamMetaValue, type TeamMeta } from './meta';
 import { buildTeamPrompt } from './prompt';
 import type { TeamStore } from './store';
@@ -181,18 +181,8 @@ export class TeamPlugin {
     return team;
   }
 
-  /** Adds or replaces the roster entry (by agent, or by label for a team started again), and the charter member's state. */
   private record(teamId: string, member: RosterMember): void {
-    this.deps.store.update(teamId, team => {
-      const at = team.members.findIndex(m => m.agentId === member.agentId || m.label === member.label);
-      const previous = at >= 0 ? team.members[at] : undefined;
-      const entry = { ...previous, ...member, addedAt: previous?.agentId === member.agentId ? previous.addedAt : member.addedAt };
-      if (!member.paneSessionId) delete entry.paneSessionId;
-      if (at >= 0) team.members[at] = entry;
-      else team.members.push(entry);
-      delete team.endedAt;
-      if (team.charter && member.label !== ORCHESTRATOR_LABEL) markCharterMember(team.charter, member.label, 'active', undefined, entry);
-    });
+    recordMember(this.deps.store, teamId, member);
   }
 
   /**

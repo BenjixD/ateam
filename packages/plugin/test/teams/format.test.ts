@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { grantedServices, serverServices } from '../../server/projects';
+import { buildCharter } from '../../server/teams';
 import { parseTemplate } from '../../server/teams/format';
 
 const SHIPPED = fileURLToPath(new URL('../../templates', import.meta.url));
@@ -46,6 +47,20 @@ describe('parseTemplate', () => {
     expect(template).toMatchObject({ approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
     expect(template!.members[0]).toMatchObject({ id: 'a', worktree: false, start: 'now', checks: [], context: '' });
     expect(template!.members[0].agent).toBeUndefined();
+  });
+
+  test('host and cwd put a member on a connected host; they reach the charter', () => {
+    const { template, errors } = parseTemplate(`${head()}## a x2\nrole: x\nhost: laptop-2\ncwd: /srv/app\n\n## b\nrole: y\n`);
+    expect(errors).toEqual([]);
+    expect(template!.members.map(m => [m.id, m.host, m.cwd])).toEqual([['a-1', 'laptop-2', '/srv/app'], ['a-2', 'laptop-2', '/srv/app'], ['b', undefined, undefined]]);
+    const [a, , b] = buildCharter(template!).members;
+    expect(a).toMatchObject({ host: 'laptop-2', cwd: '/srv/app' });
+    expect(b).not.toHaveProperty('host');
+  });
+
+  test('cwd without a host, and a worktree on a host, are errors', () => {
+    expect(parseTemplate(`${head()}## a\nrole: x\ncwd: /srv\n`).errors.join('\n')).toContain('add "host:" too');
+    expect(parseTemplate(`${head()}## a\nrole: x\nhost: h\ncwd: /srv\nworktree: yes\n`).errors.join('\n')).toContain('worktree: no');
   });
 
   test('retire on a member: close or keep; absent stays absent (the kind decides later)', () => {

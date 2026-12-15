@@ -30,9 +30,10 @@ function unseatedRows(team: Team): string[] {
     `| ${cell(member.id)} | ${cell(member.role)} | ${cell(member.model)} | ${member.state} | ${describeRetire(retireOf(charter!, member.id))} | ${describeLinks(charter!, member.id)} | ${cell(member.agent)} | ${member.serverId && member.agentId ? cell(`${member.serverId}/${member.agentId}`) : '—'} | — |`);
 }
 
-/** Who works in their own worktree, and who retired (and can be resumed): what the roster table has no column for. */
+/** Who runs on another host, who works in their own worktree, and who retired (and can be resumed): what the roster table has no column for. */
 function workspaceLines(team: Team): string[] {
   const lines = [
+    ...team.members.filter(m => m.serverId !== team.serverId).map(m => `- ${m.label}: runs on the host ${m.host ?? m.serverId}${m.cwd ? ` in ${m.cwd}` : ''}, not on this machine: no pane, no worktree, and it does not read this file`),
     ...team.members.filter(m => m.worktree).map(m => `- ${m.label}: worktree ${m.worktree!.path}, branch ${m.worktree!.branch}`),
     ...(team.charter?.members ?? []).filter(m => m.state === 'retired').map(m => {
       const resume = m.resume;

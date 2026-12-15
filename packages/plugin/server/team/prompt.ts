@@ -16,6 +16,8 @@ export interface PromptInput {
   team?: Team;
   teamFile: string;
   templatesDir: string;
+  /** The member runs on another host (design 6.5): it cannot read the team file or call the task tools, so this text is sent as its first prompt. */
+  remoteHost?: string;
 }
 
 function orchestratorPrompt({ meta, team, teamFile, templatesDir }: PromptInput): string {
@@ -32,21 +34,25 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir }: PromptInput)
   ].join('\n\n');
 }
 
-function memberPrompt({ meta, team, teamFile }: PromptInput): string {
+function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string {
   const charter = team?.charter;
   const planned = charterMemberOf(charter, meta.label);
   const role = planned?.role || team?.members.find(m => m.label === meta.label)?.role;
   const communicator = planned ? resolveRoleKind(planned.kind, planned.id, planned.role) === 'communicator' : false;
   return [
-    `You are ${meta.label} on the team "${meta.project}"${role ? `: ${role}` : ''}. Read ${teamFile} first.`,
-    ...(charter ? [renderCharter(charter).join('\n'), `You may message directly: ${describeLinks(charter, meta.label)}.`] : []),
+    remoteHost
+      ? `You are ${meta.label} on the team "${meta.project}"${role ? `: ${role}` : ''}. You run on ${remoteHost}, not on the machine of the orchestrator and the rest of the team, so the team file is not available to you; what matters from it is below.`
+      : `You are ${meta.label} on the team "${meta.project}"${role ? `: ${role}` : ''}. Read ${teamFile} first.`,
+    ...(charter ? [renderCharter(charter).join('\n'), ...(remoteHost ? [] : [`You may message directly: ${describeLinks(charter, meta.label)}.`])] : []),
     ...(planned?.context ? [`Your brief:\n${planned.context}`] : []),
     WORKERS_DONT_ORCHESTRATE,
     ...(communicator
       ? ['You are the only member that may post outside the team (Slack, Jira, Confluence, GitHub comments and reviews). Post only where the charter allows; the user may be asked first, and you wait for their answer.']
-      : ['Posting outside the team (Slack, Jira, Confluence, `gh pr comment`, `gh pr review`, `gh issue`, `gh api` writes) is denied to you; only the communicator does it. If something must be posted, say so in your task_update. Your own push and pull request are fine.']),
+      : [`Posting outside the team (Slack, Jira, Confluence, \`gh pr comment\`, \`gh pr review\`, \`gh issue\`, \`gh api\` writes) is denied to you; only the communicator does it. If something must be posted, say so in ${remoteHost ? 'your final message' : 'your task_update'}. Your own push and pull request are fine.`]),
     'If the user has to allow something you asked for, wait for their answer; do not try another way around it.',
-    'Your work arrives as tasks, as a prompt starting "[task T-n from ...]". Do it, then answer with task_update (taskId, state "completed", message = the result), not in the conversation. If you need an answer first, task_update with state "input-required" and the question, then end your turn.',
+    remoteHost
+      ? 'Your work arrives as prompts starting "[task T-n from ...]". You have no task tools here: do the work, then end your turn with your result as your final message, one short paragraph (it is recorded as the result of the task and the orchestrator is told). If you need an answer first, make your final message the question; the orchestrator answers with a new task.'
+      : 'Your work arrives as tasks, as a prompt starting "[task T-n from ...]". Do it, then answer with task_update (taskId, state "completed", message = the result), not in the conversation. If you need an answer first, task_update with state "input-required" and the question, then end your turn.',
   ].join('\n\n');
 }
 

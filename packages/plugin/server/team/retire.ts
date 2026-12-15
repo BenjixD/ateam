@@ -6,13 +6,14 @@ import { existsSync } from 'node:fs';
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { messageText } from '../protocol';
-import { charterMemberOf, retireOf, type ResumeInfo, type RosterMember, type Team, type WorktreeInfo } from '../projects';
+import { charterMemberOf, isRemote, retireOf, type ResumeInfo, type RosterMember, type Team, type WorktreeInfo } from '../projects';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
 import { appendHistory, type CleanupOptions, createMemberWorktree, type Git, planWorktree, removeWorktree, runGit, worktreeBlocker } from '../worktrees';
 import { readTeamMeta, teamMetaValue } from './meta';
 import { baseProvider, isOpencode } from './providers';
+import type { RemoteSupport } from './remote';
 import type { TeamStore } from './store';
 import type { WindowManager } from './windows';
 
@@ -72,6 +73,8 @@ export interface RetirerDeps {
   now?: () => Date;
   log?: (message: string) => void;
   recheckMs?: number;
+  /** Members on connected hosts (design 6.5): archived and unarchived there, with no pane and no worktree. */
+  remote?: RemoteSupport;
   /** Runs `fn` after `ms`; returns a cancel. Default: an unreferenced timer. */
   schedule?: (fn: () => void, ms: number) => () => void;
 }
@@ -214,7 +217,7 @@ export class Retirer {
       };
       // Recorded first: if the daemon dies after the agent is archived, the way back is on disk.
       this.markRetired(teamId, label, resume);
-      const problem = await this.closeAndArchive(paseo, entry);
+      const problem = await this.closeAndArchive(paseo, team, entry);
       if (problem) {
         this.markActive(teamId, entry);
         return kept(problem);
@@ -229,18 +232,31 @@ export class Retirer {
     }
   }
 
-  /** The pane closes first, so a pane that cannot be closed leaves the member as it was; then the agent is archived. */
-  private async closeAndArchive(paseo: PaseoApi, entry: RosterMember): Promise<string | undefined> {
-    try {
-      await this.deps.windows.close(entry.agentId, entry.paneSessionId);
-    } catch (error) {
-      return `its pane could not be closed (${(error as Error).message})`;
+  /** The API that reaches a member's agent: `paseo` for one on this daemon, the connected host's client for one on another. */
+  private async apiOf(paseo: PaseoApi, serverId: string): Promise<PaseoApi> {
+    if (!this.deps.remote) return paseo;
+    return this.deps.remote.hosts.apiFor(paseo, serverId);
+  }
+
+  /**
+   * The pane closes first, so a pane that cannot be closed leaves the member as it was; then the agent is archived (on its own
+   * host, for a member there: it has no pane, and the watch of it ends).
+   */
+  private async closeAndArchive(paseo: PaseoApi, team: Team, entry: RosterMember): Promise<string | undefined> {
+    const remote = isRemote(team, entry);
+    if (!remote) {
+      try {
+        await this.deps.windows.close(entry.agentId, entry.paneSessionId);
+      } catch (error) {
+        return `its pane could not be closed (${(error as Error).message})`;
+      }
     }
     try {
-      await paseo.agents.ref(entry.agentId).archive();
+      await (await this.apiOf(paseo, entry.serverId)).agents.ref(entry.agentId).archive();
     } catch (error) {
-      return `its agent could not be archived (${(error as Error).message})`;
+      return `its agent could not be archived${remote ? ` on ${entry.host ?? entry.serverId}` : ''} (${(error as Error).message})`;
     }
+    if (remote) this.deps.remote?.stop(entry.agentId);
     return undefined;
   }
 
@@ -291,7 +307,7 @@ export class Retirer {
     const tasks = cause === 'archived by hand' && details.openTasks.length
       ? ` It still holds ${details.openTasks.length === 1 ? 'a task' : 'tasks'} (${details.openTasks.join(', ')}): resume it to hand ${details.openTasks.length === 1 ? 'it' : 'them'} back, or task_cancel.`
       : details.openTasks.length ? ` Its open tasks (${details.openTasks.join(', ')}) were canceled.` : '';
-    const message = `${label} ${what}. ${entry.paneSessionId ? 'Its pane is closed and its agent archived' : 'Its agent is archived'}${worktree ? removal?.removed ? ' and its worktree removed' : ' (worktree kept)' : ''}${where ? `; ${where}` : ''}.${worktreeNote}${tasks} Resume it with resume_member (member "${label}").`;
+    const message = `${label} ${what}. ${entry.paneSessionId ? 'Its pane is closed and its agent archived' : isRemote(team, entry) ? `Its agent on ${entry.host ?? entry.serverId} is archived` : 'Its agent is archived'}${worktree ? removal?.removed ? ' and its worktree removed' : ' (worktree kept)' : ''}${where ? `; ${where}` : ''}.${worktreeNote}${tasks} Resume it with resume_member (member "${label}").`;
     try {
       appendHistory(this.deps.store.folder(team.id), team.name, `${label} retired${cause === 'finished' ? '' : ` (${cause})`}${resume.summary ? `: ${resume.summary}` : ''}${where ? ` (${where})` : ''}. Resume: resume_member "${label}".${worktreeNote}`, this.now());
     } catch (error) {
@@ -362,24 +378,30 @@ export class Retirer {
         worktree = madeWorktree;
       }
 
-      const ref = paseo.agents.ref(resume.agentId);
+      const remote = isRemote(team, resume);
+      const api = await this.apiOf(paseo, resume.serverId);
+      const ref = api.agents.ref(resume.agentId);
       await ref.refresh();
       const provider = ref.current()?.provider ?? planned.agent ?? 'opencode';
+      const host = remote ? await this.deps.remote!.hosts.labelOf(paseo, resume.serverId) : undefined;
       const entry: RosterMember = {
         label, serverId: resume.serverId, agentId: resume.agentId, provider: baseProvider(provider),
         role: planned.role, ...(planned.kind ? { roleKind: planned.kind } : {}), ...(planned.model ? { model: planned.model } : {}),
-        ...(worktree ? { worktree } : {}), addedAt: this.now().toISOString(),
+        ...(worktree ? { worktree } : {}), ...(host ? { host } : {}), ...(remote && ref.cwd ? { cwd: ref.cwd } : {}), addedAt: this.now().toISOString(),
       };
       this.deps.store.update(teamId, current => {
         current.members.push(entry);
         if (current.charter) markCharterMember(current.charter, label, 'active', undefined, entry);
         delete current.endedAt;
       });
-      const text = `[team] You are back on the team "${team.name}", brought back by the orchestrator${why ? `: ${why}` : ''}. You retired after${resume.summary ? `: ${resume.summary}` : ' your earlier work'}. Read ${this.deps.store.teamFilePath(teamId)} again.${worktree ? ` Your worktree is ${worktree.path} on the branch ${worktree.branch}.` : ''}`;
+      const text = `[team] You are back on the team "${team.name}", brought back by the orchestrator${why ? `: ${why}` : ''}. You retired after${resume.summary ? `: ${resume.summary}` : ' your earlier work'}. ${remote ? 'Your earlier instructions still hold.' : `Read ${this.deps.store.teamFilePath(teamId)} again.`}${worktree ? ` Your worktree is ${worktree.path} on the branch ${worktree.branch}.` : ''}`;
       let openTasks: string[];
       try {
+        // Followed before it is told, so that the turn it starts is seen.
+        if (remote) await this.deps.remote!.watch(paseo, this.deps.store.get(teamId)!, entry);
         openTasks = await this.deps.tasks.welcomeBack(paseo, this.deps.store.get(teamId)!, label, text);
       } catch (error) {
+        if (remote) this.deps.remote?.stop(entry.agentId);
         this.deps.store.update(teamId, current => {
           current.members = current.members.filter(m => m.label !== label);
           if (current.charter) markCharterMember(current.charter, label, 'retired', resume);
@@ -389,8 +411,8 @@ export class Retirer {
       madeWorktree = undefined;
 
       await ref.refresh();
-      const paneSessionId = await this.reopenPane(paseo, team, entry, worktree?.path ?? ref.cwd ?? team.directory);
-      const message = `${label} is back (agent ${resume.agentId}${paneSessionId ? `, pane ${paneSessionId}` : ''})${worktree ? `, working in ${worktree.path} on ${worktree.branch}` : ''}.${openTasks.length ? ` Its open tasks were handed back: ${openTasks.join(', ')}.` : ''}`;
+      const paneSessionId = remote ? undefined : await this.reopenPane(paseo, team, entry, worktree?.path ?? ref.cwd ?? team.directory);
+      const message = `${label} is back (agent ${resume.agentId}${paneSessionId ? `, pane ${paneSessionId}` : ''}${host ? `, on ${host}` : ''})${worktree ? `, working in ${worktree.path} on ${worktree.branch}` : ''}.${openTasks.length ? ` Its open tasks were handed back: ${openTasks.join(', ')}.` : ''}`;
       return { label, agentId: resume.agentId, ...(worktree ? { worktree, branch: worktree.branch } : {}), ...(paneSessionId ? { paneSessionId } : {}), openTasks, message };
     } catch (error) {
       if (madeWorktree?.workspaceId) await paseo.workspaces.archive(madeWorktree.workspaceId).catch(() => undefined);

@@ -17,6 +17,8 @@ export interface FakeAgent {
   archivedAt: string | null;
   provider: string;
   cwd: string | null;
+  status: string;
+  pendingPermissions: Array<Record<string, unknown>>;
 }
 
 export interface FakePaseo {
@@ -36,6 +38,18 @@ export interface FakePaseo {
   sendError?: Error;
   /** The daemon config as the plugin can see it. */
   config: { providers: Record<string, unknown>; tools?: unknown; patchError?: Error };
+  /** Connected hosts, as `hosts.list()` shows them and `hosts.client(serverId)` reaches them. */
+  peers: Map<string, { label: string | null; status: string; fake: FakePaseo }>;
+  /** Every `agents.create(...)` (an agent made without a workspace handle: what a launch on another host does). */
+  created: Array<Record<string, any>>;
+  /** Makes `timeline.subscribe(...).ready` reject with this error. */
+  subscribeError?: Error;
+  /** Makes `agents.create` fail with this error. */
+  createError?: Error;
+  /** Timeline subscriptions that are live, by agent. */
+  subscriptions: Map<string, number>;
+  /** Delivers a timeline stream event to the agent's subscribers, as `{ event }` (what the host streams). */
+  emit(agentId: string, event: Record<string, unknown>): void;
   /** Make an agent known to the fake, with the session id appearing after `sessionAfter` refreshes. */
   addAgent(id: string, options?: { sessionId?: string | null; sessionAfter?: number; provider?: string }): FakeAgent;
 }
@@ -47,6 +61,10 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
   const config: FakePaseo['config'] = { providers: {} };
   const sends: FakePaseo['sends'] = [];
   const permissionResponses: FakePaseo['permissionResponses'] = [];
+  const handlers = new Map<string, Set<(update: unknown) => void>>();
+  const subscriptions = new Map<string, number>();
+  const makes: Array<Record<string, any>> = [];
+  const peers: FakePaseo['peers'] = new Map();
   let created = 0;
   const worktreeOf = new Map<string, { path: string; repo: string }>();
 
@@ -56,6 +74,8 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
       id,
       get cwd() { return agent.cwd; },
       get archivedAt() { return agent.archivedAt; },
+      get status() { return agent.status; },
+      get pendingPermissions() { return agent.pendingPermissions; },
       current: () => ({ provider: agent.provider }),
       archive: async () => {
         if (fake.archiveError) throw fake.archiveError;
@@ -73,6 +93,16 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
       },
       timeline: {
         refetch: async () => ({ entries: agent.timeline.map((item, index) => ({ item, seqStart: index + 1, seqEnd: index + 1 })) }),
+        subscribe: (handler: (update: unknown) => void) => {
+          const set = handlers.get(id) ?? new Set();
+          handlers.set(id, set);
+          set.add(handler);
+          subscriptions.set(id, (subscriptions.get(id) ?? 0) + 1);
+          return {
+            ready: fake.subscribeError ? Promise.reject(fake.subscribeError) : Promise.resolve(),
+            release: () => { set.delete(handler); subscriptions.set(id, (subscriptions.get(id) ?? 1) - 1); },
+          };
+        },
       },
       respondToPermission: async ({ requestId, response }: { requestId: string; response: unknown }) => { permissionResponses.push({ agentId: id, requestId, response }); },
     };
@@ -94,8 +124,30 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
   };
 
   const api = {
-    hosts: { list: async () => ({ self: { serverId, label: 'test' }, hosts: [] }) },
-    agents: { ref: agentRef },
+    hosts: {
+      list: async () => ({
+        self: { serverId, label: 'test' },
+        hosts: [...peers].map(([peerId, peer]) => ({ registrationId: `hst_${peerId}`, serverId: peerId, label: peer.label, status: peer.status })),
+      }),
+      client: async (peerId: string) => {
+        const peer = peers.get(peerId);
+        if (!peer || peer.status !== 'online') throw new Error(`host ${peerId} is not reachable`);
+        return peer.fake.api;
+      },
+    },
+    dispose: async () => undefined,
+    agents: {
+      ref: agentRef,
+      create: async (options: Record<string, any>) => {
+        if (fake.createError) throw fake.createError;
+        makes.push(options);
+        const id = `${serverId}-agent-${makes.length}`;
+        const agent = fake.addAgent(id, { provider: String(options.config?.provider ?? 'opencode').split('/')[0] });
+        agent.cwd = options.cwd ?? null;
+        agent.metadata = options.metadata ?? {};
+        return agentRef(id);
+      },
+    },
     workspaces: {
       ref: workspaceHandle,
       create: async (options: { title?: string; metadata?: Record<string, JsonValue>; source: { kind?: string; path?: string; cwd?: string; action?: string; refName?: string; branchName?: string; worktreeSlug?: string } }) => {
@@ -142,9 +194,10 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
   } as unknown as PaseoApi;
 
   const fake: FakePaseo = {
-    api, agents, workspaces, calls, config, sends, permissionResponses,
+    api, agents, workspaces, calls, config, sends, permissionResponses, peers, created: makes, subscriptions,
+    emit(agentId, event) { for (const handler of [...(handlers.get(agentId) ?? [])]) handler({ event }); },
     addAgent(id, options = {}) {
-      const agent: FakeAgent = { id, sessionId: options.sessionId === undefined ? `ses_${id}` : options.sessionId, sessionAfter: options.sessionAfter ?? 0, refreshes: 0, metadata: {}, setMetadataCalls: [], timeline: [], archivedAt: null, provider: options.provider ?? 'opencode', cwd: null };
+      const agent: FakeAgent = { id, sessionId: options.sessionId === undefined ? `ses_${id}` : options.sessionId, sessionAfter: options.sessionAfter ?? 0, refreshes: 0, metadata: {}, setMetadataCalls: [], timeline: [], archivedAt: null, provider: options.provider ?? 'opencode', cwd: null, status: 'idle', pendingPermissions: [] };
       agents.set(id, agent);
       return agent;
     },
