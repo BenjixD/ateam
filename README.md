@@ -2,7 +2,7 @@
 
 Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchestrator, a team made from a template and approved by you (the charter), roles that check each other's work, approval modes, and tasks between members. Members can be Claude Code, opencode or Codex agents. Every opencode worker also gets an iTerm pane showing its real session, so you can follow it, review it and type into it; Claude and Codex workers are followed in Paseo for now.
 
-**Status: phase 3 is in. The plugin in [`packages/plugin`](packages/plugin) starts a team, opens a pane for every opencode member, puts the charter in every member's prompt, starts charter members (`launch_member`) and gives members tasks to send, answer and wait for (`task_send`, `task_update`, `task_wait`, ...) across Claude, Codex and opencode. Approval policy, retire/resume, worktrees and remote members are not built yet (phase 4 and later).**
+**Status: phase 4 is in. The plugin in [`packages/plugin`](packages/plugin) starts a team, opens a pane for every opencode member, puts the charter in every member's prompt, starts charter members (`launch_member`) and gives members tasks to send, answer and wait for (`task_send`, `task_update`, `task_wait`, ...) across Claude, Codex and opencode. The approval policy (modes, external posting, the user's yes to `approve_team`) is applied for every provider. Retire/resume, worktrees and remote members are not built yet (phase 5 and later).**
 
 ## How it fits together
 
@@ -41,6 +41,7 @@ cd ~/my-project
 node /path/to/agent-teams/packages/plugin/dist/agent-teams.mjs team start feature-team
 #   --provider claude|codex   pane-less orchestrator (default: opencode, Opus 5.5, medium, in a pane)
 #   --project <name> --dir <path> --model --mode --thinking --url
+#   --unattended              the eval only: approve_team does not wait for your yes
 ```
 
 This makes a workspace and an orchestrator with its pane, and the orchestrator proposes the template. Team members run on `opencode-team`, `claude-team` and `codex-team`, provider profiles the plugin adds to the Paseo config: they are the built-in providers without Paseo's own agent tools (`create_agent`, `send_agent_prompt`, ...), so a member cannot launch or message agents outside the plugin's rules. Agents outside a team, and the daemon's tool settings, are not changed. Any agent you create in that workspace joins the team (`paseo run --workspace <id> --title coder-1 --provider opencode`): an opencode member gets a pane in the team's group that closes when it is archived, Claude and Codex members get none. Team state is in `~/.local/state/agent-teams/teams/<team>/` (`TEAM.md`, `team.json`, `tasks/`, `events.jsonl`, `a2a-log.md`).
@@ -48,6 +49,10 @@ This makes a workspace and an orchestrator with its pane, and the orchestrator p
 ### Tasks
 
 Members work through tasks, not through Paseo's agent tools. The orchestrator starts a charter member with `launch_member` and gives it work with `task_send`; the member does it and answers with `task_update` (`completed` with the result, or `input-required` with a question); the orchestrator reads answers with `task_wait`. A member may send only to the orchestrator and its links in the charter (reviewer and checked members, `talks-to` pairs). Every prompt the plugin sends is queued (`activeTurnBehavior: "queue"`), so it never cancels a turn running in a pane. The plugin's own tools are allowed without a prompt for every provider; the rest of the approval policy is phase 4.
+
+### Approvals
+
+The charter's `approval` mode (`approve-all`, `orchestrator-only`, `everywhere`) is applied in `agent.permission.before`: the plugin allows a request, denies it, or leaves it to you in Paseo and in the opencode pane. Only the communicator may post outside the team (Slack, Jira, Confluence through `externalTools`, and `gh pr comment`, `gh pr review`, `gh issue`, `gh api` writes); it asks you first unless the charter says `external: auto` and the destination is approved. Every other member is denied. When a member waits for you, the orchestrator gets a `[team approval]` prompt and tells you; it cannot answer for you. The orchestrator is created with the mode too (its own shell and edit prompts go to you under the default `orchestrator-only`). `approve_team` refuses until you have said yes to the proposal in the orchestrator's conversation. For this the plugin sets provider options on team members (opencode `permission: ask`; Claude `default` mode with ask rules; Codex `auto`), and does not start a member whose provider settings would hide requests (Claude `bypassPermissions`, Codex `full-access`). The table and the reasons are in `docs/design.md` 6.3. `team start --unattended` skips the yes check, for the eval only.
 
 ### Evals
 
@@ -62,6 +67,6 @@ The guess-game eval starts a team from `eval/scenarios/guess-game/template.md` o
 
 ## Next
 
-1. Phase 4: approval policy through `agent.permission.before`; phase 5: retire/resume with worktrees.
+1. Phase 5: retire/resume with worktrees.
 2. Remote members, and a settings screen for the plugin.
 3. Settle the remaining decisions in `docs/design.md` section 10.
