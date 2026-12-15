@@ -52,6 +52,10 @@ export interface CharterMember {
   retire?: Retire;
   /** The template's text for this member: placed at the top of its brief. */
   context?: string;
+  /** A connected Paseo host (its label or server id) to run the member on, instead of this machine (design 6.5). Absent: here. */
+  host?: string;
+  /** The directory on `host` it works in; the host's filesystem, not this one. */
+  cwd?: string;
   state: CharterMemberState;
   /** The Paseo agent running the member, set at launch; always the pair. */
   serverId?: string;
@@ -105,6 +109,10 @@ export interface RosterMember {
   paneSessionId?: string;
   /** Its own worktree, when it was launched with one. */
   worktree?: WorktreeInfo;
+  /** The connected host it runs on, when that is not this machine: `serverId` is the host's, and the plugin has no pane for it. */
+  host?: string;
+  /** The directory it works in on that host. */
+  cwd?: string;
   addedAt: string;
 }
 

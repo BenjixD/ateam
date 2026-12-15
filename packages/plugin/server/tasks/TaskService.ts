@@ -1,6 +1,6 @@
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
-import { describeLinks, linksOf, type RosterMember, type Team } from '../projects';
+import { describeLinks, isRemote, linksOf, type RosterMember, type Team } from '../projects';
 import { type Args, ORCHESTRATOR_LABEL, str, textOrFile } from '../shared';
 import {
   isInterruptedState, isTerminalState, type MemberRef, messageText, type Part, type Task, TASK_STATE_NAMES, type TaskState, type TaskStateName,
@@ -289,9 +289,11 @@ export class TaskService {
     const unread = this.mail.unread(team.id, label);
     const tasks = unread.map(item => this.store.get(team.id, item.taskId)).filter((t): t is Task => Boolean(t));
     if (tasks.length === 0) return undefined;
-    const text = noticePrompt(label, tasks);
+    const remote = isRemote(team, member);
+    const text = noticePrompt(label, tasks, remote);
     const others = new Set(tasks.map(t => (teamMeta(t).from === label ? teamMeta(t).to : teamMeta(t).from)));
-    const source = others.size === 1 ? this.refOf(team, [...others][0]) : undefined;
+    // A member on another host does not know the sender's agent, so the prompt is not attributed to it.
+    const source = others.size === 1 && !remote ? this.refOf(team, [...others][0]) : undefined;
     this.presence.expectTurn(member.agentId);
     try {
       await this.deliver(paseo, member, text, source);
@@ -479,7 +481,7 @@ export class TaskService {
     const member = this.memberOf(team, label);
     if (!member) throw new Error(`${label} is not on the team.`);
     const open = this.openTasksOf(team.id, label).reverse();
-    const prompt = [text, ...(open.length ? [noticePrompt(label, open)] : [])].join('\n\n');
+    const prompt = [text, ...(open.length ? [noticePrompt(label, open, isRemote(team, member))] : [])].join('\n\n');
     this.presence.expectTurn(member.agentId);
     await this.deliver(paseo, member, prompt);
     if (open.length) {
@@ -543,7 +545,8 @@ export class TaskService {
       if (warning) this.log(warning);
       return;
     }
-    if (label === ORCHESTRATOR_LABEL || outcome !== 'completed') return;
+    // A member on another host finishes its tasks with the end of its turn (the watcher), so there is nothing to remind it of.
+    if (label === ORCHESTRATOR_LABEL || outcome !== 'completed' || isRemote(team, member)) return;
     const open = this.store.list(team.id, { to: label, states: ['TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING'] })
       .filter(task => this.reminded.get(task.id) !== task.status.timestamp)
       // A task that arrived during the turn is queued for the next one, not ignored by this one.

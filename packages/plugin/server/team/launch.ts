@@ -5,12 +5,16 @@ import type { PaseoApi } from '@getpaseo/client';
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { ORCHESTRATOR_LABEL, readTextFile } from '../shared';
-import { type AgentProvider, type CharterMember, destinationsBrief, type Team, WORKERS_DONT_ORCHESTRATE, type WorktreeInfo } from '../projects';
+import { type AgentProvider, type CharterMember, destinationsBrief, type RosterMember, type Team, WORKERS_DONT_ORCHESTRATE, type WorktreeInfo } from '../projects';
 import type { TaskService } from '../tasks';
 import { createMemberWorktree, planWorktree, type Git, runGit } from '../worktrees';
-import { readTeamMeta, teamMetaValue } from './meta';
-import { LAUNCH_TOOL } from './prompt';
-import { baseProvider } from './providers';
+import { readTeamMeta, type TeamMeta, teamMetaValue } from './meta';
+import { buildTeamPrompt, LAUNCH_TOOL } from './prompt';
+import { baseProvider, ensureTeamProviders, toTeamProvider } from './providers';
+import type { PolicyProvider } from './policy';
+import type { RemoteSupport } from './remote';
+import { recordMember } from './roster';
+import { approvalSetup, needsStrictSetup } from './setup';
 import type { TeamStore } from './store';
 
 /** What a member runs on when neither its charter entry nor the team names a model: a capable, cheaper model than the orchestrator's. */
@@ -48,6 +52,10 @@ export interface LaunchInput {
   briefFile?: string;
   /** Its own git worktree and branch; absent: the charter member's `worktree`. */
   worktree?: boolean;
+  /** A connected Paseo host to run it on (label or server id); absent: the charter member's `host`, else this machine. */
+  host?: string;
+  /** Its directory on that host; absent: the charter member's `cwd`. */
+  cwd?: string;
 }
 
 export interface LaunchDeps {
@@ -57,15 +65,19 @@ export interface LaunchDeps {
   /** How long to wait for the member to be recorded on the team after it is created. */
   recordedWithinMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** Connected hosts: without it a member can only run on this machine. */
+  remote?: RemoteSupport;
+  templatesDir?: () => Promise<string>;
+  now?: () => Date;
 }
 
 /** The first prompt of a member: who it is, the charter's brief for it, and the orchestrator's additions, with the placeholders filled in. */
-export function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'brief' | 'briefFile'>, teamFile: string, worktree?: WorktreeInfo): string {
+export function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'brief' | 'briefFile'>, teamFile: string, worktree?: WorktreeInfo, remoteHost?: string): string {
   const member = team.charter!.members.find(m => m.id === memberId)!;
   const given = input.briefFile ? readTextFile(input.briefFile, 'briefFile') : input.brief?.trim();
   const destinations = member.kind === 'communicator' ? destinationsBrief(team.charter!.destinations) : undefined;
   const text = [
-    `You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`,
+    remoteHost ? undefined : `You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`,
     worktree ? `You work in your own git worktree ${worktree.path} on the branch ${worktree.branch}; stay in it. Commit your work and push the branch before you report a task done (and open a pull request when the repository is on GitHub): your worktree is only closed once everything is pushed.` : undefined,
     member.context,
     given,
@@ -78,7 +90,18 @@ export function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchIn
  * Creates the charter member `member` as a Paseo agent in the team workspace, with its brief as the first prompt. Returns
  * the agent id once the member is on the team's roster, so a task_send right after it finds it.
  */
-export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team, input: LaunchInput): Promise<{ agentId: string; label: string; provider: string; worktree?: WorktreeInfo }> {
+export interface LaunchResult {
+  agentId: string;
+  label: string;
+  provider: string;
+  worktree?: WorktreeInfo;
+  /** A member on a connected host: its label, server id and directory there. */
+  host?: string;
+  serverId?: string;
+  cwd?: string;
+}
+
+export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team, input: LaunchInput): Promise<LaunchResult> {
   const charter = team.charter;
   if (!charter) throw new Error('The team has no approved charter yet: call approve_team first.');
   const planned = charter.members.find(m => m.id === input.member);
@@ -88,6 +111,8 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
   if (planned.state === 'retired') throw new Error(`${planned.id} retired earlier${planned.resume?.branch ? ` (branch ${planned.resume.branch})` : ''}: bring it back with resume_member, which keeps its session and branch.`);
 
   const orchestrator = team.members.find(m => m.label === ORCHESTRATOR_LABEL);
+  const hostName = input.host ?? planned.host;
+  if (hostName) return launchRemote(paseo, deps, team, planned, input, hostName, orchestrator?.provider);
   const provider = await withModel(paseo, memberProvider(planned, orchestrator?.provider));
 
   const worktree = (input.worktree ?? planned.worktree)
@@ -120,16 +145,99 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
   return { agentId: agent.id, label: planned.id, provider, ...(worktree ? { worktree } : {}) };
 }
 
+/**
+ * `launch_member` for a member on a connected host (design 6.5). The agent is created on that host without a prompt, followed,
+ * recorded on the roster, and only then sent its first prompt: the team's rules and its brief, because the host's hooks do not
+ * add the team's text and the host cannot read the team file. Every check that can refuse the member runs before anything is
+ * created there: an unknown or offline host, a worktree, no directory, a provider the plugin cannot set up there.
+ */
+async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, planned: CharterMember, input: LaunchInput, hostName: string, orchestratorProvider: string | undefined): Promise<LaunchResult> {
+  const { remote } = deps;
+  if (!remote) throw new Error('This plugin has no support for connected hosts.');
+  const wanted = input.worktree ?? planned.worktree;
+  if (wanted) {
+    throw new Error(`${planned.id} wants its own git worktree, which the plugin only makes and checks on this machine, not on host ${hostName}. Pass worktree: false to launch_member (the member then works in the directory you give on ${hostName}), or run it here.`);
+  }
+  const cwd = input.cwd ?? planned.cwd;
+  if (!cwd) throw new Error(`${planned.id} runs on ${hostName}, so launch_member needs cwd: the directory on ${hostName} it works in (this machine's directories are not there).`);
+  const host = await remote.hosts.resolve(paseo, hostName);
+  if (host.serverId === (await remote.hosts.selfId(paseo))) throw new Error(`${hostName} is this machine's own daemon: leave host out to run ${planned.id} here.`);
+  const api = await remote.hosts.apiFor(paseo, host.serverId);
+
+  const provider = await withModel(api, memberProvider(planned, orchestratorProvider));
+  const meta: TeamMeta = { project: team.name, label: planned.id };
+  const config = await remoteConfig(api, host.label, provider, team, meta);
+  const roster = (agentId: string): RosterMember => ({
+    label: planned.id, serverId: host.serverId, agentId, provider: baseProvider(provider), host: host.label, cwd,
+    role: planned.role, ...(planned.kind ? { roleKind: planned.kind } : {}), ...(planned.model ? { model: planned.model } : {}),
+    addedAt: (deps.now?.() ?? new Date()).toISOString(),
+  });
+
+  let agent;
+  try {
+    agent = await api.agents.create({ config, cwd, title: planned.id, metadata: { 'agent-teams-remote': { project: team.name, label: planned.id, origin: team.serverId } } });
+  } catch (error) {
+    throw new Error(`${planned.id} could not be started on ${host.label}: ${(error as Error).message}`);
+  }
+  const member = roster(agent.id);
+  try {
+    await remote.watch(paseo, team, member);
+  } catch (error) {
+    await api.agents.ref(agent.id).archive().catch(() => undefined);
+    throw error;
+  }
+  recordMember(deps.store, team.id, member);
+
+  const prompt = [
+    buildTeamPrompt({ meta, team: deps.store.get(team.id), teamFile: deps.store.teamFilePath(team.id), templatesDir: (await deps.templatesDir?.()) ?? '', remoteHost: host.label }),
+    firstPromptOf(team, planned.id, input, deps.store.teamFilePath(team.id), undefined, host.label),
+    'Reply with one line when you are ready; tasks follow as prompts.',
+  ].join('\n\n');
+  deps.tasks.expectLaunch(team.id, planned.id);
+  try {
+    await api.agents.ref(agent.id).send(prompt, { activeTurnBehavior: 'queue' });
+  } catch (error) {
+    remote.stop(agent.id);
+    deps.store.update(team.id, current => { current.members = current.members.filter(m => m.agentId !== agent.id); });
+    await api.agents.ref(agent.id).archive().catch(() => undefined);
+    throw new Error(`${planned.id} started on ${host.label} but could not be sent its brief: ${(error as Error).message}`);
+  }
+  return { agentId: agent.id, label: planned.id, provider, host: host.label, serverId: host.serverId, cwd };
+}
+
+/**
+ * The session config for a member on `host`: its team provider (Paseo's orchestration tools off there too, so the member cannot
+ * start agents on that host) and the settings the approval policy needs, exactly as for a local member (setup.ts). Both change
+ * the host's config or the session, and neither can be skipped: when the host refuses, the member is not started.
+ */
+async function remoteConfig(api: PaseoApi, host: string, provider: string, team: Team, meta: TeamMeta) {
+  const teamProvider = toTeamProvider(provider);
+  if (!teamProvider) throw new Error(`${meta.label}: provider ${provider} has no team provider, so it would keep Paseo's agent tools on ${host}.`);
+  try {
+    await ensureTeamProviders(api);
+  } catch (error) {
+    throw new Error(`agent-teams could not set up its team providers on ${host}: ${(error as Error).message}`);
+  }
+  try {
+    const setup = approvalSetup(baseProvider(teamProvider) as PolicyProvider, { modeId: undefined, providerOptions: undefined }, needsStrictSetup(false, team.charter?.approval));
+    return { provider: teamProvider, ...(setup.modeId ? { modeId: setup.modeId } : {}), providerOptions: setup.providerOptions };
+  } catch (error) {
+    throw new Error(`agent-teams did not start ${meta.label} on ${host}: ${(error as Error).message}`);
+  }
+}
+
 export function launchMemberTool(deps: LaunchDeps) {
   return defineAgentTool({
     name: LAUNCH_TOOL,
     title: 'Start a team member',
-    description: 'Orchestrator only. Starts a charter member as an agent in the team workspace: provider and model from the charter, its brief as the first prompt. A member with `worktree: yes` (or `worktree: true` here) works in its own git worktree on its own branch. Then give it work with task_send. `brief` adds to the charter\'s brief.',
+    description: 'Orchestrator only. Starts a charter member as an agent in the team workspace: provider and model from the charter, its brief as the first prompt. A member with `worktree: yes` (or `worktree: true` here) works in its own git worktree on its own branch. With `host` (or the charter\'s `host:`) the member runs on a connected Paseo host instead, in `cwd` there: no worktree, no pane, and it answers a task with its final message. Then give it work with task_send. `brief` adds to the charter\'s brief.',
     input: z.object({
       member: z.string().min(1).describe('A member id from the charter (coder-1)'),
       brief: z.string().optional().describe('What this member should know beyond the charter'),
       briefFile: z.string().optional().describe('Instead of brief; for more than a few lines'),
       worktree: z.boolean().optional().describe('Give the member its own git worktree and branch (default: what the charter says)'),
+      host: z.string().optional().describe('A connected Paseo host to run the member on (its label or server id; default: the charter\'s host, else this machine). No pane, no worktree; see the charter'),
+      cwd: z.string().optional().describe('With host: the directory on that host the member works in'),
     }),
     execute: async (input, { agent, paseo }) => {
       const meta = readTeamMeta(agent.metadata);
