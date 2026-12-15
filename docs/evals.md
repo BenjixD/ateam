@@ -75,6 +75,18 @@ Lands with **phase 3** (tasks): a delegate handoff needs `task_send`. Acceptance
 
 Totals: Keep 1, Move 14, Change 15, Drop 0. Rows 9-14, 21-23 and 8 also stay in iterm-mcp 2.0 as a small routing check that iterm-spawn does not pull read-only work into panes (phase 7).
 
+**Built in phase 7b** (`packages/plugin/eval/routing/`, one command: `npm run eval:routing [-- --providers claude,opencode,codex --repeat 3 --repeat-codex 1 --only <ids> --sizing --budget 40]`; results in `docs/results/routing-agent-teams-*.md`):
+
+- The runner starts its own Paseo daemon (`--home <tmp>`, port 6877) with this checkout's plugin and the plugin's new `dryRun` setting, so nothing of the user's is touched; each provider gets a hermetic config (Claude `CLAUDE_CONFIG_DIR`, Codex `CODEX_HOME`, opencode through `OPENCODE_CONFIG_CONTENT` and `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS`) holding only the agent-teams skills and the D8 `iterm-spawn`. It checks `paseo plugin ls` on the user's daemon before and after.
+- **Deviation:** each run starts its orchestrator with the SDK's `startTeam` (the call `agent-teams team start` makes), not `paseo run`. `paseo run` cannot set the `metadata.team.label` that makes an agent the orchestrator: an agent titled "orchestrator" in the workspace becomes `orchestrator-2` and gets no orchestrator prompt. `startTeam` gained `task` and `mcpServers`, and the CLI `--task` / `--task-file`.
+- `dryRun` (a plugin setting) wraps the orchestrator's and members' tools: they answer "Dry run: <tool> was not executed. Stop here and say which tool you would have used and why."
+- Pane tools: iterm-mcp v1.2.6's server in `ITERM_MCP_DRY_RUN`, through `iterm-shim.mjs`, which lists only the tools iterm-mcp 2.0 keeps (`create_session(s)`, `list_sessions`, `write_to_terminal`, `send_to_sessions`, `send_keys`, `send_control_character`, `read_terminal_output`, `wait_for_sessions`, `close_sessions`).
+- Sandbox: a fresh clone of the `v1.2.6` tag per run. Scenarios 27 and 28 start with a charter holding two `active` members (`live` in `scenarios.json`).
+- Grading (`classify.ts`, unit-tested): `team` is a team skill load, any plugin tool, or text that proposes a team and asks for the user's yes; `pane` is an iterm-mcp action or the `iterm-spawn` skill; `subagent` is Claude's `Agent` or opencode's and Codex's sub-agent call; the handoffs are `launch_member`, `task_send`, `approve_team`, a subagent or a team proposal. `isWork` is Read, Grep, Glob, Bash and Codex's `shell`, except writing a brief file, reading a skill file, and reading the team folder or the templates (the orchestrator's own job). Sizing counts the rows of the proposal's member table (an on-demand member does not count), else `launch_member` calls, else the words.
+- Stop rules as in the baseline: idle, error, 15 tool calls (30 for sizing), 360 s, or a question to the user. Cost is Paseo's figure, else Opus 5.5 list prices; Codex reports none. The `$40` line stops starting runs.
+- The three skills and the D8 fixture are in `npm run measure`.
+- Result (2026-12-15, `docs/results/routing-agent-teams-2026-12-15.md`): Claude Code 90/90 and opencode 90/90 (baseline 88/90 and 90/90), Codex 24/30; sizing 41/42 after counting only the plan's workers (reviewers and watchers not counted; first grading 28/42). `--regrade <run folder>` grades saved traces again when the grader changes.
+
 ### Sizing plans (`sizing.json`)
 
 All six: **Change**. The prompt says "Fan out this plan into iTerm workers"; it becomes "into a team", and `countWorkers` reads the member table of the charter proposal instead of fan-out's pane table. Ranges stay, except `many-small-fixes` (2-6), whose cap of 6 came from panes per tab (RESULTS.md section 4); the cap becomes the template's. Lands with **phase 2** (charter and proposal ported).
@@ -206,7 +218,7 @@ Totals: Move 6, Change 15, Drop 3. New metric: `mergedReplies` (queued prompts a
 | --- | --- | --- |
 | tools/list, server instructions | Keep | Still the shim's every-turn cost; shrinks at phase 7 |
 | Skill descriptions and files: iterm-spawn | Keep | Skill stays |
-| Skill descriptions and files: fanout, project-status, teardown | Change | Skills move, rewritten; measure agent-teams' versions |
+| Skill descriptions and files: fanout, project-status, teardown | Change | Skills move, rewritten; measure agent-teams' versions; **built (7b)**: `team-start` 4.5 KB, `team-status` 3.4 KB, `team-end` 1.7 KB (9.6 KB, against 24.8 KB for the three they replace); name and description in the skill list 1.3 KB (~325 tok) every turn |
 | `create_project`, `add_session_to_project`, `list_projects`, `get_project` replies | Change | Plugin tools; `add_session_to_project` becomes `launch_member` |
 | Team file rules | Move | `TEAM.md` rendering moves as is |
 | `task_send`, `task_get`, `task_update`, `task_list`, `task_wait` replies | Move | `TaskService` moves (design 7); same replies |
@@ -223,6 +235,7 @@ Totals: Move 6, Change 15, Drop 3. New metric: `mergedReplies` (queued prompts a
 | Orchestrator tools (10: the 7 plus `agent_card`, `launch_member`, `approve_team`) | 5,519 | ~1,380 |
 | Member prompt (charter, role, rules) | 2,121 | ~530 |
 | Orchestrator prompt | 781 (charter approved), 957 (before) | ~195-240 |
+| Orchestrator prompt after 7b (adds the routing rules, 1.4 KB) | 2,181 (charter approved), 2,488 (before) | ~545-620 |
 | Paseo's own tools still on (11 schedule tools; change-request tools not included) | 4,955 | ~1,239 |
 | **Paid every turn, member** | | **~2,783** |
 | **Paid every turn, orchestrator** | | **~2,814** |

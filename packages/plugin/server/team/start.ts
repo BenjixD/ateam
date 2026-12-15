@@ -13,6 +13,10 @@ export interface StartTeamInput {
   project: string;
   /** A template name for the orchestrator to propose to the user. */
   template?: string;
+  /** What the user asked for, passed on by the session that suggested the team (design D9): the orchestrator's first prompt carries it. */
+  task?: string;
+  /** Extra MCP servers for the orchestrator (the routing eval's iterm-mcp stand-in). */
+  mcpServers?: Record<string, { type: 'stdio'; command: string; args?: string[]; env?: Record<string, string> }>;
   /** Replaces the first prompt: for unattended runs (the eval), where nobody answers the orchestrator's request for approval. */
   prompt?: string;
   /**
@@ -39,10 +43,14 @@ export interface StartedTeam {
 
 export const OPENCODE_ORCHESTRATOR = { model: 'anthropic/claude-opus-5-5', mode: 'orchestrator', thinking: 'medium' } as const;
 
-/** What the orchestrator is first told: nothing, or to propose the template the user named. */
-export function firstPrompt(template: string | undefined): string | undefined {
-  if (!template) return undefined;
-  return `The user started this team with the template "${template}". Read it in the templates folder from your instructions, tell the user in a few lines who is on it and what you would change for this project, and ask for their approval. Only after their yes, call approve_team with the template name.`;
+/** What the orchestrator is first told: nothing, or the user's request and/or the template to propose. */
+export function firstPrompt(template: string | undefined, task?: string): string | undefined {
+  const request = task?.trim();
+  if (!template && !request) return undefined;
+  const propose = template
+    ? `The user started this team with the template "${template}". Read it in the templates folder from your instructions, tell the user in a few lines who is on it and what you would change for this project, and ask for their approval. Only after their yes, call approve_team with the template name.`
+    : 'Pick the template that fits from the templates folder in your instructions, tell the user in a few lines who would be on the team and what you would change, and ask for their approval. Only after their yes, call approve_team with the template name.';
+  return [request ? `The user's request, passed on by the session that started this team:\n\n${request}` : undefined, propose].filter(Boolean).join('\n\n');
 }
 
 export function orchestratorConfig(input: StartTeamInput) {
@@ -55,11 +63,13 @@ export function orchestratorConfig(input: StartTeamInput) {
     provider: model ? `${provider}/${model}` : provider,
     ...(mode ? { modeId: mode } : {}),
     ...(thinking ? { thinkingOptionId: thinking } : {}),
+    ...(input.mcpServers ? { mcpServers: input.mcpServers } : {}),
   };
 }
 
 export async function startTeam(paseo: PaseoApi, input: StartTeamInput): Promise<StartedTeam> {
   const config = orchestratorConfig(input);
+  const prompt = input.prompt ?? firstPrompt(input.template, input.task);
 
   const workspace = await paseo.workspaces.create({ source: { kind: 'directory', path: input.directory }, title: input.project });
   await workspace.setMetadata({ team: { project: input.project } });
@@ -67,7 +77,7 @@ export async function startTeam(paseo: PaseoApi, input: StartTeamInput): Promise
     config,
     title: ORCHESTRATOR_LABEL,
     metadata: { team: teamMetaValue({ project: input.project, label: ORCHESTRATOR_LABEL, ...(input.unattended ? { unattended: true } : {}) }) },
-    ...((input.prompt ?? firstPrompt(input.template)) ? { prompt: input.prompt ?? firstPrompt(input.template) } : {}),
+    ...(prompt ? { prompt } : {}),
   });
   return { project: input.project, workspaceId: workspace.id, agentId: agent.id, provider: config.provider };
 }

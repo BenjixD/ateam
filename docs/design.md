@@ -346,7 +346,7 @@ From the file list; not every file has been read, so treat the last column as a 
 | `auth/` (0.4k) | **Replaced** | Member tokens → Paseo agent identity. Expiring remote tokens stay only for option c (6.5) |
 | `protocol/` (0.4k) | **Moves** | Drop `itermMeta` |
 | `eval/` (0.7k) | **Moves** | |
-| `skills/` | `iterm-spawn` stays, for shell panes only (D8); `iterm-fanout`, `iterm-project-status`, `iterm-project-teardown` move, rewritten | |
+| `skills/` | **Built (phase 7b)** | `iterm-spawn` stays in iterm-mcp, for shell panes only (D8). `iterm-fanout`, `iterm-project-status` and `iterm-project-teardown` (30.5 KB with iterm-spawn's 5.7) are replaced by three skills in `packages/plugin/skills/`: `team-start` (propose, approve, launch; the D9 text for a plain session), `team-status` (follow, message, retire) and `team-end`, 9.5 KB in all. `agent-teams skills install` links them into `~/.claude/skills` (opencode reads that folder too) and Codex's skills folder |
 | `templates/` | **Move** | |
 
 About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by Paseo.
@@ -375,7 +375,9 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 4. **Approvals and external rules (built):** `agent.permission.before` policy by mode, role and provider; per-provider setup that fails closed; the orchestrator's half; the `approve_team` gate; `[team approval]` notices to the orchestrator (6.3).
 5. **Retire and resume, worktrees (built):** a Paseo worktree per member (`worktree: true`); the retire policy on task completion with iterm-mcp's clean-and-pushed checks; `retire_member`, `resume_member`, `end_team` and `agent-teams team end`; archive-by-hand handling; `HISTORY.md` and worktree cleanup; `members_retired` and `npm run live:retire` (`docs/evals.md`).
 6. **Remote members, option a (built):** S7 and S8 run; `host:` and `cwd:` on charter members and `launch_member`; a timeline watcher that completes tasks and applies the approval policy for members whose hooks run on another host; retire, resume and team end across hosts; worktrees on a host refused; `npm run live:remote` (`docs/spikes.md`, "A second daemon"). Option b is not available through the SDK (S8); option c when a remote worker needs to send tasks.
-7. **iterm-mcp 2.0:** delete the moved and replaced code; slim the docs, skills and instructions.
+7. **iterm-mcp 2.0 and the skills.**
+   - **7b, skills (built):** `team-start`, `team-status` and `team-end` replace the three iterm skills; `agent-teams skills install|remove`; a proposed `orchestrator.md` body (`docs/orchestrator-agent.md`) and the same routing rules in the team orchestrator's prompt (`ROUTING_RULES`); the plugin's `dryRun` setting; the routing eval ported (`npm run eval:routing`, `docs/evals.md` 1, results in `docs/results/`). The D8 `iterm-spawn` text for iterm-mcp 2.0 is in `packages/plugin/eval/routing/fixtures/iterm-spawn/SKILL.md`.
+   - **7a, iterm-mcp 2.0:** delete the moved and replaced code; slim the docs, skills and instructions. Not started here.
 
 ## 10. Decisions for the user
 

@@ -2,7 +2,7 @@
 
 Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchestrator, a team made from a template and approved by you (the charter), roles that check each other's work, approval modes, and tasks between members. Members can be Claude Code, opencode or Codex agents. Every opencode worker also gets an iTerm pane showing its real session, so you can follow it, review it and type into it; Claude and Codex workers are followed in Paseo for now.
 
-**Status: phase 6 is in. The plugin in [`packages/plugin`](packages/plugin) starts a team, opens a pane for every opencode member, puts the charter in every member's prompt, starts charter members (`launch_member`, optionally in their own worktree) and gives members tasks to send, answer and wait for (`task_send`, `task_update`, `task_wait`, ...) across Claude, Codex and opencode. The approval policy (modes, external posting, the user's yes to `approve_team`) is applied for every provider. Members can work in their own git worktree (`worktree: true`), retire on their own when their work is clean and pushed, be resumed, and the whole team can be ended (`agent-teams team end`). A member can run on another Paseo daemon you have connected (`host:` and `cwd:` in the template, or on `launch_member`): it gets the charter as its first prompt, answers a task with its final message, and retires, resumes and ends with the team like any other member (no pane and no worktree). It was run with a second daemon on the same Mac; hosts over SSH or relay are untried.**
+**Status: phase 6 is in. The plugin in [`packages/plugin`](packages/plugin) starts a team, opens a pane for every opencode member, puts the charter in every member's prompt, starts charter members (`launch_member`, optionally in their own worktree) and gives members tasks to send, answer and wait for (`task_send`, `task_update`, `task_wait`, ...) across Claude, Codex and opencode. The approval policy (modes, external posting, the user's yes to `approve_team`) is applied for every provider. Members can work in their own git worktree (`worktree: true`), retire on their own when their work is clean and pushed, be resumed, and the whole team can be ended (`agent-teams team end`). A member can run on another Paseo daemon you have connected (`host:` and `cwd:` in the template, or on `launch_member`): it gets the charter as its first prompt, answers a task with its final message, and retires, resumes and ends with the team like any other member (no pane and no worktree). It was run with a second daemon on the same Mac; hosts over SSH or relay are untried. Three skills (`team-start`, `team-status`, `team-end`) tell an orchestrator how to run all this and replace iterm-mcp's fan-out, status and teardown skills; `agent-teams skills install` puts them where Claude Code, opencode and Codex read them.**
 
 ## How it fits together
 
@@ -17,7 +17,9 @@ Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchest
 | [`docs/design.md`](docs/design.md) | The design: target shape, why a Paseo plugin, panes, tasks, approvals, remote members, what moves out of iterm-mcp, phases, open decisions |
 | [`docs/spikes.md`](docs/spikes.md) | The questions to answer on a Mac before building, with steps and a results table; how to set up a second daemon for the remote spikes and the live check |
 | [`packages/plugin/`](packages/plugin) | The Paseo plugin: charter and templates (ported from iterm-mcp), `team start` and `team end`, pane hooks, charter in prompts, tasks (A2A data model) and the task tools, `launch_member`, worktrees, retire and resume, members on connected hosts |
-| [`packages/plugin/eval/`](packages/plugin/eval) | The guess-game eval (`npm run eval:guess-game`), the retire and resume live check (`npm run live:retire`), the remote members live check (`npm run live:remote`) and the token measure (`npm run measure`); see `docs/evals.md` |
+| [`packages/plugin/skills/`](packages/plugin/skills) | `team-start`, `team-status` and `team-end`, the skills `agent-teams skills install` installs |
+| [`docs/orchestrator-agent.md`](docs/orchestrator-agent.md) | A proposed body for the `orchestrator` opencode agent (not installed by anything) |
+| [`packages/plugin/eval/`](packages/plugin/eval) | The guess-game eval (`npm run eval:guess-game`), the routing eval (`npm run eval:routing`), the retire and resume live check (`npm run live:retire`), the remote members live check (`npm run live:remote`) and the token measure (`npm run measure`); see `docs/evals.md`; results are in [`docs/results/`](docs/results) |
 | [`spikes/plugin/`](spikes/plugin) | Throwaway Paseo plugin for the spikes. Not the real plugin |
 
 ## Install and run
@@ -80,6 +82,16 @@ worktree: no
 ```
 
 `launch_member` takes `host` and `cwd` as well and overrides the charter. A member on a host is recorded by the host's server id and agent id, and the plugin follows its timeline from here: its first prompt carries the charter (it cannot read `TEAM.md` and has no task tools), each task is a prompt, and when its turn ends its final message becomes the task's result, so the orchestrator uses `task_send` and `task_wait` as for any member. Retire, `resume_member` and `team end` work the same, through the host; the retire policy and the approval policy apply as for a local member, except that the policy answers a request after the host has raised it (the host's hooks never run here). What does not work: a worktree for a remote member (refused: use `worktree: false`), a pane, task tools for the member (it answers by its final message and cannot send tasks), and noticing an agent you archive by hand on the host. The plugin adds the team providers to the host's configuration (`opencode-team`, ...) and does not start the member if it cannot. Each remote agent leaves a workspace on its host; archive them in Paseo there. Details, and what it does not cover, are in `docs/design.md` 6.5; to try it without a second machine, `docs/spikes.md` ("A second daemon").
+### Skills
+
+```sh
+agent-teams skills install [--for claude,opencode,codex|all] [--dir <skills folder>] [--copy] [--force] [--replace-iterm] [--dry-run]
+agent-teams skills remove  [--for ...] [--dir ...]
+```
+
+Links `team-start`, `team-status` and `team-end` from `packages/plugin/skills/` into `~/.claude/skills` (the default; opencode reads that folder too), `~/.config/opencode/skills` or `~/.codex/skills`. A link, so a `git pull` updates them; `--copy` for a machine without the checkout. It never overwrites a skill folder it did not make (`--force` does), and `--replace-iterm` removes the symlinks of `iterm-fanout`, `iterm-project-status` and `iterm-project-teardown` (only a symlink into an iterm-mcp checkout; a real folder is left). `iterm-spawn` stays, for shell panes. `--dry-run` shows what would happen. `$CLAUDE_CONFIG_DIR`, `$XDG_CONFIG_HOME` and `$CODEX_HOME` are honoured.
+
+For a plain `orchestrator` session, `docs/orchestrator-agent.md` has the text to paste under the front matter of `~/.config/opencode/agents/orchestrator.md`. A team's orchestrator gets the same routing rules from the plugin.
 
 ### Evals
 
@@ -87,12 +99,16 @@ worktree: no
 cd packages/plugin
 npm run eval:guess-game -- --players 3                      # opencode players
 npm run eval:guess-game -- --players 3 --providers opencode,claude,codex
-npm run measure                                              # what every member pays per turn
+npm run eval:routing                                         # 30 routing scenarios x 3 providers, dry-run (about 40 minutes, about $10)
+npm run eval:routing -- --sizing                             # the six team-size plans
+npm run measure                                              # what every member pays per turn, and the skills
 npm run build && npm run live:retire                         # worktrees, retire, resume and team end, in a throwaway repo
 npm run build && npm run live:remote                         # members on a second daemon (needs one: docs/spikes.md)
 ```
 
 The guess-game eval starts a team from `eval/scenarios/guess-game/template.md` on the running daemon, lets an unattended orchestrator play only through tasks, grades the result from the players' secret files and the task log, ends the team the way you would (`team end`) and removes what is left. Run folders are in `packages/plugin/eval/runs/` (gitignored). Run it on a quiet machine and from a terminal on your Mac.
+
+The routing eval needs a built iterm-mcp checkout at tag `v1.2.6` (`--iterm <path>` or `$ITERM_MCP_V126`; default `~/projects/iterm-mcp-v1.2.6`). It starts its own Paseo daemon on port 6877 with a temporary home and this checkout's plugin, with the plugin's `dryRun` setting on (every team tool answers "not executed") and hermetic Claude, Codex and opencode skill folders, so it touches neither your daemon, your teams nor your skills. It checks that `paseo plugin ls` on your daemon is the same before and after.
 
 ## Next
 
