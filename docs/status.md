@@ -22,7 +22,7 @@ Results: `docs/results/baseline-v1.2.6-2026-12-14.md` (routing 178/180, guess-ga
 
 - Paseo plugin `agent-teams` installed from `~/projects/agent-teams/packages/plugin`, built from `main` `59dbc20`. The spike plugin `agent-teams-spike` is still installed.
 - Skills `team-start`, `team-status`, `team-end` linked in `~/.claude/skills` (opencode reads it too).
-- `~/.config/opencode/agents/orchestrator.md` has the body from `docs/orchestrator-agent.md`; the old file is `orchestrator.md.bak-20261215`.
+- `~/.config/opencode/agents/orchestrator.md` is a link to `packages/plugin/agents/orchestrator.md` (`agent-teams agent install`), and `~/.local/bin/agent-teams` runs this checkout's bundle; the old file is `orchestrator.md.bak-20261215`. In a plain session the agent asks for the project folder, template and task, then hands off with `team start`.
 - iterm-mcp main checkout is at 2.0 (`72aefcf`, clean build, tagged `v2.0.0`): 11 tools, CLI unchanged.
 - Old skill links removed; `iterm-spawn` (shell panes only) stays.
 - iterm-mcp projects (agent-teams phases, sandbox-stacks, sandbox-stacks-step1, sandbox-stacks-crd-smoke) are deleted; their files are in `~/.iterm-mcp/archive/`. All iterm-mcp event automations and the sandbox-stacks daily reminder are deleted. The `iterm-mcp health` automation is deleted too (it only kept the 1.x event feed alive). Kept: `PR review watch`.

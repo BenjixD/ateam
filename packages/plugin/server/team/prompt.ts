@@ -22,7 +22,7 @@ export interface PromptInput {
 
 /**
  * What decides between a member, a subagent and doing it yourself. Always in view, as iterm-mcp's server instructions were, because the
- * skills only load once the model has chosen. docs/orchestrator-agent.md has the same rules for an orchestrator that is not in a team yet.
+ * skills only load once the model has chosen. agents/orchestrator.md (installed by `agent install`) has the same rules for an orchestrator that is not in a team yet.
  */
 export const ROUTING_RULES = [
   'You plan, assign and report; you do not do the work. Do not read code, search the repo or run builds, tests, git or gh yourself, and do not answer a question about the code from your own reading: every file you read is paid for again on every turn. Send it to a member with task_send (propose one if none fits), or to a read-only subagent for a lookup, and answer from its summary.',

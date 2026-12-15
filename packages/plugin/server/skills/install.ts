@@ -30,7 +30,7 @@ export function listSkills(source: string): string[] {
     .sort();
 }
 
-export type SkillAction = 'linked' | 'copied' | 'unchanged' | 'replaced' | 'skipped' | 'removed' | 'missing';
+export type SkillAction = 'linked' | 'copied' | 'written' | 'unchanged' | 'replaced' | 'skipped' | 'removed' | 'missing';
 
 export interface SkillResult {
   dir: string;

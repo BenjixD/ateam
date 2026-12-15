@@ -9,11 +9,13 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
 import { startTeam, type OrchestratorProvider } from '../server/team/start';
+import { agentsDirOf, defaultBinDir, installAgent, onPath, removeAgent } from '../server/agent/install';
 import { describeResults, installSkills, removeSkills, SKILL_TARGETS, skillsDirOf, type SkillTarget } from '../server/skills/install';
 
 const USAGE = `Usage: agent-teams team start [<template>] [options]
        agent-teams team end [<project>] [--url <ws-url>] [--json]
        agent-teams skills install|remove [--for claude,opencode,codex|all] [--dir <skills folder>] [--copy] [--force] [--replace-iterm] [--dry-run]
+       agent-teams agent install|remove [--dir <agents folder>] [--bin <folder>] [--no-bin] [--copy] [--force] [--dry-run]
 
 start: a Paseo workspace and its orchestrator. With a template name, the orchestrator proposes it to the user.
 end:   every member retires under the same checks as retire_member (its worktree clean and pushed), what could not be closed
@@ -28,6 +30,12 @@ skills: install (or remove) the plugin's skills (team-start, team-status, team-e
   --force               Replace a skill of the same name that is not this one
   --replace-iterm       Also remove the links to iterm-mcp's iterm-fanout, iterm-project-status and iterm-project-teardown (iterm-spawn stays)
   --dry-run             Show what would change, change nothing
+
+agent: install (or remove) the \`orchestrator\` opencode agent as a link to this checkout, and an \`agent-teams\` command.
+  --dir <agents folder> Default: ~/.config/opencode/agents ($XDG_CONFIG_HOME is honoured)
+  --bin <folder>        Where the \`agent-teams\` command goes (default: ~/.local/bin)
+  --no-bin              Leave the command out
+  --copy, --force and --dry-run work as for skills
 
 Options:
   --dir <path>          Project directory (default: the current directory)
@@ -51,11 +59,12 @@ async function main(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       dir: { type: 'string' }, project: { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' },
-      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   const [group, action, template, ...extra] = positionals;
   if (group === 'skills' && (action === 'install' || action === 'remove') && !template && !values.help) return skills(action, values);
+  if (group === 'agent' && (action === 'install' || action === 'remove') && !template && !values.help) return agent(action, values);
   if (values.help || group !== 'team' || (action !== 'start' && action !== 'end') || extra.length) {
     process.stderr.write(USAGE);
     return values.help ? 0 : 2;
@@ -111,6 +120,21 @@ function skills(action: 'install' | 'remove', values: { for?: string; dir?: stri
     ? installSkills({ source, dirs, mode: values.copy ? 'copy' : 'link', force: values.force, replaceIterm: values['replace-iterm'], dryRun })
     : removeSkills({ source, dirs, dryRun });
   process.stdout.write(describeResults(results, dryRun));
+  return results.some(r => r.action === 'skipped') ? 1 : 0;
+}
+
+/** `agent install` and `agent remove`: the agent is in the plugin's `agents` folder, next to `dist/`; the command runs this bundle. */
+function agent(action: 'install' | 'remove', values: { dir?: string; bin?: string; 'no-bin'?: boolean; copy?: boolean; force?: boolean; 'dry-run'?: boolean }): number {
+  const source = fileURLToPath(new URL('../agents/orchestrator.md', import.meta.url));
+  const bundle = fileURLToPath(import.meta.url);
+  const dir = values.dir ? resolve(values.dir) : agentsDirOf();
+  const binDir = values['no-bin'] ? undefined : values.bin ? resolve(values.bin) : defaultBinDir();
+  const dryRun = values['dry-run'] ?? false;
+  const results = action === 'install'
+    ? installAgent({ source, dir, binDir, bundle, mode: values.copy ? 'copy' : 'link', force: values.force, dryRun })
+    : removeAgent({ source, dir, binDir, bundle, dryRun });
+  process.stdout.write(describeResults(results, dryRun));
+  if (action === 'install' && binDir && !onPath(binDir)) process.stdout.write(`${binDir} is not on your PATH: add it so \`agent-teams\` runs from anywhere.\n`);
   return results.some(r => r.action === 'skipped') ? 1 : 0;
 }
 
