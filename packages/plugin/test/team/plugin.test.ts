@@ -224,6 +224,59 @@ describe('agent.create.after: pane for opencode members', () => {
   });
 });
 
+describe('agent.create.after: a member in its own worktree', () => {
+  const worktreeWorkspace = () => paseo.workspaces.set('wks_wt', {
+    id: 'wks_wt', name: 'coder-1', directory: '/wt/coder-1',
+    metadata: { team: { project: 'Big change', worktree: { label: 'coder-1', branch: 'feat/coder-1', repo: '/repo' } } },
+  });
+
+  test('the worktree its workspace says it was made for is on the roster, and the pane opens in it', async () => {
+    worktreeWorkspace();
+    await plugin.onCreateAfter(member('orch-1', 'claude', 'orchestrator'), paseo.api);
+    await plugin.onCreateAfter(member('w1', 'opencode', 'coder-1', { workspaceId: 'wks_wt', cwd: '/wt/coder-1' }), paseo.api);
+    expect(store.get('big-change')!.members[1].worktree).toEqual({ path: '/wt/coder-1', branch: 'feat/coder-1', repo: '/repo', workspaceId: 'wks_wt' });
+    expect(cli.find(args => args[1] === 'open')).toContain('/wt/coder-1');
+  });
+
+  test('a member in the team workspace has no worktree; one in a workspace that is not a worktree neither', async () => {
+    await plugin.onCreateAfter(member('w1', 'claude', 'coder-1'), paseo.api);
+    expect(store.get('big-change')!.members[0].worktree).toBeUndefined();
+    paseo.workspaces.set('wks_other', { id: 'wks_other', name: 'x', directory: '/x', metadata: {} });
+    await plugin.onCreateAfter(member('w2', 'claude', 'coder-2', { workspaceId: 'wks_other' }), paseo.api);
+    expect(store.get('big-change')!.members.find(m => m.label === 'coder-2')!.worktree).toBeUndefined();
+  });
+});
+
+describe('agent.archive.after: archived by hand', () => {
+  test('the retirer is asked about the member, and then its pane closes', async () => {
+    const calls: string[] = [];
+    const withRetirer = new TeamPlugin({
+      store, windows: new WindowManager({ run: async args => { calls.push(args.join(' ')); return args[1] === 'open' ? 'PANE-1\n' : ''; }, poll: { attempts: 3, intervalMs: 0 }, sleep: async () => {} }),
+      settings: async () => settings, templatesDir: async () => join(root, 'templates'), memberTools: () => [], orchestratorTools: () => [],
+      retirer: { onArchived: async (_paseo, agent) => { calls.push(`retirer ${agent.id}`); } },
+      now: () => new Date('2026-12-14T10:00:00Z'),
+    });
+    const agent = member('w1', 'opencode', 'coder-1');
+    await withRetirer.onCreateAfter(agent, paseo.api);
+    calls.length = 0;
+    await withRetirer.onArchived(agent, paseo.api);
+    expect(calls).toEqual(['retirer w1', 'pane close PANE-1']);
+  });
+
+  test('the pane still closes when the retirer fails', async () => {
+    const withRetirer = new TeamPlugin({
+      store, windows: new WindowManager({ run: async args => { cli.push(args); return args[1] === 'open' ? 'PANE-1\n' : ''; }, poll: { attempts: 3, intervalMs: 0 }, sleep: async () => {} }),
+      settings: async () => settings, templatesDir: async () => join(root, 'templates'), memberTools: () => [], orchestratorTools: () => [],
+      retirer: { onArchived: async () => { throw new Error('boom'); } },
+    });
+    const agent = member('w1', 'opencode', 'coder-1');
+    await withRetirer.onCreateAfter(agent, paseo.api);
+    cli.length = 0;
+    await expect(withRetirer.onArchived(agent, paseo.api)).rejects.toThrow('boom');
+    expect(cli).toEqual([['pane', 'close', 'PANE-1']]);
+  });
+});
+
 describe('agent.close.after and agent.archive.after: the pane closes', () => {
   test('closing runs `pane close <id>` once and clears the pane id; a repeat does nothing', async () => {
     const agent = member('w1', 'opencode', 'coder-1');

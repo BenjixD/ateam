@@ -1,6 +1,10 @@
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { launchMember, launchMemberTool, memberProvider, withModel } from '../../server/team/launch';
 import { hookAgent } from '../helpers/fakes';
+import { makeRepo } from '../helpers/repo';
 import { harness, member, type Harness } from '../helpers/tasks';
 
 let h: Harness;
@@ -11,6 +15,71 @@ const run = (label: string, input: Record<string, unknown>) => {
   const agent = hookAgent({ id: `a-${label}`, metadata: { team: { project: 'Guess', label } } });
   return tool.execute(tool.input.parse(input), { agent, paseo: h.paseo.api, signal: new AbortController().signal });
 };
+
+describe('launch_member with a worktree', () => {
+  let root = '';
+  afterEach(() => { if (root) rmSync(root, { recursive: true, force: true }); });
+
+  async function setup(members = [member('coder', { role: 'codes', worktree: true, state: 'planned' })]) {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-launch-')));
+    const r = makeRepo(root);
+    h = harness([], members);
+    h.paseo.worktreeRoot = r.worktrees;
+    h.paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Guess', directory: r.repo, metadata: {} });
+    const team = h.store.get('guess')!;
+    team.directory = r.repo;
+    h.store.save(team);
+    return r;
+  }
+
+  test('a member with worktree: yes gets a Paseo worktree workspace on feat/<label>, and its agent is created in it', async () => {
+    const r = await setup();
+    const result = await run('orchestrator', { member: 'coder' });
+    expect(result.isError).toBeUndefined();
+    const [workspace] = h.paseo.calls.workspaceCreate as any[];
+    expect(workspace).toMatchObject({ source: { kind: 'worktree', cwd: r.repo, action: 'branch-off', branchName: 'feat/coder', worktreeSlug: 'coder' } });
+    const [call] = h.paseo.calls.agentCreate as any[];
+    expect(call.workspaceId).toBe('wks_2');
+    expect(call.prompt).toContain(`You work in your own git worktree ${join(r.worktrees, 'coder')} on the branch feat/coder`);
+    expect(JSON.parse(result.text!)).toMatchObject({ label: 'coder', worktree: { branch: 'feat/coder', workspaceId: 'wks_2' } });
+  });
+
+  test('worktree: true in the call gives one to a member the charter did not ask for; false takes it away', async () => {
+    await setup([member('coder', { state: 'planned' }), member('tester', { worktree: true, state: 'planned' })]);
+    await run('orchestrator', { member: 'coder', worktree: true });
+    await run('orchestrator', { member: 'tester', worktree: false });
+    const calls = h.paseo.calls.agentCreate as any[];
+    expect(calls.map(c => c.workspaceId)).toEqual(['wks_2', 'wks_1']);
+  });
+
+  test('a directory that is not a git repository fails with the reason, and no agent is created', async () => {
+    await setup();
+    const team = h.store.get('guess')!;
+    team.directory = root;
+    h.store.save(team);
+    const result = await run('orchestrator', { member: 'coder' });
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(/not in a git repository/);
+    expect(h.paseo.calls.agentCreate).toEqual([]);
+  });
+
+  test('an agent that cannot be created takes its worktree workspace back', async () => {
+    await setup();
+    const real = h.paseo.api.workspaces.ref.bind(h.paseo.api.workspaces);
+    h.paseo.api.workspaces.ref = ((id: string) => {
+      const ref = real(id);
+      return id === 'wks_1' ? ref : { ...ref, agents: { create: async () => { throw new Error('no such provider'); } } };
+    }) as never;
+    const result = await run('orchestrator', { member: 'coder' });
+    expect(result).toMatchObject({ isError: true });
+    expect(h.paseo.calls.workspaceArchive).toEqual(['wks_2']);
+  });
+
+  test('a retired member is not launched again: resume_member brings it back', async () => {
+    h = harness([], [member('coder', { state: 'retired', resume: { serverId: 'srv_1', agentId: 'a1', retiredAt: 'now', branch: 'feat/coder' } })]);
+    expect((await run('orchestrator', { member: 'coder' })).text).toMatch(/resume_member.*session and branch/);
+  });
+});
 
 describe('launch_member', () => {
   test('creates the charter member in the team workspace with its provider, model and brief', async () => {

@@ -30,6 +30,18 @@ function unseatedRows(team: Team): string[] {
     `| ${cell(member.id)} | ${cell(member.role)} | ${cell(member.model)} | ${member.state} | ${describeRetire(retireOf(charter!, member.id))} | ${describeLinks(charter!, member.id)} | ${cell(member.agent)} | ${member.serverId && member.agentId ? cell(`${member.serverId}/${member.agentId}`) : '—'} | — |`);
 }
 
+/** Who works in their own worktree, and who retired (and can be resumed): what the roster table has no column for. */
+function workspaceLines(team: Team): string[] {
+  const lines = [
+    ...team.members.filter(m => m.worktree).map(m => `- ${m.label}: worktree ${m.worktree!.path}, branch ${m.worktree!.branch}`),
+    ...(team.charter?.members ?? []).filter(m => m.state === 'retired').map(m => {
+      const resume = m.resume;
+      return `- ${m.id}: retired${resume ? ` ${resume.retiredAt.slice(0, 16).replace('T', ' ')}` : ''}${resume?.summary ? `: ${resume.summary}` : ''}${resume?.branch ? ` (branch ${resume.branch})` : ''}; the orchestrator can resume it`;
+    }),
+  ];
+  return lines.length ? ['## Worktrees and retired members', '', ...lines, ''] : [];
+}
+
 const CODE_CHANGES = '- Code changes: read what you\'ll change first, work on a branch `<team id>/<your label>`, commit in small steps, test what you change, and don\'t push or open a PR unless the user asks. Read-only tasks (plan, review, research): no branch or commit.';
 
 const CODE_CHANGES_IN_TEAM = '- Code changes: read what you\'ll change first, commit in small steps, test what you change. If you have a worktree you are already on its branch: stay in it; otherwise work on a branch `<team id>/<your label>`. Push your branch and open a PR before you report done. Read-only tasks (plan, review, research): no branch or commit.';
@@ -72,6 +84,7 @@ export function renderTeamFile(team: Team, path: string): string {
       : ['| Member | Role | Model | Provider | Agent (server/id) | Pane |', '| --- | --- | --- | --- | --- | --- |']),
     ...rows,
     '',
+    ...workspaceLines(team),
     peerRules(charter),
     '',
     ...howEveryoneWorks(charter),

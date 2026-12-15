@@ -5,8 +5,9 @@ import type { PaseoApi } from '@getpaseo/client';
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { ORCHESTRATOR_LABEL, readTextFile } from '../shared';
-import { type AgentProvider, type CharterMember, destinationsBrief, type Team, WORKERS_DONT_ORCHESTRATE } from '../projects';
+import { type AgentProvider, type CharterMember, destinationsBrief, type Team, WORKERS_DONT_ORCHESTRATE, type WorktreeInfo } from '../projects';
 import type { TaskService } from '../tasks';
+import { createMemberWorktree, planWorktree, type Git, runGit } from '../worktrees';
 import { readTeamMeta, teamMetaValue } from './meta';
 import { LAUNCH_TOOL } from './prompt';
 import { baseProvider } from './providers';
@@ -45,23 +46,27 @@ export interface LaunchInput {
   member: string;
   brief?: string;
   briefFile?: string;
+  /** Its own git worktree and branch; absent: the charter member's `worktree`. */
+  worktree?: boolean;
 }
 
 export interface LaunchDeps {
   store: TeamStore;
   tasks: TaskService;
+  git?: Git;
   /** How long to wait for the member to be recorded on the team after it is created. */
   recordedWithinMs?: number;
   sleep?: (ms: number) => Promise<void>;
 }
 
 /** The first prompt of a member: who it is, the charter's brief for it, and the orchestrator's additions, with the placeholders filled in. */
-export function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'brief' | 'briefFile'>, teamFile: string): string {
+export function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'brief' | 'briefFile'>, teamFile: string, worktree?: WorktreeInfo): string {
   const member = team.charter!.members.find(m => m.id === memberId)!;
   const given = input.briefFile ? readTextFile(input.briefFile, 'briefFile') : input.brief?.trim();
   const destinations = member.kind === 'communicator' ? destinationsBrief(team.charter!.destinations) : undefined;
   const text = [
     `You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`,
+    worktree ? `You work in your own git worktree ${worktree.path} on the branch ${worktree.branch}; stay in it. Commit your work, push the branch and open a pull request before you report a task done: your worktree is only closed once everything is pushed.` : undefined,
     member.context,
     given,
     destinations,
@@ -73,26 +78,37 @@ export function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchIn
  * Creates the charter member `member` as a Paseo agent in the team workspace, with its brief as the first prompt. Returns
  * the agent id once the member is on the team's roster, so a task_send right after it finds it.
  */
-export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team, input: LaunchInput): Promise<{ agentId: string; label: string; provider: string; note?: string }> {
+export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team, input: LaunchInput): Promise<{ agentId: string; label: string; provider: string; worktree?: WorktreeInfo }> {
   const charter = team.charter;
   if (!charter) throw new Error('The team has no approved charter yet: call approve_team first.');
   const planned = charter.members.find(m => m.id === input.member);
   if (!planned) throw new Error(`Unknown team member "${input.member}". The charter ${charter.template} has: ${charter.members.map(m => m.id).join(', ')}.`);
   const running = team.members.find(m => m.label === planned.id);
   if (running) throw new Error(`${planned.id} is already on the team (agent ${running.agentId}); give it work with task_send.`);
+  if (planned.state === 'retired') throw new Error(`${planned.id} retired earlier${planned.resume?.branch ? ` (branch ${planned.resume.branch})` : ''}: bring it back with resume_member, which keeps its session and branch.`);
 
   const orchestrator = team.members.find(m => m.label === ORCHESTRATOR_LABEL);
   const provider = await withModel(paseo, memberProvider(planned, orchestrator?.provider));
-  const prompt = firstPromptOf(team, planned.id, input, deps.store.teamFilePath(team.id));
+
+  const worktree = (input.worktree ?? planned.worktree)
+    ? await createMemberWorktree(paseo, await planWorktree({ directory: team.directory, label: planned.id, project: team.name }, deps.git ?? runGit), { project: team.name, label: planned.id, directory: team.directory })
+    : undefined;
+  const prompt = firstPromptOf(team, planned.id, input, deps.store.teamFilePath(team.id), worktree);
 
   deps.tasks.expectLaunch(team.id, planned.id);
-  const workspace = paseo.workspaces.ref(team.workspaceId);
-  const agent = await workspace.agents.create({
-    config: { provider },
-    title: planned.id,
-    metadata: { team: teamMetaValue({ project: team.name, label: planned.id }) },
-    prompt,
-  });
+  const workspace = paseo.workspaces.ref(worktree?.workspaceId ?? team.workspaceId);
+  let agent;
+  try {
+    agent = await workspace.agents.create({
+      config: { provider },
+      title: planned.id,
+      metadata: { team: teamMetaValue({ project: team.name, label: planned.id }) },
+      prompt,
+    });
+  } catch (error) {
+    if (worktree?.workspaceId) await paseo.workspaces.archive(worktree.workspaceId).catch(() => undefined);
+    throw error;
+  }
 
   const sleep = deps.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
   const deadline = Date.now() + (deps.recordedWithinMs ?? 15_000);
@@ -101,23 +117,19 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
     if (Date.now() >= deadline) break;
     await sleep(100);
   }
-  return {
-    agentId: agent.id,
-    label: planned.id,
-    provider,
-    ...(planned.worktree ? { note: 'worktree: yes is not supported yet; the member works in the team workspace.' } : {}),
-  };
+  return { agentId: agent.id, label: planned.id, provider, ...(worktree ? { worktree } : {}) };
 }
 
 export function launchMemberTool(deps: LaunchDeps) {
   return defineAgentTool({
     name: LAUNCH_TOOL,
     title: 'Start a team member',
-    description: 'Orchestrator only. Starts a charter member as an agent in the team workspace: provider and model from the charter, its brief as the first prompt. Then give it work with task_send. `brief` adds to the charter\'s brief.',
+    description: 'Orchestrator only. Starts a charter member as an agent in the team workspace: provider and model from the charter, its brief as the first prompt. A member with `worktree: yes` (or `worktree: true` here) works in its own git worktree on its own branch. Then give it work with task_send. `brief` adds to the charter\'s brief.',
     input: z.object({
       member: z.string().min(1).describe('A member id from the charter (coder-1)'),
       brief: z.string().optional().describe('What this member should know beyond the charter'),
       briefFile: z.string().optional().describe('Instead of brief; for more than a few lines'),
+      worktree: z.boolean().optional().describe('Give the member its own git worktree and branch (default: what the charter says)'),
     }),
     execute: async (input, { agent, paseo }) => {
       const meta = readTeamMeta(agent.metadata);

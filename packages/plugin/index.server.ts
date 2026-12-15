@@ -8,6 +8,8 @@ import { launchMemberTool } from './server/team/launch';
 import { PermissionPolicy } from './server/team/permissions';
 import { agentCardTool, taskTools } from './server/team/taskTools';
 import { approveTeamTool } from './server/team/tools';
+import { endTeamRpc, endTeamTool, resumeMemberTool, retireMemberTool } from './server/team/retireTools';
+import { Retirer } from './server/team/retire';
 import { TaskService, TaskStore } from './server/tasks';
 import { WindowManager } from './server/team/windows';
 import { setUpTemplates, templatesDir } from './server/teams/templates';
@@ -26,15 +28,19 @@ export default function contribute(server: PluginServerContext) {
   const folder = async () => templatesDir(process.env, (await read()).templatesFolder);
 
   const store = new TeamStore();
-  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, log });
+  let retirer: Retirer;
+  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, log, onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) });
   const permissions = new PermissionPolicy({ store, log });
+  const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
+  retirer = new Retirer({ store, tasks, windows, openPanes: async () => (await read()).openPanes, log });
   const plugin = new TeamPlugin({
     store,
-    windows: new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log }),
+    windows,
+    retirer,
     settings: read,
     templatesDir: folder,
     memberTools: () => taskTools(tasks),
-    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir), launchMemberTool({ store, tasks }), agentCardTool(tasks)],
+    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir), launchMemberTool({ store, tasks }), agentCardTool(tasks), retireMemberTool(store, retirer), resumeMemberTool(store, retirer), endTeamTool(store, retirer)],
     log,
   });
 
@@ -56,8 +62,13 @@ export default function contribute(server: PluginServerContext) {
   server.addHook('agent.close.after', async ({ agent }) => {
     await safely('agent.close.after', () => plugin.onClosed(agent));
   });
-  server.addHook('agent.archive.after', async ({ agent }) => {
-    await safely('agent.archive.after', () => plugin.onClosed(agent));
+  server.addHook('agent.archive.after', async ({ agent }, { paseo }) => {
+    await safely('agent.archive.after', () => plugin.onArchived(agent, paseo));
+  });
+  server.handle(endTeamRpc, async ({ project }, { paseo }) => {
+    const teamId = store.idOf(project);
+    if (!store.get(teamId)) throw new Error(`No team ${project}: it has not been started on this machine.`);
+    return retirer.endTeam(paseo, teamId);
   });
 
   server.addHook('agent.turn.before', async ({ agent }) => {
@@ -65,6 +76,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.addHook('agent.turn.after', async ({ agent, outcome }, { paseo }) => {
     await safely('agent.turn.after', () => tasks.turnAfter(paseo, agent, outcome.kind));
+    await safely('agent.turn.after (retire)', () => retirer.onTurnEnd(paseo, agent));
   });
   server.addHook('agent.permission.before', async ({ agent, request }, { paseo }) => {
     await safely('agent.permission.before', () => permissions.onPermission(paseo, agent, request));

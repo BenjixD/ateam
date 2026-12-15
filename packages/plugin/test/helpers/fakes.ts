@@ -1,6 +1,8 @@
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import type { JsonValue } from '@getpaseo/protocol/agent-types';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
 
 export interface FakeAgent {
   id: string;
@@ -12,13 +14,20 @@ export interface FakeAgent {
   setMetadataCalls: Array<Record<string, JsonValue>>;
   /** What `timeline.refetch` returns, oldest first. */
   timeline: Array<{ type: string; text?: string }>;
+  archivedAt: string | null;
+  provider: string;
+  cwd: string | null;
 }
 
 export interface FakePaseo {
   api: PaseoApi;
   agents: Map<string, FakeAgent>;
   workspaces: Map<string, { id: string; name: string; directory: string; metadata: Record<string, JsonValue> }>;
-  calls: { configPatch: unknown[]; workspaceCreate: unknown[]; agentCreate: unknown[]; workspaceMetadata: unknown[] };
+  calls: { configPatch: unknown[]; workspaceCreate: unknown[]; agentCreate: unknown[]; workspaceMetadata: unknown[]; workspaceArchive: string[]; archive: string[]; unarchive: string[] };
+  /** Where `workspaces.create` puts a worktree it is asked for (made with real git): `<root>/<slug>`. Without it such a create fails. */
+  worktreeRoot?: string;
+  /** Makes `agents.ref().archive()` fail with this error. */
+  archiveError?: Error;
   /** Every `ref(id).send(text, options)`. */
   sends: Array<{ agentId: string; text: string; options: Record<string, unknown> | undefined }>;
   /** Every `ref(id).respondToPermission(...)`. */
@@ -28,27 +37,38 @@ export interface FakePaseo {
   /** The daemon config as the plugin can see it. */
   config: { providers: Record<string, unknown>; tools?: unknown; patchError?: Error };
   /** Make an agent known to the fake, with the session id appearing after `sessionAfter` refreshes. */
-  addAgent(id: string, options?: { sessionId?: string | null; sessionAfter?: number }): FakeAgent;
+  addAgent(id: string, options?: { sessionId?: string | null; sessionAfter?: number; provider?: string }): FakeAgent;
 }
 
 export function fakePaseo(serverId = 'srv_test'): FakePaseo {
   const agents = new Map<string, FakeAgent>();
   const workspaces: FakePaseo['workspaces'] = new Map();
-  const calls: FakePaseo['calls'] = { configPatch: [], workspaceCreate: [], agentCreate: [], workspaceMetadata: [] };
+  const calls: FakePaseo['calls'] = { configPatch: [], workspaceCreate: [], agentCreate: [], workspaceMetadata: [], workspaceArchive: [], archive: [], unarchive: [] };
   const config: FakePaseo['config'] = { providers: {} };
   const sends: FakePaseo['sends'] = [];
   const permissionResponses: FakePaseo['permissionResponses'] = [];
   let created = 0;
+  const worktreeOf = new Map<string, { path: string; repo: string }>();
 
   const agentRef = (id: string) => {
     const agent = agents.get(id) ?? fake.addAgent(id);
     return {
       id,
+      get cwd() { return agent.cwd; },
+      get archivedAt() { return agent.archivedAt; },
+      current: () => ({ provider: agent.provider }),
+      archive: async () => {
+        if (fake.archiveError) throw fake.archiveError;
+        agent.archivedAt = '2026-12-14T10:00:00Z';
+        calls.archive.push(id);
+      },
       get runtimeInfo() { return agent.sessionId && agent.refreshes > agent.sessionAfter ? { sessionId: agent.sessionId } : null; },
       refresh: async () => { agent.refreshes++; return null; },
       setMetadata: async (patch: Record<string, JsonValue>) => { agent.setMetadataCalls.push(patch); agent.metadata = { ...agent.metadata, ...patch }; },
       send: async (text: string, options?: Record<string, unknown>) => {
         if (fake.sendError) throw fake.sendError;
+        // As in Paseo: a message to an archived agent unarchives it.
+        if (agent.archivedAt) { agent.archivedAt = null; calls.unarchive.push(id); }
         sends.push({ agentId: id, text, options });
       },
       timeline: {
@@ -78,11 +98,33 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
     agents: { ref: agentRef },
     workspaces: {
       ref: workspaceHandle,
-      create: async (options: { title?: string; source: { path: string } }) => {
+      create: async (options: { title?: string; metadata?: Record<string, JsonValue>; source: { kind?: string; path?: string; cwd?: string; action?: string; refName?: string; branchName?: string; worktreeSlug?: string } }) => {
         calls.workspaceCreate.push(options);
         const id = `wks_${workspaces.size + 1}`;
-        workspaces.set(id, { id, name: options.title ?? id, directory: options.source.path, metadata: {} });
+        const { source } = options;
+        if (source.kind === 'worktree') {
+          if (!fake.worktreeRoot) throw new Error('the fake has no worktreeRoot');
+          const path = join(fake.worktreeRoot, source.worktreeSlug!);
+          const args = source.action === 'checkout' ? ['worktree', 'add', path, source.refName!] : ['worktree', 'add', '-b', source.branchName!, path, source.refName!];
+          execFileSync('git', args, { cwd: source.cwd, stdio: 'pipe' });
+          workspaces.set(id, { id, name: options.title ?? id, directory: path, metadata: options.metadata ?? {} });
+          worktreeOf.set(id, { path, repo: source.cwd! });
+        } else {
+          workspaces.set(id, { id, name: options.title ?? id, directory: source.path!, metadata: options.metadata ?? {} });
+        }
         return workspaceHandle(id);
+      },
+      // As in Paseo: a worktree workspace's directory is removed, unless git sees uncommitted changes.
+      archive: async (id: string) => {
+        calls.workspaceArchive.push(id);
+        const worktree = worktreeOf.get(id);
+        if (!worktree) return { requestId: 'r', workspaceId: id, archivedAt: 'now', error: null, removedDirectory: false };
+        try {
+          execFileSync('git', ['worktree', 'remove', worktree.path], { cwd: worktree.repo, stdio: 'pipe' });
+        } catch {
+          return { requestId: 'r', workspaceId: id, archivedAt: 'now', error: null, removedDirectory: false, directoryLeftBehind: { path: worktree.path, reason: 'The worktree has uncommitted changes.' } };
+        }
+        return { requestId: 'r', workspaceId: id, archivedAt: 'now', error: null, removedDirectory: true };
       },
     },
     providers: {
@@ -102,7 +144,7 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
   const fake: FakePaseo = {
     api, agents, workspaces, calls, config, sends, permissionResponses,
     addAgent(id, options = {}) {
-      const agent: FakeAgent = { id, sessionId: options.sessionId === undefined ? `ses_${id}` : options.sessionId, sessionAfter: options.sessionAfter ?? 0, refreshes: 0, metadata: {}, setMetadataCalls: [], timeline: [] };
+      const agent: FakeAgent = { id, sessionId: options.sessionId === undefined ? `ses_${id}` : options.sessionId, sessionAfter: options.sessionAfter ?? 0, refreshes: 0, metadata: {}, setMetadataCalls: [], timeline: [], archivedAt: null, provider: options.provider ?? 'opencode', cwd: null };
       agents.set(id, agent);
       return agent;
     },

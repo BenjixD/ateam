@@ -1,0 +1,470 @@
+// Retire, resume and team end (design 6.4): a finished member's agent is archived (its pane closes with it) and its worktree
+// removed once that loses nothing; the charter member is marked `retired` with how to bring it back. Ported from iterm-mcp's
+// worktrees/retire.ts; the pane, the session and the git worktree become a Paseo agent (archive and unarchive) and a Paseo
+// worktree workspace. The checks and their messages are iterm-mcp's.
+import { existsSync } from 'node:fs';
+import type { PaseoApi } from '@getpaseo/client';
+import type { PluginHookAgent } from '@getpaseo/plugin/server';
+import { messageText } from '../protocol';
+import { charterMemberOf, retireOf, type ResumeInfo, type RosterMember, type Team, type WorktreeInfo } from '../projects';
+import { ORCHESTRATOR_LABEL } from '../shared';
+import type { TaskService } from '../tasks';
+import { markCharterMember } from '../teams/charter';
+import { appendHistory, type CleanupOptions, createMemberWorktree, type Git, planWorktree, removeWorktree, runGit, worktreeBlocker } from '../worktrees';
+import { readTeamMeta, teamMetaValue } from './meta';
+import { baseProvider, isOpencode } from './providers';
+import type { TeamStore } from './store';
+import type { WindowManager } from './windows';
+
+/** A blocked automatic retire is looked at again after this long. */
+export const RECHECK_MS = 60_000;
+
+/** One sentence: the first line of a result, cut. */
+const oneSentence = (text: string | undefined): string | undefined => {
+  const line = text?.split('\n')[0].trim();
+  return line ? (line.length > 200 ? `${line.slice(0, 199)}…` : line) : undefined;
+};
+
+const PR_URL = /https?:\/\/[^\s)>\]]+\/pull\/\d+/;
+
+/** Why a member retires: it finished, the orchestrator asked, the team ended, or the user archived it in Paseo. */
+export type RetireCause = 'finished' | 'requested' | 'team ended' | 'archived by hand';
+
+export interface RetireOutcome {
+  label: string;
+  retired: boolean;
+  /** Why it stays, when it does; or, for a retired member, why its worktree was kept. */
+  reason?: string;
+  /** What happened to its worktree: removed with its workspace, kept (see `reason`), or it had none. */
+  worktree?: 'removed' | 'kept' | 'none';
+  branch?: string;
+  pr?: string;
+  /** The open tasks it held: canceled (requested, team ended) or still assigned (archived by hand). */
+  openTasks?: string[];
+  message: string;
+}
+
+export interface ResumeOutcome {
+  label: string;
+  agentId: string;
+  branch?: string;
+  worktree?: WorktreeInfo;
+  paneSessionId?: string;
+  /** Open tasks that were handed to it again. */
+  openTasks: string[];
+  message: string;
+}
+
+export interface EndTeamOutcome {
+  closed: string[];
+  kept: Array<{ label: string; reason: string }>;
+  worktreesKept: Array<{ label: string; reason?: string }>;
+  workspaceArchived: boolean;
+}
+
+export interface RetirerDeps {
+  store: TeamStore;
+  tasks: TaskService;
+  windows: WindowManager;
+  /** Whether opencode members get a pane (the plugin's setting). */
+  openPanes?: () => Promise<boolean>;
+  git?: Git;
+  now?: () => Date;
+  log?: (message: string) => void;
+  recheckMs?: number;
+  /** Runs `fn` after `ms`; returns a cancel. Default: an unreferenced timer. */
+  schedule?: (fn: () => void, ms: number) => () => void;
+}
+
+interface Pending {
+  summary?: string;
+  pr?: string;
+  /** The reason the last check failed, so it is reported once. */
+  blocked?: string;
+}
+
+const defaultSchedule = (fn: () => void, ms: number) => {
+  const timer = setTimeout(fn, ms);
+  timer.unref?.();
+  return () => clearTimeout(timer);
+};
+
+export class Retirer {
+  private readonly git: Git;
+  private readonly log: (message: string) => void;
+  private readonly schedule: NonNullable<RetirerDeps['schedule']>;
+  /** Members whose task completed and who retire at the end of their turn (`<team>/<label>`). */
+  private readonly pending = new Map<string, Pending>();
+  private readonly rechecks = new Map<string, () => void>();
+  /** Members being retired or resumed right now. */
+  private readonly busy = new Set<string>();
+
+  constructor(private readonly deps: RetirerDeps) {
+    this.git = deps.git ?? runGit;
+    this.log = deps.log ?? (() => {});
+    this.schedule = deps.schedule ?? defaultSchedule;
+  }
+
+  private now(): Date {
+    return this.deps.now?.() ?? new Date();
+  }
+
+  private key(teamId: string, label: string): string {
+    return `${teamId}/${label}`;
+  }
+
+  /** Other members' worktrees: none may be inside the one being removed. */
+  private cleanupOptions(team: Team, label: string): CleanupOptions {
+    return { git: this.git, otherDirectories: team.members.filter(m => m.label !== label && m.worktree).map(m => m.worktree!.path) };
+  }
+
+  private forget(key: string): void {
+    this.pending.delete(key);
+    this.rechecks.get(key)?.();
+    this.rechecks.delete(key);
+  }
+
+  /* ---- automatic retire ---- */
+
+  /** A member's task became completed: if its team retires finished members, it retires at the end of its turn. */
+  noteCompleted(team: Team, label: string, message: string): void {
+    const roster = team.members.find(m => m.label === label);
+    if (!team.charter || !roster || retireOf(team.charter, label, roster.roleKind) !== 'close') return;
+    const summary = oneSentence(message);
+    const pr = PR_URL.exec(message)?.[0];
+    this.pending.set(this.key(team.id, label), { ...(summary ? { summary } : {}), ...(pr ? { pr } : {}) });
+  }
+
+  /**
+   * `agent.turn.after`: a member that completed a task retires once its turn is over, if it holds no other open task and
+   * its worktree is clean and pushed. A member that is blocked is looked at again after a while, and at the end of its
+   * next turn.
+   */
+  async onTurnEnd(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>): Promise<void> {
+    const meta = readTeamMeta(agent.metadata);
+    if (!meta || meta.label === ORCHESTRATOR_LABEL) return;
+    const teamId = this.deps.store.idOf(meta.project);
+    if (!this.pending.has(this.key(teamId, meta.label))) return;
+    const team = this.deps.store.get(teamId);
+    if (!team?.members.some(m => m.label === meta.label && m.agentId === agent.id)) return;
+    await this.attempt(paseo, teamId, meta.label);
+  }
+
+  private async attempt(paseo: PaseoApi, teamId: string, label: string): Promise<void> {
+    const key = this.key(teamId, label);
+    this.rechecks.get(key)?.();
+    this.rechecks.delete(key);
+    const pending = this.pending.get(key);
+    const team = this.deps.store.get(teamId);
+    const roster = team?.members.find(m => m.label === label);
+    if (!pending || !team || !roster || !team.charter || retireOf(team.charter, label, roster.roleKind) !== 'close') {
+      this.pending.delete(key);
+      return;
+    }
+    if (this.deps.tasks.openTasksOf(teamId, label).length) return;
+
+    const outcome = await this.retire(paseo, teamId, label, { cause: 'finished', summary: pending.summary, pr: pending.pr });
+    if (outcome.retired) {
+      this.pending.delete(key);
+      await this.deps.tasks.notifyOrchestrator(paseo, team, `[team] ${outcome.message}`);
+      return;
+    }
+    if (!outcome.reason) return;
+    if (pending.blocked !== outcome.reason) {
+      pending.blocked = outcome.reason;
+      await this.deps.tasks.notifyOrchestrator(paseo, team, `[team] ${label} finished but stays open: ${outcome.reason}. It retires once that is fixed.`);
+    }
+    const recheck = () => {
+      this.rechecks.delete(key);
+      this.attempt(paseo, teamId, label).catch(error => this.log(`retire check of ${label} failed: ${(error as Error).message}`));
+    };
+    this.rechecks.set(key, this.schedule(recheck, this.deps.recheckMs ?? RECHECK_MS));
+  }
+
+  /* ---- retire ---- */
+
+  /**
+   * Retires `label`: checks its worktree is clean and pushed (else nothing closes and the outcome says why), records how to
+   * resume it, closes its pane, archives its agent, removes its worktree and notes it in HISTORY.md. Telling the
+   * orchestrator is the caller's: a tool returns the outcome, `onTurnEnd` queues it.
+   */
+  async retire(paseo: PaseoApi, teamId: string, label: string, options: { cause: Exclude<RetireCause, 'archived by hand'>; summary?: string; pr?: string; cancelOpenTasks?: boolean }): Promise<RetireOutcome> {
+    const key = this.key(teamId, label);
+    const kept = (reason: string, extra: Partial<RetireOutcome> = {}): RetireOutcome => ({ label, retired: false, reason, message: `${label} stays open: ${reason}.`, ...extra });
+    const team = this.deps.store.get(teamId);
+    const entry = team?.members.find(m => m.label === label);
+    if (!team || !entry) return kept(`${label} is not on the team`);
+    if (label === ORCHESTRATOR_LABEL) return kept('the orchestrator is not retired; end the team instead');
+    if (this.busy.has(key)) return kept('it is being retired or resumed already');
+    this.busy.add(key);
+    try {
+      const open = this.deps.tasks.openTasksOf(teamId, label).map(task => task.id);
+      if (open.length && !options.cancelOpenTasks) return kept(`it still holds open tasks (${open.join(', ')}): finish or cancel them first`, { openTasks: open });
+
+      const worktree = entry.worktree;
+      const blocker = worktree ? await worktreeBlocker(worktree, this.cleanupOptions(team, label)) : undefined;
+      if (blocker) return kept(blocker);
+
+      const resume: ResumeInfo = {
+        serverId: entry.serverId,
+        agentId: entry.agentId,
+        ...(worktree ? { branch: worktree.branch } : {}),
+        retiredAt: this.now().toISOString(),
+        ...(options.summary ? { summary: options.summary } : {}),
+      };
+      // Recorded first: if the daemon dies after the agent is archived, the way back is on disk.
+      this.markRetired(teamId, label, resume);
+      const problem = await this.closeAndArchive(paseo, entry);
+      if (problem) {
+        this.markActive(teamId, entry);
+        return kept(problem);
+      }
+      this.forget(key);
+
+      const canceled = open.length ? await this.deps.tasks.cancelOpenTasks(paseo, team, label, `${label} was retired before finishing this`) : [];
+      const removal = worktree ? await this.removeWorktreeOf(paseo, team, label, worktree) : undefined;
+      return this.record(team, entry, resume, { removal, pr: options.pr, openTasks: canceled, cause: options.cause });
+    } finally {
+      this.busy.delete(key);
+    }
+  }
+
+  /** The pane closes first, so a pane that cannot be closed leaves the member as it was; then the agent is archived. */
+  private async closeAndArchive(paseo: PaseoApi, entry: RosterMember): Promise<string | undefined> {
+    try {
+      await this.deps.windows.close(entry.agentId, entry.paneSessionId);
+    } catch (error) {
+      return `its pane could not be closed (${(error as Error).message})`;
+    }
+    try {
+      await paseo.agents.ref(entry.agentId).archive();
+    } catch (error) {
+      return `its agent could not be archived (${(error as Error).message})`;
+    }
+    return undefined;
+  }
+
+  private markRetired(teamId: string, label: string, resume: ResumeInfo): void {
+    this.deps.store.update(teamId, team => {
+      if (team.charter) markCharterMember(team.charter, label, 'retired', resume);
+      team.members = team.members.filter(m => m.label !== label);
+    });
+  }
+
+  private markActive(teamId: string, entry: RosterMember): void {
+    this.deps.store.update(teamId, team => {
+      if (!team.members.some(m => m.label === entry.label)) team.members.push(entry);
+      if (team.charter) markCharterMember(team.charter, entry.label, 'active', undefined, entry);
+    });
+  }
+
+  /**
+   * Removes a worktree that holds nothing at risk: our own check of what is pushed first, then Paseo's archive of its
+   * workspace, which removes the directory and refuses when git sees uncommitted changes. Branches stay.
+   */
+  private async removeWorktreeOf(paseo: PaseoApi, team: Team, label: string, worktree: WorktreeInfo): Promise<{ removed: boolean; reason?: string }> {
+    const options = this.cleanupOptions(team, label);
+    const blocker = await worktreeBlocker(worktree, options);
+    if (blocker) return { removed: false, reason: blocker };
+    if (!worktree.workspaceId) {
+      const outcome = await removeWorktree(label, worktree, options);
+      return { removed: outcome.removed, ...(outcome.reason ? { reason: outcome.reason } : {}) };
+    }
+    try {
+      // The daemon also answers `removedDirectory` and `directoryLeftBehind`, which the SDK's type does not list.
+      const result = await paseo.workspaces.archive(worktree.workspaceId) as { error: string | null; removedDirectory?: boolean; directoryLeftBehind?: { reason?: string } };
+      if (result.removedDirectory || !existsSync(worktree.path)) return { removed: true };
+      return { removed: false, reason: result.directoryLeftBehind?.reason ?? result.error ?? 'Paseo left the directory in place' };
+    } catch (error) {
+      return { removed: false, reason: `its workspace could not be archived: ${(error as Error).message}` };
+    }
+  }
+
+  /** The record after a retire: HISTORY.md, and the outcome (whose message is what the orchestrator is told). */
+  private record(team: Team, entry: RosterMember, resume: ResumeInfo, details: { removal?: { removed: boolean; reason?: string }; pr?: string; openTasks: string[]; cause: RetireCause }): RetireOutcome {
+    const { removal, pr, cause } = details;
+    const label = entry.label;
+    const worktree = entry.worktree;
+    const where = [worktree ? `branch ${worktree.branch}` : undefined, pr ? `PR ${pr}` : undefined].filter(Boolean).join(', ');
+    const worktreeNote = worktree && removal && !removal.removed ? ` Its worktree ${worktree.path} was kept: ${removal.reason}.` : '';
+    const what = cause === 'finished' ? `finished${resume.summary ? `: ${resume.summary}` : ''}` : cause === 'archived by hand' ? 'was archived in Paseo' : `was retired (${cause})`;
+    const tasks = cause === 'archived by hand' && details.openTasks.length
+      ? ` It still holds ${details.openTasks.length === 1 ? 'a task' : 'tasks'} (${details.openTasks.join(', ')}): resume it to hand ${details.openTasks.length === 1 ? 'it' : 'them'} back, or task_cancel.`
+      : details.openTasks.length ? ` Its open tasks (${details.openTasks.join(', ')}) were canceled.` : '';
+    const message = `${label} ${what}. ${entry.paneSessionId ? 'Its pane is closed and its agent archived' : 'Its agent is archived'}${worktree ? removal?.removed ? ' and its worktree removed' : ' (worktree kept)' : ''}${where ? `; ${where}` : ''}.${worktreeNote}${tasks} Resume it with resume_member (member "${label}").`;
+    try {
+      appendHistory(this.deps.store.folder(team.id), team.name, `${label} retired${cause === 'finished' ? '' : ` (${cause})`}${resume.summary ? `: ${resume.summary}` : ''}${where ? ` (${where})` : ''}. Resume: resume_member "${label}".${worktreeNote}`, this.now());
+    } catch (error) {
+      this.log(`could not write the history line of ${label}: ${(error as Error).message}`);
+    }
+    return {
+      label, retired: true, message, worktree: worktree ? (removal?.removed ? 'removed' : 'kept') : 'none',
+      ...(worktree ? { branch: worktree.branch } : {}), ...(pr ? { pr } : {}), ...(details.openTasks.length ? { openTasks: details.openTasks } : {}),
+      ...(worktreeNote && removal?.reason ? { reason: removal.reason } : {}),
+    };
+  }
+
+  /* ---- archived by hand ---- */
+
+  /**
+   * `agent.archive.after` for a member the plugin did not retire (the user archived it in Paseo): the charter member is
+   * marked `retired` with the same resume info, its worktree is removed if that loses nothing, and the orchestrator is
+   * told. Its open tasks stay assigned to it: resume_member hands them back, or the orchestrator cancels them.
+   */
+  async onArchived(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>): Promise<void> {
+    const meta = readTeamMeta(agent.metadata);
+    if (!meta || meta.label === ORCHESTRATOR_LABEL) return;
+    const teamId = this.deps.store.idOf(meta.project);
+    const team = this.deps.store.get(teamId);
+    const entry = team?.members.find(m => m.label === meta.label && m.agentId === agent.id);
+    const key = this.key(teamId, meta.label);
+    if (!team || !entry || this.busy.has(key)) return;
+    this.busy.add(key);
+    try {
+      this.forget(key);
+      const resume: ResumeInfo = { serverId: entry.serverId, agentId: entry.agentId, ...(entry.worktree ? { branch: entry.worktree.branch } : {}), retiredAt: this.now().toISOString() };
+      this.markRetired(teamId, meta.label, resume);
+      const open = this.deps.tasks.openTasksOf(teamId, meta.label).map(task => task.id);
+      const removal = entry.worktree ? await this.removeWorktreeOf(paseo, team, meta.label, entry.worktree) : undefined;
+      const outcome = this.record(team, entry, resume, { removal, openTasks: open, cause: 'archived by hand' });
+      this.log(`${meta.label}: archived by hand, marked retired`);
+      await this.deps.tasks.notifyOrchestrator(paseo, team, `[team] ${outcome.message}`);
+    } finally {
+      this.busy.delete(key);
+    }
+  }
+
+  /* ---- resume ---- */
+
+  /**
+   * Brings a retired member back: its worktree is made again on its own branch if it was removed, its Paseo agent is
+   * unarchived (a message to an archived agent does it) with a prompt saying why, its tasks that are still open are
+   * handed to it, and an opencode member gets its pane again. The same for every provider.
+   */
+  async resume(paseo: PaseoApi, teamId: string, label: string, why?: string): Promise<ResumeOutcome> {
+    const key = this.key(teamId, label);
+    const team = this.deps.store.get(teamId);
+    if (!team) throw new Error(`Team ${teamId} is not recorded.`);
+    const rostered = team.members.find(m => m.label === label);
+    if (rostered) throw new Error(`${label} is on the team already (agent ${rostered.agentId}); give it work with task_send.`);
+    const planned = charterMemberOf(team.charter, label);
+    if (!planned) throw new Error(`${label} is not on the charter, so there is nothing to resume.`);
+    if (planned.state !== 'retired' || !planned.resume) throw new Error(`${label} is ${planned.state}, not retired${planned.state === 'planned' ? ': start it with launch_member' : ''}.`);
+    if (this.busy.has(key)) throw new Error(`${label} is being retired or resumed right now.`);
+    this.busy.add(key);
+    const { resume } = planned;
+    let madeWorktree: WorktreeInfo | undefined;
+    try {
+      let worktree = planned.checkout;
+      if (worktree && !existsSync(worktree.path)) {
+        const plan = await planWorktree({ directory: worktree.repo, label, project: team.name, branch: worktree.branch }, this.git);
+        madeWorktree = await createMemberWorktree(paseo, plan, { project: team.name, label, directory: worktree.repo });
+        worktree = madeWorktree;
+      }
+
+      const ref = paseo.agents.ref(resume.agentId);
+      await ref.refresh();
+      const provider = ref.current()?.provider ?? planned.agent ?? 'opencode';
+      const entry: RosterMember = {
+        label, serverId: resume.serverId, agentId: resume.agentId, provider: baseProvider(provider),
+        role: planned.role, ...(planned.kind ? { roleKind: planned.kind } : {}), ...(planned.model ? { model: planned.model } : {}),
+        ...(worktree ? { worktree } : {}), addedAt: this.now().toISOString(),
+      };
+      this.deps.store.update(teamId, current => {
+        current.members.push(entry);
+        if (current.charter) markCharterMember(current.charter, label, 'active', undefined, entry);
+        delete current.endedAt;
+      });
+      const text = `[team] You are back on the team "${team.name}", brought back by the orchestrator${why ? `: ${why}` : ''}. You retired after${resume.summary ? `: ${resume.summary}` : ' your earlier work'}. Read ${this.deps.store.teamFilePath(teamId)} again.${worktree ? ` Your worktree is ${worktree.path} on the branch ${worktree.branch}.` : ''}`;
+      let openTasks: string[];
+      try {
+        openTasks = await this.deps.tasks.welcomeBack(paseo, this.deps.store.get(teamId)!, label, text);
+      } catch (error) {
+        this.deps.store.update(teamId, current => {
+          current.members = current.members.filter(m => m.label !== label);
+          if (current.charter) markCharterMember(current.charter, label, 'retired', resume);
+        });
+        throw new Error(`Could not bring ${label} back: ${(error as Error).message}`);
+      }
+      madeWorktree = undefined;
+
+      await ref.refresh();
+      const paneSessionId = await this.reopenPane(paseo, team, entry, worktree?.path ?? ref.cwd ?? team.directory);
+      const message = `${label} is back (agent ${resume.agentId}${paneSessionId ? `, pane ${paneSessionId}` : ''})${worktree ? `, working in ${worktree.path} on ${worktree.branch}` : ''}.${openTasks.length ? ` Its open tasks were handed back: ${openTasks.join(', ')}.` : ''}`;
+      return { label, agentId: resume.agentId, ...(worktree ? { worktree, branch: worktree.branch } : {}), ...(paneSessionId ? { paneSessionId } : {}), openTasks, message };
+    } catch (error) {
+      if (madeWorktree?.workspaceId) await paseo.workspaces.archive(madeWorktree.workspaceId).catch(() => undefined);
+      throw error;
+    } finally {
+      this.busy.delete(key);
+    }
+  }
+
+  /** The member's pane again (opencode only), recorded on the roster, the charter and the agent's metadata. */
+  private async reopenPane(paseo: PaseoApi, team: Team, entry: RosterMember, cwd: string): Promise<string | undefined> {
+    const label = entry.label;
+    const meta = { project: team.name, label };
+    try {
+      await paseo.agents.ref(entry.agentId).setMetadata({ team: teamMetaValue(meta) });
+      if (!isOpencode(entry.provider) || !(await (this.deps.openPanes?.() ?? true))) return undefined;
+      const paneId = await this.deps.windows.open(paseo, { agentId: entry.agentId, group: team.id, title: label, cwd });
+      if (!paneId) return undefined;
+      this.deps.store.update(team.id, current => {
+        const onRoster = current.members.find(m => m.label === label);
+        if (onRoster) onRoster.paneSessionId = paneId;
+        const onCharter = charterMemberOf(current.charter, label);
+        if (onCharter) onCharter.paneSessionId = paneId;
+      });
+      await paseo.agents.ref(entry.agentId).setMetadata({ team: teamMetaValue({ ...meta, paneSessionId: paneId }) });
+      return paneId;
+    } catch (error) {
+      this.log(`${label}: could not reopen its pane: ${(error as Error).message}`);
+      return undefined;
+    }
+  }
+
+  /* ---- team end ---- */
+
+  /**
+   * Winds the team down: every member retires under the same checks (its open tasks are canceled), what could not be closed
+   * is reported, and when nothing is left the team's workspace is archived with the orchestrator in it. A team with members
+   * that stay is left running, so they can be fixed and the team ended again. `archiveAfterMs` delays the archive of the
+   * workspace, for a caller that runs inside the orchestrator it archives.
+   */
+  async endTeam(paseo: PaseoApi, teamId: string, options: { archiveAfterMs?: number } = {}): Promise<EndTeamOutcome> {
+    const team = this.deps.store.get(teamId);
+    if (!team) throw new Error(`Team ${teamId} is not recorded.`);
+    const outcomes: RetireOutcome[] = [];
+    for (const member of team.members.filter(m => m.label !== ORCHESTRATOR_LABEL)) {
+      outcomes.push(await this.retire(paseo, teamId, member.label, { cause: 'team ended', cancelOpenTasks: true, summary: this.lastSummary(teamId, member.label) }));
+    }
+    const kept = outcomes.filter(o => !o.retired).map(o => ({ label: o.label, reason: o.reason ?? 'unknown' }));
+    const worktreesKept = outcomes.filter(o => o.retired && o.worktree === 'kept').map(o => ({ label: o.label, ...(o.reason ? { reason: o.reason } : {}) }));
+    let workspaceArchived = false;
+    if (kept.length === 0) {
+      this.deps.store.update(teamId, current => { current.endedAt = this.now().toISOString(); });
+      try {
+        appendHistory(this.deps.store.folder(teamId), team.name, `team ended: ${outcomes.length} member${outcomes.length === 1 ? '' : 's'} retired${worktreesKept.length ? `; worktrees kept: ${worktreesKept.map(o => o.label).join(', ')}` : ''}.`, this.now());
+      } catch (error) {
+        this.log(`could not write the history line: ${(error as Error).message}`);
+      }
+      const archive = async () => {
+        try {
+          await paseo.workspaces.archive(team.workspaceId);
+        } catch (error) {
+          this.log(`could not archive the workspace of ${team.name}: ${(error as Error).message}`);
+        }
+      };
+      if (options.archiveAfterMs) this.schedule(() => void archive(), options.archiveAfterMs);
+      else await archive();
+      workspaceArchived = true;
+    }
+    return { closed: outcomes.filter(o => o.retired).map(o => o.label), kept, worktreesKept, workspaceArchived };
+  }
+
+  /** The result a member last reported, for its resume line. */
+  private lastSummary(teamId: string, label: string): string | undefined {
+    const done = this.deps.tasks.store.list(teamId, { to: label, states: ['TASK_STATE_COMPLETED'] })[0];
+    return done ? oneSentence(messageText(done.status.message)) : undefined;
+  }
+}
