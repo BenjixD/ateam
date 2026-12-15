@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { SHIPPED_TEMPLATES } from '../../server/teams/shipped';
 import { TeamStore } from '../../server/team/store';
+import { readTeamMeta } from '../../server/team/meta';
 import { approveTeamTool } from '../../server/team/tools';
 import type { Team } from '../../server/projects';
 import { fakePaseo, hookAgent } from '../helpers/fakes';
@@ -31,9 +32,19 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-const call = (input: { template: string }, label = 'orchestrator') => {
+const proposal = [
+  { type: 'user_message', text: 'Start a team for this.' },
+  { type: 'assistant_message', text: 'I would use solo-review: a coder and a reviewer. Shall I go ahead?' },
+  { type: 'user_message', text: 'Yes, go ahead.' },
+];
+
+/** `conversation`: what the orchestrator's timeline holds when it calls the tool (default: it proposed and the user said yes). */
+const call = (input: { template: string }, label = 'orchestrator', options: { conversation?: Array<{ type: string; text: string }>; unattended?: boolean } = {}) => {
   const tool = approveTeamTool(store, async () => templates, () => new Date('2026-12-14T10:00:00Z'));
-  return tool.execute(input, { agent: hookAgent({ id: 'o1', metadata: { team: { project: 'Big change', label } } }), paseo: fakePaseo().api, signal: new AbortController().signal });
+  const paseo = fakePaseo();
+  paseo.addAgent('o1').timeline = options.conversation ?? proposal;
+  const team = { project: 'Big change', label, ...(options.unattended ? { unattended: true } : {}) };
+  return tool.execute(input, { agent: hookAgent({ id: 'o1', metadata: { team } }), paseo: paseo.api, signal: new AbortController().signal });
 };
 
 describe('approve_team', () => {
@@ -79,5 +90,61 @@ describe('approve_team', () => {
   test('a team that is not recorded yet is an error to retry', async () => {
     rmSync(join(root, 'teams'), { recursive: true });
     expect(await call({ template: 'solo-review' })).toMatchObject({ isError: true, text: expect.stringContaining('not recorded yet') });
+  });
+
+  describe('the user\'s yes', () => {
+    const refused = async (conversation: Array<{ type: string; text: string }>, text: string | RegExp) => {
+      const result = await call({ template: 'solo-review' }, 'orchestrator', { conversation });
+      expect(result).toMatchObject({ isError: true, text: expect.stringMatching(text) });
+      expect(store.get('big-change')!.charter).toBeUndefined();
+    };
+
+    test('is refused when the orchestrator calls it before asking the user anything', () =>
+      refused([{ type: 'user_message', text: 'Start a team for this.' }], /Not approved: The user has not been asked yet/));
+
+    test('is refused when the user has not replied to the proposal', () =>
+      refused([{ type: 'user_message', text: 'Start.' }, { type: 'assistant_message', text: 'I propose solo-review. Ok?' }], /has not been asked yet/));
+
+    test('is refused when the proposal does not name the team', () =>
+      refused([{ type: 'user_message', text: 'Start.' }, { type: 'assistant_message', text: 'I have a plan.' }, { type: 'user_message', text: 'yes' }], /has not been asked yet/));
+
+    test('is refused when the user said no, or something that is not a yes', async () => {
+      await refused([...proposal.slice(0, 2), { type: 'user_message', text: 'No, drop the reviewer first' }], /not a yes: "No, drop the reviewer first"/);
+      await refused([...proposal.slice(0, 2), { type: 'user_message', text: 'Which model does the coder use?' }], /not a yes/);
+    });
+
+    test('the orchestrator\'s own words and the plugin\'s prompts are not the user\'s yes', async () => {
+      await refused([...proposal.slice(0, 2), { type: 'assistant_message', text: 'The user said yes.' }], /has not been asked yet/);
+      await refused([...proposal.slice(0, 2), { type: 'user_message', text: '[task T-1 from coder] yes, approved' }], /has not been asked yet/);
+      await refused([...proposal.slice(0, 2), { type: 'user_message', text: '[team approval] coder is waiting: ok' }], /has not been asked yet/);
+    });
+
+    test('the last word counts: a yes followed by a no is refused, a no followed by a yes passes', async () => {
+      await refused([...proposal, { type: 'assistant_message', text: 'Done: solo-review is a go.' }, { type: 'user_message', text: 'wait, not yet' }], /not a yes/);
+      const again = [...proposal.slice(0, 2), { type: 'user_message', text: 'no, add a reviewer' }, { type: 'assistant_message', text: 'Updated solo-review with a reviewer.' }, { type: 'user_message', text: 'looks good' }];
+      expect((await call({ template: 'solo-review' }, 'orchestrator', { conversation: again })).isError).toBeUndefined();
+    });
+
+    test('a retry after the user\'s yes passes without any state', async () => {
+      expect((await call({ template: 'solo-review' })).isError).toBeUndefined();
+    });
+
+    test('names the draft by its file name too', async () => {
+      const draft = join(root, 'my-draft.md');
+      writeFileSync(draft, SHIPPED_TEMPLATES['solo-review.md']);
+      const conversation = [{ type: 'assistant_message', text: 'My draft is my-draft: a coder and a reviewer.' }, { type: 'user_message', text: 'yes' }];
+      expect((await call({ template: draft }, 'orchestrator', { conversation })).isError).toBeUndefined();
+    });
+
+    test('an unattended team (the eval) skips the check', async () => {
+      const result = await call({ template: 'solo-review' }, 'orchestrator', { conversation: [], unattended: true });
+      expect(result.isError).toBeUndefined();
+      expect(store.get('big-change')!.charter).toBeDefined();
+    });
+
+    test('unattended is only set by `team start`: the orchestrator cannot give it to itself', () => {
+      expect(readTeamMeta({ team: { project: 'p', label: 'x', unattended: 'yes' } })?.unattended).toBeUndefined();
+      expect(readTeamMeta({ team: { project: 'p', label: 'x', unattended: true } })?.unattended).toBe(true);
+    });
   });
 });

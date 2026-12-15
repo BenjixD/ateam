@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import { launchMember, launchMemberTool, memberProvider, withModel } from '../../server/team/launch';
-import { autoAllowTeamTool, isTeamToolRequest } from '../../server/team/permissions';
 import { hookAgent } from '../helpers/fakes';
 import { harness, member, type Harness } from '../helpers/tasks';
 
@@ -63,39 +62,5 @@ describe('launch_member', () => {
     const out = await launchMember(h.paseo.api, { store: h.store, tasks: h.service, sleep: async () => {} }, real('guess')!, { member: 'p1' });
     expect(out.agentId).toBe('agent-1');
     expect(polls).toBeGreaterThan(3);
-  });
-});
-
-describe('permission auto-allow', () => {
-  test.each([
-    [{ name: 'mcp__paseo__task_send' }, true],
-    [{ name: 'paseo.task_wait' }, true],
-    [{ name: 'x', mcp: { server: 'paseo', tool: 'launch_member' } }, true],
-    [{ name: 'paseo.approve_team' }, true],
-    [{ name: 'mcp__paseo__create_agent' }, false],
-    [{ name: 'Bash' }, false],
-    [{ name: 'CodexBash' }, false],
-    [{ name: 'shell' }, false],
-    [{ name: 'x', mcp: { server: 'github', tool: 'task_send' } }, false],
-  ])('%j -> %s', (request, expected) => {
-    expect(isTeamToolRequest(request as never)).toBe(expected);
-  });
-});
-
-describe('autoAllowTeamTool', () => {
-  const request = (name: string) => ({ id: 'req_1', provider: 'claude', name, kind: 'tool' }) as never;
-  const memberAgent = hookAgent({ id: 'a-p1', metadata: { team: { project: 'Guess', label: 'p1' } } });
-
-  test('answers allow for a team member calling a team tool', async () => {
-    h = harness(['p1']);
-    expect(await autoAllowTeamTool(h.paseo.api, memberAgent, request('mcp__paseo__task_update'))).toBe(true);
-    expect(h.paseo.permissionResponses).toEqual([{ agentId: 'a-p1', requestId: 'req_1', response: { behavior: 'allow' } }]);
-  });
-
-  test('leaves other tools and agents outside a team alone', async () => {
-    h = harness(['p1']);
-    expect(await autoAllowTeamTool(h.paseo.api, memberAgent, request('Bash'))).toBe(false);
-    expect(await autoAllowTeamTool(h.paseo.api, hookAgent({ id: 'z' }), request('mcp__paseo__task_send'))).toBe(false);
-    expect(h.paseo.permissionResponses).toEqual([]);
   });
 });

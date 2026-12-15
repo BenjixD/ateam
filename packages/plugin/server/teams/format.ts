@@ -1,9 +1,8 @@
 // The team template file: a strict markdown subset (front matter, then one `## <id>` section per member), parsed and checked here.
-import { type Destinations, inferRoleKind, isDestinationKey, readDestinations, type Retire, ROLE_KINDS, type RoleKind } from '../projects';
+import { DEFAULT_EXTERNAL_TOOLS, type Destinations, inferRoleKind, isDestinationKey, readDestinations, type Retire, ROLE_KINDS, type RoleKind } from '../projects';
 
 const APPROVALS = ['approve-all', 'orchestrator-only', 'everywhere'] as const;
 const AGENTS = ['claude', 'opencode', 'codex'] as const;
-const DEFAULT_EXTERNAL_TOOLS = ['slack', 'atlassian'];
 
 /** A member of a template, after `x<N>` has been expanded. */
 export interface TemplateMember {
@@ -259,7 +258,7 @@ export function parseTemplate(source: string): ParseResult {
       approval,
       retire,
       external,
-      externalTools: get('external-tools') ? list(get('external-tools')!.value) : DEFAULT_EXTERNAL_TOOLS,
+      externalTools: get('external-tools') ? list(get('external-tools')!.value) : [...DEFAULT_EXTERNAL_TOOLS],
       externalRead: list(get('external-read')?.value),
       destinations,
       rules,

@@ -1,5 +1,5 @@
 // The text the plugin adds to a team member's system prompt: its place on the team, the charter's rules and its brief.
-import { charterMemberOf, describeLinks, renderCharter, WORKERS_DONT_ORCHESTRATE } from '../projects';
+import { charterMemberOf, describeLinks, renderCharter, resolveRoleKind, WORKERS_DONT_ORCHESTRATE } from '../projects';
 import type { Team } from '../projects';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import type { TeamMeta } from './meta';
@@ -21,8 +21,9 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir }: PromptInput)
     `You are the orchestrator of the team "${meta.project}". The team file is ${teamFile}: read it for who is on the team and the charter.`,
     charter
       ? `The user approved the charter "${charter.template}" (in the team file). Keep the team within it, and tell the user before you change it.`
-      : `The team has no approved charter yet. The templates are in ${templatesDir} (INDEX.md lists them; never edit them). Propose one to the user, say what you would change, and only after their yes call ${APPROVE_TOOL} with the template name.`,
+      : `The team has no approved charter yet. The templates are in ${templatesDir} (INDEX.md lists them; never edit them). Propose one to the user in the conversation (name the template, say who is on it and what you would change), end your turn, and call ${APPROVE_TOOL} with the template name after their yes. The plugin checks that the user said yes and refuses otherwise.`,
     `Paseo's own agent tools (create_agent, send_agent_prompt, ...) are off for this team. Start a charter member with ${LAUNCH_TOOL} (provider, model and brief come from the charter), then give it work with task_send. Work reaches members only as tasks; each answers with task_update. Their changes arrive as prompts, or call task_wait. agent_card shows who is who.`,
+    'When a prompt starting "[team approval]" arrives, a member is waiting for the user to allow something. Tell the user in a line; you cannot answer it and must not try another way around it.',
     'The user watches your session and may type to you at any time; their instructions come first.',
   ].join('\n\n');
 }
@@ -31,11 +32,16 @@ function memberPrompt({ meta, team, teamFile }: PromptInput): string {
   const charter = team?.charter;
   const planned = charterMemberOf(charter, meta.label);
   const role = planned?.role || team?.members.find(m => m.label === meta.label)?.role;
+  const communicator = planned ? resolveRoleKind(planned.kind, planned.id, planned.role) === 'communicator' : false;
   return [
     `You are ${meta.label} on the team "${meta.project}"${role ? `: ${role}` : ''}. Read ${teamFile} first.`,
     ...(charter ? [renderCharter(charter).join('\n'), `You may message directly: ${describeLinks(charter, meta.label)}.`] : []),
     ...(planned?.context ? [`Your brief:\n${planned.context}`] : []),
     WORKERS_DONT_ORCHESTRATE,
+    ...(communicator
+      ? ['You are the only member that may post outside the team (Slack, Jira, Confluence, GitHub comments and reviews). Post only where the charter allows; the user may be asked first, and you wait for their answer.']
+      : ['Posting outside the team (Slack, Jira, Confluence, `gh pr comment`, `gh pr review`, `gh issue`, `gh api` writes) is denied to you; only the communicator does it. If something must be posted, say so in your task_update. Your own push and pull request are fine.']),
+    'If the user has to allow something you asked for, wait for their answer; do not try another way around it.',
     'Your work arrives as tasks, as a prompt starting "[task T-n from ...]". Do it, then answer with task_update (taskId, state "completed", message = the result), not in the conversation. If you need an answer first, task_update with state "input-required" and the question, then end your turn.',
   ].join('\n\n');
 }

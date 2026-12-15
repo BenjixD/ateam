@@ -138,7 +138,48 @@ Notices (replace the Stop hook and the pane monitor), all queued sends:
 
 ### 6.3 Approvals and external posting
 
-The three approval modes (`approve-all`, `orchestrator-only`, `everywhere`) and the communicator rules map to `agent.permission.before`: allow, deny or leave the prompt to the user, by the member's role and the charter. This replaces command-line flags and opencode permission rules built per launch (`src/agents/approval.ts`), and applies to every provider (S5). opencode's own `ask` prompts surface in its pane and in Paseo; Claude's and Codex's in Paseo. Claude and Codex raise a permission request for every plugin-tool call in their default modes (S3; names `mcp__paseo__<tool>` and `paseo.<tool>`); the plugin always allows its own team tools there, whatever the approval mode, so `task_send` never waits on a click. Answers take about 2 ms, so with a policy set the pane's own prompt is seldom seen.
+**Built in phase 4** (`packages/plugin/server/team/{policy,setup,permissions,confirm}.ts`). The three approval modes (`approve-all`, `orchestrator-only`, `everywhere`) and the communicator rules are applied in `agent.permission.before`: each request is classified, then the verdict is **allow** (the plugin answers), **deny** (answers with a message) or **user** (left on screen, in Paseo and in the opencode pane). This replaces command-line flags and opencode permission rules built per launch (`src/agents/approval.ts`) and applies to every provider (S5). Answers take about 2 ms, so a request the plugin allows is on screen for that long.
+
+*Roles.* The orchestrator, the communicator (a charter member whose kind resolves to communicator; a label like `communicator` is not enough) and every other member. A team with no charter uses the defaults: `orchestrator-only`, `external: ask`, servers `slack` and `atlassian`.
+
+*Request classes and verdicts.*
+
+| Class | Examples | Verdict |
+| --- | --- | --- |
+| Team tool | `paseo_task_send`, `mcp__paseo__task_send`, `paseo.task_send` | allow, all modes and roles. `approve_team` is gated inside the tool (below) |
+| Interaction | plan, question, mode change | user |
+| Quiet | opencode reads, glob, grep, list, todo, skill; Claude read tools | allow |
+| External | any tool of a server in `externalTools` (substring match on the server name, so it fails closed) | see below |
+| `gh` write | `gh pr comment`, `gh pr review`, `gh issue ...`, `gh api` with a non-GET method or fields (graphql only with `mutation`), also inside `bash -c '...'`. A coder's own `git push` and `gh pr create` are not | as External |
+| Action | shell, edit, a directory outside the workspace, another MCP tool | `approve-all`: allow. `orchestrator-only`: user for the orchestrator, allow for the others. `everywhere`: user |
+
+External and `gh` write requests, whatever the mode:
+
+| Who | Verdict |
+| --- | --- |
+| Any tool matching `externalRead` | allow |
+| Member | deny, with a message that points to the communicator (`task_send`) |
+| Orchestrator | user, even in `approve-all` |
+| Communicator, `external: ask` | user |
+| Communicator, `external: auto` | allow where `destinations` grants the service (slack, jira, confluence, github), else user |
+
+Tool naming differs per provider and the policy reads all of it: `mcp__<server>__<tool>` (Claude, also `request.mcp`), `<server>.<tool>` (Codex), `<server>_<tool>` (opencode).
+
+*Making the provider raise the requests.* The policy can only decide what the provider asks about, so `agent.create.before` sets this per member (`approvalSetup`), and refuses to create the member if it cannot (fail closed: no member runs with a mode the plugin cannot see). Only team providers are touched; `~/.config/opencode/` and non-team agents are not.
+
+| Provider | Setup | Refused |
+| --- | --- | --- |
+| opencode | `permission: "ask"`, `auto_accept: false`. A default opencode session raises nothing for shell, MCP or edit, and its permission schema cannot name MCP tools, so asking about everything and letting the plugin allow the quiet ones is the only way to see them | |
+| Claude | mode `default` (or `plan`; `acceptEdits` only when the team is not `everywhere`); `ask` rules for `mcp__*`, `Bash(gh *)`, `Bash(*gh pr comment*)`; MCP and Bash entries removed from `allowedTools`; sandbox auto-allow off | `bypassPermissions`, `auto`, `dontAsk` |
+| Codex | mode `auto`; with `everywhere` (and for the orchestrator) `sandbox_mode: read-only` so every write asks | `auto-review`, `full-access`, `approval_policy: never`, `danger-full-access` |
+
+*The orchestrator's half (6.6 item 3).* `team start` creates the orchestrator, so it gets the setup too. Its charter does not exist yet, so it is always created ask-capable; under `orchestrator-only` and `everywhere` its shell, edit and other prompts go to the user, under `approve-all` they are allowed, and external posts always go to the user.
+
+*Telling the orchestrator.* When a member's request is left to the user the plugin queues a prompt to the orchestrator: `[team approval] <member> is waiting for the user's yes or no: <what>`, once per request. The orchestrator has no way to answer (Paseo's tools are off for it) and is told to say so to the user in a line and never try another way around it. iterm-mcp's equivalent was the `worker.attention` approval event.
+
+*`approve_team` needs the user.* opencode raises no permission request for plugin tools, so a permission prompt cannot gate it there. The gate is the tool itself, the same for all three providers: it reads the orchestrator's timeline and accepts only if the last message from the user (not a plugin prompt such as `[task ...]` or `[team approval]`) reads as a yes and an earlier assistant message names the template. It keeps no state, so a retry after the yes passes. A refusal tells the orchestrator to put the proposal to the user and end its turn. `team start --unattended` (the eval) marks only that orchestrator in its metadata and skips the check; nothing the orchestrator can call sets it.
+
+*Known limits.* Claude's and opencode's `gh *` rules are only a deterrent (`bash -c` goes round a pattern); the plugin's regex over the whole command is the control. A Codex member inside the `auto` sandbox runs sandboxed commands without any request (including `gh pr comment --help`); a `gh` write needs the network, which the sandbox does not have, so it must ask to leave the sandbox and the plugin sees it then. opencode in `ask` shows its prompt for a moment before the plugin answers, so a pane may flash. The yes check is a text match, not a signed approval: it keeps a model from approving a team nobody asked about, not from lying about what the user typed.
 
 ### 6.4 Retire and resume
 
@@ -215,8 +256,8 @@ The charter is the team the user approved: a copy of a template's settings and m
 **What changes on Paseo.**
 
 1. **Identity.** Members are found by `serverId` + `agentId`, never by pane. The pane is only a view and may not exist.
-2. **Approval is applied, not passed at launch.** Today the mode becomes command-line flags and opencode session rules at launch (`src/agents/approval.ts`, team-templates section 6). On Paseo the plugin applies it in `agent.permission.before`, by member role and charter, for all three providers; its own team tools are always allowed (6.3). The external-posting rules apply the same way, matching each provider's tool names (`mcp__<server>__<tool>`, `<server>_<tool>`, `<server>.<tool>`).
-3. **The orchestrator's half of a mode can be enforced.** iterm-mcp never launches the orchestrator, so its side of `approve-all` was only advice to the user. `team start` creates the orchestrator through Paseo, so the plugin can apply the mode to it too. Default stays `orchestrator-only`: the orchestrator's prompts go to the user.
+2. **Approval is applied, not passed at launch (built in phase 4, 6.3).** Today the mode becomes command-line flags and opencode session rules at launch (`src/agents/approval.ts`, team-templates section 6). On Paseo the plugin applies it in `agent.permission.before`, by member role and charter, for all three providers; its own team tools are always allowed (6.3). The external-posting rules apply the same way, matching each provider's tool names (`mcp__<server>__<tool>`, `<server>_<tool>`, `<server>.<tool>`).
+3. **The orchestrator's half of a mode can be enforced (built in phase 4, 6.3).** iterm-mcp never launches the orchestrator, so its side of `approve-all` was only advice to the user. `team start` creates the orchestrator through Paseo, so the plugin can apply the mode to it too. Default stays `orchestrator-only`: the orchestrator's prompts go to the user.
 4. **Launch defaults.** iterm-mcp's default worker CLI (`$ITERM_MCP_AGENT_COMMAND`, else the orchestrator's own) becomes the orchestrator's Paseo provider. Model and thinking are always passed explicitly (S9).
 5. **Templates.** Format unchanged (team-templates section 2) apart from `codex`. Location: D7.
 
@@ -266,7 +307,7 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 1. **iterm-mcp, additive:** `create_window`, `close_window`, pane groups, the CLI. Tag the last full release (`1.x`) before anything is removed.
 2. **agent-teams, skeleton:** plugin with `teams/`, charter and TEAM.md ported; `team start`; the window-manager hooks. Proves: orchestrator plus manually created opencode workers, each with a live pane, and a Claude and a Codex worker without one.
 3. **Tasks (built):** `tasks/` and `protocol/` ported; task tools via `defineAgentTool`; delivery and completion through Paseo for all three providers; `launch_member`; team tools auto-allowed in `agent.permission.before`; guess-game eval and token measure (`docs/evals.md` 2, 3, 6).
-4. **Approvals and external rules** via `agent.permission.before`.
+4. **Approvals and external rules (built):** `agent.permission.before` policy by mode, role and provider; per-provider setup that fails closed; the orchestrator's half; the `approve_team` gate; `[team approval]` notices to the orchestrator (6.3).
 5. **Retire and resume, worktrees.**
 6. **Remote members, option a** (6.5), after S7. Options b or c when a remote worker needs to send tasks.
 7. **iterm-mcp 2.0:** delete the moved and replaced code; slim the docs, skills and instructions.
