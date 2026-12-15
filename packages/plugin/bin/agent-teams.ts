@@ -3,22 +3,19 @@
 // commands, so this talks to the daemon through the SDK; the plugin (installed in the daemon) does the rest: `start` from its
 // hooks, `end` as an RPC it serves.
 import { createPaseoClient } from '@getpaseo/client';
-import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
-import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { endTeamRpc } from '../server/team/retireTools';
+import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
 import { startTeam, type OrchestratorProvider } from '../server/team/start';
 
 const USAGE = `Usage: agent-teams team start [<template>] [options]
        agent-teams team end [<project>] [--url <ws-url>] [--json]
 
-Ends a team: every member retires under the same checks as retire_member (its worktree clean and pushed), what could not be
-closed is listed with the reason, and when everyone closed the team's workspace is archived. Project: default the current
-directory's name.
-
-Starts a team: a Paseo workspace and its orchestrator. With a template name, the orchestrator proposes it to the user.
+start: a Paseo workspace and its orchestrator. With a template name, the orchestrator proposes it to the user.
+end:   every member retires under the same checks as retire_member (its worktree clean and pushed), what could not be closed
+       is listed with the reason (exit 1), and when everyone closed the team's workspace is archived. Project: --project, else
+       the current directory's name.
 
 Options:
   --dir <path>          Project directory (default: the current directory)
@@ -84,21 +81,9 @@ async function main(argv: string[]): Promise<number> {
 
 /** Asks the plugin in the daemon to end the team, and prints what it closed and what stays (exit 1 when something stays). */
 async function endTeam(project: string, url: string, json: boolean): Promise<number> {
-  const client = new DaemonClient({ url, clientId: `agent-teams-${randomUUID()}`, clientType: 'cli', ...(process.env.PASEO_PASSWORD ? { password: process.env.PASEO_PASSWORD } : {}) } as ConstructorParameters<typeof DaemonClient>[0]);
-  await client.connect();
-  try {
-    const outcome = endTeamRpc.output.parse(await client.invokePluginRpc('agent-teams', endTeamRpc.name, endTeamRpc.input.parse({ project })));
-    if (json) process.stdout.write(JSON.stringify(outcome) + '\n');
-    else {
-      process.stdout.write(`Team ${project}: ${outcome.closed.length} member${outcome.closed.length === 1 ? '' : 's'} retired${outcome.closed.length ? ` (${outcome.closed.join(', ')})` : ''}.\n`);
-      for (const { label, reason } of outcome.kept) process.stdout.write(`  ${label} stays open: ${reason}.\n`);
-      for (const { label, reason } of outcome.worktreesKept) process.stdout.write(`  ${label}'s worktree was kept${reason ? `: ${reason}` : ''}.\n`);
-      process.stdout.write(outcome.workspaceArchived ? 'The team workspace is archived.\n' : 'The team is still running: fix what stays open and end it again.\n');
-    }
-    return outcome.kept.length ? 1 : 0;
-  } finally {
-    await client.close();
-  }
+  const outcome = await endTeamViaDaemon(project, url);
+  process.stdout.write(json ? JSON.stringify(outcome) + '\n' : describeEnd(project, outcome));
+  return outcome.kept.length ? 1 : 0;
 }
 
 main(process.argv.slice(2)).then(code => process.exit(code), error => {

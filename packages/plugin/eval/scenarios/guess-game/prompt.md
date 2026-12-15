@@ -69,5 +69,5 @@ report your best guess.
      "notes": "<anything that went wrong, or empty>"
    }
    ```
-6. Leave the players running; the evaluation closes them. End with a
+6. Leave the players running; the evaluation ends the team. End with a
    one-paragraph summary.

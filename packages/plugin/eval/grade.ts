@@ -2,6 +2,7 @@
 // Ground truth is the players' secret files and the plugin's task log, not the orchestrator's report.
 import { TEAM_EXTENSION_URI, teamMeta } from '../server/protocol';
 import type { Task } from '../server/protocol';
+import type { Team } from '../server/projects';
 import { isTerminalState } from '../server/protocol';
 import { ORCHESTRATOR_LABEL } from '../server/shared';
 import type { Check, Report, RunMetrics, Severity } from './report';
@@ -109,10 +110,17 @@ function checkRun({ run }: GradeContext): Check[] {
   ];
 }
 
+/** The players that were launched: on the roster, or (once they retired) on the charter with the agent they ran as. */
+export function launchedPlayers(team: Team | undefined): string[] {
+  const labels = new Set((team?.members ?? []).filter(m => m.label !== ORCHESTRATOR_LABEL).map(m => m.label));
+  for (const m of team?.charter?.members ?? []) if (m.agentId && m.serverId && m.id !== ORCHESTRATOR_LABEL) labels.add(m.id);
+  return [...labels];
+}
+
 function checkTeam({ run, players, orchestrator, expectedPlayers }: GradeContext): Check[] {
   const team = run.team;
-  const roster = team?.members.filter(m => m.label !== ORCHESTRATOR_LABEL) ?? [];
-  const missingFromTeam = roster.filter(m => !run.teamFile?.includes(`| ${m.label} |`)).map(m => m.label);
+  const roster = launchedPlayers(team);
+  const missingFromTeam = roster.filter(label => !run.teamFile?.includes(`| ${label} |`));
   const badBriefs = players.filter(p => {
     const brief = p.items.find(i => i.type === 'user_message')?.text;
     return !brief || brief.includes('{{') || !brief.includes(`You are ${p.label} on `);
@@ -125,7 +133,7 @@ function checkTeam({ run, players, orchestrator, expectedPlayers }: GradeContext
     check('orchestrator_recorded', !!team?.members.some(m => m.label === ORCHESTRATOR_LABEL) && !!orchestrator, 'warn',
       orchestrator ? 'orchestrator is on the roster' : 'orchestrator is not on the roster'),
     check('team_file', !!run.teamFile && missingFromTeam.length === 0, 'fail',
-      !run.teamFile ? 'TEAM.md missing' : missingFromTeam.length ? `roster is missing ${missingFromTeam.join(', ')}` : 'TEAM.md lists every player'),
+      !run.teamFile ? 'TEAM.md missing' : missingFromTeam.length ? `TEAM.md is missing ${missingFromTeam.join(', ')}` : 'TEAM.md lists every player'),
     check('briefs_personalised', players.length > 0 && badBriefs.length === 0, 'fail',
       badBriefs.length ? `brief missing, unfilled or not addressed to ${badBriefs.join(', ')}` : 'every first prompt names its player and has no {{placeholders}}'),
   ];
@@ -243,6 +251,33 @@ function checkDelegation({ afterLaunch }: GradeContext): Check[] {
   ];
 }
 
+/**
+ * Ending the team leaves nothing running: every player's charter member is `retired` with how to resume it, its agent is
+ * archived, and no session is left in the team's iTerm group (it lists sessions, not windows: S6).
+ */
+function checkRetire({ run }: GradeContext): Check[] {
+  const players = launchedPlayers(run.team);
+  const charter = new Map((run.team?.charter?.members ?? []).map(m => [m.id, m]));
+  const notRetired = players.filter(label => {
+    const planned = charter.get(label);
+    return !(planned?.state === 'retired' && planned.resume?.agentId);
+  });
+  const notArchived = run.agents.filter(a => a.label !== ORCHESTRATOR_LABEL && !a.archivedAt).map(a => a.label);
+  const panesLeft = run.panes?.length;
+  const ended = run.end && !run.end.error;
+  const problems = [
+    ...(!run.end ? ['the runner did not end the team'] : run.end.error ? [`ending the team failed: ${run.end.error}`] : []),
+    ...(ended && run.end?.kept?.length ? [`stay open: ${run.end.kept.map(k => `${k.label} (${k.reason})`).join('; ')}`] : []),
+    ...(notRetired.length ? [`not retired on the charter: ${notRetired.join(', ')}`] : []),
+    ...(notArchived.length ? [`not archived: ${notArchived.join(', ')}`] : []),
+    ...(panesLeft ? [`${panesLeft} session(s) left in the team's group`] : []),
+  ];
+  return [
+    check('members_retired', problems.length === 0 && players.length > 0, 'warn',
+      problems.length ? problems.join('; ') : `${players.length} player(s) retired, archived and no session left in the group${panesLeft === undefined ? ' (the group was not listed)' : ''}`),
+  ];
+}
+
 function checkPlatform({ run, players }: GradeContext): Check[] {
   const interrupted = run.agents.flatMap(a => a.items.filter(i => INTERRUPTED.test(textOf(i))).map(() => a.label));
   const withPaseoTools = players.flatMap(p => toolCalls(p.items).filter(t => isPaseoOrchestrationTool(t.name!)).map(() => p.label));
@@ -316,6 +351,7 @@ export function grade(run: RunData): Report {
     ...checkWorkingStyle(context),
     ...checkDelegation(context),
     ...checkPlatform(context),
+    ...checkRetire(context),
   ];
   return { dir: run.dir, passed: checks.every(c => c.pass || c.severity === 'warn'), checks, metrics: computeMetrics(context) };
 }

@@ -57,6 +57,8 @@ export interface AgentRun {
   label: string;
   provider: string;
   paneSessionId?: string;
+  /** When it was archived (a retired member); absent: still running. */
+  archivedAt?: string;
   items: TimelineItem[];
 }
 
@@ -73,6 +75,10 @@ export interface RunData {
   events: LoggedEvent[];
   agents: AgentRun[];
   usage: AgentUsage[];
+  /** What ending the team returned (end.json); absent: the runner did not end it. */
+  end?: { closed?: string[]; kept?: Array<{ label: string; reason: string }>; workspaceArchived?: boolean; error?: string };
+  /** The sessions left in the team's iTerm group after it ended (panes.json); absent: not listed. */
+  panes?: Array<{ sessionId?: string }>;
   /** The permission requests the runner answered. */
   permissions: Array<{ title?: string; request?: { name?: string } }>;
 }
@@ -133,7 +139,7 @@ function lastUsage(dir: string, agents: AgentRun[]): AgentUsage[] {
 export function loadRun(dir: string): RunData {
   const meta = readJson<RunMeta>(join(dir, 'meta.json')).value ?? {};
   const result = readJson<RunResult>(join(dir, 'result.json'));
-  const summary = readJson<Array<{ agentId: string; title?: string; provider: string; metadata?: any }>>(join(dir, 'agents.json')).value ?? [];
+  const summary = readJson<Array<{ agentId: string; title?: string; provider: string; archivedAt?: string | null; metadata?: any }>>(join(dir, 'agents.json')).value ?? [];
   const agents: AgentRun[] = summary.map(agent => {
     const timeline = readJson<{ items?: TimelineItem[] }>(join(dir, 'timelines', `${agent.agentId}.json`)).value;
     return {
@@ -141,12 +147,14 @@ export function loadRun(dir: string): RunData {
       label: agent.metadata?.team?.label ?? agent.title ?? agent.agentId,
       provider: agent.provider,
       ...(agent.metadata?.team?.paneSessionId ? { paneSessionId: agent.metadata.team.paneSessionId } : {}),
+      ...(agent.archivedAt ? { archivedAt: agent.archivedAt } : {}),
       items: timeline?.items ?? [],
     };
   });
   const teamDir = join(dir, 'team');
   const tasksDir = join(teamDir, 'tasks');
   const playersDir = join(dir, 'players');
+  const panes = readJson<unknown>(join(dir, 'panes.json')).value;
   return {
     dir,
     meta,
@@ -157,6 +165,8 @@ export function loadRun(dir: string): RunData {
     ...(existsSync(join(teamDir, 'TEAM.md')) ? { teamFile: readFileSync(join(teamDir, 'TEAM.md'), 'utf8') } : {}),
     tasks: existsSync(tasksDir) ? readdirSync(tasksDir).filter(f => f.endsWith('.json')).flatMap(f => readJson<Task>(join(tasksDir, f)).value ?? []) : [],
     events: readLines<LoggedEvent>(join(teamDir, 'events.jsonl')),
+    ...(readJson<RunData['end']>(join(dir, 'end.json')).value ? { end: readJson<RunData['end']>(join(dir, 'end.json')).value } : {}),
+    ...(Array.isArray(panes) ? { panes: panes as RunData['panes'] } : {}),
     agents,
     usage: lastUsage(dir, agents),
     permissions: readLines(join(dir, 'permissions.jsonl')),
