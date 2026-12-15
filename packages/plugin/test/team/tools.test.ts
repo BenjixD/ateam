@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { SHIPPED_TEMPLATES } from '../../server/teams/shipped';
+import { BUILTIN_TEMPLATES } from '../../server/teams/builtin';
 import { TeamStore } from '../../server/team/store';
 import { readTeamMeta } from '../../server/team/meta';
 import { approveTeamTool } from '../../server/team/tools';
@@ -27,7 +27,7 @@ beforeEach(() => {
   store = new TeamStore(join(root, 'teams'));
   templates = join(root, 'templates');
   mkdirSync(templates);
-  writeFileSync(join(templates, 'solo-review.md'), SHIPPED_TEMPLATES['solo-review.md']);
+  writeFileSync(join(templates, 'solo-review.md'), BUILTIN_TEMPLATES['solo-review.md']);
   store.save(team());
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -65,8 +65,8 @@ describe('approve_team', () => {
 
   test('a draft path works, and its changes against the installed template are recorded', async () => {
     const draft = join(root, 'draft.md');
-    writeFileSync(draft, SHIPPED_TEMPLATES['solo-review.md'].replace('approval: orchestrator-only', 'approval: everywhere'));
-    const before = SHIPPED_TEMPLATES['solo-review.md'].match(/^approval: (.*)$/m)![1];
+    writeFileSync(draft, BUILTIN_TEMPLATES['solo-review.md'].replace('approval: orchestrator-only', 'approval: everywhere'));
+    const before = BUILTIN_TEMPLATES['solo-review.md'].match(/^approval: (.*)$/m)![1];
     await call({ template: draft });
     expect(store.get('big-change')!.charter!.changes).toEqual([`approval: ${before} → everywhere`]);
   });
@@ -79,7 +79,7 @@ describe('approve_team', () => {
 
   test('an unknown template is an error that lists the available ones', async () => {
     const result = await call({ template: 'nope' });
-    expect(result).toMatchObject({ isError: true, text: expect.stringMatching(/Unknown team template "nope"\. Available: solo-review/) });
+    expect(result).toMatchObject({ isError: true, text: expect.stringMatching(/Unknown team template "nope"\. Available: .*solo-review/) });
   });
 
   test('a second approval is refused', async () => {
@@ -131,7 +131,7 @@ describe('approve_team', () => {
 
     test('names the draft by its file name too', async () => {
       const draft = join(root, 'my-draft.md');
-      writeFileSync(draft, SHIPPED_TEMPLATES['solo-review.md']);
+      writeFileSync(draft, BUILTIN_TEMPLATES['solo-review.md']);
       const conversation = [{ type: 'assistant_message', text: 'My draft is my-draft: a coder and a reviewer.' }, { type: 'user_message', text: 'yes' }];
       expect((await call({ template: draft }, 'orchestrator', { conversation })).isError).toBeUndefined();
     });
