@@ -243,8 +243,10 @@ describe('results table', () => {
 });
 
 describe('the routing rules', () => {
-  test('docs/orchestrator-agent.md carries the same rules as the orchestrator\'s prompt', () => {
-    const doc = readFileSync(join(__dirname, '..', '..', '..', '..', 'docs', 'orchestrator-agent.md'), 'utf8');
-    for (const paragraph of ROUTING_RULES.split('\n\n')) expect(doc).toContain(paragraph);
+  test('the orchestrator agent `agent install` ships carries the same rules as the orchestrator\'s prompt', () => {
+    const agent = readFileSync(join(__dirname, '..', '..', 'agents', 'orchestrator.md'), 'utf8');
+    for (const paragraph of ROUTING_RULES.split('\n\n')) expect(agent).toContain(paragraph);
+    expect(agent).toMatch(/^---\n[\s\S]*\nmode: primary\n[\s\S]*\n---\n/);
+    expect(agent).toContain('no `launch_member` tool');
   });
 });

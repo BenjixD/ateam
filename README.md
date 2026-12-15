@@ -18,7 +18,8 @@ Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchest
 | [`docs/spikes.md`](docs/spikes.md) | The questions to answer on a Mac before building, with steps and a results table; how to set up a second daemon for the remote spikes and the live check |
 | [`packages/plugin/`](packages/plugin) | The Paseo plugin: charter and templates (ported from iterm-mcp), `team start` and `team end`, pane hooks, charter in prompts, tasks (A2A data model) and the task tools, `launch_member`, worktrees, retire and resume, members on connected hosts |
 | [`packages/plugin/skills/`](packages/plugin/skills) | `team-start`, `team-status` and `team-end`, the skills `agent-teams skills install` installs |
-| [`docs/orchestrator-agent.md`](docs/orchestrator-agent.md) | A proposed body for the `orchestrator` opencode agent (not installed by anything) |
+| [`packages/plugin/agents/orchestrator.md`](packages/plugin/agents/orchestrator.md) | The `orchestrator` opencode agent, installed by `agent-teams agent install` |
+| [`docs/orchestrator-agent.md`](docs/orchestrator-agent.md) | Why the orchestrator agent says what it says |
 | [`packages/plugin/eval/`](packages/plugin/eval) | The guess-game eval (`npm run eval:guess-game`), the routing eval (`npm run eval:routing`), the retire and resume live check (`npm run live:retire`), the remote members live check (`npm run live:remote`) and the token measure (`npm run measure`); see `docs/evals.md`; results are in [`docs/results/`](docs/results) |
 | [`spikes/plugin/`](spikes/plugin) | Throwaway Paseo plugin for the spikes. Not the real plugin |
 
@@ -32,7 +33,11 @@ npm install
 npm run build            # typecheck, generate the embedded templates, bundle the CLI
 npm test
 paseo plugin install "$PWD"
+node dist/agent-teams.mjs agent install    # the `orchestrator` opencode agent, and `agent-teams` in ~/.local/bin
+agent-teams skills install                 # team-start, team-status, team-end
 ```
+
+After that, a plain opencode chat in `orchestrator` mode asks for the project folder, the template and the task on your first message and starts the team with `agent-teams team start` (see [Orchestrator agent](#orchestrator-agent)).
 
 The plugin looks for the iterm-mcp CLI at `/Users/benjaminzhao/projects/iterm-mcp/build/index.js`. The path is the `itermCli` plugin setting, but a setting can only be edited from a plugin settings screen and this plugin has none yet, so for another path change `DEFAULT_ITERM_CLI` in `packages/plugin/shared/settings.ts`. Sample templates are installed in `~/.config/agent-teams/templates` (`$XDG_CONFIG_HOME` is honoured; the `templatesFolder` setting overrides it, with the same caveat).
 
@@ -91,7 +96,14 @@ agent-teams skills remove  [--for ...] [--dir ...]
 
 Links `team-start`, `team-status` and `team-end` from `packages/plugin/skills/` into `~/.claude/skills` (the default; opencode reads that folder too), `~/.config/opencode/skills` or `~/.codex/skills`. A link, so a `git pull` updates them; `--copy` for a machine without the checkout. It never overwrites a skill folder it did not make (`--force` does), and `--replace-iterm` removes the symlinks of `iterm-fanout`, `iterm-project-status` and `iterm-project-teardown` (only a symlink into an iterm-mcp checkout; a real folder is left). `iterm-spawn` stays, for shell panes. `--dry-run` shows what would happen. `$CLAUDE_CONFIG_DIR`, `$XDG_CONFIG_HOME` and `$CODEX_HOME` are honoured.
 
-For a plain `orchestrator` session, `docs/orchestrator-agent.md` has the text to paste under the front matter of `~/.config/opencode/agents/orchestrator.md`. A team's orchestrator gets the same routing rules from the plugin.
+### Orchestrator agent
+
+```sh
+agent-teams agent install [--dir <agents folder>] [--bin <folder>] [--no-bin] [--copy] [--force] [--dry-run]
+agent-teams agent remove  [--dir ...] [--bin ...]
+```
+
+Links `packages/plugin/agents/orchestrator.md` into `~/.config/opencode/agents/` (`$XDG_CONFIG_HOME` is honoured), so a `git pull` updates it, and writes an `agent-teams` command into `~/.local/bin` that runs this checkout's `dist/agent-teams.mjs` (it says so if that folder is not on your PATH). `team start` opens its opencode orchestrator in this agent's mode, so install it before starting a team. It never overwrites an `orchestrator.md` or an `agent-teams` command it did not write (`--force` does); `--copy` copies the agent instead of linking it. In a plain session the agent asks you to set up a team and hands off with `team start`; a team's orchestrator gets the same routing rules from the plugin. Why it says what it says: `docs/orchestrator-agent.md`.
 
 ### Evals
 
