@@ -35,6 +35,16 @@ describe('startTeam', () => {
     expect(started).toEqual({ project: 'Big change', workspaceId: 'wks_1', agentId: 'agent-1', provider: 'opencode/anthropic/claude-opus-5-5' });
   });
 
+  test('--unattended marks only the orchestrator, so approve_team does not wait for a user (the eval); by default it is not set', async () => {
+    const paseo = fakePaseo();
+    await startTeam(paseo.api, input);
+    await startTeam(paseo.api, { ...input, unattended: true });
+    expect((paseo.calls.agentCreate as any[]).map(call => call.metadata)).toEqual([
+      { team: { project: 'Big change', label: 'orchestrator' } },
+      { team: { project: 'Big change', label: 'orchestrator', unattended: true } },
+    ]);
+  });
+
   test('changes no daemon setting: the plugin moves the members onto the team providers', async () => {
     const paseo = fakePaseo();
     await startTeam(paseo.api, input);

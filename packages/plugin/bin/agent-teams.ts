@@ -20,6 +20,7 @@ Options:
   --thinking <t>        Default: medium for opencode
   --url <ws-url>        Paseo daemon (default: $PASEO_URL or ws://127.0.0.1:6767/ws)
   --prompt-file <path>  Use this file as the orchestrator's first prompt instead of asking the user to approve the template (unattended runs)
+  --unattended          Nobody will say yes to the team: approve_team does not check with the user (the eval; never for real work)
   --json                Print the result as JSON
   -h, --help
 `;
@@ -30,7 +31,7 @@ async function main(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       dir: { type: 'string' }, project: { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' },
-      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, unattended: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   const [group, action, template, ...extra] = positionals;
@@ -55,6 +56,7 @@ async function main(argv: string[]): Promise<number> {
       project: values.project ?? basename(directory),
       template,
       ...(values['prompt-file'] ? { prompt: readFileSync(values['prompt-file'], 'utf8') } : {}),
+      ...(values.unattended ? { unattended: true } : {}),
       provider: provider as OrchestratorProvider,
       model: values.model,
       mode: values.mode,

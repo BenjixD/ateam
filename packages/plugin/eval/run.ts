@@ -1,8 +1,8 @@
 // Runs the guess-game eval end to end and grades it: `npm run eval:guess-game -- --players 3`.
 //
 // It stands in for the user. It starts a team with `startTeam` (the same call as `agent-teams team start`), gives the
-// orchestrator a prompt that approves the guess-game template and plays the game, answers the players' permission
-// requests (phase 4 has no approval policy yet) and, when the orchestrator is done, collects the team's state, every
+// orchestrator a prompt that approves the guess-game template and plays the game, answers the requests the
+// approval policy leaves to the user and, when the orchestrator is done, collects the team's state, every
 // agent's timeline and usage into the run folder, grades it (grade.ts) and removes the test agents and workspace.
 //
 // Run it from a terminal on your Mac, after `paseo plugin install "$PWD"` in packages/plugin. opencode players get a pane
@@ -147,7 +147,7 @@ async function oneRun(o: RunOptions): Promise<string> {
   writeFileSync(join(dir, 'meta.json'), JSON.stringify(meta, null, 2) + '\n');
 
   process.stdout.write(`== run ${o.n}/${o.repeat}: ${dir}\n`);
-  const started = await startTeam(o.client, { directory: workDir, project, template: templatePath, provider: o.orchestrator, prompt });
+  const started = await startTeam(o.client, { directory: workDir, project, template: templatePath, provider: o.orchestrator, prompt, unattended: true });
   Object.assign(meta, { orchestratorAgentId: started.agentId, workspaceId: started.workspaceId, orchestratorProvider: started.provider });
   writeFileSync(join(dir, 'meta.json'), JSON.stringify(meta, null, 2) + '\n');
 

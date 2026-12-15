@@ -1,30 +1,92 @@
-// Auto-allows the team's own tools. Claude and Codex ask before every plugin-tool call; the task tools only talk to this
-// plugin, so asking the user adds nothing. Approval for everything else is not decided here (design phase 4).
+// `agent.permission.before`: what the plugin does with a team member's permission request (design 6.3). The policy
+// (policy.ts) says allow, deny or leave it to the user; this applies it, and tells the orchestrator about what is left to
+// the user. The hook does not wait for Paseo's own handling, so a request left to the user is on screen at the same time
+// (Paseo, and the opencode pane) and the user answers it there.
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
+import { charterMemberOf } from '../projects';
+import { resolveRoleKind } from '../projects/roleKind';
+import { ORCHESTRATOR_LABEL } from '../shared';
 import { readTeamMeta } from './meta';
-import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
-import { APPROVE_TOOL, LAUNCH_TOOL } from './prompt';
+import { commandText, decide, rulesOf, type PolicyProvider, type PolicyRole, type Verdict } from './policy';
+import { baseProvider } from './providers';
+import type { TeamStore } from './store';
 
-const TEAM_TOOLS: ReadonlySet<string> = new Set([...TASK_TOOL_NAMES, AGENT_CARD_TOOL, LAUNCH_TOOL, APPROVE_TOOL]);
+/** Marks the prompts the plugin queues for an agent, so that they are never taken for the user's own words. */
+export const PLUGIN_PROMPT = /^\[(?:task|team)\b/;
 
-/** The tool a request is for, from its MCP identity or from the packed names `mcp__paseo__<tool>` and `paseo.<tool>`. */
-function toolOf(request: Pick<AgentPermissionRequest, 'name' | 'mcp'>): string | undefined {
-  if (request.mcp) return request.mcp.server === 'paseo' ? request.mcp.tool : undefined;
-  const packed = /^(?:mcp__paseo__|paseo\.)(.+)$/.exec(request.name);
-  return packed?.[1];
+const POLICY_PROVIDERS: readonly string[] = ['opencode', 'claude', 'codex'];
+
+/** The role of a team member: the orchestrator, the charter member whose kind is communicator, or any other member (also one the charter does not list). */
+export function roleOf(store: TeamStore, project: string, label: string): PolicyRole {
+  if (label === ORCHESTRATOR_LABEL) return 'orchestrator';
+  const member = charterMemberOf(store.get(store.idOf(project))?.charter, label);
+  return member && resolveRoleKind(member.kind, member.id, member.role) === 'communicator' ? 'communicator' : 'member';
 }
 
-/** True for a request to call one of the team's tools. */
-export function isTeamToolRequest(request: Pick<AgentPermissionRequest, 'name' | 'mcp'>): boolean {
-  const tool = toolOf(request);
-  return tool !== undefined && TEAM_TOOLS.has(tool);
+const clip = (text: string, length: number) => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
+
+/** What a request asks for, in a short line the orchestrator can pass on. */
+export function describeRequest(request: AgentPermissionRequest): string {
+  const command = commandText(request).split('\n')[0];
+  const what = command && command !== request.title ? command : request.title ?? request.name;
+  return clip(`${request.name}: ${what}`.replace(/\s+/g, ' ').trim(), 240);
 }
 
-/** `agent.permission.before`: allows a team member's request for a team tool. Returns whether it did. */
-export async function autoAllowTeamTool(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>, request: AgentPermissionRequest): Promise<boolean> {
-  if (!readTeamMeta(agent.metadata) || !isTeamToolRequest(request)) return false;
-  await paseo.agents.ref(agent.id).respondToPermission({ requestId: request.id, response: { behavior: 'allow' } });
-  return true;
+export const approvalNotice = (label: string, request: AgentPermissionRequest, verdict: Verdict) =>
+  [
+    `[team approval] ${label} is waiting for the user's yes or no: ${describeRequest(request)}.`,
+    `Why it is the user's: ${verdict.reason}.`,
+    `Tell the user in a line, so they can answer in Paseo or in ${label}'s pane. You cannot answer it for them and must not try another way around it; ${label} carries on once they answer. If the user already has, ignore this.`,
+  ].join('\n');
+
+export interface PermissionDeps {
+  store: TeamStore;
+  log?: (message: string) => void;
+}
+
+export class PermissionPolicy {
+  /** Requests the orchestrator was already told about: Paseo can fire the hook twice for one request. */
+  private readonly told = new Set<string>();
+
+  constructor(private readonly deps: PermissionDeps) {}
+
+  /** Applies the policy to a team member's request. Returns the verdict, or undefined for an agent that is not on a team (or runs a provider the policy does not know). */
+  async onPermission(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata' | 'provider'>, request: AgentPermissionRequest): Promise<Verdict | undefined> {
+    const meta = readTeamMeta(agent.metadata);
+    const provider = baseProvider(agent.provider);
+    if (!meta || !POLICY_PROVIDERS.includes(provider)) return undefined;
+    const team = this.deps.store.get(this.deps.store.idOf(meta.project));
+    const role = roleOf(this.deps.store, meta.project, meta.label);
+    const verdict = decide(request, { provider: provider as PolicyProvider, role }, rulesOf(team?.charter));
+    this.deps.log?.(`${meta.label} (${role}, ${provider}): ${request.name} -> ${verdict.action} (${verdict.class.kind}: ${verdict.reason})`);
+
+    const ref = paseo.agents.ref(agent.id);
+    if (verdict.action === 'allow') {
+      await ref.respondToPermission({ requestId: request.id, response: { behavior: 'allow' } });
+    } else if (verdict.action === 'deny') {
+      await ref.respondToPermission({ requestId: request.id, response: { behavior: 'deny', message: verdict.message } });
+    } else if (role !== 'orchestrator') {
+      await this.tellOrchestrator(paseo, meta.project, meta.label, request, verdict);
+    }
+    return verdict;
+  }
+
+  /** Queues a prompt for the orchestrator: a member is waiting for the user. A failure is logged and does not touch the request. */
+  private async tellOrchestrator(paseo: PaseoApi, project: string, label: string, request: AgentPermissionRequest, verdict: Verdict): Promise<void> {
+    const key = `${project}:${request.id}`;
+    if (this.told.has(key)) return;
+    this.told.add(key);
+    const orchestrator = this.deps.store.get(this.deps.store.idOf(project))?.members.find(m => m.label === ORCHESTRATOR_LABEL);
+    if (!orchestrator) {
+      this.deps.log?.(`${label}: left to the user, but the team has no orchestrator to tell`);
+      return;
+    }
+    try {
+      await paseo.agents.ref(orchestrator.agentId).send(approvalNotice(label, request, verdict), { activeTurnBehavior: 'queue' });
+    } catch (error) {
+      this.deps.log?.(`${label}: could not tell the orchestrator about a request left to the user: ${(error as Error).message}`);
+    }
+  }
 }

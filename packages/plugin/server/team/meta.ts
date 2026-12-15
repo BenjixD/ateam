@@ -11,6 +11,8 @@ export interface TeamMeta {
   label: string;
   /** The iTerm pane showing it; opencode members only. */
   paneSessionId?: string;
+  /** Set by `team start --unattended`, for the orchestrator only: no user is there to say yes to `approve_team` (the eval). */
+  unattended?: boolean;
 }
 
 const isRecord = (value: unknown): value is Record<string, JsonValue> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -23,11 +25,12 @@ export function readTeamMeta(metadata: Metadata): TeamMeta | undefined {
     project: team.project,
     label: team.label,
     ...(typeof team.paneSessionId === 'string' && team.paneSessionId ? { paneSessionId: team.paneSessionId } : {}),
+    ...(team.unattended === true ? { unattended: true } : {}),
   };
 }
 
 export function teamMetaValue(meta: TeamMeta): Record<string, JsonValue> {
-  return { project: meta.project, label: meta.label, ...(meta.paneSessionId ? { paneSessionId: meta.paneSessionId } : {}) };
+  return { project: meta.project, label: meta.label, ...(meta.paneSessionId ? { paneSessionId: meta.paneSessionId } : {}), ...(meta.unattended ? { unattended: true } : {}) };
 }
 
 /** A workspace's `metadata.team`, written by `team start`: the project the workspace belongs to. */

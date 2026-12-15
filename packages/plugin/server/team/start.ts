@@ -15,6 +15,11 @@ export interface StartTeamInput {
   template?: string;
   /** Replaces the first prompt: for unattended runs (the eval), where nobody answers the orchestrator's request for approval. */
   prompt?: string;
+  /**
+   * Nobody is there to say yes to the team (the eval): `approve_team` does not ask the user. Without it the orchestrator can
+   * only approve a team after the user said yes to it in the conversation (design 6.3).
+   */
+  unattended?: boolean;
   /** Default `opencode`, the provider with a pane; `claude` and `codex` start a pane-less orchestrator. */
   provider?: OrchestratorProvider;
   /** Absent: for opencode `anthropic/claude-opus-5-5`, else the provider's own default. */
@@ -61,7 +66,7 @@ export async function startTeam(paseo: PaseoApi, input: StartTeamInput): Promise
   const agent = await workspace.agents.create({
     config,
     title: ORCHESTRATOR_LABEL,
-    metadata: { team: teamMetaValue({ project: input.project, label: ORCHESTRATOR_LABEL }) },
+    metadata: { team: teamMetaValue({ project: input.project, label: ORCHESTRATOR_LABEL, ...(input.unattended ? { unattended: true } : {}) }) },
     ...((input.prompt ?? firstPrompt(input.template)) ? { prompt: input.prompt ?? firstPrompt(input.template) } : {}),
   });
   return { project: input.project, workspaceId: workspace.id, agentId: agent.id, provider: config.provider };

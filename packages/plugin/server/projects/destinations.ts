@@ -14,6 +14,9 @@ const FIELDS: Record<DestinationService, Record<string, Kind>> = {
 
 const SERVICES = Object.keys(FIELDS) as DestinationService[];
 
+/** The MCP servers that count as outside the team when a template does not say (`external-tools`). */
+export const DEFAULT_EXTERNAL_TOOLS: readonly string[] = ['slack', 'atlassian'];
+
 interface Field { value: string; line: number }
 
 /** The `<service>-<field>` keys a front matter may have. */

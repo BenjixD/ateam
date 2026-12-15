@@ -1,0 +1,275 @@
+import { describe, expect, test } from 'vitest';
+import { classify, decide, DEFAULT_RULES, isExternalRead, isGhWrite, mcpIdentity, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyRole, type PolicyRules } from '../../server/team/policy';
+import type { ApprovalMode, Charter } from '../../server/projects';
+
+const PROVIDERS: PolicyProvider[] = ['opencode', 'claude', 'codex'];
+const ROLES: PolicyRole[] = ['orchestrator', 'communicator', 'member'];
+const MODES: ApprovalMode[] = ['approve-all', 'orchestrator-only', 'everywhere'];
+
+const rules = (extra: Partial<PolicyRules> = {}): PolicyRules => ({ ...DEFAULT_RULES, externalRead: ['*_search*', '*read*'], ...extra });
+
+/** One request of each kind, in the shape each provider raises it (spikes S3 and S5, and phase 4's live check). */
+const requests: Record<string, Record<PolicyProvider, PolicyRequest>> = {
+  shell: {
+    opencode: { name: 'shell', kind: 'tool', description: 'npm test' },
+    claude: { name: 'Bash', kind: 'tool', input: { command: 'npm test' } },
+    codex: { name: 'CodexBash', kind: 'tool', input: { command: "/bin/zsh -lc 'npm test'" }, title: "Run command: /bin/zsh -lc 'npm test'" },
+  },
+  edit: {
+    opencode: { name: 'edit', kind: 'tool' },
+    claude: { name: 'Edit', kind: 'tool', input: { file_path: '/x' } },
+    codex: { name: 'CodexFileChange', kind: 'tool' },
+  },
+  'own push and pull request': {
+    opencode: { name: 'shell', kind: 'tool', description: 'git push origin HEAD && gh pr create --title t --body b' },
+    claude: { name: 'Bash', kind: 'tool', input: { command: 'git push origin HEAD && gh pr create --title t --body b' } },
+    codex: { name: 'CodexBash', kind: 'tool', input: { command: 'gh pr create --title t --body b' } },
+  },
+  'another MCP tool': {
+    opencode: { name: 'gdrive_search_files', kind: 'tool' },
+    claude: { name: 'mcp__gdrive__search_files', kind: 'tool', mcp: { server: 'gdrive', tool: 'search_files' } },
+    codex: { name: 'gdrive.search_files', kind: 'tool' },
+  },
+};
+
+const external: Record<string, Record<PolicyProvider, PolicyRequest>> = {
+  'slack post': {
+    opencode: { name: 'slack_slack_send_message', kind: 'tool' },
+    claude: { name: 'mcp__plugin_sigma-engineering_slack__slack_send_message', kind: 'tool', mcp: { server: 'plugin_sigma-engineering_slack', tool: 'slack_send_message' } },
+    codex: { name: 'slack.slack_send_message', kind: 'tool' },
+  },
+  'atlassian write': {
+    opencode: { name: 'atlassian_createJiraIssue', kind: 'tool' },
+    claude: { name: 'mcp__claude_ai_Atlassian__createJiraIssue', kind: 'tool' },
+    codex: { name: 'atlassian.createJiraIssue', kind: 'tool' },
+  },
+  'gh pr comment': {
+    opencode: { name: 'shell', kind: 'tool', description: 'gh pr comment 12 --body "looks good"' },
+    claude: { name: 'Bash', kind: 'tool', input: { command: 'gh pr comment 12 --body "looks good"' } },
+    codex: { name: 'CodexBash', kind: 'tool', input: { command: "/bin/zsh -lc 'gh pr comment 12 --body hi'" } },
+  },
+};
+
+const externalRead: Record<PolicyProvider, PolicyRequest> = {
+  opencode: { name: 'slack_slack_search_public', kind: 'tool' },
+  claude: { name: 'mcp__plugin_sigma-engineering_slack__slack_search_public', kind: 'tool', mcp: { server: 'plugin_sigma-engineering_slack', tool: 'slack_search_public' } },
+  codex: { name: 'slack.slack_search_public', kind: 'tool' },
+};
+
+const teamTool: Record<PolicyProvider, PolicyRequest> = {
+  opencode: { name: 'paseo_task_send', kind: 'tool' },
+  claude: { name: 'mcp__paseo__task_send', kind: 'tool', mcp: { server: 'paseo', tool: 'task_send' } },
+  codex: { name: 'paseo.approve_team', kind: 'tool' },
+};
+
+const action = (mode: ApprovalMode, role: PolicyRole) => (mode === 'approve-all' ? 'allow' : mode === 'everywhere' ? 'user' : role === 'orchestrator' ? 'user' : 'allow');
+
+describe('the policy table: mode x role x provider x kind', () => {
+  for (const mode of MODES) for (const role of ROLES) for (const provider of PROVIDERS) {
+    const who = `${mode} / ${role} / ${provider}`;
+    const base = rules({ approval: mode });
+
+    test.each(Object.entries(requests))(`${who}: %s`, (_name, byProvider) => {
+      expect(decide(byProvider[provider], { provider, role }, base).action).toBe(action(mode, role));
+    });
+
+    test(`${who}: a team tool is allowed (approve_team is gated inside the tool)`, () => {
+      expect(decide(teamTool[provider], { provider, role }, base).action).toBe('allow');
+    });
+
+    test(`${who}: a plan, a question and a mode change are the user's`, () => {
+      for (const kind of ['plan', 'question', 'mode'] as const) {
+        expect(decide({ name: 'ExitPlanMode', kind }, { provider, role }, base).action).toBe('user');
+      }
+    });
+
+    test(`${who}: an external read (external-read glob) is allowed`, () => {
+      expect(decide(externalRead[provider], { provider, role }, base).action).toBe('allow');
+    });
+
+    test.each(Object.entries(external))(`${who}: %s`, (_name, byProvider) => {
+      const verdict = decide(byProvider[provider], { provider, role }, base);
+      expect(verdict.action).toBe(role === 'member' ? 'deny' : 'user');
+      if (verdict.action === 'deny') expect(verdict.message).toMatch(/only the communicator/);
+    });
+  }
+});
+
+describe('external posting', () => {
+  const post = external['slack post'];
+  const granted = { slack: { channels: ['#eng'] } };
+
+  test('external: auto lets the communicator post where the user approved a destination, and only there', () => {
+    for (const provider of PROVIDERS) {
+      const who = { provider, role: 'communicator' as const };
+      expect(decide(post[provider], who, rules({ external: 'auto', destinations: granted })).action).toBe('allow');
+      expect(decide(post[provider], who, rules({ external: 'auto' })).action).toBe('user');
+      expect(decide(post[provider], who, rules({ external: 'auto', destinations: { jira: { project: 'ENG' } } })).action).toBe('user');
+      expect(decide(external['atlassian write'][provider], who, rules({ external: 'auto', destinations: { jira: { project: 'ENG' } } })).action).toBe('allow');
+      expect(decide(post[provider], who, rules({ external: 'ask', destinations: granted })).action).toBe('user');
+    }
+  });
+
+  test('auto never frees anyone else: members are denied and the orchestrator is asked', () => {
+    const auto = rules({ external: 'auto', approval: 'approve-all', destinations: { ...granted, github: { comments: true } } });
+    for (const provider of PROVIDERS) {
+      expect(decide(post[provider], { provider, role: 'member' }, auto).action).toBe('deny');
+      expect(decide(post[provider], { provider, role: 'orchestrator' }, auto).action).toBe('user');
+      expect(decide(external['gh pr comment'][provider], { provider, role: 'member' }, auto).action).toBe('deny');
+      expect(decide(external['gh pr comment'][provider], { provider, role: 'orchestrator' }, auto).action).toBe('user');
+      expect(decide(external['gh pr comment'][provider], { provider, role: 'communicator' }, auto).action).toBe('allow');
+    }
+  });
+
+  test('gh comments need a github destination for auto', () => {
+    const who = { provider: 'claude' as const, role: 'communicator' as const };
+    expect(decide(external['gh pr comment'].claude, who, rules({ external: 'auto', destinations: granted })).action).toBe('user');
+    expect(decide(external['gh pr comment'].claude, who, rules({ external: 'auto', destinations: { github: { repo: 'o/r' } } })).action).toBe('allow');
+  });
+
+  test('the servers are the charter\'s external-tools, matched by name in any of the three namings', () => {
+    const custom = rules({ externalTools: ['linear'], externalRead: [] });
+    const linear: Record<PolicyProvider, PolicyRequest> = {
+      opencode: { name: 'linear_create_issue', kind: 'tool' },
+      claude: { name: 'mcp__linear__create_issue', kind: 'tool' },
+      codex: { name: 'linear.create_issue', kind: 'tool' },
+    };
+    for (const provider of PROVIDERS) {
+      expect(decide(linear[provider], { provider, role: 'member' }, custom).action).toBe('deny');
+      expect(decide(post[provider], { provider, role: 'member' }, custom).action).toBe('allow');
+    }
+  });
+
+  test('an external read for the orchestrator or a member is allowed; a write that merely resembles one is not', () => {
+    const read = rules({ externalRead: ['*_get*', 'getJira*'] });
+    expect(decide({ name: 'atlassian_getJiraIssue', kind: 'tool' }, { provider: 'opencode', role: 'member' }, read).action).toBe('allow');
+    expect(decide({ name: 'atlassian_createJiraIssue', kind: 'tool' }, { provider: 'opencode', role: 'member' }, read).action).toBe('deny');
+  });
+});
+
+describe('a team with no charter', () => {
+  test('gets the defaults: orchestrator-only, slack and atlassian external, external: ask', () => {
+    expect(rulesOf(undefined)).toMatchObject({ approval: 'orchestrator-only', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
+    expect(decide(external['slack post'].claude, { provider: 'claude', role: 'member' }, rulesOf(undefined)).action).toBe('deny');
+    expect(decide(requests.shell.claude, { provider: 'claude', role: 'orchestrator' }, rulesOf(undefined)).action).toBe('user');
+    expect(decide(requests.shell.claude, { provider: 'claude', role: 'member' }, rulesOf(undefined)).action).toBe('allow');
+  });
+
+  test('rulesOf reads a charter', () => {
+    const charter = { approval: 'everywhere', external: 'auto', externalTools: ['x'], externalRead: ['y'], destinations: { slack: { dm: true } } } as unknown as Charter;
+    expect(rulesOf(charter)).toEqual({ approval: 'everywhere', external: 'auto', externalTools: ['x'], externalRead: ['y'], destinations: { slack: { dm: true } } });
+  });
+});
+
+describe('opencode asks about everything in a team session, so what it never asked about is allowed', () => {
+  test.each(['read', 'glob', 'grep', 'list', 'todowrite', 'lsp', 'skill', 'task'])('%s is allowed in every mode and role', name => {
+    for (const mode of MODES) for (const role of ROLES) {
+      expect(decide({ name, kind: 'tool' }, { provider: 'opencode', role }, rules({ approval: mode })).action).toBe('allow');
+    }
+  });
+
+  test('a directory outside the workspace, an edit and a shell command are asked per mode', () => {
+    expect(decide({ name: 'external_directory', kind: 'tool' }, { provider: 'opencode', role: 'orchestrator' }, rules()).action).toBe('user');
+    expect(decide({ name: 'external_directory', kind: 'tool' }, { provider: 'opencode', role: 'member' }, rules()).action).toBe('allow');
+    expect(decide({ name: 'external_directory', kind: 'tool' }, { provider: 'opencode', role: 'member' }, rules({ approval: 'everywhere' })).action).toBe('user');
+  });
+});
+
+describe('classify', () => {
+  const cls = (request: PolicyRequest, provider: PolicyProvider = 'claude') => classify(request, provider, rules());
+
+  test('names what a request is', () => {
+    expect(cls({ name: 'mcp__paseo__launch_member', kind: 'tool' })).toEqual({ kind: 'team-tool', tool: 'launch_member' });
+    expect(cls({ name: 'mcp__paseo__create_agent', kind: 'tool' })).toMatchObject({ kind: 'action', what: 'mcp' });
+    expect(cls({ name: 'x', kind: 'tool', mcp: { server: 'github', tool: 'task_send' } })).toMatchObject({ kind: 'action', what: 'mcp' });
+    expect(cls({ name: 'mcp__slack__post', kind: 'tool' })).toMatchObject({ kind: 'external', server: 'slack', tool: 'post', read: false, services: ['slack'] });
+    expect(cls({ name: 'mcp__claude_ai_Atlassian__x', kind: 'tool' })).toMatchObject({ kind: 'external', services: ['jira', 'confluence'] });
+    expect(cls({ name: 'Bash', kind: 'tool', input: { command: 'gh issue create' } })).toEqual({ kind: 'gh-write' });
+    expect(cls({ name: 'Write', kind: 'tool' })).toEqual({ kind: 'action', what: 'edit' });
+    expect(cls({ name: 'WebFetch', kind: 'tool' })).toEqual({ kind: 'action', what: 'other' });
+    expect(cls({ name: 'Read', kind: 'tool' })).toEqual({ kind: 'quiet' });
+  });
+
+  test('the hook fails closed on the names: a Slack server registered under any name still counts', () => {
+    expect(cls({ name: 'mcp__my-corp-SLACK-bridge__send', kind: 'tool' })).toMatchObject({ kind: 'external' });
+    expect(classify({ name: 'MySlack_post', kind: 'tool' }, 'opencode', rules())).toMatchObject({ kind: 'external' });
+  });
+
+  test('a command is read from the input, the detail, the description or the title', () => {
+    for (const request of [
+      { name: 'x', kind: 'tool', input: { command: ['bash', '-c', 'gh pr review 3 --approve'] } },
+      { name: 'x', kind: 'tool', detail: { type: 'shell', command: 'gh pr review 3 --approve' } },
+      { name: 'shell', kind: 'tool', description: 'gh pr review 3 --approve' },
+      { name: 'x', kind: 'tool', title: 'Run command: gh pr review 3 --approve' },
+    ] as PolicyRequest[]) expect(cls(request)).toEqual({ kind: 'gh-write' });
+  });
+});
+
+describe('gh writes', () => {
+  test.each([
+    'gh pr comment 3 --body hi',
+    'gh pr review 3 --approve',
+    'gh pr review --comment -b ok',
+    'gh -R org/repo pr comment 3 -b hi',
+    'gh --repo org/repo pr review 3',
+    'gh issue create --title t',
+    'gh issue comment 4 --body hi',
+    'gh issue list',
+    'gh api repos/o/r/issues/1/comments -f body=hi',
+    'gh api repos/o/r/issues/1/comments -F body=@f',
+    'gh api -X POST repos/o/r/issues',
+    'gh api --method PATCH repos/o/r/pulls/1',
+    'gh api --method=DELETE repos/o/r/issues/1',
+    'gh api repos/o/r/issues --input body.json',
+    'gh api graphql -f query=\'mutation { addComment(input: {}) { id } }\'',
+    `bash -c 'gh pr comment 3 --body "x"'`,
+    `/bin/zsh -lc "gh pr comment 3 -b x"`,
+    'cd repo && gh pr comment 3 -b x',
+  ])('%s is external', command => expect(isGhWrite(command)).toBe(true));
+
+  test.each([
+    'gh pr create --title t --body b',
+    'gh pr view 3',
+    'gh pr list --state open',
+    'gh pr checkout 3',
+    'gh pr diff 3',
+    'gh pr status',
+    'git push origin HEAD',
+    'git push -u origin feat/x && gh pr create --fill',
+    'gh api repos/o/r/pulls/3',
+    'gh api -X GET repos/o/r/pulls -f state=open',
+    'gh api graphql -f query=\'query { viewer { login } }\'',
+    'echo "gh issue is a word in a sentence"'.replace('gh issue', 'github'),
+    'npm test',
+  ])('%s is not', command => expect(isGhWrite(command)).toBe(false));
+});
+
+describe('request names', () => {
+  test('mcpIdentity reads each provider\'s naming', () => {
+    expect(mcpIdentity({ name: 'mcp__a_b__c__d' }, 'claude')).toEqual({ server: 'a_b', tool: 'c__d' });
+    expect(mcpIdentity({ name: 'Bash' }, 'claude')).toBeUndefined();
+    expect(mcpIdentity({ name: 'slack.search' }, 'codex')).toEqual({ server: 'slack', tool: 'search' });
+    expect(mcpIdentity({ name: 'CodexBash' }, 'codex')).toBeUndefined();
+    expect(mcpIdentity({ name: 'atlassian_getJiraIssue' }, 'opencode')).toEqual({ server: 'atlassian_getJiraIssue', tool: 'getJiraIssue' });
+    expect(mcpIdentity({ name: 'shell' }, 'opencode')).toBeUndefined();
+    expect(mcpIdentity({ name: 'whatever', mcp: { server: 's', tool: 't' } }, 'opencode')).toEqual({ server: 's', tool: 't' });
+  });
+
+  test('teamToolOf finds the team tools in each naming, and nothing else', () => {
+    expect(teamToolOf({ name: 'paseo_task_wait' })).toBe('task_wait');
+    expect(teamToolOf({ name: 'mcp__paseo__agent_card' })).toBe('agent_card');
+    expect(teamToolOf({ name: 'paseo.launch_member' })).toBe('launch_member');
+    expect(teamToolOf({ name: 'paseo_create_agent' })).toBeUndefined();
+    expect(teamToolOf({ name: 'mcp__github__task_send' })).toBeUndefined();
+  });
+
+  test('external-read globs match the tool, the whole name, or server_tool', () => {
+    const id = { server: 'slack', tool: 'slack_search_public' };
+    expect(isExternalRead(['slack_search_*'], { name: 'mcp__slack__slack_search_public' }, id)).toBe(true);
+    expect(isExternalRead(['mcp__slack__*search*'], { name: 'mcp__slack__slack_search_public' }, id)).toBe(true);
+    expect(isExternalRead(['slack_slack_search_public'], { name: 'x' }, id)).toBe(true);
+    expect(isExternalRead(['search*'], { name: 'x' }, id)).toBe(false);
+    expect(isExternalRead(['slack_send*'], { name: 'x' }, id)).toBe(false);
+    expect(isExternalRead([], { name: 'x' }, id)).toBe(false);
+  });
+});

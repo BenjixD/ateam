@@ -8,7 +8,9 @@ import type { RosterMember, Team } from '../projects';
 import { readTeamMeta, readWorkspaceTeam, teamMetaValue, type TeamMeta } from './meta';
 import { buildTeamPrompt } from './prompt';
 import type { TeamStore } from './store';
+import type { PolicyProvider } from './policy';
 import { baseProvider, ensureTeamProviders, isOpencode, toTeamProvider } from './providers';
+import { approvalSetup, needsStrictSetup } from './setup';
 import type { WindowManager } from './windows';
 
 export interface PluginSettingsValues {
@@ -62,7 +64,7 @@ export class TeamPlugin {
       metadata = { ...metadata, team: teamMetaValue({ project, label }) };
     }
     return {
-      config: await this.teamConfig(request.config, paseo),
+      config: await this.teamConfig(request.config, paseo, readTeamMeta(metadata)!),
       ...(request.env ? { env: request.env } : {}),
       metadata,
     };
@@ -75,8 +77,12 @@ export class TeamPlugin {
     return readWorkspaceTeam(workspace.metadata);
   }
 
-  /** The config on the member's team provider. Fails the creation when the providers cannot be set up: a member must not start with Paseo's tools. */
-  private async teamConfig(config: CreateRequest['config'], paseo: PaseoApi): Promise<CreateRequest['config']> {
+  /**
+   * The config on the member's team provider, with the provider settings the approval policy needs (setup.ts). Fails the
+   * creation when the providers cannot be set up, or the policy cannot be applied to this member: a member must not start with
+   * Paseo's tools, or able to act where the plugin would not see the request.
+   */
+  private async teamConfig(config: CreateRequest['config'], paseo: PaseoApi, meta: TeamMeta): Promise<CreateRequest['config']> {
     const provider = toTeamProvider(config.provider);
     if (!provider) {
       this.log(`provider ${config.provider} has no team provider: this member keeps Paseo's own agent tools`);
@@ -88,7 +94,13 @@ export class TeamPlugin {
     } catch (error) {
       throw new Error(`agent-teams could not set up its team providers: ${(error as Error).message}`);
     }
-    return provider === config.provider ? config : { ...config, provider };
+    const charter = this.deps.store.get(this.deps.store.idOf(meta.project))?.charter;
+    try {
+      const setup = approvalSetup(baseProvider(provider) as PolicyProvider, config, needsStrictSetup(meta.label === ORCHESTRATOR_LABEL, charter?.approval));
+      return { ...config, provider, ...(setup.modeId ? { modeId: setup.modeId } : {}), providerOptions: setup.providerOptions } as CreateRequest['config'];
+    } catch (error) {
+      throw new Error(`agent-teams did not start ${meta.label}: ${(error as Error).message}`);
+    }
   }
 
   private freeLabel(teamId: string, title: string, provider: string): string {

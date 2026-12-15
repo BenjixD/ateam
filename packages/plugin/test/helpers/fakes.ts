@@ -10,6 +10,8 @@ export interface FakeAgent {
   refreshes: number;
   metadata: Record<string, JsonValue>;
   setMetadataCalls: Array<Record<string, JsonValue>>;
+  /** What `timeline.refetch` returns, oldest first. */
+  timeline: Array<{ type: string; text?: string }>;
 }
 
 export interface FakePaseo {
@@ -48,6 +50,9 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
       send: async (text: string, options?: Record<string, unknown>) => {
         if (fake.sendError) throw fake.sendError;
         sends.push({ agentId: id, text, options });
+      },
+      timeline: {
+        refetch: async () => ({ entries: agent.timeline.map((item, index) => ({ item, seqStart: index + 1, seqEnd: index + 1 })) }),
       },
       respondToPermission: async ({ requestId, response }: { requestId: string; response: unknown }) => { permissionResponses.push({ agentId: id, requestId, response }); },
     };
@@ -97,7 +102,7 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
   const fake: FakePaseo = {
     api, agents, workspaces, calls, config, sends, permissionResponses,
     addAgent(id, options = {}) {
-      const agent: FakeAgent = { id, sessionId: options.sessionId === undefined ? `ses_${id}` : options.sessionId, sessionAfter: options.sessionAfter ?? 0, refreshes: 0, metadata: {}, setMetadataCalls: [] };
+      const agent: FakeAgent = { id, sessionId: options.sessionId === undefined ? `ses_${id}` : options.sessionId, sessionAfter: options.sessionAfter ?? 0, refreshes: 0, metadata: {}, setMetadataCalls: [], timeline: [] };
       agents.set(id, agent);
       return agent;
     },

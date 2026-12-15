@@ -108,7 +108,7 @@ describe('agent.create.before: members run on the team provider, without Paseo\'
 
   test('the orchestrator, which carries its team metadata already, is moved too', async () => {
     const result = await create({ provider: 'opencode', modeId: 'orchestrator', thinkingOptionId: 'medium', model: 'anthropic/claude-opus-5-5' }, teamMeta('orchestrator'));
-    expect(result.config).toEqual({ provider: 'opencode-team', modeId: 'orchestrator', thinkingOptionId: 'medium', model: 'anthropic/claude-opus-5-5' });
+    expect(result.config).toEqual({ provider: 'opencode-team', modeId: 'orchestrator', thinkingOptionId: 'medium', model: 'anthropic/claude-opus-5-5', providerOptions: { permission: 'ask', auto_accept: false } });
     expect(result.metadata).toEqual(teamMeta('orchestrator'));
   });
 
@@ -312,6 +312,22 @@ describe('agent.open.before: the team in the prompt', () => {
     expect(out.tools.map(t => t.name)).toEqual(['task_send', 'approve_team']);
     expect(out.appendSystemPrompt!.at(-1)).toContain(join(root, 'templates'));
     expect(out.appendSystemPrompt!.at(-1)).toContain('call approve_team');
+  });
+
+  test('the orchestrator is told to put the team to the user and what to do with a [team approval] prompt', async () => {
+    const text = (await plugin.onOpenBefore(openRequest({ metadata: teamMeta('orchestrator') }))).appendSystemPrompt!.at(-1)!;
+    expect(text).toContain('Propose one to the user in the conversation');
+    expect(text).toContain('The plugin checks that the user said yes');
+    expect(text).toContain('"[team approval]"');
+  });
+
+  test('a member is told it cannot post outside the team; the communicator that it may', async () => {
+    await plugin.onCreateAfter(member('c1', 'opencode', 'coder'), paseo.api);
+    store.update('big-change', team => { team.charter = buildCharter(parseTemplate(readFileSync(join(__dirname, '../../templates/full-team.md'), 'utf8')).template!); });
+    const coder = (await plugin.onOpenBefore(openRequest({ metadata: teamMeta('coder-1') }))).appendSystemPrompt!.at(-1)!;
+    expect(coder).toContain('is denied to you; only the communicator does it');
+    const communicator = (await plugin.onOpenBefore(openRequest({ metadata: teamMeta('communicator') }))).appendSystemPrompt!.at(-1)!;
+    expect(communicator).toContain('the only member that may post outside the team');
   });
 
   test('once there is a charter the orchestrator is told to keep within it', async () => {

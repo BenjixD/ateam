@@ -3,7 +3,9 @@ import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { buildCharter, markCharterMember } from '../teams';
+import { basename } from 'node:path';
 import { loadTemplate } from '../teams/templates';
+import { confirmedByUser } from './confirm';
 import { readTeamMeta } from './meta';
 import { APPROVE_TOOL } from './prompt';
 import type { TeamStore } from './store';
@@ -16,9 +18,9 @@ export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<st
   return defineAgentTool({
     name: APPROVE_TOOL,
     title: 'Approve the team',
-    description: 'Record the team the user approved: a template name from the templates folder, or the path of your adapted copy of one. Call it only after the user said yes to the proposal.',
+    description: 'Record the team the user approved: a template name from the templates folder, or the path of your adapted copy of one. Put the proposal to the user in the conversation first (name the template in it), end your turn, and call this after their yes: it checks that the user said yes and refuses otherwise.',
     input: z.object({ template: z.string().min(1).describe('A template name (feature-team), or the path of a draft file') }),
-    execute: async ({ template }, { agent }) => {
+    execute: async ({ template }, { agent, paseo }) => {
       const meta = readTeamMeta(agent.metadata);
       if (!meta || meta.label !== ORCHESTRATOR_LABEL) return { isError: true, text: `Only the orchestrator can call ${APPROVE_TOOL}.` };
       const id = store.idOf(meta.project);
@@ -27,6 +29,11 @@ export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<st
       if (team.charter) return { isError: true, text: `Team ${meta.project} already has the charter "${team.charter.template}". Changing it needs the user's yes and is not supported yet.` };
       try {
         const loaded = loadTemplate(template, await templatesDir());
+        if (!meta.unattended) {
+          const names = [...new Set([loaded.template.name, basename(template).replace(/\.md$/i, ''), template])];
+          const confirmation = await confirmedByUser(paseo, agent.id, names);
+          if (!confirmation.ok) return { isError: true, text: `Not approved: ${confirmation.reason}` };
+        }
         const charter = buildCharter(loaded.template, loaded.base, now().toISOString());
         store.update(id, current => {
           current.charter = charter;
