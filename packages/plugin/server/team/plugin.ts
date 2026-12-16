@@ -275,6 +275,7 @@ export class TeamPlugin {
       meta: { ...meta, project: team?.name ?? meta.project },
       team,
       teamFile: this.deps.store.teamFilePath(team?.id ?? this.deps.store.idOf(meta.project)),
+      adopted: isOrchestrator && Boolean(team?.orchestrator),
       templatesDir: await this.deps.templatesDir(),
     });
     const tools = [

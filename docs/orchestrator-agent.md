@@ -1,6 +1,6 @@
 # Orchestrator agent
 
-The `orchestrator` opencode agent is [`packages/plugin/agents/orchestrator.md`](../packages/plugin/agents/orchestrator.md). `agent-teams agent install` links it into `~/.config/opencode/agents/` and puts an `agent-teams` command in `~/.local/bin`; `agent-teams agent remove` takes both away again (see the README). `team start` opens an opencode orchestrator in this agent's mode (`--mode orchestrator`, the default), so a team needs it too.
+The `orchestrator` opencode agent is [`packages/plugin/agents/orchestrator.md`](../packages/plugin/agents/orchestrator.md). `agent-teams agent install` links it into `~/.config/opencode/agents/` and puts an `agent-teams` command in `~/.local/bin`; `agent-teams agent remove` takes both away again (see the README). `team start --spawn` opens an opencode orchestrator in this agent's mode (`--mode orchestrator`, the default), so a spawned team needs it too. An adopted session keeps the mode the user chose; the `team-start` skill carries the same adoption steps for it.
 
 ## Why a body at all
 
@@ -8,8 +8,12 @@ Inside a team the plugin already puts the routing rules in the orchestrator's pr
 
 ## The three paragraphs
 
-The first two are the plugin's routing rules. The third is only for a plain session (design D9): it asks for the project folder, the template and the task on the user's first message, writes the task to `~/.local/state/agent-teams/requests/`, and hands off with `agent-teams team start ... --task-file`; the new orchestrator opens in its own pane and proposes the team there. A team's orchestrator has `launch_member`, so it skips the third paragraph and follows its first prompt.
+The first two are the plugin's routing rules. The third is only for a plain session (design D9, 6.7): this session becomes the orchestrator. It asks for the template and the task on the user's first message (not a folder: the team gets `~/.agent-teams/projects/<id>`), writes the task to `~/.agent-teams/requests/`, and runs `agent-teams team adopt [<template>] --task-file <file>`. That makes the folder and imports nothing. The session then calls the `session.move` tool to move itself to the folder and ends its turn. On the next message it runs `team adopt` again, which imports the session into Paseo as the orchestrator and checks the binding; the team's tools arrive with the turn after, and the same conversation proposes the team. Nothing is handed off and no pane opens. A team's orchestrator has `launch_member`, so it skips the third paragraph and follows its prompt from the plugin (for an adopted session that prompt also says what being the user's own session means: notices wait for the user's next message or `task_wait`, and `approve_team` accepts only a yes given after the adoption).
 
 ## What it replaces
 
 The old orchestrator relied on the iterm-mcp server instructions plus `iterm-fanout`, `iterm-project-status` and `iterm-project-teardown`. With iterm-mcp 2.0 those go away; the skills and this agent take their place.
+
+## Why it says it in turns
+
+Paseo only reaches a session whose folder is the import's `--cwd`, and `session.move` only takes effect after the turn that asked for it. So adopting is three turns, and the agent file spells them out: move, finish, tools. It also tells the model never to reload or restart its own session (a reload interrupts the running turn), to use `team attach` when a team's session lost its tools, and that `team start --spawn` (a separate orchestrator in a new pane) is only for when the user asks for it. Claude Code and Codex sessions do not adopt themselves; the `team-start` skill sends them to `--spawn`.

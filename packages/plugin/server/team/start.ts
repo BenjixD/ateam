@@ -48,8 +48,8 @@ export function firstPrompt(template: string | undefined, task?: string): string
   const request = task?.trim();
   if (!template && !request) return undefined;
   const propose = template
-    ? `The user started this team with the template "${template}". Read it in the templates folder from your instructions, tell the user in a few lines who is on it and what you would change for this project, and ask for their approval. Only after their yes, call approve_team with the template name.`
-    : 'Pick the template that fits from the templates folder in your instructions, tell the user in a few lines who would be on the team and what you would change, and ask for their approval. Only after their yes, call approve_team with the template name.';
+    ? `The user started this team with the template "${template}". Read it as your instructions describe (INDEX.md, then \`agent-teams templates show\`), tell the user in a few lines who is on it and what you would change for this project, and ask for their approval. Only after their yes, call approve_team with the template name.`
+    : 'Pick the template that fits from the INDEX.md in your instructions (`agent-teams templates show <name>` prints one), tell the user in a few lines who would be on the team and what you would change, and ask for their approval. Only after their yes, call approve_team with the template name.';
   return [request ? `The user's request, passed on by the session that started this team:\n\n${request}` : undefined, propose].filter(Boolean).join('\n\n');
 }
 

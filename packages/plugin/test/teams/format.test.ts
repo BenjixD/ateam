@@ -18,7 +18,7 @@ describe('shipped templates', () => {
     expect(parsed.template!.members.length).toBeGreaterThan(0);
   });
 
-  test('full-team expands to nine members with the user\'s models and agents', () => {
+  test('full-team expands to nine members, with no model or agent pinned', () => {
     const { template } = parseTemplate(readFileSync(join(SHIPPED, 'full-team.md'), 'utf8'));
     expect(template!.members.map(m => m.id)).toEqual([
       'coder-1', 'coder-2', 'coder-3', 'researcher', 'research-adversary', 'communicator', 'reviewer-1', 'reviewer-2', 'watcher',
@@ -27,9 +27,10 @@ describe('shipped templates', () => {
     expect(byId['coder-2']).toMatchObject({ kind: 'developer', worktree: true, role: expect.stringContaining('work package') });
     expect(byId['coder-2'].agent).toBeUndefined();
     expect(byId['coder-2'].context).toContain('Own only the files your task lists');
-    expect(byId['reviewer-2']).toMatchObject({ model: 'openai/gpt-5.6-sol', agent: 'opencode', checks: ['coder-1', 'coder-2', 'coder-3'] });
+    expect(byId['reviewer-2']).toMatchObject({ checks: ['coder-1', 'coder-2', 'coder-3'] });
+    expect(template!.members.filter(m => m.model || m.agent)).toEqual([]);
     expect(byId['research-adversary']).toMatchObject({ kind: 'research', checks: ['researcher'] });
-    expect(byId['watcher']).toMatchObject({ kind: 'watcher', agent: 'opencode' });
+    expect(byId['watcher']).toMatchObject({ kind: 'watcher' });
     expect(template).toMatchObject({ approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
     expect(template!.rules).toContain('Only the communicator posts to Slack or Atlassian');
   });

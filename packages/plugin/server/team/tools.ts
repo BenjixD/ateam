@@ -37,12 +37,19 @@ export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<st
           if (!confirmation.ok) return { isError: true, text: `Not approved: ${confirmation.reason}` };
         }
         const charter = buildCharter(loaded.template, loaded.base, now().toISOString());
+        // The yes was checked after an await: a second call that got here first has already approved a charter, and one yes approves one.
+        let already: string | undefined;
         store.update(id, current => {
+          if (current.charter) {
+            already = current.charter.template;
+            return;
+          }
           current.charter = charter;
           for (const member of current.members) {
             if (member.label !== ORCHESTRATOR_LABEL) markCharterMember(charter, member.label, 'active', undefined, member);
           }
         });
+        if (already) return { isError: true, text: `Team ${team.name} already has the charter "${already}".` };
         const members = charter.members.map(member => `${member.id} (${member.state})`).join(', ');
         return { text: `Charter "${charter.template}" approved with ${charter.members.length} members: ${members}. TEAM.md: ${store.teamFilePath(id)}.` };
       } catch (error) {

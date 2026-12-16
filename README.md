@@ -16,7 +16,7 @@ Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchest
 | --- | --- |
 | [`docs/design.md`](docs/design.md) | The design: target shape, why a Paseo plugin, panes, tasks, approvals, remote members, what moves out of iterm-mcp, phases, open decisions |
 | [`docs/spikes.md`](docs/spikes.md) | The questions to answer on a Mac before building, with steps and a results table; how to set up a second daemon for the remote spikes and the live check |
-| [`packages/plugin/`](packages/plugin) | The Paseo plugin: charter and templates (ported from iterm-mcp), `team start` and `team end`, pane hooks, charter in prompts, tasks (A2A data model) and the task tools, `launch_member`, worktrees, retire and resume, members on connected hosts |
+| [`packages/plugin/`](packages/plugin) | The Paseo plugin: charter and templates (ported from iterm-mcp), `team adopt`, `team attach`, `team start --spawn` and `team end`, pane hooks, charter in prompts, tasks (A2A data model) and the task tools, `launch_member`, worktrees, retire and resume, members on connected hosts |
 | [`packages/plugin/skills/`](packages/plugin/skills) | `team-start`, `team-status` and `team-end`, the skills `agent-teams skills install` installs |
 | [`packages/plugin/agents/orchestrator.md`](packages/plugin/agents/orchestrator.md) | The `orchestrator` opencode agent, installed by `agent-teams agent install` |
 | [`docs/orchestrator-agent.md`](docs/orchestrator-agent.md) | Why the orchestrator agent says what it says |
@@ -37,21 +37,21 @@ node dist/agent-teams.mjs agent install    # the `orchestrator` opencode agent, 
 agent-teams skills install                 # team-start, team-status, team-end
 ```
 
-After that, a plain opencode chat in `orchestrator` mode asks for the project folder, the template and the task on your first message and starts the team with `agent-teams team start` (see [Orchestrator agent](#orchestrator-agent)).
+After that, a plain opencode chat in `orchestrator` mode asks for the template and the task on your first message and then adopts itself as the team's orchestrator with `agent-teams team adopt` (see [Adopting your session](#adopting-your-session) and [Orchestrator agent](#orchestrator-agent)).
 
-The plugin looks for the iterm-mcp CLI at `/Users/benjaminzhao/projects/iterm-mcp/build/index.js`. The path is the `itermCli` plugin setting, but a setting can only be edited from a plugin settings screen and this plugin has none yet, so for another path change `DEFAULT_ITERM_CLI` in `packages/plugin/shared/settings.ts`. Sample templates are installed in `~/.config/agent-teams/templates` (`$XDG_CONFIG_HOME` is honoured; the `templatesFolder` setting overrides it, with the same caveat).
+The plugin looks for the iterm-mcp CLI at `/Users/benjaminzhao/projects/iterm-mcp/build/index.js`. The path is the `itermCli` plugin setting, but a setting can only be edited from a plugin settings screen and this plugin has none yet, so for another path change `DEFAULT_ITERM_CLI` in `packages/plugin/shared/settings.ts`. The team templates are built in. A file in `~/.config/agent-teams/templates` (`$XDG_CONFIG_HOME` is honoured; the `templatesFolder` setting overrides the folder, with the same caveat) overrides the built-in of the same name, and the plugin writes `INDEX.md` there listing both. `agent-teams templates list`, `show <name>` and `copy <name> [--to <folder>]` read them and copy one out to edit.
 
-Paseo 0.20.3 has no way for a plugin to add a CLI command, so `team start` is a small separate command that talks to the running daemon:
+Paseo 0.20.3 has no way for a plugin to add a CLI command, so `team adopt`, `team start` and `team end` are a small separate command that talks to the running daemon. `team start --spawn` is the earlier way, and no longer the default: it makes a new orchestrator in its own pane (for unattended and eval runs, Claude Code and Codex orchestrators, and sessions that cannot be adopted):
 
 ```sh
 cd ~/my-project
-node /path/to/agent-teams/packages/plugin/dist/agent-teams.mjs team start feature-team
+node /path/to/agent-teams/packages/plugin/dist/agent-teams.mjs team start --spawn feature-team
 #   --provider claude|codex   pane-less orchestrator (default: opencode, Opus 5.5, medium, in a pane)
 #   --project <name> --dir <path> --model --mode --thinking --url
 #   --unattended              the eval only: approve_team does not wait for your yes
 ```
 
-This makes a workspace and an orchestrator with its pane, and the orchestrator proposes the template. Team members run on `opencode-team`, `claude-team` and `codex-team`, provider profiles the plugin adds to the Paseo config: they are the built-in providers without Paseo's own agent tools (`create_agent`, `send_agent_prompt`, ...), so a member cannot launch or message agents outside the plugin's rules. Agents outside a team, and the daemon's tool settings, are not changed. Any agent you create in that workspace joins the team (`paseo run --workspace <id> --title coder-1 --provider opencode`): an opencode member gets a pane in the team's group that closes when it is archived, Claude and Codex members get none. Team state is in `~/.local/state/agent-teams/teams/<team>/` (`TEAM.md`, `team.json`, `tasks/`, `events.jsonl`, `a2a-log.md`).
+This makes a workspace and a new orchestrator with its pane, and the orchestrator proposes the template. Team members run on `opencode-team`, `claude-team` and `codex-team`, provider profiles the plugin adds to the Paseo config: they are the built-in providers without Paseo's own agent tools (`create_agent`, `send_agent_prompt`, ...), so a member cannot launch or message agents outside the plugin's rules. Agents outside a team, and the daemon's tool settings, are not changed. Any agent you create in that workspace joins the team (`paseo run --workspace <id> --title coder-1 --provider opencode`): an opencode member gets a pane in the team's group that closes when it is archived, Claude and Codex members get none. Team state is in `~/.agent-teams/teams/<id>/` (`TEAM.md`, `team.json`, `tasks/`, `events.jsonl`, `a2a-log.md`), and the team's folder is `~/.agent-teams/projects/<id>`; `<id>` is a UUID. Teams from before this are still read from `~/.local/state/agent-teams/teams/<team>/`, and `agent-teams team migrate` moves them.
 
 ### Tasks
 
@@ -59,7 +59,7 @@ Members work through tasks, not through Paseo's agent tools. The orchestrator st
 
 ### Approvals
 
-The charter's `approval` mode (`approve-all`, `orchestrator-only`, `everywhere`) is applied in `agent.permission.before`: the plugin allows a request, denies it, or leaves it to you in Paseo and in the opencode pane. Only the communicator may post outside the team (Slack, Jira, Confluence through `externalTools`, and `gh pr comment`, `gh pr review`, `gh issue`, `gh api` writes); it asks you first unless the charter says `external: auto` and the destination is approved. Every other member is denied. When a member waits for you, the orchestrator gets a `[team approval]` prompt and tells you; it cannot answer for you. The orchestrator is created with the mode too (its own shell and edit prompts go to you under the default `orchestrator-only`). `approve_team` refuses until you have said yes to the proposal in the orchestrator's conversation. For this the plugin sets provider options on team members (opencode `permission: ask`; Claude `default` mode with ask rules; Codex `auto`), and does not start a member whose provider settings would hide requests (Claude `bypassPermissions`, Codex `full-access`). The table and the reasons are in `docs/design.md` 6.3. `team start --unattended` skips the yes check, for the eval only.
+The charter's `approval` mode (`approve-all`, `orchestrator-only`, `everywhere`) is applied in `agent.permission.before`: the plugin allows a request, denies it, or leaves it to you in Paseo and in the opencode pane. Only the communicator may post outside the team (Slack, Jira, Confluence through `externalTools`, and `gh pr comment`, `gh pr review`, `gh issue`, `gh api` writes); it asks you first unless the charter says `external: auto` and the destination is approved. Every other member is denied. When a member waits for you, the orchestrator gets a `[team approval]` prompt and tells you; it cannot answer for you. A spawned orchestrator is created with the mode too (its own shell and edit prompts go to you under the default `orchestrator-only`). An adopted session keeps your own opencode permission rules instead, plus an allowlist the plugin answers: the team's tools, read-only tools, iterm-mcp's read tools and read-only shell such as `git status`, `git log`, `git diff` and `gh pr view`. `approve_team` refuses until you have said yes to the proposal in the orchestrator's conversation (for an adopted session, a yes after the adoption: earlier turns do not count). For this the plugin sets provider options on team members (opencode `permission: ask`; Claude `default` mode with ask rules; Codex `auto`), and does not start a member whose provider settings would hide requests (Claude `bypassPermissions`, Codex `full-access`). The table and the reasons are in `docs/design.md` 6.3. `team start --spawn --unattended` skips the yes check, for the eval only.
 
 ### Worktrees, retire and resume
 
@@ -71,7 +71,7 @@ When a member completes its task and has nothing else open, the plugin applies t
 agent-teams team end [<project>]      # or the orchestrator's end_team tool
 ```
 
-Ends the team: every member retires under the same checks, what could not be closed is listed with the reason (exit 1; the team keeps running), and when everyone closed the team's workspace is archived. A worktree with uncommitted or unpushed work is never deleted. `HISTORY.md` in the team's folder gets a line for each retire and for the end.
+Ends the team (an adopted session is unbound and is a plain session again; the folder and `HISTORY.md` stay): every member retires under the same checks, what could not be closed is listed with the reason (exit 1; the team keeps running), and when everyone closed the team's workspace is archived. A worktree with uncommitted or unpushed work is never deleted. `HISTORY.md` in the team's folder gets a line for each retire and for the end.
 
 ### Remote members
 
@@ -87,6 +87,30 @@ worktree: no
 ```
 
 `launch_member` takes `host` and `cwd` as well and overrides the charter. A member on a host is recorded by the host's server id and agent id, and the plugin follows its timeline from here: its first prompt carries the charter (it cannot read `TEAM.md` and has no task tools), each task is a prompt, and when its turn ends its final message becomes the task's result, so the orchestrator uses `task_send` and `task_wait` as for any member. Retire, `resume_member` and `team end` work the same, through the host; the retire policy and the approval policy apply as for a local member, except that the policy answers a request after the host has raised it (the host's hooks never run here). What does not work: a worktree for a remote member (refused: use `worktree: false`), a pane, task tools for the member (it answers by its final message and cannot send tasks), and noticing an agent you archive by hand on the host. The plugin adds the team providers to the host's configuration (`opencode-team`, ...) and does not start the member if it cannot. Each remote agent leaves a workspace on its host; archive them in Paseo there. Details, and what it does not cover, are in `docs/design.md` 6.5; to try it without a second machine, `docs/spikes.md` ("A second daemon").
+### Adopting your session
+
+The session you talk to is the orchestrator: it is not replaced and not handed off. For opencode:
+
+```sh
+agent-teams team adopt [<template>] --task-file <file>   # turn 1: makes ~/.agent-teams/projects/<id>, prints it, imports nothing
+#   the session moves itself to that folder (opencode's session.move tool) and asks you to send a message
+agent-teams team adopt                                   # turn 2, in the new folder: imports the session into Paseo as the orchestrator and checks it
+agent-teams team attach [<id>]                           # later, after a Paseo or opencode restart: rebind and verify
+agent-teams team migrate                                 # copy teams from ~/.local/state/agent-teams to ~/.agent-teams/teams
+#   --dir <folder> instead of the default folder; $HOME, the current folder and temp folders are refused unless --allow-dir
+```
+
+In practice you tell the `orchestrator` session what you want, answer its question about the template, send one more message when it asks, and its team tools are there on the turn after. The same conversation proposes the team and you say yes there. Things to know:
+
+- **The session moves.** Paseo's tools reach a session only through the folder it works in, so the session moves to the team's folder (`~/.agent-teams/projects/<id>`) and works from there. Your repositories are not touched; members get their own worktrees.
+- **One reopen at most.** Tools arrive on the turn after the adoption. If they do not, reopen the session; `team attach` brings them back after a restart.
+- **Permissions.** Your own opencode permission rules apply, with an allowlist for the team's tools and read-only lookups (6.3 in `docs/design.md`). The charter's approval mode governs the members as before.
+- **One interactive terminal.** Use one terminal to talk to the session. A second one that only watches is fine; a second one that also sends messages can race approvals.
+- **Notices.** Member approvals and task news reach your session with your next message (or the orchestrator's next `task_wait`), not in the middle of a draft.
+- **If Paseo is down,** an adopted session's own turns can fail until the daemon is back, because Paseo's bridge in opencode does not catch that error. Start Paseo again, then `team attach`. This needs a fix in Paseo, and is not done here.
+- **Claude Code and Codex** keep the hand-off: `team start --spawn --provider claude|codex`. Making their live sessions the orchestrator would need an import path, a tool path and notices that land in the session; that is untried.
+- `team end` returns the session to a plain one.
+
 ### Skills
 
 ```sh
@@ -103,7 +127,7 @@ agent-teams agent install [--dir <agents folder>] [--bin <folder>] [--no-bin] [-
 agent-teams agent remove  [--dir ...] [--bin ...]
 ```
 
-Links `packages/plugin/agents/orchestrator.md` into `~/.config/opencode/agents/` (`$XDG_CONFIG_HOME` is honoured), so a `git pull` updates it, and writes an `agent-teams` command into `~/.local/bin` that runs this checkout's `dist/agent-teams.mjs` (it says so if that folder is not on your PATH). `team start` opens its opencode orchestrator in this agent's mode, so install it before starting a team. It never overwrites an `orchestrator.md` or an `agent-teams` command it did not write (`--force` does); `--copy` copies the agent instead of linking it. In a plain session the agent asks you to set up a team and hands off with `team start`; a team's orchestrator gets the same routing rules from the plugin. Why it says what it says: `docs/orchestrator-agent.md`.
+Links `packages/plugin/agents/orchestrator.md` into `~/.config/opencode/agents/` (`$XDG_CONFIG_HOME` is honoured), so a `git pull` updates it, and writes an `agent-teams` command into `~/.local/bin` that runs this checkout's `dist/agent-teams.mjs` (it says so if that folder is not on your PATH). `team start --spawn` opens its separate opencode orchestrator in this agent's mode, so install it before spawning a team; adopting a session does not need it, but the agent is what walks a plain session through the adoption. It never overwrites an `orchestrator.md` or an `agent-teams` command it did not write (`--force` does); `--copy` copies the agent instead of linking it. In a plain session the agent asks you to set up a team and adopts the session with `team adopt`; a team's orchestrator gets the same routing rules from the plugin. Why it says what it says: `docs/orchestrator-agent.md`.
 
 ### Evals
 
