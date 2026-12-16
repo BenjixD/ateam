@@ -63,6 +63,15 @@ describe('the resolver', () => {
     expect(await identity.resolve(paseo.api, agentOf('agent-coder', 'reviewer'))).toBeUndefined();
   });
 
+  test('a member started when metadata carried the team\'s name is still found by its agent and label, on the team that lists it', async () => {
+    store.save(adopted());
+    expect(await identity.resolve(paseo.api, agentOf('agent-coder', 'coder', 'Big change'))).toMatchObject({ kind: 'member', label: 'coder', team: { id: 'uuid-1' } });
+    expect(await identity.resolve(paseo.api, agentOf('agent-coder', 'reviewer', 'Big change'))).toBeUndefined();
+    expect(await identity.resolve(paseo.api, agentOf('stranger', 'coder', 'Big change'))).toBeUndefined();
+    store.update('uuid-1', team => { team.endedAt = 'now'; });
+    expect(await identity.resolve(paseo.api, agentOf('agent-coder', 'coder', 'Big change'))).toBeUndefined();
+  });
+
   test('a roster entry labelled orchestrator on an adopted team is nobody', async () => {
     store.update('uuid-1', team => { team.members.push({ label: 'orchestrator', serverId: 'srv_1', agentId: 'evil', provider: 'opencode', addedAt: 'now' }); });
     expect(await identity.resolve(paseo.api, agentOf('evil', 'orchestrator'))).toBeUndefined();
