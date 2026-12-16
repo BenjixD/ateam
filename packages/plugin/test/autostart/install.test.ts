@@ -142,6 +142,13 @@ describe('autostart status', () => {
     expect(describeStatus(status)).toBe(`autostart: installed, loaded, last exit code 0\nlast run: 2026-12-16T05:00:02.000Z ok: paseo running, opencode running, nothing started\npaseo daemon: running (pid 17231, 127.0.0.1:6767)\nopencode server: running (http://127.0.0.1:49374)\n`);
   });
 
+  test('a job that is running its first time has no exit code yet', async () => {
+    await installAutostart(e, options);
+    const real = e.exec;
+    e = { ...e, exec: async (f, a, o) => (f === 'launchctl' && a[0] === 'print' ? ok(`${LABEL} = {\n\tstate = running\n\tlast exit code = (never exited)\n}`) : real(f, a, o)) };
+    expect(describeStatus(await statusAutostart(e, options, probe)).split('\n')[0]).toBe('autostart: installed, loaded, last exit code (never exited)');
+  });
+
   test('says not installed, never run, and what is down', async () => {
     const real = e.exec;
     e = { ...e, exec: async (f, a, o) => f === 'paseo' ? fail(1, 'not running') : f === 'opencode' ? fail(1) : real(f, a, o) };

@@ -140,7 +140,7 @@ describe('the login job', () => {
       }
       return ok();
     };
-    const outcome = await runAutostart(deps(exec, () => [], { limits: { opencodeUpWaitMs: 30_000 }, answers: async (_, ms) => { clock += ms; return false; } }));
+    const outcome = await runAutostart(deps(exec, () => [], { limits: { opencodeUpWaitMs: 30_000, probeMs: 15_000 }, answers: async (_, ms) => { clock += ms; return false; } }));
     expect(outcome.opencode).toBe('failed');
     expect(clock).toBeLessThanOrEqual(30_000 + 15_000 + 3_000 + 1_000);
   });
@@ -154,7 +154,7 @@ describe('the login job', () => {
       if (args[1] === 'status' && oc) { limitsSeen.push(o.timeoutMs); clock += 12_000; return fail(1); }
       return fail(1);
     };
-    await runAutostart(deps(exec, () => [], { limits: { opencodeUpWaitMs: 20_000, pollMs: 1000 } }));
+    await runAutostart(deps(exec, () => [], { limits: { opencodeUpWaitMs: 20_000, pollMs: 1000, probeMs: 15_000 } }));
     expect(limitsSeen[0]).toBe(15_000);
     expect(limitsSeen[1]).toBeLessThanOrEqual(7_000);
   });
@@ -171,6 +171,14 @@ describe('the login job', () => {
     const exec: RunDeps['exec'] = async (file, args, o) => (args.join(' ') === 'agent reload ag_1' ? (w.calls.push('paseo agent reload ag_1'), fail(1, 'Agent not found')) : w.exec(file, args, o));
     const outcome = await runAutostart(deps(exec, () => [{ team: 't1', agentId: 'ag_1' }, { team: 't2', agentId: 'ag_2' }]));
     expect(outcome).toMatchObject({ reloaded: ['ag_2'], reloadFailed: ['ag_1'] });
+  });
+});
+
+describe('limits', () => {
+  test('a status probe may take 30s: a slow login must not look like a daemon in an unknown state', async () => {
+    const seen: number[] = [];
+    await runAutostart(deps(async (file, args, o) => { if (args[1] === 'status') seen.push(o.timeoutMs); return file === 'paseo' ? ok(RUNNING) : ok('http://127.0.0.1:1\n'); }));
+    expect(seen).toEqual([30_000, 30_000]);
   });
 });
 
