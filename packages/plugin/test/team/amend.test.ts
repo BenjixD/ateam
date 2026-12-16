@@ -34,7 +34,7 @@ describe('amendCharter', () => {
     expect(run({ op: 'add', id: 'helper', role: 'x', checks: ['ghost'] })).toThrow('ghost is not');
     expect(run({ op: 'add', id: 'helper', role: 'x', agent: 'claude', model: 'openai/gpt-5.6' })).toThrow("agent claude can't run");
     expect(run({ op: 'add', id: 'helper', role: 'x', kind: 'boss' })).toThrow('must be one of');
-    expect(() => amendCharter(charterOf(), roster(), [{ op: 'add', id: 'a', role: 'x' }, { op: 'add', id: 'a', role: 'y' }])).toThrow('already on the team');
+    expect(() => amendCharter(charterOf(), roster(), [{ op: 'add', id: 'a', role: 'x' }, { op: 'add', id: 'a', role: 'y' }])).toThrow('appears twice');
     expect(() => amendCharter(charterOf(), roster(), [])).toThrow('No changes');
     expect(() => amendCharter(charterOf(), roster(), Array.from({ length: 7 }, (_, i) => ({ op: 'add' as const, id: `h${'abcdefg'[i]}`, role: 'x' })))).toThrow('At most 6');
   });
