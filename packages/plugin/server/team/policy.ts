@@ -43,6 +43,8 @@ export type RequestClass =
   | { kind: 'gh-write' }
   /** A request the provider only raises because the plugin made it ask (opencode's reads): never the user's business. */
   | { kind: 'quiet' }
+  /** A read-only shell command (`git status`, `gh pr view`) or a read tool of iterm-mcp: the orchestrator's safe list. */
+  | { kind: 'safe-read'; what: 'shell' | 'iterm' }
   /** Everything else the provider asked about: a shell command, an edit, a directory outside the workspace, another MCP tool. */
   | { kind: 'action'; what: 'shell' | 'edit' | 'external-directory' | 'mcp' | 'other' };
 
@@ -65,6 +67,26 @@ const QUIET: Record<PolicyProvider, ReadonlySet<string>> = {
   claude: new Set(['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', 'NotebookRead', 'BashOutput', 'KillShell', 'Task', 'Agent']),
   codex: new Set(),
 };
+
+/** iterm-mcp tools that only look at panes. */
+const ITERM_READ_TOOLS: ReadonlySet<string> = new Set(['list_sessions', 'read_terminal_output', 'wait_for_sessions']);
+
+const SAFE_GIT = /^git(?:\s+-C\s+\S+)?\s+(?:status|log|diff|show|rev-parse|ls-files|ls-remote|blame|describe|shortlog|cat-file|worktree\s+list|remote(?:\s+-v)?|branch(?:\s+(?:-a|-r|-v|-vv|--list|--show-current))?|stash\s+list|config\s+--get\S*)(?:\s|$)/;
+const SAFE_GH = /^gh\s+(?:pr\s+(?:view|diff|list|status|checks)|run\s+(?:view|list)|repo\s+view|auth\s+status)(?:\s|$)/;
+const SAFE_PLAIN = /^(?:pwd|ls|date|whoami)(?:\s|$)/;
+/** Flags that make an otherwise read-only git command write a file or run another program. */
+const UNSAFE_FLAGS = /(?:^|\s)(?:--output(?:=|\s|$)|-o\s|--ext-diff|--textconv|--exec|--open-files-in-pager|-c\s|--config)/;
+
+/**
+ * Whether a shell command only reads: one simple command from a short list (git status, log, diff, show and the like; gh pr
+ * view, diff, list, checks; pwd, ls), with no pipe, redirection, substitution or second command. Anything else is not safe.
+ */
+export function isReadOnlyShell(text: string): boolean {
+  const command = text.trim();
+  if (!command || /[;&|<>`$()\n\\]/.test(command)) return false;
+  if (UNSAFE_FLAGS.test(command)) return false;
+  return SAFE_GIT.test(command) || SAFE_GH.test(command) || SAFE_PLAIN.test(command);
+}
 
 const CLAUDE_EDITS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 
@@ -147,6 +169,17 @@ export function isGhWrite(text: string): boolean {
   return false;
 }
 
+const isShellRequest = (name: string, provider: PolicyProvider) =>
+  (provider === 'opencode' && (name === 'shell' || name === 'bash')) || (provider === 'claude' && name === 'Bash') || (provider === 'codex' && name === 'CodexBash');
+
+/** The command a shell request runs: the command alone, not its title or description. */
+function shellCommand(request: Pick<PolicyRequest, 'input' | 'detail'>): string {
+  const input = request.input as Record<string, unknown> | undefined;
+  const detail = request.detail as Record<string, unknown> | undefined;
+  const found = [input?.command, input?.cmd, detail?.command].find(value => typeof value === 'string' || Array.isArray(value));
+  return Array.isArray(found) ? found.filter(part => typeof part === 'string').join(' ') : typeof found === 'string' ? found : '';
+}
+
 export function classify(request: PolicyRequest, provider: PolicyProvider, rules: Pick<PolicyRules, 'externalTools' | 'externalRead'>): RequestClass {
   const team = teamToolOf(request);
   if (team) return { kind: 'team-tool', tool: team };
@@ -156,8 +189,10 @@ export function classify(request: PolicyRequest, provider: PolicyProvider, rules
     return { kind: 'external', ...identity, read: isExternalRead(rules.externalRead, request, identity), services: serverServices(identity.server) };
   }
   if (isGhWrite(commandText(request))) return { kind: 'gh-write' };
+  if (identity && /^iterm-mcp$/i.test(identity.server) && ITERM_READ_TOOLS.has(identity.tool)) return { kind: 'safe-read', what: 'iterm' };
   if (identity) return { kind: 'action', what: 'mcp' };
   if (QUIET[provider].has(request.name)) return { kind: 'quiet' };
+  if (isShellRequest(request.name, provider) && isReadOnlyShell(shellCommand(request))) return { kind: 'safe-read', what: 'shell' };
   if (provider === 'opencode') {
     if (request.name === 'edit') return { kind: 'action', what: 'edit' };
     if (request.name === 'external_directory') return { kind: 'action', what: 'external-directory' };
@@ -187,7 +222,9 @@ function communicatorPosts(rules: PolicyRules, services: readonly DestinationSer
 
 /** The table of design 6.3: what happens to one request. */
 export function decide(request: PolicyRequest, who: { provider: PolicyProvider; role: PolicyRole }, rules: PolicyRules): Verdict {
-  const cls = classify(request, who.provider, rules);
+  const found = classify(request, who.provider, rules);
+  // The safe list is the orchestrator's: it is the user's own session, whose own permission settings decide the rest. For a member a read-only command is an action like any other.
+  const cls: RequestClass = found.kind === 'safe-read' && who.role !== 'orchestrator' ? { kind: 'action', what: found.what === 'iterm' ? 'mcp' : 'shell' } : found;
   const allow = (reason: string): Verdict => ({ action: 'allow', class: cls, reason });
   const user = (reason: string): Verdict => ({ action: 'user', class: cls, reason });
   const deny = (reason: string, message: string): Verdict => ({ action: 'deny', class: cls, reason, message });
@@ -199,6 +236,8 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       return user('a plan, question or mode change is the user\'s to answer');
     case 'quiet':
       return allow('read-only: the provider does not ask about it');
+    case 'safe-read':
+      return allow('read-only: on the orchestrator\'s safe list');
     case 'external':
       if (cls.read) return allow('matches external-read');
       if (who.role === 'orchestrator') return user('the orchestrator\'s posts always go to the user');

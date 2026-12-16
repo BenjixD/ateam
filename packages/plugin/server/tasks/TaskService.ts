@@ -468,7 +468,9 @@ export class TaskService {
   async wait(caller: Caller, args: Args, signal?: AbortSignal) {
     this.presence.waitStarted(caller.agentId);
     try {
-      const result = await this.waiter.wait(caller, args, signal);
+      // Notices already waiting for the orchestrator are news: it gets them now rather than after the whole wait.
+      const waiting = caller.label === ORCHESTRATOR_LABEL && this.notices.pending(caller.team.id).length > 0;
+      const result = await this.waiter.wait(caller, waiting ? { ...args, timeoutSeconds: 0 } : args, signal);
       this.markRead(caller, result.changed.map(task => task.id));
       const notes = this.drainNotes(caller);
       return notes.length ? { ...result, notes } : result;
