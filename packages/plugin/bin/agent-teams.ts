@@ -8,18 +8,37 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
+import { runAdopt, runActivate, runAttach, runMigrate, type CliResult } from '../server/adopt/command';
+import { checkProjectDir } from '../server/adopt/dirs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { projectDir, slugify } from '../server/shared';
 import { runTemplates } from '../server/teams/command';
 import { startTeam, type OrchestratorProvider } from '../server/team/start';
 import { agentsDirOf, defaultBinDir, installAgent, onPath, removeAgent } from '../server/agent/install';
 import { describeResults, installSkills, removeSkills, SKILL_TARGETS, skillsDirOf, type SkillTarget } from '../server/skills/install';
 
-const USAGE = `Usage: agent-teams team start [<template>] [options]
+const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the session you are in becomes the orchestrator)
+       agent-teams team attach [<team id>] [--session <ses_...>] [--url <ws-url>] [--json]
+       agent-teams team start [<template>] [--spawn] [options]
        agent-teams team end [<project>] [--url <ws-url>] [--json]
+       agent-teams team migrate <team id> | --all [--dry-run] [--json]
        agent-teams skills install|remove [--for claude,opencode,codex|all] [--dir <skills folder>] [--copy] [--force] [--replace-iterm] [--dry-run]
        agent-teams agent install|remove [--dir <agents folder>] [--bin <folder>] [--no-bin] [--copy] [--force] [--dry-run]
        agent-teams templates list|show <name>|copy <name> [--to <folder>] [--force] [--templates <folder>]
 
-start: a Paseo workspace and its orchestrator. With a template name, the orchestrator proposes it to the user.
+adopt:  run from an opencode session ($OPENCODE_SESSION_ID): that session, not a new one, becomes the team's orchestrator. Two runs:
+        the first creates ~/.agent-teams/projects/<id> (<id> is a UUID made from the session id) and says to move the session there
+        with the opencode session.move tool (exit 3); the second, once the session is there, imports it into Paseo, records it in
+        team.json and arranges for it to be reopened when idle. Repeating it is safe. Nothing is stolen from another Paseo agent.
+attach: after a restart of Paseo, opencode or the session: brings the orchestrator back (restores an archived record, or reopens an
+        active one when idle) and checks agent, session, folder and team.json (exit 1 if a check fails). The team: --session, else
+        $OPENCODE_SESSION_ID, else the team id given.
+start:  from an opencode session this is \`adopt\`. With --spawn (also implied by --provider claude|codex, --unattended and
+        --prompt-file) it is the old behaviour: a Paseo workspace and a new orchestrator agent in its own pane, for unattended and
+        eval runs, Claude Code and Codex orchestrators, and sessions that cannot be adopted. With a template name, the orchestrator
+        proposes it to the user.
+migrate: copies teams from ~/.local/state/agent-teams/teams (left untouched, read only) to ~/.agent-teams/teams.
 end:   every member retires under the same checks as retire_member (its worktree clean and pushed), what could not be closed
        is listed with the reason (exit 1), and when everyone closed the team's workspace is archived. For a team whose
        orchestrator is your own session, the session is unbound and is a plain session again; the team's folder and history
@@ -48,12 +67,17 @@ templates: the built-in templates and the ones in ~/.config/agent-teams/template
   --templates <folder>  The user's folder, when the plugin's templatesFolder setting is not the default
 
 Options:
-  --dir <path>          Project directory (default: the current directory)
-  --project <name>      Project name (default: the directory's name)
-  --provider <p>        opencode (default, gets a pane), claude or codex (no pane)
-  --model <m>           Default: anthropic/claude-opus-5-5 for opencode, else the provider's default
-  --mode <m>            Default: orchestrator for opencode
-  --thinking <t>        Default: medium for opencode
+  --dir <path>          Project directory (default: ~/.agent-teams/projects/<id>). $HOME, the current directory, / and temp folders are refused
+  --allow-dir           Use --dir even if it is one of those
+  --name <name>         adopt: the team's display name (default: the session's title)
+  --session <ses_...>   adopt, attach: the session (default: $OPENCODE_SESSION_ID)
+  --spawn               start: open a new orchestrator pane instead of adopting this session (see above)
+  --project <name>      --spawn: project name (default: the folder's name)
+  --provider <p>        --spawn: opencode (default, gets a pane), claude or codex (no pane)
+  --model <m>           --spawn: default anthropic/claude-opus-5-5 for opencode, else the provider's default
+  --mode <m>            --spawn: default orchestrator for opencode
+  --thinking <t>        --spawn: default medium for opencode
+  --all, --dry-run      migrate: every team; show what would be copied
   --url <ws-url>        Paseo daemon (default: $PASEO_URL or ws://127.0.0.1:6767/ws)
   --task <text>         What the user asked for: the orchestrator's first prompt carries it (a plain session passing on a request)
   --task-file <path>    Same, from a file
@@ -69,7 +93,7 @@ async function main(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       dir: { type: 'string' }, project: { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' },
-      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, to: { type: 'string' }, templates: { type: 'string' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   const [group, action, template, ...extra] = positionals;
@@ -81,19 +105,50 @@ async function main(argv: string[]): Promise<number> {
     if (err) process.stderr.write(err);
     return code;
   }
-  if (values.help || group !== 'team' || (action !== 'start' && action !== 'end') || extra.length) {
+  const TEAM_ACTIONS = ['start', 'end', 'adopt', 'attach', 'activate', 'migrate'];
+  if (values.help || group !== 'team' || !TEAM_ACTIONS.includes(action) || extra.length) {
     process.stderr.write(USAGE);
     return values.help ? 0 : 2;
   }
-  if (action === 'end') return endTeam(template ?? values.project ?? basename(resolve(values.dir ?? process.cwd())), values.url ?? process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws', values.json ?? false);
+  const url = values.url ?? process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws';
+  if (action === 'end') return endTeam(template ?? values.project ?? basename(resolve(values.dir ?? process.cwd())), url, values.json ?? false);
+  const context = { env: process.env, cwd: process.cwd(), url, bundle: fileURLToPath(import.meta.url) };
+  if (action === 'migrate') return print(runMigrate({ team: template, all: values.all, dryRun: values['dry-run'] }, context), values.json);
+  if (action === 'attach') return print(await runAttach({ team: template, session: values.session }, context), values.json);
+  if (action === 'activate') return (await runActivate({ team: template, sendRequest: !values['no-request'] }, context)).code;
+
   const provider = values.provider ?? 'opencode';
   if (provider !== 'opencode' && provider !== 'claude' && provider !== 'codex') {
     process.stderr.write(`--provider must be opencode, claude or codex (not "${provider}")\n`);
     return 2;
   }
-  const directory = resolve(values.dir ?? process.cwd());
+  const spawnOnly = ['project', 'model', 'mode', 'thinking', 'prompt-file', 'unattended'] as const;
+  const spawn = action === 'start' && (values.spawn || provider !== 'opencode' || values.unattended || Boolean(values['prompt-file']));
+  if (action === 'adopt' || (action === 'start' && !spawn)) {
+    const given = [...spawnOnly.filter(name => values[name] !== undefined), ...(values.provider !== undefined ? ['provider' as const] : [])];
+    if (given.length || (action === 'adopt' && values.spawn)) {
+      process.stderr.write(`${action === 'adopt' ? 'adopt takes no' : 'Without --spawn, no'} ${[...given.map(n => `--${n}`), ...(values.spawn ? ['--spawn'] : [])].join(', ')}: ${action === 'adopt' ? 'those belong to `team start --spawn`' : 'they only apply with --spawn'}\n`);
+      return 2;
+    }
+    if (action === 'start' && !(values.session ?? process.env.OPENCODE_SESSION_ID)) {
+      process.stderr.write('team start adopts the opencode session you run it from, and there is none ($OPENCODE_SESSION_ID is not set). Run it from an opencode session, or use --spawn to open a new orchestrator pane (unattended runs, Claude Code, Codex).\n');
+      return 2;
+    }
+    return print(await runAdopt({
+      template, session: values.session, name: values.name, dir: values.dir, allowDir: values['allow-dir'],
+      ...(values.task || values['task-file'] ? { task: values.task ?? readFileSync(values['task-file']!, 'utf8') } : {}),
+    }, context), values.json);
+  }
+
+  let directory: string;
+  try {
+    directory = values.dir ? checkProjectDir(values.dir, { allowDir: values['allow-dir'] }) : defaultSpawnDir(values.project);
+  } catch (error) {
+    process.stderr.write(`agent-teams: ${(error as Error).message}\n`);
+    return 2;
+  }
   const client = createPaseoClient({
-    url: values.url ?? process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws',
+    url,
     ...(process.env.PASEO_PASSWORD ? { password: process.env.PASEO_PASSWORD } : {}),
   });
   await client.connect();
@@ -118,6 +173,21 @@ async function main(argv: string[]): Promise<number> {
   } finally {
     await client.close();
   }
+}
+
+/** Prints a step's result, as JSON when asked; returns its exit code. */
+function print(result: CliResult, json?: boolean): number {
+  if (json && result.json !== undefined) process.stdout.write(JSON.stringify(result.json) + '\n');
+  else if (result.out) process.stdout.write(result.out);
+  if (result.err) process.stderr.write(result.err);
+  return result.code;
+}
+
+/** The folder of a spawned team without --dir: ~/.agent-teams/projects/<project slug>, or a new UUID. Never the cwd. */
+function defaultSpawnDir(project?: string): string {
+  const dir = projectDir(project ? slugify(project) : randomUUID());
+  mkdirSync(dir, { recursive: true });
+  return dir;
 }
 
 /** `skills install` and `skills remove`: the skills live next to the bundle (`dist/agent-teams.mjs`), in the plugin's `skills` folder. */
