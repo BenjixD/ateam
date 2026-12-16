@@ -84,7 +84,7 @@ export function listTemplates(dir: string = templatesDir(), builtin: BuiltinTemp
       byName.set(parsed.template.name, { file, template: parsed.template, text, source: byName.has(parsed.template.name) ? 'yours, overrides built-in' : 'yours' });
       continue;
     }
-    const declared = text.match(/^name:[ \t]*(.+?)[ \t]*$/m)?.[1];
+    const declared = text.replace(/\r\n?/g, '\n').match(/^name:[ \t]*(.+?)[ \t]*$/m)?.[1];
     if (!declared) continue;
     problems.push(`${file}: ${parsed.errors[0]}`);
     if (byName.get(declared)?.source === 'built-in') {
@@ -106,7 +106,7 @@ export function writeIndex(dir: string = templatesDir(), builtin: BuiltinTemplat
   const lines = [
     '# Team templates',
     '',
-    'Generated; do not edit. Pass a name to `team start`. Built-in templates ship with the plugin; a file of the same `name` in this folder overrides one.',
+    'Generated; do not edit. Pass a name to `team adopt` (or `team start --spawn`). Built-in templates ship with the plugin; a file of the same `name` in this folder overrides one.',
     'Read one with `agent-teams templates show <name>`. Adapt a copy in a drafts folder, never these files: `agent-teams templates copy <name> --to <folder>`.',
     '',
     ...found.map(f => `- ${f.template.name}: ${f.template.description || '(no description)'} [${f.source}]`),

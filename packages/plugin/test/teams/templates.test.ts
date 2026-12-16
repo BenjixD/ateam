@@ -89,6 +89,22 @@ describe('an invalid user template with a built-in name', () => {
   });
 });
 
+describe('an invalid user template with CRLF line endings', () => {
+  test('still shadows the built-in: the name is read without the carriage return', () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'one.md'), `---\nformat: 1\nname: one\napproval: approve-all\n---\n## a\n`.replace(/\n/g, '\r\n'));
+    const builtin = { 'one.md': sample('one') };
+    expect(templateNames(dir, builtin)).toEqual([]);
+    expect(listTemplates(dir, builtin).shadowing.map(s => s.name)).toEqual(['one']);
+    expect(() => loadTemplate('one', dir, builtin)).toThrow(/is not valid/);
+  });
+
+  test('the index says to pass a name to team adopt', () => {
+    writeIndex(dir, {});
+    expect(readFileSync(join(dir, 'INDEX.md'), 'utf8')).toContain('Pass a name to `team adopt` (or `team start --spawn`)');
+  });
+});
+
 describe('setUpTemplates', () => {
   test('writes the index, even for an empty user folder, and returns instead of throwing', () => {
     expect(setUpTemplates(dir)).toEqual({});
