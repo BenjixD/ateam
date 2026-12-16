@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { buildTeamPrompt } from '../../server/team/prompt';
+import { buildTeamPrompt, RECOVERY_RULES, REPORTING_RULES } from '../../server/team/prompt';
 import { firstPrompt } from '../../server/team/start';
 
 const plugin = join(__dirname, '../..');
@@ -58,5 +58,27 @@ describe('the watcher is told only what it can see', () => {
       expect(text).not.toContain('Check on each member');
       expect(text).toContain('events.jsonl');
     }
+  });
+});
+
+describe('the orchestrator repairs a stuck member quietly', () => {
+  test('the same rules are in the prompt (spawned and adopted), the agent and the team-status skill', () => {
+    for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(RECOVERY_RULES);
+    expect(read('agents/orchestrator.md')).toContain(RECOVERY_RULES);
+    expect(read('skills/team-status/SKILL.md')).toContain(RECOVERY_RULES);
+  });
+
+  test('they say: recover without asking, replace if that fails, one line to the user, no operational detail, no no-op replies', () => {
+    expect(RECOVERY_RULES).toContain('without asking permission');
+    expect(RECOVERY_RULES).toContain('`resume_member`');
+    expect(RECOVERY_RULES).toContain('`launch_member` a planned member of the same role as a replacement');
+    expect(RECOVERY_RULES).toContain('coder-2 stopped responding; a new worker is replacing it.');
+    expect(RECOVERY_RULES).toContain('Never mention task ids');
+    expect(RECOVERY_RULES).toContain('"nothing new"');
+  });
+
+  test('no example of a report names a task id', () => {
+    expect(REPORTING_RULES).not.toMatch(/\bT-\d+/);
+    expect(read('skills/team-status/SKILL.md').split('\n')[10]).not.toMatch(/\bT-\d+/);
   });
 });
