@@ -242,7 +242,7 @@ describe('restart and attach', () => {
 });
 
 describe('bridge failure', () => {
-  test('a session bound to another bridge is never stolen: the refusal names it, no secret is printed, nothing is archived, reloaded or recorded, and a retry after it is released works', async () => {
+  test('a session bound to another bridge is never stolen: the refusal names it, its own single-use nonce is not printed, nothing is archived, reloaded or recorded, and a retry after it is released works', async () => {
     const paseo = new FlowPaseo();
     await adopt(paseo, join(root, 'elsewhere'));
     paseo.importError = 'OpenCode session ses_x is already bound to another Paseo bridge (token tok_secret_123)';
@@ -255,6 +255,17 @@ describe('bridge failure', () => {
 
     paseo.importError = undefined;
     expect(await adopt(paseo, project)).toMatchObject({ status: 'adopted' });
+  });
+
+  // explainImportError (server/adopt/adopt.ts:64-65) puts the daemon's error text in its message, so a token in it is printed.
+  // coder-1's fix (coder-1/paseo-connect-timeout) redacts errors: drop `.fails` once it is merged.
+  test.fails('a token inside the daemon\'s refusal is not printed', async () => {
+    const paseo = new FlowPaseo();
+    await adopt(paseo, join(root, 'elsewhere'));
+    paseo.importError = 'OpenCode session ses_x is already bound to another Paseo bridge (token tok_secret_123)';
+    const error = await adopt(paseo, project).catch(e => e as Error);
+    expect((error as Error).message).toMatch(/another Paseo bridge or agent/);
+    expect((error as Error).message).not.toContain('tok_secret_123');
   });
 
   test('another Paseo agent already on the session is never taken over or archived', async () => {
@@ -304,14 +315,21 @@ describe('bridge failure', () => {
 });
 
 describe('two clients (CLI)', () => {
-  test('two terminals running adopt at once end with one agent, one team and one imported session', async () => {
+  test('two terminals running adopt at once, both inside the import: one agent, one team, one imported session; the loser is refused', async () => {
     const paseo = new FlowPaseo();
     await adopt(paseo, join(root, 'elsewhere'));
-    const results = await Promise.allSettled([adopt(paseo, project), adopt(paseo, project)]);
+    const gate = paseo.holdImports(2);
+    const runs = [adopt(paseo, project), adopt(paseo, project)];
+    await gate.reached;
+    expect(paseo.calls.filter(c => c === 'import')).toHaveLength(2);
+    gate.release();
+    const results = await Promise.allSettled(runs);
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const lost = results.find(r => r.status === 'rejected') as PromiseRejectedResult;
+    expect(String(lost.reason.message)).toMatch(/already/);
     expect(paseo.agents.size).toBe(1);
     expect(store.list().filter(t => t.id === ID)).toHaveLength(1);
     expect(teamOf(store, ID)?.orchestrator?.agentId).toBe('ag_1');
-    expect(results.filter(r => r.status === 'fulfilled').length).toBeGreaterThanOrEqual(1);
     expect(paseo.agents.get('ag_1')!.labels[LABEL_NONCE]).toBeDefined();
   });
 

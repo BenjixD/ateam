@@ -10,6 +10,28 @@ export class FlowPaseo implements AdoptPaseo {
   importError?: string;
   closed = false;
   private next = 1;
+  private gate?: { count: number; waiting: Array<() => void>; reached: () => void };
+
+  /**
+   * Makes imports wait at a barrier: `reached` resolves once `count` of them are waiting, `release` lets them go in the order they
+   * arrived. A test decides when the imports interleave instead of leaving it to timers.
+   */
+  holdImports(count: number): { reached: Promise<void>; release: () => void } {
+    let reached!: () => void;
+    const promise = new Promise<void>(resolve => { reached = resolve; });
+    const gate = { count, waiting: [] as Array<() => void>, reached };
+    this.gate = gate;
+    return { reached: promise, release: () => { this.gate = undefined; gate.waiting.splice(0).forEach(go => go()); } };
+  }
+
+  private async atGate() {
+    const gate = this.gate;
+    if (!gate) return;
+    await new Promise<void>(resolve => {
+      gate.waiting.push(resolve);
+      if (gate.waiting.length >= gate.count) gate.reached();
+    });
+  }
 
   constructor(server = 'srv_1', agents: Iterable<AgentInfo> = []) {
     this.server = server;
@@ -25,10 +47,10 @@ export class FlowPaseo implements AdoptPaseo {
     const hits = [...this.agents.values()].filter(a => a.sessionId === sessionId);
     return hits.find(a => !a.archived) ?? hits[0];
   }
-  async get(id: string) { await new Promise(r => setTimeout(r, 0)); return this.agents.get(id); }
+  async get(id: string) { await Promise.resolve(); return this.agents.get(id); }
   async importSession(input: { sessionId: string; cwd: string; labels: Record<string, string> }) {
     this.calls.push('import');
-    await new Promise(r => setTimeout(r, 1));
+    await this.atGate();
     if (this.importError) throw new Error(this.importError);
     const old = [...this.agents.values()].find(a => a.sessionId === input.sessionId);
     if (old && !old.archived) throw new Error(`Provider session is already imported: ${input.sessionId}`);
