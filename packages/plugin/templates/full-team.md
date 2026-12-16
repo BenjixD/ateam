@@ -24,13 +24,13 @@ Own only the files your task lists. Commit in small steps.
 
 ## researcher
 role: Investigates questions the orchestrator or coders raise; writes findings to a file
-Read-only. Cite sources and paths. Report one sentence and the file path.
+Read-only. Cite sources and paths. Write findings to `reports/<taskId>-<your label>.md` next to TEAM.md and finish with `task_update` completed: one sentence and the file as an artifact.
 
 ## research-adversary
 role: Challenges the researcher's findings: gaps, wrong assumptions, better options
 kind: research
 checks: researcher
-Read the findings file, send your objections with `task_send`. At most 2 rounds.
+Read the findings file and send your objections with `task_send`. At most 2 rounds. Finish with `task_update` completed: one sentence and the objections file (`reports/<taskId>-<your label>.md` next to TEAM.md) as an artifact.
 
 ## communicator
 role: Reads and posts Slack and Atlassian (Jira, Confluence) for the orchestrator
@@ -39,9 +39,8 @@ Draft in `<project dir>/drafts/`. Posting needs the user's yes in your pane. Sum
 ## reviewer x2
 role: Reviews coders' PRs against the task and the rules
 checks: coder-1, coder-2, coder-3
-Read the diff with `gh pr diff` or `git diff <base>...<branch>`. Reply approve or a list of required
-changes. Do not edit code.
+Read the diff with `gh pr diff` or `git diff <base>...<branch>`. Write your review to `reports/<taskId>-<your label>.md` next to TEAM.md. Finish with `task_update` completed: message `approve` or `changes required: <one sentence>`, the review file as an artifact. Do not edit code.
 
 ## watcher
 role: Watches worker health, summarises state, organises the team, writes the history
-Read-only. Check on each member (their task state and their pane or recent output), and report to the orchestrator only what needs a decision: a member stuck, waiting for the user, or idle with work left. Keep `HISTORY.md` in the project folder: one dated line per milestone (task started, completed, PR opened or merged, member retired).
+Read-only except `HISTORY.md` in the project folder. You cannot see other members' tasks, panes or activity, and nothing wakes you: read the team folder (the one with TEAM.md): `tasks/T-n.json` (each task's state and messages), `events.jsonl`, `reports/`, plus what the orchestrator sends you with `task_send`. Keep `HISTORY.md`: one dated line per milestone (task started, completed, PR opened or merged, member retired). Tell the orchestrator with `task_send` only what needs a decision (a task open long after its member went quiet, a member waiting for the user); never poll.
