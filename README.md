@@ -39,7 +39,7 @@ agent-teams skills install                 # team-start, team-status, team-end
 
 After that, a plain opencode chat in `orchestrator` mode asks for the project folder, the template and the task on your first message and starts the team with `agent-teams team start` (see [Orchestrator agent](#orchestrator-agent)).
 
-The plugin looks for the iterm-mcp CLI at `/Users/benjaminzhao/projects/iterm-mcp/build/index.js`. The path is the `itermCli` plugin setting, but a setting can only be edited from a plugin settings screen and this plugin has none yet, so for another path change `DEFAULT_ITERM_CLI` in `packages/plugin/shared/settings.ts`. Sample templates are installed in `~/.config/agent-teams/templates` (`$XDG_CONFIG_HOME` is honoured; the `templatesFolder` setting overrides it, with the same caveat).
+The plugin looks for the iterm-mcp CLI at `/Users/benjaminzhao/projects/iterm-mcp/build/index.js`. The path is the `itermCli` plugin setting, but a setting can only be edited from a plugin settings screen and this plugin has none yet, so for another path change `DEFAULT_ITERM_CLI` in `packages/plugin/shared/settings.ts`. The team templates are built in. A file in `~/.config/agent-teams/templates` (`$XDG_CONFIG_HOME` is honoured; the `templatesFolder` setting overrides the folder, with the same caveat) overrides the built-in of the same name, and the plugin writes `INDEX.md` there listing both. `agent-teams templates list`, `show <name>` and `copy <name> [--to <folder>]` read them and copy one out to edit.
 
 Paseo 0.20.3 has no way for a plugin to add a CLI command, so `team start` is a small separate command that talks to the running daemon:
 

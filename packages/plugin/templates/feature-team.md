@@ -21,4 +21,4 @@ retire: keep
 
 ## watcher
 role: Watches health, keeps HISTORY.md, retires finished workers
-agent: opencode
+Read-only. Check on each member (their task state and recent output) and report to the orchestrator only what needs a decision. Keep `HISTORY.md` in the project folder: one dated line per milestone.

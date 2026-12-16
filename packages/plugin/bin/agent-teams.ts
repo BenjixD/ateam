@@ -8,6 +8,7 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
+import { runTemplates } from '../server/teams/command';
 import { startTeam, type OrchestratorProvider } from '../server/team/start';
 import { agentsDirOf, defaultBinDir, installAgent, onPath, removeAgent } from '../server/agent/install';
 import { describeResults, installSkills, removeSkills, SKILL_TARGETS, skillsDirOf, type SkillTarget } from '../server/skills/install';
@@ -16,6 +17,7 @@ const USAGE = `Usage: agent-teams team start [<template>] [options]
        agent-teams team end [<project>] [--url <ws-url>] [--json]
        agent-teams skills install|remove [--for claude,opencode,codex|all] [--dir <skills folder>] [--copy] [--force] [--replace-iterm] [--dry-run]
        agent-teams agent install|remove [--dir <agents folder>] [--bin <folder>] [--no-bin] [--copy] [--force] [--dry-run]
+       agent-teams templates list|show <name>|copy <name> [--to <folder>] [--force] [--templates <folder>]
 
 start: a Paseo workspace and its orchestrator. With a template name, the orchestrator proposes it to the user.
 end:   every member retires under the same checks as retire_member (its worktree clean and pushed), what could not be closed
@@ -36,6 +38,13 @@ agent: install (or remove) the \`orchestrator\` opencode agent as a link to this
   --bin <folder>        Where the \`agent-teams\` command goes (default: ~/.local/bin)
   --no-bin              Leave the command out
   --copy, --force and --dry-run work as for skills
+
+templates: the built-in templates and the ones in ~/.config/agent-teams/templates, which override a built-in of the same name.
+  list                  Every template with its description and where it comes from
+  show <name>           Print the template's file
+  copy <name>           Copy its file to --to (default: the templates folder, where it overrides the built-in; edit it there)
+  --force               Replace a file that exists
+  --templates <folder>  The user's folder, when the plugin's templatesFolder setting is not the default
 
 Options:
   --dir <path>          Project directory (default: the current directory)
@@ -59,12 +68,18 @@ async function main(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       dir: { type: 'string' }, project: { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' },
-      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, to: { type: 'string' }, templates: { type: 'string' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   const [group, action, template, ...extra] = positionals;
   if (group === 'skills' && (action === 'install' || action === 'remove') && !template && !values.help) return skills(action, values);
   if (group === 'agent' && (action === 'install' || action === 'remove') && !template && !values.help) return agent(action, values);
+  if (group === 'templates' && action && !extra.length && !values.help) {
+    const { code, out, err } = runTemplates(action, template, { to: values.to, force: values.force, templates: values.templates });
+    if (out) process.stdout.write(out);
+    if (err) process.stderr.write(err);
+    return code;
+  }
   if (values.help || group !== 'team' || (action !== 'start' && action !== 'end') || extra.length) {
     process.stderr.write(USAGE);
     return values.help ? 0 : 2;
