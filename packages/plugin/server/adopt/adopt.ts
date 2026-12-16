@@ -11,7 +11,7 @@ import { checkProjectDir, realish } from './dirs';
 import { teamIdForSession } from './ids';
 import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from './paseo';
 import type { SessionReader } from './session';
-import { adoptLabels, adoptMetadata, type AdoptedTeam, type AdoptRequest, readRequest, teamOf, writeRequest } from './state';
+import { adoptLabels, adoptMetadata, LABEL_TEAM, type AdoptedTeam, type AdoptRequest, readRequest, teamOf, writeRequest } from './state';
 import { verifyOrchestrator, type Check } from './verify';
 
 export interface AdoptInput {
@@ -39,6 +39,15 @@ export interface AdoptDeps {
 export type AdoptOutcome =
   | { status: 'move-needed'; teamId: string; directory: string }
   | { status: 'adopted' | 'already-adopted'; teamId: string; directory: string; agentId: string; activation: 'scheduled' | 'none'; checks: Check[] };
+
+/** An active agent that is exactly what this adoption's import makes: same session, provider, folder and team label, and a request of ours on disk. */
+export function ownsPartialImport(agent: AgentInfo, expected: { sessionId: string; teamId: string; directory: string; hasRequest: boolean }): boolean {
+  return expected.hasRequest
+    && agent.provider === ADOPT_PROVIDER
+    && agent.sessionId === expected.sessionId
+    && realish(agent.cwd) === realish(expected.directory)
+    && agent.labels[LABEL_TEAM] === expected.teamId;
+}
 
 const ALREADY_IMPORTED = /already imported/i;
 const ALREADY_BOUND = /already bound/i;
@@ -84,6 +93,8 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
       if (known?.orchestrator?.agentId === found.id && found.provider === ADOPT_PROVIDER) {
         return await finish('already-adopted', found, known);
       }
+      // An earlier attempt of this adoption imported the session and stopped before team.json: finish it, never refuse our own leftovers.
+      if (!known?.orchestrator && ownsPartialImport(found, { sessionId, teamId, directory: session.directory, hasRequest: Boolean(saved) })) return await complete(found);
       throw new Error(`session ${sessionId} is already the Paseo agent ${found.id} (provider ${found.provider}), and not this team's orchestrator. It was left as it is: archive that agent first if it should be replaced.`);
     }
     if (found && found.provider !== ADOPT_PROVIDER) throw new Error(`session ${sessionId} has an archived Paseo agent on provider ${found.provider}: importing it as ${ADOPT_PROVIDER} would not work. Restore or delete that agent first.`);
@@ -94,25 +105,34 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
       return { status: 'move-needed', teamId, directory };
     }
 
+    // The request is on disk before the import, so a run that dies in between is found and finished by the next one.
     writeRequest(store, teamId, request);
     let agent: AgentInfo;
     try {
       agent = await paseo.importSession({ sessionId, cwd: session.directory, labels: adoptLabels(teamId) });
     } catch (error) {
+      // The import may have made the agent before it failed (a dropped connection, a late error): pick it up if it is exactly ours.
+      const made = await paseo.findBySession(sessionId).catch(() => undefined);
+      if (made && !made.archived && ownsPartialImport(made, { sessionId, teamId, directory: session.directory, hasRequest: true })) return await complete(made);
       throw explainImportError(error as Error, sessionId);
     }
-    const team = writeTeam(deps, { teamId, request, agent, serverId, previous: known, title: session.title });
-    try {
-      await paseo.setMetadata(agent.id, adoptMetadata(teamId));
-      if (agent.workspaceId) await paseo.setWorkspaceMetadata(agent.workspaceId, { team: { project: teamId } });
-    } catch (error) {
-      throw new Error(`the session is imported as agent ${agent.id} and recorded in team ${teamId}, but its team metadata could not be set (${(error as Error).message}). Run \`agent-teams team attach\` to finish.`);
+    return await complete(agent);
+
+    async function complete(agent: AgentInfo): Promise<AdoptOutcome> {
+      // team.json first, metadata last: the agent is only an orchestrator once both say so, so a half-done adoption has no orchestrator tools.
+      const team = writeTeam(deps, { teamId, request, agent, serverId, previous: known, title: session.title });
+      try {
+        await paseo.setMetadata(agent.id, adoptMetadata(teamId));
+        if (agent.workspaceId) await paseo.setWorkspaceMetadata(agent.workspaceId, { team: { project: teamId } });
+      } catch (error) {
+        throw new Error(`the session is imported as agent ${agent.id} and recorded in team ${teamId}, but its team metadata could not be set (${(error as Error).message}). Run \`agent-teams team attach\` to finish.`);
+      }
+      return await finish('adopted', agent, team);
     }
-    return await finish('adopted', agent, team);
 
     async function finish(status: 'adopted' | 'already-adopted', agentInfo: AgentInfo, adopted: AdoptedTeam): Promise<AdoptOutcome> {
       const current = (await paseo.get(agentInfo.id)) ?? agentInfo;
-      const checks = verifyOrchestrator({ team: adopted, agent: current, sessionId, sessionDirectory: session.directory });
+      const checks = verifyOrchestrator({ team: adopted, agent: current, sessionId, sessionDirectory: session.directory, serverId });
       const pending = !readRequest(store, teamId)?.promptSentAt && Boolean(request.template || request.task);
       const activation = status === 'adopted' || pending ? 'scheduled' : 'none';
       if (activation === 'scheduled') deps.scheduleActivation(teamId);

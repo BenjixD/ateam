@@ -16,6 +16,10 @@ export interface AgentInfo {
   status: string;
   archived: boolean;
   sessionId?: string;
+  /** The session id the running provider reports (`runtimeInfo`), when it has one. */
+  runtimeSessionId?: string;
+  /** The agent's last error text, if Paseo has one. */
+  lastError?: string;
   labels: Record<string, string>;
   metadata: Record<string, unknown>;
 }
@@ -48,6 +52,8 @@ export function toAgentInfo(agent: PaseoAgent): AgentInfo {
     status: agent.status,
     archived: Boolean(agent.archivedAt),
     ...(agent.persistence?.sessionId ? { sessionId: agent.persistence.sessionId } : {}),
+    ...(agent.runtimeInfo?.sessionId ? { runtimeSessionId: agent.runtimeInfo.sessionId } : {}),
+    ...(agent.lastError ? { lastError: String(typeof agent.lastError === 'string' ? agent.lastError : JSON.stringify(agent.lastError)) } : {}),
     labels: agent.labels ?? {},
     metadata: (agent.metadata ?? {}) as Record<string, unknown>,
   };

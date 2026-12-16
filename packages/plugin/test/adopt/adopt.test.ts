@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { activate, unbind, waitIdle } from '../../server/adopt/activate';
-import { adoptTeam, type AdoptDeps } from '../../server/adopt/adopt';
+import { adoptTeam, ownsPartialImport, type AdoptDeps } from '../../server/adopt/adopt';
 import { attachTeam } from '../../server/adopt/attach';
 import { checkProjectDir } from '../../server/adopt/dirs';
 import { teamIdForSession, uuidv5 } from '../../server/adopt/ids';
@@ -31,8 +31,11 @@ class FakePaseo implements AdoptPaseo {
   calls: string[] = [];
   providerError?: string;
   importError?: string;
+  /** The import makes the agent, then fails (a dropped connection). */
+  importThenFail?: string;
+  server = 'srv_1';
   next = 1;
-  async serverId() { return 'srv_1'; }
+  async serverId() { return this.server; }
   async ensureProvider() { if (this.providerError) throw new Error(this.providerError); }
   async findBySession(sessionId: string) {
     const hits = [...this.agents.values()].filter(a => a.sessionId === sessionId);
@@ -46,6 +49,7 @@ class FakePaseo implements AdoptPaseo {
     const old = [...this.agents.values()].find(a => a.sessionId === input.sessionId);
     const agent: AgentInfo = { ...(old ?? { id: `ag_${this.next++}`, metadata: {} }), provider: ADOPT_PROVIDER, cwd: input.cwd, workspaceId: 'ws_1', status: 'idle', archived: false, sessionId: input.sessionId, labels: input.labels };
     this.agents.set(agent.id, agent);
+    if (this.importThenFail) throw new Error(this.importThenFail);
     return agent;
   }
   async setMetadata(id: string, patch: Record<string, unknown>) { this.calls.push('setMetadata'); const a = this.agents.get(id)!; a.metadata = { ...a.metadata, ...patch }; }
@@ -182,6 +186,64 @@ describe('adopt', () => {
   });
 });
 
+describe('a half-done adoption', () => {
+  test('an import that makes the agent and then throws is picked up in the same run', async () => {
+    const paseo = new FakePaseo();
+    paseo.importThenFail = 'socket closed';
+    mkdirSync(project, { recursive: true });
+    const out = await adoptTeam(deps(paseo, { directory: project }), { sessionId: SES, env: { AGENT_TEAMS_HOME: root } });
+    expect(out).toMatchObject({ status: 'adopted', agentId: 'ag_1' });
+    expect(teamOf(store, ID)?.orchestrator?.agentId).toBe('ag_1');
+    expect(paseo.agents.get('ag_1')!.metadata).toHaveProperty('team');
+  });
+
+  test('a run that died between the import and team.json is finished by the next adopt, without a second import', async () => {
+    const paseo = new FakePaseo();
+    mkdirSync(project, { recursive: true });
+    const d = deps(paseo, { directory: project });
+    await adoptTeam(d, { sessionId: SES, dir: project, allowDir: true });
+    store.update(ID, t => { delete (t as any).orchestrator; });
+    paseo.agents.get('ag_1')!.metadata = {};
+    paseo.calls.length = 0;
+    expect(await adoptTeam(d, { sessionId: SES })).toMatchObject({ status: 'adopted', agentId: 'ag_1' });
+    expect(paseo.calls).not.toContain('import');
+    expect(teamOf(store, ID)?.orchestrator?.agentId).toBe('ag_1');
+    expect(paseo.agents.get('ag_1')!.metadata).toHaveProperty('team');
+  });
+
+  test('team.json comes before the metadata: if the metadata call fails, no agent is an orchestrator by its metadata alone', async () => {
+    const paseo = new FakePaseo();
+    paseo.setMetadata = async () => { throw new Error('boom'); };
+    mkdirSync(project, { recursive: true });
+    await expect(adoptTeam(deps(paseo, { directory: project }), { sessionId: SES, env: { AGENT_TEAMS_HOME: root } })).rejects.toThrow(/attach/);
+    expect(teamOf(store, ID)?.orchestrator?.agentId).toBe('ag_1');
+    expect(paseo.agents.get('ag_1')!.metadata).toEqual({});
+  });
+
+  test('an agent that is not exactly ours is still refused', async () => {
+    const paseo = new FakePaseo();
+    mkdirSync(project, { recursive: true });
+    await adoptTeam(deps(paseo, { directory: project }), { sessionId: SES, dir: project, allowDir: true });
+    store.update(ID, t => { delete (t as any).orchestrator; });
+    const agent = paseo.agents.get('ag_1')!;
+    const expected = { sessionId: SES, teamId: ID, directory: project, hasRequest: true };
+    expect(ownsPartialImport(agent, expected)).toBe(true);
+    expect(ownsPartialImport(agent, { ...expected, hasRequest: false })).toBe(false);
+    expect(ownsPartialImport({ ...agent, labels: {} }, expected)).toBe(false);
+    expect(ownsPartialImport({ ...agent, provider: 'opencode' }, expected)).toBe(false);
+    expect(ownsPartialImport({ ...agent, cwd: root }, expected)).toBe(false);
+    expect(ownsPartialImport({ ...agent, sessionId: 'ses_other' }, expected)).toBe(false);
+  });
+
+  test('attach says an unfinished adoption is finished by adopt', async () => {
+    const paseo = new FakePaseo();
+    mkdirSync(project, { recursive: true });
+    await adoptTeam(deps(paseo, { directory: project }), { sessionId: SES, dir: project, allowDir: true });
+    rmSync(join(root, 'teams', ID, 'team.json'));
+    await expect(attachTeam(deps(paseo, { directory: project }), { sessionId: SES })).rejects.toThrow(/unfinished.*team adopt/);
+  });
+});
+
 describe('attach', () => {
   const adopted = async (paseo: FakePaseo) => {
     mkdirSync(project, { recursive: true });
@@ -226,6 +288,46 @@ describe('attach', () => {
 
   test('a session that adopted nothing says so', async () => {
     await expect(attachTeam(deps(new FakePaseo(), { directory: project }), { sessionId: SES })).rejects.toThrow(/no adopted team|has no adopted team/);
+  });
+
+  test('a team.json that names another Paseo host fails the check', async () => {
+    const paseo = new FakePaseo();
+    await adopted(paseo);
+    store.update(ID, t => { (t as any).orchestrator.serverId = 'srv_other'; });
+    const out = await attachTeam(deps(paseo, { directory: project }), { sessionId: SES });
+    expect(out.ok).toBe(false);
+    expect(out.checks.find(c => !c.ok)?.name).toMatch(/Paseo host/);
+  });
+
+  test('the wrong workspace, a different running session and an agent error each fail', async () => {
+    const paseo = new FakePaseo();
+    await adopted(paseo);
+    const agent = paseo.agents.get('ag_1')!;
+    agent.workspaceId = 'ws_other';
+    agent.runtimeSessionId = 'ses_other';
+    agent.lastError = 'bridge: bind failed';
+    const out = await attachTeam(deps(paseo, { directory: project }), { sessionId: SES });
+    expect(out.ok).toBe(false);
+    const failed = out.checks.filter(c => !c.ok).map(c => c.name);
+    expect(failed).toEqual(expect.arrayContaining([expect.stringMatching(/workspace/), expect.stringMatching(/session's$/), expect.stringMatching(/healthy/)]));
+  });
+
+  test('a reopened session that never settles fails; success never claims the bridge or the tools', async () => {
+    const paseo = new FakePaseo();
+    await adopted(paseo);
+    paseo.reload = async id => { paseo.agents.get(id)!.status = 'running'; };
+    const stuck = await attachTeam({ ...deps(paseo, { directory: project }), timing: { sleep: async () => {}, pollMs: 1, timeoutMs: 5 } }, { sessionId: SES });
+    expect(stuck.ok).toBe(false);
+    expect(stuck.checks[0]).toMatchObject({ ok: false, name: expect.stringMatching(/came back idle/) });
+
+    const good = new FakePaseo();
+    await adopted(good);
+    const out = await attachTeam(deps(good, { directory: project }), { sessionId: SES });
+    expect(out.ok).toBe(true);
+    const bridge = out.checks.find(c => c.notChecked);
+    expect(bridge?.name).toMatch(/bridge is bound.*tools/);
+    const { describeAttach } = await import('../../server/adopt/command');
+    expect(describeAttach(out)).toMatch(/NOT CHECKED/);
   });
 
   test('a changed folder shows up as a failed check', async () => {
@@ -298,6 +400,47 @@ describe('unbind (team end)', () => {
     expect(await unbind({ store, paseo, teamId: ID, ...fast })).toBe('not-idle');
     expect(paseo.calls).toEqual([]);
     expect(await unbind({ store, paseo, teamId: 'nope', ...fast })).toBe('no-team');
+  });
+});
+
+describe('migrate and symlinks', () => {
+  const teamIn = (from: string, id: string) => { mkdirSync(join(from, id), { recursive: true }); writeFileSync(join(from, id, 'team.json'), '{}'); };
+
+  test('a symlinked team folder, a symlink inside a team, and symlinked roots are refused, and the legacy data is untouched', () => {
+    const from = join(root, 'old');
+    const to = join(root, 'new');
+    const outside = join(root, 'outside');
+    teamIn(from, 'real');
+    teamIn(outside, 'elsewhere');
+    writeFileSync(join(outside, 'secret.txt'), 's');
+    symlinkSync(join(outside, 'elsewhere'), join(from, 'linked'));
+    teamIn(from, 'inner');
+    symlinkSync(join(outside, 'secret.txt'), join(from, 'inner', 'secret.txt'));
+    const results = migrateTeams({ from, to, ids: ['real', 'linked', 'inner'] });
+    expect(results.map(r => [r.id, r.action])).toEqual([['real', 'copied'], ['linked', 'unsafe'], ['inner', 'unsafe']]);
+    expect(results[1].reason).toMatch(/symlink/);
+    expect(existsSync(join(to, 'linked'))).toBe(false);
+    expect(existsSync(join(to, 'inner'))).toBe(false);
+    expect(readdirSync(to).filter(n => n.startsWith('.migrating'))).toEqual([]);
+    expect(existsSync(join(from, 'inner', 'team.json'))).toBe(true);
+    expect(existsSync(join(outside, 'secret.txt'))).toBe(true);
+    expect(migrateTeams({ from, to, ids: ['real'] })).toEqual([{ id: 'real', action: 'exists' }]);
+
+    const linkedFrom = join(root, 'old-link');
+    symlinkSync(from, linkedFrom);
+    expect(migrateTeams({ from: linkedFrom, to: join(root, 'new2'), ids: ['real'] })[0]).toMatchObject({ action: 'unsafe' });
+    const linkedTo = join(root, 'to-link');
+    symlinkSync(outside, linkedTo);
+    expect(migrateTeams({ from, to: linkedTo, ids: ['real'] })[0]).toMatchObject({ action: 'unsafe' });
+    expect(existsSync(join(outside, 'real'))).toBe(false);
+  });
+
+  test('a target without a team.json is not overwritten', () => {
+    const from = join(root, 'old');
+    const to = join(root, 'new');
+    teamIn(from, 'a');
+    mkdirSync(join(to, 'a'), { recursive: true });
+    expect(migrateTeams({ from, to })[0]).toMatchObject({ action: 'unsafe' });
   });
 });
 

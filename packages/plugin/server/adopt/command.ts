@@ -48,6 +48,7 @@ export function spawnActivation(ctx: CommandContext, teamId: string, options: { 
 }
 
 const failedChecks = (checks: Check[]) => checks.filter(c => !c.ok).map(c => `  - ${c.name}${c.detail ? ` (${c.detail})` : ''}`);
+const notChecked = (checks: Check[]) => checks.filter(c => c.notChecked).map(c => `  - ${c.name}: ${c.notChecked}`);
 
 export function describeAdopt(outcome: AdoptOutcome): string {
   if (outcome.status === 'move-needed') {
@@ -65,7 +66,8 @@ export function describeAdopt(outcome: AdoptOutcome): string {
     outcome.status === 'adopted'
       ? `Adopted: this session is the orchestrator of team ${outcome.teamId} (agent ${outcome.agentId}, folder ${outcome.directory}).`
       : `Already adopted: this session is the orchestrator of team ${outcome.teamId} (agent ${outcome.agentId}, folder ${outcome.directory}).`,
-    failed.length ? `These checks failed, run \`agent-teams team attach\` to repair:\n${failed.join('\n')}` : 'All checks passed.',
+    failed.length ? `These checks failed, run \`agent-teams team attach\` to repair:\n${failed.join('\n')}` : 'The checks the CLI can make passed.',
+    ...(notChecked(outcome.checks).length ? [`Not checked:\n${notChecked(outcome.checks).join('\n')}`] : []),
     outcome.activation === 'scheduled'
       ? 'End your turn now and run nothing else. A helper reopens this session once it is idle (a few seconds) and sends you the request; the orchestrator tools arrive with it. If they do not, reopen the session or run `agent-teams team attach`.'
       : 'Nothing more to do.',
@@ -75,16 +77,16 @@ export function describeAdopt(outcome: AdoptOutcome): string {
 
 export function describeAttach(outcome: AttachOutcome): string {
   const lines = [`Team ${outcome.teamId}: ${outcome.action === 'none' ? 'nothing needed doing' : outcome.action.replace('-', ' ')}${outcome.agentId ? ` (agent ${outcome.agentId})` : ''}.`];
-  for (const check of outcome.checks) lines.push(`  ${check.ok ? 'ok  ' : 'FAIL'} ${check.name}${check.ok || !check.detail ? '' : `: ${check.detail}`}`);
+  for (const check of outcome.checks) lines.push(check.notChecked ? `  n/a  ${check.name}: NOT CHECKED, ${check.notChecked}` : `  ${check.ok ? 'ok  ' : 'FAIL'} ${check.name}${check.ok || !check.detail ? '' : `: ${check.detail}`}`);
   if (outcome.action === 'reload-scheduled') lines.push('The session is busy: a helper reopens it when it is idle. Run attach again afterwards to confirm.');
-  if (outcome.action === 'reloaded' || outcome.action === 'restored' || outcome.action === 'imported') lines.push('The orchestrator tools are there on the next message.');
+  if (outcome.action === 'reloaded' || outcome.action === 'restored' || outcome.action === 'imported') lines.push('The orchestrator tools should be there on the next message; the CLI cannot confirm it.');
   return lines.join('\n') + '\n';
 }
 
 export function describeMigrate(results: MigrateResult[]): string {
   if (!results.length) return 'No teams to migrate.\n';
-  const verb = { copied: 'copied', exists: 'already in ~/.agent-teams/teams, left alone', missing: 'not found in the old folder', 'would-copy': 'would be copied' } as const;
-  return results.map(r => `${r.id}: ${verb[r.action]}`).join('\n') + '\n';
+  const verb = { copied: 'copied', exists: 'already in ~/.agent-teams/teams, left alone', missing: 'not found in the old folder', 'would-copy': 'would be copied', unsafe: 'refused' } as const;
+  return results.map(r => `${r.id}: ${verb[r.action]}${r.reason ? ` (${r.reason})` : ''}`).join('\n') + '\n';
 }
 
 const NO_SESSION = 'no opencode session: run this from the session that should become the orchestrator ($OPENCODE_SESSION_ID is set there), or pass --session <ses_...>.';
@@ -142,7 +144,7 @@ export async function runActivate(args: { team?: string; sendRequest: boolean },
 export function runMigrate(args: { team?: string; all?: boolean; dryRun?: boolean }, ctx: CommandContext): CliResult {
   if (!args.team && !args.all) return { code: 2, err: 'Usage: agent-teams team migrate <team id> | --all [--dry-run]\n' };
   const results = migrateTeams({ from: legacyTeamsDir(ctx.env), to: teamsDir(ctx.env), ids: args.team ? [args.team] : undefined, dryRun: args.dryRun });
-  return { code: results.some(r => r.action === 'missing') ? 1 : 0, out: describeMigrate(results), json: results };
+  return { code: results.some(r => r.action === 'missing' || r.action === 'unsafe') ? 1 : 0, out: describeMigrate(results), json: results };
 }
 
 /** The helper `team unbind <id>`: waits for the orchestrator's session to be idle, then archives its agent. */
