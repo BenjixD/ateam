@@ -1,7 +1,7 @@
 // What adopt, attach and activate need from Paseo, as a small interface (the tests fake it) and the implementation over the daemon client.
 import { createPaseoApi, type PaseoAgent } from '@getpaseo/client';
 import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
-import { randomUUID } from 'node:crypto';
+import { connectDaemonClient } from './connect';
 import { ensureTeamProviders, teamProviderId } from '../team/providers';
 
 /** The provider an adopted orchestrator runs on: opencode without Paseo's own agent tools. */
@@ -60,8 +60,7 @@ export function toAgentInfo(agent: PaseoAgent): AgentInfo {
 }
 
 export async function connectPaseo(url: string, password = process.env.PASEO_PASSWORD): Promise<AdoptPaseo> {
-  const daemon = new DaemonClient({ url, clientId: `agent-teams-${randomUUID()}`, clientType: 'cli', ...(password ? { password } : {}) } as ConstructorParameters<typeof DaemonClient>[0]);
-  await daemon.connect();
+  const daemon = await connectDaemonClient(url, password);
   const paseo = createPaseoApi(daemon);
   const all = async () => (await paseo.agents.list({ filter: { includeArchived: true } } as never)).entries.map(entry => toAgentInfo(entry.agent as PaseoAgent));
   return {

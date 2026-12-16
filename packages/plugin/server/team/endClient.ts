@@ -1,6 +1,5 @@
 // What the CLI and the eval runner use to end a team: ask the plugin in the daemon, which holds the team's state, to do it.
-import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
-import { randomUUID } from 'node:crypto';
+import { connectDaemonClient } from '../adopt/connect';
 import type { z } from 'zod';
 import { endTeamRpc } from './retireTools';
 
@@ -8,8 +7,7 @@ export type EndTeamResult = z.output<typeof endTeamRpc.output>;
 
 /** Connects to the daemon at `url`, runs the plugin's `team.end` for `project` and disconnects. */
 export async function endTeamViaDaemon(project: string, url: string): Promise<EndTeamResult> {
-  const client = new DaemonClient({ url, clientId: `agent-teams-${randomUUID()}`, clientType: 'cli', ...(process.env.PASEO_PASSWORD ? { password: process.env.PASEO_PASSWORD } : {}) } as ConstructorParameters<typeof DaemonClient>[0]);
-  await client.connect();
+  const client = await connectDaemonClient(url);
   try {
     return endTeamRpc.output.parse(await client.invokePluginRpc('agent-teams', endTeamRpc.name, endTeamRpc.input.parse({ project })));
   } finally {

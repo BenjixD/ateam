@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
 import { runAdopt, runActivate, runAttach, runMigrate, runUnbind, unbindAfterEnd, type CliResult } from '../server/adopt/command';
+import { connectTimeoutMs, connectWithin } from '../server/adopt/connect';
 import { checkProjectDir } from '../server/adopt/dirs';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -150,9 +151,11 @@ async function main(argv: string[]): Promise<number> {
   }
   const client = createPaseoClient({
     url,
+    reconnect: { enabled: false },
+    connectTimeoutMs: connectTimeoutMs(),
     ...(process.env.PASEO_PASSWORD ? { password: process.env.PASEO_PASSWORD } : {}),
-  });
-  await client.connect();
+  } as Parameters<typeof createPaseoClient>[0]);
+  await connectWithin(() => client.connect(), () => client.close(), url);
   try {
     const started = await startTeam(client, {
       directory,
