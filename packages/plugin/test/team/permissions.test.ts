@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test } from 'vitest';
 import type { ApprovalMode, Charter } from '../../server/projects';
 import { approvalNotice, describeRequest, PermissionPolicy } from '../../server/team/permissions';
 import { NoticeBox } from '../../server/tasks/NoticeBox';
-import { fakePaseo, hookAgent, type FakePaseo } from '../helpers/fakes';
+import { hookAgent, type FakePaseo } from '../helpers/fakes';
 import { charter, harness, member, type Harness } from '../helpers/tasks';
 
 let h: Harness;

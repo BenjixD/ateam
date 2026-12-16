@@ -3,7 +3,7 @@ import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { describeLinks, isAdopted, isRemote, linksOf, orchestratorMember, type RosterMember, type Team } from '../projects';
 import { type Args, ORCHESTRATOR_LABEL, str, textOrFile } from '../shared';
 import {
-  isInterruptedState, isTerminalState, type MemberRef, messageText, type Part, type Task, TASK_STATE_NAMES, type TaskState, type TaskStateName,
+  isInterruptedState, isTerminalState, type MemberRef, type Part, type Task, TASK_STATE_NAMES, type TaskState, type TaskStateName,
   teamMeta, toTaskState, toTaskStateName, UPDATE_STATES,
 } from '../protocol';
 import { Identity } from '../team/identity';

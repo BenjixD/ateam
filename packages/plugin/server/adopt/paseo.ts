@@ -1,6 +1,5 @@
 // What adopt, attach and activate need from Paseo, as a small interface (the tests fake it) and the implementation over the daemon client.
 import { createPaseoApi, type PaseoAgent } from '@getpaseo/client';
-import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
 import { redactSecrets, safeMessage } from '../shared/redact';
 import { CALL_LIMITS, callTimeoutMs, closeQuietly, connectDaemonClient, withDeadline } from './connect';
 import { ensureTeamProviders, teamProviderId } from '../team/providers';

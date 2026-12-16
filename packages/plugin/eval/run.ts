@@ -17,7 +17,7 @@ import { parseArgs } from 'node:util';
 import { createPaseoClient } from '@getpaseo/client';
 import { slugify, teamsDir } from '../server/shared';
 import { endTeamViaDaemon } from '../server/team/endClient';
-import { startTeam, type OrchestratorProvider } from '../server/team/start';
+import { startTeam } from '../server/team/start';
 import { DEFAULT_ITERM_CLI } from '../shared/settings';
 import { grade } from './grade';
 import { renderReport } from './report';
