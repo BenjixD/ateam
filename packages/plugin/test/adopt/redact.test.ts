@@ -24,6 +24,22 @@ describe('redactSecrets', () => {
     expect(redactSecrets('connect failed for pw-12345 on host', { PASEO_PASSWORD: 'pw-12345' })).toBe('connect failed for [redacted] on host');
   });
 
+  test('a short configured password is masked as a whole value only', () => {
+    for (const pw of ['1', 'ab', 'pw!']) {
+      const env = { PASEO_PASSWORD: pw };
+      expect(redactSecrets(`daemon said: ${pw} is wrong`, env)).toBe('daemon said: [redacted] is wrong');
+      expect(redactSecrets(`got "${pw}"`, env)).toBe('got "[redacted]"');
+      expect(redactSecrets(`${pw}`, env)).toBe('[redacted]');
+      expect(redactSecrets(`password=${pw}`, env)).not.toMatch(new RegExp(`=${pw.replace('!', '\\!')}$`));
+      expect(redactSecrets(`ws://admin:${pw}@127.0.0.1:6767/ws`, env)).toBe('ws://[redacted]@127.0.0.1:6767/ws');
+    }
+    const env = { PASEO_PASSWORD: '1' };
+    const text = 'session ses_a1b failed at 127.0.0.1:6767 after 12 tries (code 31)';
+    expect(redactSecrets(text, env)).toBe(text);
+    expect(redactSecrets('x', { PASEO_PASSWORD: '' })).toBe('x');
+    expect(redactSecrets('a.b a+b', { PASEO_PASSWORD: 'a.b' })).toBe('[redacted] a+b');
+  });
+
   test('ordinary text is left alone', () => {
     for (const text of ['the token expired', 'session ses_abc is already imported', 'ECONNREFUSED 127.0.0.1:6767', 'team.json names this agent (ag_1)']) {
       expect(redactSecrets(text, {})).toBe(text);

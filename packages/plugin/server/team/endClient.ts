@@ -1,5 +1,5 @@
 // What the CLI and the eval runner use to end a team: ask the plugin in the daemon, which holds the team's state, to do it.
-import { connectDaemonClient } from '../adopt/connect';
+import { callTimeoutMs, closeQuietly, connectDaemonClient, withDeadline } from '../adopt/connect';
 import type { z } from 'zod';
 import { endTeamRpc } from './retireTools';
 
@@ -9,10 +9,16 @@ export type EndTeamResult = z.output<typeof endTeamRpc.output>;
 export async function endTeamViaDaemon(project: string, url: string): Promise<EndTeamResult> {
   const client = await connectDaemonClient(url);
   try {
-    return endTeamRpc.output.parse(await client.invokePluginRpc('agent-teams', endTeamRpc.name, endTeamRpc.input.parse({ project })));
+    return await endTeamOver(client, project, url);
   } finally {
-    await client.close();
+    await closeQuietly(() => client.close());
   }
+}
+
+/** The `team.end` call on a connected client, with a deadline: it retires members, so it may take a while, but never forever. */
+export async function endTeamOver(client: { invokePluginRpc(plugin: string, name: string, input: unknown): Promise<unknown> }, project: string, url: string, ms = callTimeoutMs('end')): Promise<EndTeamResult> {
+  const raw = await withDeadline(() => client.invokePluginRpc('agent-teams', endTeamRpc.name, endTeamRpc.input.parse({ project })), ms, 'the team end', url);
+  return endTeamRpc.output.parse(raw);
 }
 
 /** The lines `agent-teams team end` prints. */

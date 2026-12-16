@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
 import { runAdopt, runActivate, runAttach, runMigrate, runUnbind, unbindAfterEnd, type CliResult } from '../server/adopt/command';
-import { connectTimeoutMs, connectWithin } from '../server/adopt/connect';
+import { callTimeoutMs, closeQuietly, connectTimeoutMs, connectWithin, withDeadline } from '../server/adopt/connect';
 import { checkProjectDir } from '../server/adopt/dirs';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -157,7 +157,7 @@ async function main(argv: string[]): Promise<number> {
   } as Parameters<typeof createPaseoClient>[0]);
   await connectWithin(() => client.connect(), () => client.close(), url);
   try {
-    const started = await startTeam(client, {
+    const started = await withDeadline(() => startTeam(client, {
       directory,
       project: values.project ?? basename(directory),
       template,
@@ -168,14 +168,14 @@ async function main(argv: string[]): Promise<number> {
       model: values.model,
       mode: values.mode,
       thinking: values.thinking,
-    });
+    }), callTimeoutMs('start'), 'the team start', url);
     if (values.json) process.stdout.write(JSON.stringify(started) + '\n');
     else {
       process.stdout.write(`Team ${started.project}: workspace ${started.workspaceId}, orchestrator ${started.agentId} (${started.provider}).\n`);
     }
     return 0;
   } finally {
-    await client.close();
+    await closeQuietly(() => client.close());
   }
 }
 
