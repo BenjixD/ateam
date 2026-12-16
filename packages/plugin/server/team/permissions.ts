@@ -74,7 +74,7 @@ export class PermissionPolicy {
   async onPermission(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata' | 'provider'>, request: AgentPermissionRequest, remote?: { home: PaseoApi; host: string }): Promise<Verdict | undefined> {
     const meta = readTeamMeta(agent.metadata);
     const provider = baseProvider(agent.provider);
-    const principal = await this.identity.resolve(paseo, agent, { anyServer: Boolean(remote) });
+    const principal = await this.identity.resolve(paseo, agent, { server: remote?.host });
     if ((!meta && !principal) || !POLICY_PROVIDERS.includes(provider)) return undefined;
     const team = principal?.team ?? this.deps.store.get(this.deps.store.idOf(meta!.project));
     const label = principal?.label ?? meta!.label;

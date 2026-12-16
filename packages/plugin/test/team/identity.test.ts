@@ -94,6 +94,20 @@ describe('the resolver', () => {
     expect(await identity.resolve(paseo.api, agentOf('o2', 'orchestrator', 'Old'))).toBeUndefined();
   });
 
+  test('an adopted team that has ended has no orchestrator: the session is plain again', async () => {
+    store.update('uuid-1', team => { team.endedAt = '2026-12-15T10:00:00Z'; });
+    expect(await identity.resolve(paseo.api, hookAgent({ id: 'agent-user' }))).toBeUndefined();
+    store.update('uuid-1', team => { delete team.endedAt; });
+    expect(await identity.resolve(paseo.api, hookAgent({ id: 'agent-user' }))).toBeDefined();
+  });
+
+  test('an agent on another host is checked against that host\'s server id', async () => {
+    store.update('uuid-1', team => { team.members.push({ label: 'remote', serverId: 'srv_far', agentId: 'agent-far', provider: 'claude', addedAt: 'now' }); });
+    const far = agentOf('agent-far', 'remote');
+    expect(await identity.resolve(paseo.api, far)).toBeUndefined();
+    expect(await identity.resolve(paseo.api, far, { server: 'srv_far' })).toMatchObject({ kind: 'member', label: 'remote' });
+  });
+
   test('orchestratorMember makes a roster entry from the identity when the roster has none', () => {
     expect(orchestratorMember(store.get('uuid-1')!)).toMatchObject({ label: 'orchestrator', agentId: 'agent-user', serverId: 'srv_1' });
   });
@@ -166,6 +180,7 @@ describe('agent.open.before', () => {
     const out = await plugin.onOpenBefore(open({}), paseo.api);
     expect(out.tools.map(t => t.name)).toEqual(['task_send', 'approve_team']);
     expect(out.appendSystemPrompt!.at(-1)).toContain('the orchestrator of the team "Big change"');
+    expect(out.appendSystemPrompt!.at(-1)).toContain('task_wait with timeoutSeconds 0');
   });
 
   test('another agent with orchestrator metadata gets neither the tools nor the text', async () => {

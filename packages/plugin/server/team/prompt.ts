@@ -29,6 +29,9 @@ export const ROUTING_RULES = [
   'Use members, not subagents, when the user asks for other sessions, agents or workers to do something themselves, when the work writes code or runs long, or when the user may want to follow or steer it. Use subagents to search, read, analyse or summarise, or when the user names one. A plain shell pane (dev server, log tail) is the iterm-spawn skill. Skills: team-start (propose and start members), team-status (news, messages, closing a member), team-end.',
 ].join('\n\n');
 
+/** An adopted orchestrator is the user's own session: nothing is sent to it while the user may be typing, so it asks. */
+const NOTICES_ADOPTED = 'This is the user\'s own session, so nothing is sent to you as a prompt: call task_wait with timeoutSeconds 0 at the start of each of the user\'s turns, and task_wait to wait, to read what is waiting (task news, a member waiting for the user\'s answer, a member the user steered). Tell the user what matters in a line.';
+
 function orchestratorPrompt({ meta, team, teamFile, templatesDir }: PromptInput): string {
   const charter = team?.charter;
   return [
@@ -36,7 +39,7 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir }: PromptInput)
     charter
       ? `The user approved the charter "${charter.template}" (in the team file). Keep the team within it, and tell the user before you change it.`
       : `The team has no approved charter yet. The templates are in ${templatesDir} (INDEX.md lists them; never edit them). Propose one to the user in the conversation (name the template, say who is on it and what you would change), end your turn, and call ${APPROVE_TOOL} with the template name after their yes. The plugin checks that the user said yes and refuses otherwise.`,
-    `Paseo's own agent tools (create_agent, send_agent_prompt, ...) are off for this team. Start a charter member with ${LAUNCH_TOOL} (provider, model and brief come from the charter), then give it work with task_send. Work reaches members only as tasks; each answers with task_update. Their changes arrive as prompts, or call task_wait. agent_card shows who is who.`,
+    `Paseo's own agent tools (create_agent, send_agent_prompt, ...) are off for this team. Start a charter member with ${LAUNCH_TOOL} (provider, model and brief come from the charter), then give it work with task_send. Work reaches members only as tasks; each answers with task_update. ${team?.orchestrator ? NOTICES_ADOPTED : 'Their changes arrive as prompts, or call task_wait.'} agent_card shows who is who.`,
     `A member that closes when done (the charter's "When done" column) retires on its own once its task is completed and its worktree is clean and pushed; you are told, or told why it stays. ${RETIRE_TOOL} retires one yourself, ${RESUME_TOOL} brings a retired one back (it keeps its conversation and branch), and ${END_TOOL} winds the team down, only when the user asks for it.`,
     'When a prompt starting "[team approval]" arrives, a member is waiting for the user to allow something. Tell the user in a line; you cannot answer it and must not try another way around it.',
     ROUTING_RULES,

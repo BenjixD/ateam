@@ -17,8 +17,8 @@ export type Principal =
 export interface ResolveOptions {
   /** Also check that the agent runs the session recorded for the orchestrator (one request to Paseo, remembered once it passes): for tools that act. */
   verifySession?: boolean;
-  /** The agent is followed on another host, by the plugin itself: its server is not this daemon. */
-  anyServer?: boolean;
+  /** The agent is followed on another host by the plugin itself: the server id of that host, which its roster entry must carry. Default: this daemon. */
+  server?: string;
 }
 
 export type AgentRef = Pick<PluginHookAgent, 'id' | 'metadata'>;
@@ -41,7 +41,7 @@ export class Identity {
 
   /** The team an agent is in and its place there, or undefined when the recorded identities do not say it is on a team. */
   async resolve(paseo: PaseoApi, agent: AgentRef, options: ResolveOptions = {}): Promise<Principal | undefined> {
-    const principal = this.lookup(agent, options.anyServer ? undefined : await this.serverId(paseo));
+    const principal = this.lookup(agent, options.server ?? await this.serverId(paseo));
     if (principal?.kind === 'orchestrator' && options.verifySession && principal.team.orchestrator && !(await this.sessionMatches(paseo, agent.id, principal.team.orchestrator.sessionId))) return undefined;
     return principal;
   }
@@ -49,6 +49,7 @@ export class Identity {
   /**
    * `resolve` without the session check and, with no `server`, without the server check: for turn hooks, which only route. A
    * hook runs on this daemon, so it passes nothing for an agent it follows itself.
+   * An adopted team that has ended has no orchestrator any more: its session is plain again.
    */
   lookup(agent: AgentRef, server?: string): Principal | undefined {
     const sameServer = (serverId: string) => server === undefined || serverId === server;
@@ -59,6 +60,7 @@ export class Identity {
 
     const orchestrator = orchestratorOf(team);
     if (orchestrator && orchestrator.agentId === agent.id) {
+      if (team.endedAt && team.orchestrator) return undefined;
       return sameServer(orchestrator.serverId) ? { kind: 'orchestrator', team, label: ORCHESTRATOR_LABEL } : undefined;
     }
     if (!hint || hint.label === ORCHESTRATOR_LABEL) return undefined;
