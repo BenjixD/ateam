@@ -4,7 +4,7 @@ import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
 import { randomUUID } from 'node:crypto';
 import { redactSecrets, safeMessage } from '../shared/redact';
 
-export const DEFAULT_CONNECT_TIMEOUT_MS = 8000;
+const DEFAULT_CONNECT_TIMEOUT_MS = 8000;
 
 export function connectTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
   const value = Number(env.AGENT_TEAMS_CONNECT_TIMEOUT_MS);
@@ -20,7 +20,7 @@ export class DaemonUnreachableError extends Error {
 
 /** What each kind of call may take, as multiples of the base limit (20s, or `AGENT_TEAMS_CALL_TIMEOUT_MS`). None is unbounded. */
 export const CALL_LIMITS = { call: 1, import: 6, start: 9, end: 15 } as const;
-export const DEFAULT_CALL_TIMEOUT_MS = 20_000;
+const DEFAULT_CALL_TIMEOUT_MS = 20_000;
 
 export function callTimeoutMs(kind: keyof typeof CALL_LIMITS = 'call', env: NodeJS.ProcessEnv = process.env): number {
   const value = Number(env.AGENT_TEAMS_CALL_TIMEOUT_MS);

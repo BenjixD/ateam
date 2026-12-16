@@ -6,8 +6,8 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { SkillResult } from '../skills/install';
 
-export const AGENT_FILE = 'orchestrator.md';
-export const CLI_NAME = 'agent-teams';
+const AGENT_FILE = 'orchestrator.md';
+const CLI_NAME = 'agent-teams';
 
 /** opencode's global agents folder. */
 export function agentsDirOf(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {

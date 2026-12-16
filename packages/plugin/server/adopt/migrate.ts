@@ -15,7 +15,7 @@ const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const lstat = (path: string) => { try { return lstatSync(path); } catch { return undefined; } };
 
 /** The ids of the teams in `from`: the real folders that have a team.json. */
-export function legacyTeamIds(from: string): string[] {
+function legacyTeamIds(from: string): string[] {
   if (!existsSync(from)) return [];
   return readdirSync(from).filter(id => SAFE_ID.test(id) && lstat(join(from, id))?.isDirectory() && lstat(join(from, id, 'team.json'))?.isFile()).sort();
 }

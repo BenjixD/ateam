@@ -11,7 +11,7 @@ import { listView } from '../tasks/views';
 import type { Caller } from '../tasks/types';
 
 /** Messages task_get returns unless historyLength says otherwise: the whole history is re-read on every turn of the caller. */
-export const TASK_GET_HISTORY = 2;
+const TASK_GET_HISTORY = 2;
 
 export const TASK_TOOL_NAMES = ['task_send', 'task_get', 'task_list', 'task_update', 'task_reply', 'task_cancel', 'task_wait'] as const;
 export const AGENT_CARD_TOOL = 'agent_card';

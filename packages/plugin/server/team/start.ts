@@ -41,7 +41,7 @@ export interface StartedTeam {
   provider: string;
 }
 
-export const OPENCODE_ORCHESTRATOR = { model: 'anthropic/claude-opus-5-5', mode: 'orchestrator', thinking: 'medium' } as const;
+const OPENCODE_ORCHESTRATOR = { model: 'anthropic/claude-opus-5-5', mode: 'orchestrator', thinking: 'medium' } as const;
 
 /** What the orchestrator is first told: nothing, or the user's request and/or the template to propose. */
 export function firstPrompt(template: string | undefined, task?: string): string | undefined {

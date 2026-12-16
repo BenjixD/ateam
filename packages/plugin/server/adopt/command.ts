@@ -30,10 +30,10 @@ export interface CommandContext {
 }
 
 /** The store of `~/.agent-teams/teams`. */
-export const adoptStore = (env: NodeJS.ProcessEnv = process.env) => new TeamStore(teamsDir(env));
+const adoptStore = (env: NodeJS.ProcessEnv = process.env) => new TeamStore(teamsDir(env));
 
 /** Starts `team activate` detached, so it outlives the turn that asked for it; it logs to `<team folder>/activate.log`. */
-export function spawnActivation(ctx: CommandContext, teamId: string, options: { sendRequest: boolean; unbind?: boolean }): void {
+function spawnActivation(ctx: CommandContext, teamId: string, options: { sendRequest: boolean; unbind?: boolean }): void {
   if (!ctx.bundle) return;
   const folder = adoptStore(ctx.env).folder(teamId);
   mkdirSync(folder, { recursive: true });
@@ -83,7 +83,7 @@ export function describeAttach(outcome: AttachOutcome): string {
   return lines.join('\n') + '\n';
 }
 
-export function describeMigrate(results: MigrateResult[]): string {
+function describeMigrate(results: MigrateResult[]): string {
   if (!results.length) return 'No teams to migrate.\n';
   const verb = { copied: 'copied', exists: 'already in ~/.agent-teams/teams, left alone', missing: 'not found in the old folder', 'would-copy': 'would be copied', unsafe: 'refused' } as const;
   return results.map(r => `${r.id}: ${verb[r.action]}${r.reason ? ` (${r.reason})` : ''}`).join('\n') + '\n';

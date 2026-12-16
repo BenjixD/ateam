@@ -4,7 +4,7 @@ import type { JsonValue } from '@getpaseo/protocol/agent-types';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
-export interface FakeAgent {
+interface FakeAgent {
   id: string;
   sessionId: string | null;
   /** Calls to ref().refresh() before the session id shows up. */

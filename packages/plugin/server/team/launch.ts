@@ -19,7 +19,7 @@ import { approvalSetup, needsStrictSetup } from './setup';
 import type { TeamStore } from './store';
 
 /** What a member runs on when neither its charter entry nor the team names a model: a capable, cheaper model than the orchestrator's. */
-export const DEFAULT_WORKER_MODEL: Partial<Record<AgentProvider, string>> = {
+const DEFAULT_WORKER_MODEL: Partial<Record<AgentProvider, string>> = {
   opencode: 'anthropic/claude-sonnet-5-5',
   claude: 'claude-sonnet-5-5',
 };
@@ -75,7 +75,7 @@ export interface LaunchDeps {
 }
 
 /** The first prompt of a member: who it is, the charter's brief for it, and the orchestrator's additions, with the placeholders filled in. */
-export function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'brief' | 'briefFile'>, teamFile: string, worktree?: WorktreeInfo, remoteHost?: string): string {
+function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'brief' | 'briefFile'>, teamFile: string, worktree?: WorktreeInfo, remoteHost?: string): string {
   const member = team.charter!.members.find(m => m.id === memberId)!;
   const given = input.briefFile ? readTextFile(input.briefFile, 'briefFile') : input.brief?.trim();
   const destinations = member.kind === 'communicator' ? destinationsBrief(team.charter!.destinations) : undefined;

@@ -8,7 +8,7 @@ export const SKILL_TARGETS = ['claude', 'opencode', 'codex'] as const;
 export type SkillTarget = (typeof SKILL_TARGETS)[number];
 
 /** The three iterm-mcp skills these replace (design 7); `iterm-spawn` stays, for shell panes only (D8). */
-export const REPLACED_SKILLS = ['iterm-fanout', 'iterm-project-status', 'iterm-project-teardown'] as const;
+const REPLACED_SKILLS = ['iterm-fanout', 'iterm-project-status', 'iterm-project-teardown'] as const;
 
 /**
  * The skills folder each tool reads. opencode also reads Claude Code's folder, so `claude` covers both; install to `opencode`
@@ -30,7 +30,7 @@ export function listSkills(source: string): string[] {
     .sort();
 }
 
-export type SkillAction = 'linked' | 'copied' | 'written' | 'unchanged' | 'replaced' | 'skipped' | 'removed' | 'missing';
+type SkillAction = 'linked' | 'copied' | 'written' | 'unchanged' | 'replaced' | 'skipped' | 'removed' | 'missing';
 
 export interface SkillResult {
   dir: string;

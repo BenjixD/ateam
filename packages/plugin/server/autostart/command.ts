@@ -28,7 +28,7 @@ export interface CommandResult {
 }
 
 /** The first executable called `name` on PATH, as an absolute path. */
-export function which(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+function which(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
   for (const dir of (env.PATH ?? '').split(delimiter)) {
     if (!dir) continue;
     const candidate = join(dir, name);

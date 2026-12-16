@@ -23,7 +23,7 @@ export interface AdoptRequest {
 }
 
 export const LABEL_TEAM = 'agent-teams.team';
-export const LABEL_ROLE = 'agent-teams.role';
+const LABEL_ROLE = 'agent-teams.role';
 export const LABEL_NONCE = 'agent-teams.nonce';
 
 /** The labels the import carries: a hint for people reading `paseo ls`, never an authority (the team.json record is). */

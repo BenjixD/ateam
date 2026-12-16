@@ -8,7 +8,7 @@ export function configDir(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /** `~/.local/state/agent-teams` (`$XDG_STATE_HOME` honoured): what the plugin writes, the teams and their TEAM.md. */
-export function stateDir(env: NodeJS.ProcessEnv = process.env): string {
+function stateDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'agent-teams');
 }
 
@@ -23,7 +23,7 @@ export function teamsDir(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /** `~/.agent-teams/projects`: one folder per team id, the team's working folder. */
-export function projectsDir(env: NodeJS.ProcessEnv = process.env): string {
+function projectsDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(agentTeamsHome(env), 'projects');
 }
 
