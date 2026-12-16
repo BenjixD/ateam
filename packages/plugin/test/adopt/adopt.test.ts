@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { activate, unbind, waitIdle } from '../../server/adopt/activate';
@@ -10,7 +10,7 @@ import { teamIdForSession, uuidv5 } from '../../server/adopt/ids';
 import { migrateTeams } from '../../server/adopt/migrate';
 import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from '../../server/adopt/paseo';
 import { parseSessionExport } from '../../server/adopt/session';
-import { readRequest, teamOf } from '../../server/adopt/state';
+import { LABEL_NONCE, readRequest, teamOf, writeRequest } from '../../server/adopt/state';
 import { TeamStore } from '../../server/team/store';
 
 const SES = 'ses_d842d08eaffeaYOKodiI8OaFPf';
@@ -122,7 +122,8 @@ describe('adopt', () => {
     expect(team.directory).toBe(project);
     expect(team.members.map(m => m.label)).toEqual(['orchestrator']);
     expect(paseo.agents.get('ag_1')!.metadata).toEqual({ team: expect.objectContaining({ project: ID, label: 'orchestrator' }) });
-    expect(paseo.agents.get('ag_1')!.labels).toEqual({ 'agent-teams.team': ID, 'agent-teams.role': 'orchestrator' });
+    expect(paseo.agents.get('ag_1')!.labels).toEqual({ 'agent-teams.team': ID, 'agent-teams.role': 'orchestrator', [LABEL_NONCE]: expect.stringMatching(/^[0-9a-f]{48}$/) });
+    expect(readRequest(store, ID)?.nonce).toBeUndefined();
     expect(paseo.calls.filter(c => c.startsWith('reload'))).toEqual([]);
     expect(scheduled).toEqual([ID]);
     expect(existsSync(store.teamFilePath(ID))).toBe(true);
@@ -197,18 +198,64 @@ describe('a half-done adoption', () => {
     expect(paseo.agents.get('ag_1')!.metadata).toHaveProperty('team');
   });
 
-  test('a run that died between the import and team.json is finished by the next adopt, without a second import', async () => {
-    const paseo = new FakePaseo();
+  /** What a run that died after the import leaves: team.json without the orchestrator, the metadata gone, the nonce still pending. */
+  const crashAfterImport = async (paseo: FakePaseo) => {
     mkdirSync(project, { recursive: true });
     const d = deps(paseo, { directory: project });
     await adoptTeam(d, { sessionId: SES, dir: project, allowDir: true });
+    const nonce = paseo.agents.get('ag_1')!.labels[LABEL_NONCE];
     store.update(ID, t => { delete (t as any).orchestrator; });
     paseo.agents.get('ag_1')!.metadata = {};
+    writeRequest(store, ID, { ...readRequest(store, ID)!, nonce });
     paseo.calls.length = 0;
+    return { d, nonce };
+  };
+
+  test('a run that died between the import and team.json is finished by the next adopt, without a second import', async () => {
+    const paseo = new FakePaseo();
+    const { d } = await crashAfterImport(paseo);
     expect(await adoptTeam(d, { sessionId: SES })).toMatchObject({ status: 'adopted', agentId: 'ag_1' });
     expect(paseo.calls).not.toContain('import');
     expect(teamOf(store, ID)?.orchestrator?.agentId).toBe('ag_1');
     expect(paseo.agents.get('ag_1')!.metadata).toHaveProperty('team');
+  });
+
+  test('the nonce is random, in the request file (0600) and on the import labels, and is consumed when team.json is committed', async () => {
+    const paseo = new FakePaseo();
+    mkdirSync(project, { recursive: true });
+    paseo.importThenFail = 'socket closed';
+    const seen: Array<string | undefined> = [];
+    const original = paseo.importSession.bind(paseo);
+    paseo.importSession = async input => {
+      seen.push(readRequest(store, ID)?.nonce);
+      expect(statSync(join(root, 'teams', ID, 'request.json')).mode & 0o777).toBe(0o600);
+      expect(input.labels[LABEL_NONCE]).toBe(seen[0]);
+      return original(input);
+    };
+    await adoptTeam(deps(paseo, { directory: project }), { sessionId: SES, env: { AGENT_TEAMS_HOME: root } });
+    expect(seen[0]).toMatch(/^[0-9a-f]{48}$/);
+    expect(readRequest(store, ID)?.nonce).toBeUndefined();
+    expect(statSync(join(root, 'teams', ID, 'request.json')).mode & 0o777).toBe(0o600);
+  });
+
+  test('every predictable field matches but the capability does not: the agent is refused, never adopted, no metadata written', async () => {
+    const paseo = new FakePaseo();
+    const { d, nonce } = await crashAfterImport(paseo);
+    const agent = paseo.agents.get('ag_1')!;
+    for (const labels of [{ ...agent.labels, [LABEL_NONCE]: 'f'.repeat(nonce.length) }, { ...agent.labels, [LABEL_NONCE]: '' }, (({ [LABEL_NONCE]: _n, ...rest }) => rest)(agent.labels)]) {
+      agent.labels = labels;
+      await expect(adoptTeam(d, { sessionId: SES })).rejects.toThrow(/not this team's orchestrator/);
+      expect(teamOf(store, ID)?.orchestrator).toBeUndefined();
+      expect(agent.metadata).toEqual({});
+    }
+    expect(paseo.calls.filter(c => c === 'import' || c === 'setMetadata')).toEqual([]);
+  });
+
+  test('without a pending nonce (never started, or already consumed) nothing is recoverable', async () => {
+    const paseo = new FakePaseo();
+    const { d } = await crashAfterImport(paseo);
+    writeRequest(store, ID, { ...readRequest(store, ID)!, nonce: undefined });
+    await expect(adoptTeam(d, { sessionId: SES })).rejects.toThrow(/not this team's orchestrator/);
   });
 
   test('team.json comes before the metadata: if the metadata call fails, no agent is an orchestrator by its metadata alone', async () => {
@@ -226,10 +273,13 @@ describe('a half-done adoption', () => {
     await adoptTeam(deps(paseo, { directory: project }), { sessionId: SES, dir: project, allowDir: true });
     store.update(ID, t => { delete (t as any).orchestrator; });
     const agent = paseo.agents.get('ag_1')!;
-    const expected = { sessionId: SES, teamId: ID, directory: project, hasRequest: true };
+    const nonce = agent.labels[LABEL_NONCE];
+    const expected = { sessionId: SES, teamId: ID, directory: project, nonce };
     expect(ownsPartialImport(agent, expected)).toBe(true);
-    expect(ownsPartialImport(agent, { ...expected, hasRequest: false })).toBe(false);
+    expect(ownsPartialImport(agent, { ...expected, nonce: undefined })).toBe(false);
+    expect(ownsPartialImport(agent, { ...expected, nonce: nonce.replace(/.$/, c => (c === '0' ? '1' : '0')) })).toBe(false);
     expect(ownsPartialImport({ ...agent, labels: {} }, expected)).toBe(false);
+    expect(ownsPartialImport({ ...agent, labels: { ...agent.labels, 'agent-teams.team': 'x' } }, expected)).toBe(false);
     expect(ownsPartialImport({ ...agent, provider: 'opencode' }, expected)).toBe(false);
     expect(ownsPartialImport({ ...agent, cwd: root }, expected)).toBe(false);
     expect(ownsPartialImport({ ...agent, sessionId: 'ses_other' }, expected)).toBe(false);

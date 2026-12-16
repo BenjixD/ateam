@@ -3,6 +3,7 @@
 // Two runs, because the CLI cannot call the model's `session.move` tool and Paseo's bridge only binds tools in the session's own
 // directory (spike C1). Run 1 prepares the folder and says what to do; run 2, once the session is in the folder, imports it.
 // Every step is safe to repeat. Nothing here reloads or archives the session it is running in: that interrupts the turn.
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import type { RosterMember } from '../projects';
 import { ORCHESTRATOR_LABEL, projectDir } from '../shared';
@@ -11,7 +12,7 @@ import { checkProjectDir, realish } from './dirs';
 import { teamIdForSession } from './ids';
 import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from './paseo';
 import type { SessionReader } from './session';
-import { adoptLabels, adoptMetadata, LABEL_TEAM, type AdoptedTeam, type AdoptRequest, readRequest, teamOf, writeRequest } from './state';
+import { adoptLabels, adoptMetadata, LABEL_NONCE, LABEL_TEAM, type AdoptedTeam, type AdoptRequest, readRequest, teamOf, writeRequest } from './state';
 import { verifyOrchestrator, type Check } from './verify';
 
 export interface AdoptInput {
@@ -40,9 +41,16 @@ export type AdoptOutcome =
   | { status: 'move-needed'; teamId: string; directory: string }
   | { status: 'adopted' | 'already-adopted'; teamId: string; directory: string; agentId: string; activation: 'scheduled' | 'none'; checks: Check[] };
 
-/** An active agent that is exactly what this adoption's import makes: same session, provider, folder and team label, and a request of ours on disk. */
-export function ownsPartialImport(agent: AgentInfo, expected: { sessionId: string; teamId: string; directory: string; hasRequest: boolean }): boolean {
-  return expected.hasRequest
+const sameSecret = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+/**
+ * An active agent that is exactly what this adoption's import made. The session, provider, folder and team label are all guessable
+ * by another local caller, so they prove nothing: the agent must carry the random single-use nonce only our request.json (0600) and
+ * our import's labels hold.
+ */
+export function ownsPartialImport(agent: AgentInfo, expected: { sessionId: string; teamId: string; directory: string; nonce: string | undefined }): boolean {
+  const seen = agent.labels[LABEL_NONCE];
+  return Boolean(expected.nonce) && typeof seen === 'string' && sameSecret(seen, expected.nonce!)
     && agent.provider === ADOPT_PROVIDER
     && agent.sessionId === expected.sessionId
     && realish(agent.cwd) === realish(expected.directory)
@@ -81,6 +89,7 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
     ...pick(input.name ?? saved?.name ?? known?.name, 'name'),
     createdAt: saved?.createdAt ?? now(),
     ...(saved?.promptSentAt ? { promptSentAt: saved.promptSentAt } : {}),
+    ...(saved?.nonce ? { nonce: saved.nonce } : {}),
   };
 
   const paseo = await deps.connect();
@@ -94,7 +103,7 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
         return await finish('already-adopted', found, known);
       }
       // An earlier attempt of this adoption imported the session and stopped before team.json: finish it, never refuse our own leftovers.
-      if (!known?.orchestrator && ownsPartialImport(found, { sessionId, teamId, directory: session.directory, hasRequest: Boolean(saved) })) return await complete(found);
+      if (!known?.orchestrator && ownsPartialImport(found, { sessionId, teamId, directory: session.directory, nonce: saved?.nonce })) return await complete(found);
       throw new Error(`session ${sessionId} is already the Paseo agent ${found.id} (provider ${found.provider}), and not this team's orchestrator. It was left as it is: archive that agent first if it should be replaced.`);
     }
     if (found && found.provider !== ADOPT_PROVIDER) throw new Error(`session ${sessionId} has an archived Paseo agent on provider ${found.provider}: importing it as ${ADOPT_PROVIDER} would not work. Restore or delete that agent first.`);
@@ -106,21 +115,29 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
     }
 
     // The request is on disk before the import, so a run that dies in between is found and finished by the next one.
+    const nonce = saved?.nonce ?? randomBytes(24).toString('hex');
+    request.nonce = nonce;
     writeRequest(store, teamId, request);
     let agent: AgentInfo;
     try {
-      agent = await paseo.importSession({ sessionId, cwd: session.directory, labels: adoptLabels(teamId) });
+      agent = await paseo.importSession({ sessionId, cwd: session.directory, labels: adoptLabels(teamId, nonce) });
     } catch (error) {
       // The import may have made the agent before it failed (a dropped connection, a late error): pick it up if it is exactly ours.
       const made = await paseo.findBySession(sessionId).catch(() => undefined);
-      if (made && !made.archived && ownsPartialImport(made, { sessionId, teamId, directory: session.directory, hasRequest: true })) return await complete(made);
+      if (made && !made.archived && ownsPartialImport(made, { sessionId, teamId, directory: session.directory, nonce })) return await complete(made);
       throw explainImportError(error as Error, sessionId);
     }
     return await complete(agent);
 
+    function consumeNonce() {
+      const { nonce: _used, ...rest } = readRequest(store, teamId) ?? request;
+      writeRequest(store, teamId, rest);
+    }
+
     async function complete(agent: AgentInfo): Promise<AdoptOutcome> {
       // team.json first, metadata last: the agent is only an orchestrator once both say so, so a half-done adoption has no orchestrator tools.
       const team = writeTeam(deps, { teamId, request, agent, serverId, previous: known, title: session.title });
+      consumeNonce();
       try {
         await paseo.setMetadata(agent.id, adoptMetadata(teamId));
         if (agent.workspaceId) await paseo.setWorkspaceMetadata(agent.workspaceId, { team: { project: teamId } });
