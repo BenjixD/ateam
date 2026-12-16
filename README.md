@@ -25,21 +25,146 @@ Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchest
 
 ## Install and run
 
-Needs Paseo 0.20.3 or later with plugins enabled, and an [iterm-mcp](https://github.com/BenjixD/iterm-mcp) build for the panes (macOS, iTerm).
+A setup guide from a clean Mac. Every command here was checked against `agent-teams --help` and the `paseo` and `opencode` help of the versions below.
+
+### 1. Prerequisites
+
+| Need | Version | How |
+| --- | --- | --- |
+| macOS with [iTerm2](https://iterm2.com) | any recent | the panes are iTerm panes; `autostart` is launchd, so macOS only |
+| Node.js | 22 or later (the CLI is bundled for node22 and Paseo's daemon runs on it) | `brew install node@22` |
+| [Paseo](https://github.com/getpaseo/paseo) | 0.20.3 or later, with plugins enabled | `npm install -g @getpaseo/cli`, then `paseo daemon start` (see `paseo daemon status`) |
+| [opencode](https://opencode.ai) | one with `opencode service` (2.x) | install per its docs; `opencode service start` runs the background server the team's sessions live in |
+| [iterm-mcp](https://github.com/BenjixD/iterm-mcp) | a build of its `main`; needs Node 20+ and Yarn | below |
+| [`gh`](https://cli.github.com) | any | `brew install gh`, then `gh auth login`; coders open pull requests with it |
+| Claude Code, Codex | optional | only if a template uses them as members |
+
+Plugins are trusted code with no sandbox, so Paseo has them off by default. Turn them on once (this is the switch from `docs/spikes.md`):
 
 ```sh
-cd packages/plugin
-npm install
-npm run build            # typecheck, generate the embedded templates, bundle the CLI
-npm test
-paseo plugin install "$PWD"
-node dist/agent-teams.mjs agent install    # the `orchestrator` opencode agent, and `agent-teams` in ~/.local/bin
-agent-teams skills install                 # team-start, team-status, team-end
+paseo daemon config get pluginsEnabled      # is it true?
+paseo daemon config set pluginsEnabled true
+paseo reload
 ```
 
-After that, a plain opencode chat in `orchestrator` mode asks for the template and the task on your first message and then adopts itself as the team's orchestrator with `agent-teams team adopt` (see [Adopting your session](#adopting-your-session) and [Orchestrator agent](#orchestrator-agent)).
+Build iterm-mcp, which agent-teams calls to open and close panes, and register it with opencode:
 
-The plugin looks for the iterm-mcp CLI at `/Users/benjaminzhao/projects/iterm-mcp/build/index.js`. The path is the `itermCli` plugin setting, but a setting can only be edited from a plugin settings screen and this plugin has none yet, so for another path change `DEFAULT_ITERM_CLI` in `packages/plugin/shared/settings.ts`. The team templates are built in. A file in `~/.config/agent-teams/templates` (`$XDG_CONFIG_HOME` is honoured; the `templatesFolder` setting overrides the folder, with the same caveat) overrides the built-in of the same name, and the plugin writes `INDEX.md` there listing both. `agent-teams templates list`, `show <name>` and `copy <name> [--to <folder>]` read them and copy one out to edit.
+```sh
+git clone https://github.com/BenjixD/iterm-mcp.git ~/projects/iterm-mcp
+cd ~/projects/iterm-mcp
+corepack enable
+yarn install && yarn build
+opencode mcp add iterm-mcp --global -- node "$(pwd)/build/index.js"     # Claude Code: claude mcp add iterm-mcp --scope user -- node "$(pwd)/build/index.js"
+```
+
+The plugin runs `build/index.js` of that checkout. It looks in `/Users/benjaminzhao/projects/iterm-mcp/build/index.js`: the `itermCli` plugin setting, which has no settings screen yet, so on any other machine change `DEFAULT_ITERM_CLI` in `packages/plugin/shared/settings.ts` to your path before you build and install the plugin (step 2).
+
+### 2. Install agent-teams and the plugin
+
+```sh
+git clone https://github.com/BenjixD/agent-teams.git ~/projects/agent-teams
+cd ~/projects/agent-teams/packages/plugin
+npm install
+npm run build              # typecheck, generate the embedded templates, bundle dist/agent-teams.mjs
+npm test                   # optional
+paseo plugin install "$PWD"
+paseo plugin ls            # agent-teams should reach `running`; `paseo plugin logs agent-teams` if it does not
+
+node dist/agent-teams.mjs agent install    # the `orchestrator` opencode agent, and an `agent-teams` command in ~/.local/bin
+agent-teams skills install                 # team-start, team-status, team-end (needs ~/.local/bin on your PATH; else use node dist/agent-teams.mjs)
+```
+
+`agent install` links the agent into `~/.config/opencode/agents/` and writes `~/.local/bin/agent-teams`, which runs this checkout's `dist/agent-teams.mjs`. `skills install` links the skills into `~/.claude/skills`, which opencode reads too. Both are links, so a `git pull` updates them. Both take `--dry-run`; the other flags are under [Skills](#skills) and [Orchestrator agent](#orchestrator-agent).
+
+### 3. Start Paseo at every login
+
+```sh
+agent-teams autostart install
+agent-teams autostart status
+```
+
+A launchd job makes sure the Paseo daemon and the opencode server are up after a login or a reboot, and reopens your teams' orchestrators if it had to start either. It does nothing when both are already running. Details are under [Autostart at login](#autostart-at-login-macos). Skip this step and you start both yourself (`paseo daemon start`, `opencode service start`) after every reboot.
+
+### 4. Templates: the built-in ones and your own
+
+A team is made from a template (its roles, approval mode and links). The four built-in ones are files in [`packages/plugin/templates/`](packages/plugin/templates), embedded in the plugin: `feature-team`, `full-team`, `research-pair` and `solo-review`. To see them, change one, or add one:
+
+```sh
+agent-teams templates list                   # every template, its description, and whether it is built in or yours
+agent-teams templates show feature-team      # print the file
+agent-teams templates copy feature-team      # copy it to ~/.config/agent-teams/templates/feature-team.md; edit it there
+agent-teams templates copy feature-team --to ./my-templates --force
+```
+
+A file in `~/.config/agent-teams/templates` overrides the built-in with the same name, and a file with a new name adds a template. The folder is `$XDG_CONFIG_HOME/agent-teams/templates` when that is set. The plugin's `templatesFolder` setting overrides it (it has no settings screen yet, so pass `--templates <folder>` to the `templates` commands for another folder). The plugin writes an `INDEX.md` there listing both.
+
+### 5. Start your first team
+
+In an opencode session, in `orchestrator` mode (the agent from step 2), say what you want done. The session itself becomes the team's orchestrator; it is not replaced. It asks which template to use, then adopts itself in two turns:
+
+```sh
+agent-teams team adopt <template> --task-file <file>   # turn 1: creates ~/.agent-teams/projects/<id>, prints it, exits 3 asking for the move
+#   the session moves itself there (opencode's session.move tool) and asks you to send one more message
+agent-teams team adopt                                 # turn 2, in the new folder: imports the session into Paseo as the orchestrator and checks it
+```
+
+The agent runs both commands; you answer its question about the template, send the one more message, and say yes to the proposed team (the charter). The team's tools are there on the turn after. More in [Adopting your session](#adopting-your-session).
+
+For an unattended run (an eval, a Claude Code or Codex orchestrator, a session that cannot be adopted), `team start --spawn` makes a new orchestrator in its own pane instead; see [Spawning an orchestrator](#spawning-an-orchestrator---spawn).
+
+```sh
+agent-teams team start --spawn feature-team            # from your project's folder
+agent-teams team end [<project>]                       # retire the members and archive the team's workspace
+```
+
+### 6. Where things live
+
+| Path | What |
+| --- | --- |
+| `~/.agent-teams/projects/<id>/` | The folder the adopted orchestrator session works in (`<id>` is a UUID made from the session id): its notes and history. Your repositories are not touched; members get their own worktrees |
+| `~/.agent-teams/teams/<id>/` | The plugin's state for a team: `team.json` (members, charter, `endedAt`) and `TEAM.md` (what members read) |
+| `~/.agent-teams/logs/` | `autostart.log` (one line per step, no secrets) and `autostart.launchd.log` |
+| `~/.config/agent-teams/templates/` | Your templates (step 4) |
+| `~/.config/opencode/agents/orchestrator.md`, `~/.claude/skills/team-*` | The links `agent install` and `skills install` made |
+| `~/.local/bin/agent-teams` | The command, a script that runs this checkout's `dist/agent-teams.mjs` |
+| `~/Library/LaunchAgents/io.github.benjixd.agent-teams.paseo.plist` | The autostart job |
+| `~/.paseo/` | Paseo's own home (`config.json`, `daemon.log`) |
+| `~/.local/state/agent-teams/teams/<id>/` | Where earlier versions kept teams. They are still read (and a team there is written to the new folder with its next change) |
+
+Move the earlier state over with `team migrate`; it copies and leaves the old files as they are:
+
+```sh
+agent-teams team migrate --all --dry-run       # see what would be copied
+agent-teams team migrate --all
+agent-teams team migrate <team id>             # one team
+```
+
+### 7. Recovery: a reboot, a restart, a lost binding
+
+Paseo's bridge in opencode loses its bindings when Paseo or opencode restarts, and the orchestrator's team tools disappear or its turns fail. In order:
+
+1. **Is everything up?** `agent-teams autostart status` shows the daemon and the opencode server, and the last run of the login job. If `autostart` is not installed, start them yourself: `paseo daemon start`, then `opencode service start` (only if `opencode service status` shows no server; never restart a server that is up, it takes every session down with it).
+2. **Reopen the orchestrator.** After a login that started either one, the job does this. By hand, for one agent: `paseo agent reload <agent id>` (restarts the agent's process; the id is in `team.json`, or `paseo ls`).
+3. **Rebind and verify the team.** From the orchestrator session, `agent-teams team attach`; from anywhere, `agent-teams team attach <team id>` or `--session <ses_...>`. It restores an archived record or reopens an active one when idle, then checks the agent, the session, its folder and `team.json` (exit 1 if a check fails). If the tools are still missing on the next turn, reopen the session.
+4. **The plugin itself.** `paseo plugin ls` should show `agent-teams` as `running`. If it is not, `paseo plugin logs agent-teams`, then `paseo plugin reload agent-teams`.
+
+If Paseo is down while an adopted session talks, that session's turns can fail until the daemon is back (Paseo's bridge does not catch the error); start Paseo, then `team attach`.
+
+### 8. Update to a new version
+
+```sh
+cd ~/projects/agent-teams
+git pull
+cd packages/plugin
+npm install
+npm run build
+paseo plugin reload agent-teams
+agent-teams autostart install        # rewrites the job only if its plist changed; otherwise it says nothing changed
+```
+
+The agent and the skills are links into the checkout, so the `git pull` already updated them; a session picks up a changed agent or skill the next time it starts. If you installed them with `--copy`, run `agent install --force --copy` and `skills install --copy --force` again. When a team is running, reload the plugin while its orchestrator is idle, and if its tools are missing afterwards, `agent-teams team attach`.
+
+### Spawning an orchestrator (`--spawn`)
 
 Paseo 0.20.3 has no way for a plugin to add a CLI command, so `team adopt`, `team start` and `team end` are a small separate command that talks to the running daemon. `team start --spawn` is the earlier way, and no longer the default: it makes a new orchestrator in its own pane (for unattended and eval runs, Claude Code and Codex orchestrators, and sessions that cannot be adopted):
 
