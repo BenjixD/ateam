@@ -26,25 +26,32 @@ const notes = () => {
 const history = () => readFileSync(join(h.store.folder('guess'), 'HISTORY.md'), 'utf8');
 const sendsTo = (id: string) => h.paseo.sends.filter(s => s.agentId === id).map(s => s.text);
 
-function setup(options: Partial<HealthDeps> = {}) {
+let raised: Promise<void>[] = [];
+
+function setup(options: Partial<HealthDeps> = {}, peers = false) {
+  raised = [];
   offset = 0;
   launches = [];
   launchFails = () => undefined;
   timers = [];
   paneCloses = [];
-  h = harness(['coder'], [member('coder', { state: 'active' })]);
+  const service = { onUnreachable: ({ paseo, team, from, to, taskId, reason }: { paseo: any; team: any; from: string; to: string; taskId: string; reason: string }) => { raised.push(health.unreachable(paseo, team.id, to, { from, taskId, reason })); } };
+  h = peers
+    ? harness(['coder', 'reviewer'], [member('coder', { state: 'active' }), member('reviewer', { state: 'active', checks: ['coder'] })], { service })
+    : harness(['coder'], [member('coder', { state: 'active' })], { service });
   h.paseo.addAgent('a-orchestrator');
+  h.paseo.addAgent('a-reviewer');
   h.paseo.addAgent('a-coder');
   health = new Health({
     store: h.store, tasks: h.service, windows,
-    launch: async (paseo, team, input, launchOptions) => {
+    launch: async (paseo, team, input: any, launchOptions) => {
       launches.push({ input, options: launchOptions });
       const failure = launchFails(launchOptions);
       if (failure) throw new Error(failure);
       const id = `a-new-${launches.length}`;
       h.paseo.addAgent(id);
-      recordMember(h.store, team.id, { label: 'coder', serverId: 'srv_1', agentId: id, provider: 'opencode', addedAt: 'now' });
-      return { agentId: id, label: 'coder', provider: 'opencode' };
+      recordMember(h.store, team.id, { label: input.member, serverId: 'srv_1', agentId: id, provider: 'opencode', addedAt: 'now' });
+      return { agentId: id, label: input.member, provider: 'opencode' };
     },
     now: () => Date.now() + offset,
     sleep: async () => {},
@@ -214,6 +221,64 @@ describe('noticing', () => {
     await new Promise(resolve => setTimeout(resolve, 30));
     expect(launches).toEqual([]);
     expect(h.paseo.calls.reload).toEqual([]);
+  });
+});
+
+describe('a peer that cannot be reached', () => {
+  const reviewer = () => h.paseo.agents.get('a-reviewer')!;
+  const peerSend = () => h.call('coder', 'task_send', { to: 'reviewer', message: 'please review' });
+
+  test('a failed task_send to a peer tells the worker to carry on, raises "peer unreachable" to the orchestrator and replaces the peer', async () => {
+    setup({}, true);
+    reviewer().status = 'closed';
+    h.paseo.sendError = new Error('agent is closed');
+    const sent = await peerSend();
+    h.paseo.sendError = undefined;
+    const [{ taskId, warning }] = sent.json;
+    expect(warning).toMatch(/reviewer is unreachable.*told the orchestrator.*Do not work around it/);
+    await Promise.all(raised);
+    expect(notes()).toContain('peer unreachable: reviewer (coder could not send it');
+    expect(launches).toHaveLength(1);
+    expect((launches[0].input as any).member).toBe('reviewer');
+    expect(sendsTo('a-new-1').some(text => text.includes(taskId))).toBe(true);
+    expect(notes()).toContain('Replacing reviewer with a new worker');
+  });
+
+  test('a peer that is merely running is not reloaded when a send to it fails', async () => {
+    setup({}, true);
+    reviewer().status = 'running';
+    h.paseo.sendError = new Error('timeout');
+    await peerSend();
+    h.paseo.sendError = undefined;
+    await Promise.all(raised);
+    expect(h.paseo.calls.reload).toEqual([]);
+    expect(launches).toEqual([]);
+    expect(sendsTo('a-orchestrator')).toEqual([]);
+    expect((await h.call('orchestrator', 'task_list')).text).toContain('peer unreachable: reviewer');
+  });
+
+  test('a peer task left submitted for two minutes raises "peer unreachable" from the sweep, sooner than the orchestrator\'s five', async () => {
+    setup({}, true);
+    const [{ taskId }] = (await peerSend()).json;
+    const orchestratorTask = (await h.call('orchestrator', 'task_send', { to: 'coder', message: 'x' })).json[0].taskId;
+    offset = 3 * 60_000;
+    expect(await health.inspect(h.paseo.api, 'guess', h.team().members.find(m => m.label === 'coder')!)).toBeUndefined();
+    const problem = await health.inspect(h.paseo.api, 'guess', h.team().members.find(m => m.label === 'reviewer')!);
+    expect(problem).toMatchObject({ kind: 'silent', waitedOnBy: ['coder'], reason: expect.stringContaining(taskId) });
+    expect(orchestratorTask).toBeTruthy();
+    health.watch(h.paseo.api, 'guess', 1);
+    timers[timers.length - 1].fn();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(notes()).toContain('peer unreachable: reviewer (coder waits on it)');
+    expect(launches.length + h.paseo.calls.reload.length).toBeGreaterThan(0);
+  });
+
+  test('a task sent is looked at after 15 seconds, and a later send does not push that out', () => {
+    setup({}, true);
+    health.taskSent(h.paseo.api, 'guess');
+    health.watch(h.paseo.api, 'guess');
+    health.taskSent(h.paseo.api, 'guess');
+    expect(timers.filter(t => !t.canceled).map(t => t.ms)).toEqual([15_000]);
   });
 });
 

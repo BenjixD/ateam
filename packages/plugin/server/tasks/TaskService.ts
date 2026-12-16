@@ -79,6 +79,8 @@ export interface TaskServiceDeps {
   onCompleted?: (event: { team: Team; label: string; taskId: string; message: string }) => void;
   /** A task was created: the names listen (what the assignee is doing now, and what the sender is). `text` is the brief. */
   onSent?: (event: { paseo: PaseoApi; team: Team; from: Caller; to: string; text: string }) => void;
+  /** A task could not be queued for its assignee (its agent is gone or refuses messages): health.ts raises it and brings the member back. */
+  onUnreachable?: (event: { paseo: PaseoApi; team: Team; from: string; to: string; taskId: string; reason: string }) => void;
   sleep?: (ms: number) => Promise<void>;
   /** How often task_wait looks at the event log. Default 250. */
   pollMs?: number;
@@ -95,6 +97,8 @@ const WAKE_MIN_IDLE_MS = 30_000;
 const WAKE_MIN_GAP_MS = 60_000;
 /** After this many wakes that could not be queued in a row the plugin stops trying until there is new news. */
 const WAKE_MAX_FAILURES = 5;
+/** The warning `flush` gives when a prompt could not be queued. */
+const UNREACHABLE = /could not be reached/;
 /** How much of a silent member's last words the orchestrator is shown. */
 const LAST_WORDS_MAX = 300;
 
@@ -130,6 +134,7 @@ export class TaskService {
   private readonly log: (message: string) => void;
   private readonly onCompleted?: TaskServiceDeps['onCompleted'];
   private readonly onSent?: TaskServiceDeps['onSent'];
+  private readonly onUnreachable?: TaskServiceDeps['onUnreachable'];
   /** Open tasks already reminded about: id -> the status timestamp of the reminder. */
   private readonly reminded = new Map<string, { timestamp: string; at: number }>();
   private readonly wakeState: WakeState;
@@ -156,6 +161,7 @@ export class TaskService {
     this.log = deps.log ?? (() => {});
     this.onCompleted = deps.onCompleted;
     this.onSent = deps.onSent;
+    this.onUnreachable = deps.onUnreachable;
     this.wakeState = deps.wakeState ?? new WakeState();
     this.wakeOptions = deps.wake ?? {};
     this.waiter = new TaskWaiter({
@@ -296,7 +302,16 @@ export class TaskService {
     } catch (error) {
       this.log(`naming after task ${task.id} failed: ${(error as Error).message}`);
     }
-    const warning = await this.tell(paseo, caller.team, assignee, { immediate: true });
+    let warning = await this.tell(paseo, caller.team, assignee, { immediate: true });
+    if (warning && UNREACHABLE.test(warning)) {
+      try {
+        this.onUnreachable?.({ paseo, team: caller.team, from: caller.label, to: assignee, taskId: task.id, reason: warning });
+      } catch (error) {
+        this.log(`could not raise ${assignee} as unreachable: ${(error as Error).message}`);
+      }
+      // A worker does not stall on a peer that is down, and does not route around it: the orchestrator has it and the task is kept.
+      if (caller.label !== ORCHESTRATOR_LABEL) warning = `${assignee} is unreachable right now. The plugin has told the orchestrator and is bringing it back; ${task.id} is kept and will be delivered. Do not work around it: carry on with your other work, or task_wait for ${task.id}.`;
+    }
     return { taskId: task.id, to: assignee, ...(warning ? { warning } : {}) };
   }
 
@@ -529,6 +544,11 @@ export class TaskService {
       this.mail.pushed(team.id, label, open.map(task => task.id));
     }
     return open.map(task => task.id);
+  }
+
+  /** Leaves a note for the orchestrator without prompting it: it reads the note in its next task_wait or task tool result. */
+  noteOrchestrator(team: Team, text: string): void {
+    this.addNote(team.id, text);
   }
 
   /** Tells the orchestrator something happened: at once if it is idle, else in its task_wait result or after its turn. The user's own session is not interrupted: it reads this in its next task_wait or task tool result. */

@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { isRemote, type RosterMember, type Team } from '../projects';
+import { teamMeta, type Task } from '../protocol';
 import { ORCHESTRATOR_LABEL, sleep as defaultSleep } from '../shared';
 import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
@@ -21,6 +22,10 @@ import type { WindowManager } from './windows';
 const SILENT_MS = 5 * 60_000;
 /** While a member holds open tasks, its agent is looked at this often. */
 const SWEEP_MS = 60_000;
+/** The first look after a task is sent: a member that is already dead is found before a peer waits on it. */
+const FIRST_LOOK_MS = 15_000;
+/** A task a worker sent to a peer is waited on, so it counts as unanswered sooner than the orchestrator's. */
+const PEER_SILENT_MS = 2 * 60_000;
 /** After a reload: how long the agent has to come back, and then to start on its tasks. */
 const ALIVE_WITHIN_MS = 20_000;
 const PICKUP_WITHIN_MS = 45_000;
@@ -31,6 +36,8 @@ const NOT_FOUND = /not found|unknown agent|no such/i;
 export interface Problem {
   kind: 'dead' | 'silent';
   reason: string;
+  /** Workers whose tasks sit unanswered with it: their peer is down, and the orchestrator is told so. */
+  waitedOnBy?: string[];
 }
 
 export interface HealthDeps {
@@ -47,7 +54,9 @@ export interface HealthDeps {
   schedule?: (fn: () => void, ms: number) => () => void;
   log?: (message: string) => void;
   silentMs?: number;
+  peerSilentMs?: number;
   sweepMs?: number;
+  firstLookMs?: number;
   aliveWithinMs?: number;
   pickupWithinMs?: number;
 }
@@ -70,7 +79,7 @@ export class Health {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly schedule: NonNullable<HealthDeps['schedule']>;
   private readonly log: (message: string) => void;
-  private readonly sweeps = new Map<string, () => void>();
+  private readonly sweeps = new Map<string, { cancel: () => void; due: number }>();
   private readonly healing = new Set<string>();
   private paseo: PaseoApi | undefined;
 
@@ -94,14 +103,40 @@ export class Health {
   /** A member was given work (or launched): its agent is looked at after a while, and again while it holds open tasks. No polling otherwise. */
   watch(paseo: PaseoApi, teamId: string, delayMs?: number): void {
     this.paseo = paseo;
-    if (this.sweeps.has(teamId)) {
-      if (delayMs === undefined) return;
-      this.sweeps.get(teamId)!();
-    }
-    this.sweeps.set(teamId, this.schedule(() => {
-      this.sweeps.delete(teamId);
-      void this.sweep(teamId).catch(error => this.log(`health check of ${teamId} failed: ${(error as Error).message}`));
-    }, delayMs ?? this.deps.sweepMs ?? SWEEP_MS));
+    const wait = delayMs ?? this.deps.sweepMs ?? SWEEP_MS;
+    const due = this.now() + wait;
+    const planned = this.sweeps.get(teamId);
+    // The earlier look wins: a send does not push a look that is due sooner further away.
+    if (planned && planned.due <= due) return;
+    planned?.cancel();
+    this.sweeps.set(teamId, {
+      due,
+      cancel: this.schedule(() => {
+        this.sweeps.delete(teamId);
+        void this.sweep(teamId).catch(error => this.log(`health check of ${teamId} failed: ${(error as Error).message}`));
+      }, wait),
+    });
+  }
+
+  /** A task was sent: its assignee's agent is looked at soon (a dead one is found before a peer waits on it), then while it holds tasks. */
+  taskSent(paseo: PaseoApi, teamId: string): void {
+    this.watch(paseo, teamId, this.deps.firstLookMs ?? FIRST_LOOK_MS);
+  }
+
+  /**
+   * A task could not be queued for `label` (a worker's task_send to a peer, or the orchestrator's): the agent is looked at now and, if it is
+   * not working, reloaded or replaced like any dead member. A worker's peer is raised to the orchestrator as "peer unreachable".
+   */
+  async unreachable(paseo: PaseoApi, teamId: string, label: string, info: { from: string; taskId: string; reason: string }): Promise<void> {
+    this.paseo = paseo;
+    const team = this.deps.store.get(teamId);
+    const entry = team?.members.find(m => m.label === label);
+    if (!team || !entry || label === ORCHESTRATOR_LABEL || this.deps.busy?.(teamId, label) || this.healing.has(this.key(teamId, label))) return;
+    if (info.from !== ORCHESTRATOR_LABEL) this.deps.tasks.noteOrchestrator(team, `[team] peer unreachable: ${label} (${info.from} could not send it ${info.taskId}). The plugin is checking it and brings it back or replaces it; ${info.from} was told to carry on.`);
+    // The task just sent is `submitted`, so an idle agent that did not take it is silent at once; a running one is left to finish its turn.
+    const problem = await this.inspect(paseo, teamId, entry, { silentMs: 0 });
+    if (!problem) return;
+    await this.heal(paseo, team, entry, problem).catch(error => this.log(`could not heal ${label}: ${(error as Error).message}`));
   }
 
   /** `agent.close.after` for a member: closed by the plugin (retire), by the user, or it died. The next look is soon. */
@@ -124,6 +159,7 @@ export class Health {
       const entry = current?.members.find(m => m.label === listed.label && m.agentId === listed.agentId);
       if (!current || !entry) continue;
       const problem = await this.inspect(paseo, teamId, entry);
+      if (problem?.waitedOnBy?.length) this.deps.tasks.noteOrchestrator(current, `[team] peer unreachable: ${entry.label} (${problem.waitedOnBy.join(', ')} waits on it). The plugin is bringing it back or replacing it.`);
       if (problem) await this.heal(paseo, current, entry, problem).catch(error => this.log(`could not heal ${entry.label}: ${(error as Error).message}`));
     }
     if (again) this.watch(paseo, teamId);
@@ -133,7 +169,7 @@ export class Health {
    * Whether the member's agent is dead (closed, errored or deleted) or silent: a task sent to it is still `submitted` after
    * `silentMs` while it runs no turn and waits for no permission. A lookup that fails for another reason is no verdict.
    */
-  async inspect(paseo: PaseoApi, teamId: string, entry: RosterMember): Promise<Problem | undefined> {
+  async inspect(paseo: PaseoApi, teamId: string, entry: RosterMember, options: { silentMs?: number } = {}): Promise<Problem | undefined> {
     let ref;
     try {
       ref = (await this.apiOf(paseo, entry)).agents.ref(entry.agentId);
@@ -147,11 +183,12 @@ export class Health {
     if (status === 'closed') return { kind: 'dead', reason: `its agent is closed${error}` };
     if (status === 'error') return { kind: 'dead', reason: `its agent is in error${error}` };
     if (status === 'running' || (ref.pendingPermissions ?? []).length > 0) return undefined;
-    const silentMs = this.deps.silentMs ?? SILENT_MS;
+    const limit = (task: Task) => options.silentMs ?? (teamMeta(task).from === ORCHESTRATOR_LABEL ? this.deps.silentMs ?? SILENT_MS : this.deps.peerSilentMs ?? PEER_SILENT_MS);
     const waiting = this.deps.tasks.openTasksOf(teamId, entry.label)
-      .filter(task => task.status.state === 'TASK_STATE_SUBMITTED' && this.now() - Date.parse(task.status.timestamp ?? '') >= silentMs);
+      .filter(task => task.status.state === 'TASK_STATE_SUBMITTED' && this.now() - Date.parse(task.status.timestamp ?? '') >= limit(task));
     if (waiting.length === 0) return undefined;
-    return { kind: 'silent', reason: `${waiting.map(task => task.id).join(', ')} still submitted after ${Math.round(silentMs / 60_000)} min, and its agent is not working${error}` };
+    const peers = [...new Set(waiting.map(task => teamMeta(task).from).filter(from => from !== ORCHESTRATOR_LABEL))];
+    return { kind: 'silent', reason: `${waiting.map(task => task.id).join(', ')} still submitted and its agent is not working${error}`, ...(peers.length ? { waitedOnBy: peers } : {}) };
   }
 
   /* ---- healing ---- */
