@@ -8,6 +8,8 @@ export class FlowPaseo implements AdoptPaseo {
   /** Replaces ensureProvider (the real one writes the daemon's config). */
   onEnsureProvider?: () => Promise<void>;
   importError?: string;
+  /** Makes reload fail (the bridge could not bind). */
+  reloadError?: string;
   /** The newest timeline sequence number of every agent: where its history ends now. */
   seq = 0;
   closed = false;
@@ -63,7 +65,12 @@ export class FlowPaseo implements AdoptPaseo {
   async timelineSeq(id: string) { this.calls.push(`timelineSeq ${id}`); return this.seq; }
   async setMetadata(id: string, patch: Record<string, unknown>) { this.calls.push(`setMetadata ${id}`); const a = this.agents.get(id)!; a.metadata = { ...a.metadata, ...patch }; }
   async setWorkspaceMetadata(id: string) { this.calls.push(`setWorkspaceMetadata ${id}`); }
-  async reload(id: string) { this.calls.push(`reload ${id}`); }
+  async reload(id: string) {
+    this.calls.push(`reload ${id}`);
+    if (this.reloadError) throw new Error(this.reloadError);
+    const agent = this.agents.get(id);
+    if (agent && agent.status === 'closed') agent.status = 'idle';
+  }
   async archive(id: string) { this.calls.push(`archive ${id}`); const a = this.agents.get(id)!; a.archived = true; a.status = 'closed'; }
   async send(id: string, text: string) { this.calls.push(`send ${id}: ${text}`); }
   async close() { this.calls.push('close'); this.closed = true; }

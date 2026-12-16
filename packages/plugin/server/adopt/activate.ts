@@ -41,8 +41,13 @@ export async function activate(options: ActivateOptions): Promise<'activated' | 
   if (!team || !orchestrator) return 'no-team';
   const timing = { timeoutMs: options.timeoutMs, pollMs: options.pollMs, sleep: options.sleep };
 
-  log(`waiting for agent ${orchestrator.agentId} to be idle`);
-  if (!(await waitIdle(paseo, orchestrator.agentId, timing))) return 'not-idle';
+  // A closed or failed agent has no turn to wait for (and would never become idle by itself): reload it straight away.
+  const current = await paseo.get(orchestrator.agentId);
+  if (current?.status === 'closed' || current?.status === 'error') log(`agent ${orchestrator.agentId} is ${current.status}`);
+  else {
+    log(`waiting for agent ${orchestrator.agentId} to be idle`);
+    if (!(await waitIdle(paseo, orchestrator.agentId, timing))) return 'not-idle';
+  }
   await paseo.reload(orchestrator.agentId);
   log('reloaded');
   if (!(await waitIdle(paseo, orchestrator.agentId, timing))) return 'not-idle';
