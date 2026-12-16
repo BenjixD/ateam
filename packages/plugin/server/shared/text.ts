@@ -11,3 +11,8 @@ export function firstLine(text: string | undefined, max: number): { text: string
 
 /** One sentence: the first line of a text, cut. */
 export const oneSentence = (text: string | undefined, max = 200): string | undefined => firstLine(text, max).text || undefined;
+
+/** `text`, or its first `max - 1` characters and an ellipsis when it is longer than `max`. */
+export function truncate(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}

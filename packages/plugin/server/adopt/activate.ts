@@ -1,6 +1,7 @@
 // The step that cannot run inside the adopting turn: reopen the imported session so its open hook sees the saved identity (that
 // is what gives it the orchestrator tools), then hand it the user's request. Reload interrupts a running turn (spike E10), so this
 // waits for the session to be idle. `team adopt` and `team attach` start it as a detached process.
+import { sleep as defaultSleep } from '../shared';
 import { firstPrompt } from '../team/start';
 import type { AdoptPaseo } from './paseo';
 import { readRequest, teamOf, writeRequest } from './state';
@@ -19,10 +20,8 @@ export interface ActivateOptions {
   log?: (message: string) => void;
 }
 
-const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-
 /** Resolves once the agent has been idle for two polls in a row; false on timeout or when it is gone. */
-export async function waitIdle(paseo: AdoptPaseo, agentId: string, { timeoutMs = 10 * 60_000, pollMs = 1000, sleep = wait } = {}): Promise<boolean> {
+export async function waitIdle(paseo: AdoptPaseo, agentId: string, { timeoutMs = 10 * 60_000, pollMs = 1000, sleep = defaultSleep } = {}): Promise<boolean> {
   let idlePolls = 0;
   for (let waited = 0; waited <= timeoutMs; waited += pollMs) {
     const agent = await paseo.get(agentId);

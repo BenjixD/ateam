@@ -1,6 +1,6 @@
 // The window manager: opens a pane for an opencode team member and closes it with the agent, through iterm-mcp's CLI.
 import type { PaseoApi } from '@getpaseo/client';
-import { ORCHESTRATOR_LABEL } from '../shared';
+import { ORCHESTRATOR_LABEL, sleep } from '../shared';
 
 /** Runs the iterm-mcp CLI with these arguments and returns its stdout; rejects when it exits non-zero. */
 export type CliRunner = (args: string[], signal?: AbortSignal) => Promise<string>;
@@ -30,8 +30,6 @@ export interface WindowManagerOptions {
   log?: (message: string) => void;
 }
 
-const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-
 export class WindowManager {
   private readonly poll: { attempts: number; intervalMs: number };
   private readonly sleep: (ms: number) => Promise<void>;
@@ -42,7 +40,7 @@ export class WindowManager {
 
   constructor(private readonly options: WindowManagerOptions) {
     this.poll = options.poll ?? { attempts: 20, intervalMs: 500 };
-    this.sleep = options.sleep ?? wait;
+    this.sleep = options.sleep ?? sleep;
     this.log = options.log ?? (() => {});
   }
 

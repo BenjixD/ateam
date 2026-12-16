@@ -1,4 +1,5 @@
 import { messageText, type Message, type Part, type Task, TEAM_EXTENSION_URI, type TeamMessageMeta, teamMeta, toTaskStateName } from '../protocol';
+import { truncate } from '../shared';
 
 /**
  * The shapes of a task that the task_* tools return: `compactTask` for task_wait, `taskView` for task_get and
@@ -9,10 +10,6 @@ import { messageText, type Message, type Part, type Task, TEAM_EXTENSION_URI, ty
 const LAST_MESSAGE_MAX = 160;
 const LAST_MESSAGE_ACT_MAX = 400;
 const ARTIFACT_VALUE_MAX = 200;
-
-function cut(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
 
 function partValue(part: Part): string {
   if (typeof part.text === 'string') return part.text;
@@ -34,7 +31,7 @@ function partView(part: Part): Record<string, unknown> {
 
 function lastMessageText(task: Task): string {
   const last = task.history?.length ? task.history[task.history.length - 1] : task.status.message;
-  return cut(messageText(last), task.status.state === 'TASK_STATE_COMPLETED' ? LAST_MESSAGE_MAX : LAST_MESSAGE_ACT_MAX);
+  return truncate(messageText(last), task.status.state === 'TASK_STATE_COMPLETED' ? LAST_MESSAGE_MAX : LAST_MESSAGE_ACT_MAX);
 }
 
 function writer(task: Task, message: Message): string {
@@ -55,7 +52,7 @@ export function compactTask(task: Task) {
     lastMessage: lastMessageText(task),
     artifacts: (task.artifacts ?? []).map(a => ({
       name: a.name ?? a.artifactId,
-      ...(a.parts.length ? { value: cut(partValue(a.parts[0]), ARTIFACT_VALUE_MAX) } : {}),
+      ...(a.parts.length ? { value: truncate(partValue(a.parts[0]), ARTIFACT_VALUE_MAX) } : {}),
     })),
   };
 }

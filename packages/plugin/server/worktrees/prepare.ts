@@ -29,7 +29,7 @@ export interface PlanInput {
   branch?: string;
 }
 
-const firstLine = (text: string | undefined): string => (text ?? '').split('\n')[0].trim();
+const firstGitLine = (text: string | undefined): string => (text ?? '').split('\n')[0].trim();
 
 /**
  * Decides the worktree for `label`. A new worktree starts from the HEAD of `directory`. A branch is never silently
@@ -45,11 +45,11 @@ export async function planWorktree(input: PlanInput, git: Git = runGit): Promise
 
   const top = await git(directory, ['rev-parse', '--show-toplevel']);
   const common = await git(directory, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  if (!top.ok || !common.ok) throw new Error(`${directory} is not in a git repository, so ${label} cannot have a worktree: ${firstLine(top.error ?? common.error)}`);
+  if (!top.ok || !common.ok) throw new Error(`${directory} is not in a git repository, so ${label} cannot have a worktree: ${firstGitLine(top.error ?? common.error)}`);
   if (basename(common.stdout.trim()) !== '.git') throw new Error(`${directory} is in a bare repository, which can't host worktrees here.`);
   const repo = dirname(common.stdout.trim());
   const head = await git(directory, ['rev-parse', 'HEAD']);
-  if (!head.ok) throw new Error(`${directory} has no commit to start a worktree from: ${firstLine(head.error)}`);
+  if (!head.ok) throw new Error(`${directory} has no commit to start a worktree from: ${firstGitLine(head.error)}`);
   const base = head.stdout.trim();
 
   const listed = await listWorktrees(git, repo);

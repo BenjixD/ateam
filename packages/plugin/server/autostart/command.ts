@@ -1,6 +1,7 @@
 // The `autostart` command of the CLI: install | uninstall | status for people, `run` for the launchd job.
 import { accessSync, constants } from 'node:fs';
 import { delimiter, join } from 'node:path';
+import { sleep } from '../shared';
 import { runCommand, type Exec } from './exec';
 import { describeStatus, installAutostart, statusAutostart, uninstallAutostart, type InstallEnv } from './install';
 import { fileLogger, logFile } from './log';
@@ -55,7 +56,7 @@ export async function runAutostartCommand(action: AutostartAction, options: { dr
     const log = fileLogger(logFile(env));
     try {
       const outcome = await runAutostart({
-        exec, answers, log, sleep: context.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms))),
+        exec, answers, log, sleep: context.sleep ?? sleep,
         orchestrators: () => liveOrchestrators(env),
         paseo: paseo ?? 'paseo', opencode: opencode ?? 'opencode',
       });
