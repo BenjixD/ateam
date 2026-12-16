@@ -1,7 +1,8 @@
 // What adopt, attach and activate need from Paseo, as a small interface (the tests fake it) and the implementation over the daemon client.
 import { createPaseoApi, type PaseoAgent } from '@getpaseo/client';
 import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
-import { randomUUID } from 'node:crypto';
+import { redactSecrets, safeMessage } from '../shared/redact';
+import { CALL_LIMITS, callTimeoutMs, closeQuietly, connectDaemonClient, withDeadline } from './connect';
 import { ensureTeamProviders, teamProviderId } from '../team/providers';
 
 /** The provider an adopted orchestrator runs on: opencode without Paseo's own agent tools. */
@@ -55,31 +56,39 @@ export function toAgentInfo(agent: PaseoAgent): AgentInfo {
     archived: Boolean(agent.archivedAt),
     ...(agent.persistence?.sessionId ? { sessionId: agent.persistence.sessionId } : {}),
     ...(agent.runtimeInfo?.sessionId ? { runtimeSessionId: agent.runtimeInfo.sessionId } : {}),
-    ...(agent.lastError ? { lastError: String(typeof agent.lastError === 'string' ? agent.lastError : JSON.stringify(agent.lastError)) } : {}),
+    ...(agent.lastError ? { lastError: redactSecrets(String(typeof agent.lastError === 'string' ? agent.lastError : JSON.stringify(agent.lastError))) } : {}),
     labels: agent.labels ?? {},
     metadata: (agent.metadata ?? {}) as Record<string, unknown>,
   };
 }
 
 export async function connectPaseo(url: string, password = process.env.PASEO_PASSWORD): Promise<AdoptPaseo> {
-  const daemon = new DaemonClient({ url, clientId: `agent-teams-${randomUUID()}`, clientType: 'cli', ...(password ? { password } : {}) } as ConstructorParameters<typeof DaemonClient>[0]);
-  await daemon.connect();
-  const paseo = createPaseoApi(daemon);
-  const all = async () => (await paseo.agents.list({ filter: { includeArchived: true } } as never)).entries.map(entry => toAgentInfo(entry.agent as PaseoAgent));
+  const daemon = await connectDaemonClient(url, password);
+  return adoptPaseoOver(daemon, createPaseoApi(daemon), url);
+}
+
+/** The daemon pieces `adoptPaseoOver` needs: tests give it stubs. */
+export interface DaemonPieces {
+  importAgent(input: never): Promise<unknown>;
+  close(): Promise<unknown>;
+}
+
+/** `AdoptPaseo` over a connected daemon. Every call has a deadline (`CALL_LIMITS`): a daemon that stops answering is an error, not a hang. */
+export function adoptPaseoOver(daemon: DaemonPieces, paseo: ReturnType<typeof createPaseoApi>, url: string, limit: (kind: keyof typeof CALL_LIMITS) => number = kind => callTimeoutMs(kind)): AdoptPaseo {
+  const within = <T>(what: string, work: () => Promise<T>, kind: keyof typeof CALL_LIMITS = 'call') => withDeadline(work, limit(kind), what, url);
+  const all = () => within('the agent list', async () => (await paseo.agents.list({ filter: { includeArchived: true } } as never)).entries.map(entry => toAgentInfo(entry.agent as PaseoAgent)));
   return {
-    async serverId() {
-      return (await paseo.hosts.list()).self.serverId;
-    },
-    async ensureProvider() {
+    serverId: () => within('the host list', async () => (await paseo.hosts.list()).self.serverId),
+    ensureProvider: () => within('the provider setup', async () => {
       try {
         await ensureTeamProviders(paseo);
       } catch (error) {
-        throw new Error(`could not set up the team providers in the Paseo config: ${(error as Error).message}`);
+        throw new Error(`could not set up the team providers in the Paseo config: ${safeMessage(error)}`);
       }
       const { providers } = await paseo.providers.listAvailable();
       const entry = providers.find(p => p.provider === ADOPT_PROVIDER);
-      if (!entry?.available) throw new Error(`the Paseo provider ${ADOPT_PROVIDER} is not available${entry?.error ? `: ${entry.error}` : ' (is opencode installed and does Paseo see it?)'}`);
-    },
+      if (!entry?.available) throw new Error(`the Paseo provider ${ADOPT_PROVIDER} is not available${entry?.error ? `: ${redactSecrets(entry.error)}` : ' (is opencode installed and does Paseo see it?)'}`);
+    }, 'import'),
     async findBySession(sessionId) {
       const hits = (await all()).filter(a => a.sessionId === sessionId);
       return hits.find(a => !a.archived) ?? hits[0];
@@ -87,34 +96,20 @@ export async function connectPaseo(url: string, password = process.env.PASEO_PAS
     async get(agentId) {
       return (await all()).find(a => a.id === agentId);
     },
-    async importSession({ sessionId, cwd, labels }) {
-      const snapshot = await daemon.importAgent({ provider: ADOPT_PROVIDER, sessionId, cwd, labels } as Parameters<DaemonClient['importAgent']>[0]);
-      return toAgentInfo(snapshot as PaseoAgent);
-    },
-    async timelineSeq(agentId) {
+    importSession: ({ sessionId, cwd, labels }) => within('the import', async () => toAgentInfo((await daemon.importAgent({ provider: ADOPT_PROVIDER, sessionId, cwd, labels } as never)) as PaseoAgent), 'import'),
+    timelineSeq: agentId => within('the timeline read', async () => {
       const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 1 });
-      const newest = (page.entries as unknown as Array<{ seqStart?: number; seqEnd?: number }>).reduce((top, entry) => Math.max(top, entry.seqEnd ?? entry.seqStart ?? 0), 0);
-      return newest;
-    },
-    async setMetadata(agentId, patch) {
-      await paseo.agents.ref(agentId).setMetadata(patch as never);
-    },
-    async setWorkspaceMetadata(workspaceId, patch) {
-      await paseo.workspaces.ref(workspaceId).setMetadata(patch as never);
-    },
-    async reload(agentId) {
-      await paseo.agents.ref(agentId).reload();
-    },
-    async send(agentId, text) {
-      await paseo.agents.ref(agentId).send(text);
-    },
-    async archive(agentId) {
-      await paseo.agents.ref(agentId).archive();
-    },
+      return (page.entries as unknown as Array<{ seqStart?: number; seqEnd?: number }>).reduce((top, entry) => Math.max(top, entry.seqEnd ?? entry.seqStart ?? 0), 0);
+    }),
+    setMetadata: (agentId, patch) => within('the metadata update', async () => { await paseo.agents.ref(agentId).setMetadata(patch as never); }),
+    setWorkspaceMetadata: (workspaceId, patch) => within('the metadata update', async () => { await paseo.workspaces.ref(workspaceId).setMetadata(patch as never); }),
+    reload: agentId => within('the reload', async () => { await paseo.agents.ref(agentId).reload(); }, 'import'),
+    send: (agentId, text) => within('the message', async () => { await paseo.agents.ref(agentId).send(text); }),
+    archive: agentId => within('the archive', async () => { await paseo.agents.ref(agentId).archive(); }),
     async close() {
-      // Closing is cleanup: its own error ("Daemon client closed" from a pending subscription) must not turn a finished step into a failure.
-      await paseo.dispose().catch(() => {});
-      await daemon.close().catch(() => {});
+      // Cleanup: its own errors ("Daemon client closed" from a pending subscription) and a stalled close must not hold up or fail a finished step.
+      await closeQuietly(() => paseo.dispose());
+      await closeQuietly(() => daemon.close());
     },
   };
 }

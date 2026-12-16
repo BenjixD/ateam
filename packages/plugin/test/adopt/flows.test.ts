@@ -3,15 +3,17 @@
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { unbind } from '../../server/adopt/activate';
 import { adoptTeam, type AdoptDeps } from '../../server/adopt/adopt';
 import { attachTeam, type AttachDeps } from '../../server/adopt/attach';
 import { describeAdopt, describeAttach, unbindAfterEnd } from '../../server/adopt/command';
 import { teamIdForSession } from '../../server/adopt/ids';
-import { ADOPT_PROVIDER, type AdoptPaseo } from '../../server/adopt/paseo';
+import { ADOPT_PROVIDER, type AdoptPaseo, connectPaseo } from '../../server/adopt/paseo';
 import { LABEL_NONCE, readRequest, teamOf } from '../../server/adopt/state';
 import { projectDir } from '../../server/shared';
+import { endTeamViaDaemon } from '../../server/team/endClient';
 import { ensureTeamProviders } from '../../server/team/providers';
 import { TeamStore } from '../../server/team/store';
 import { FlowPaseo } from '../helpers/adoptFake';
@@ -288,9 +290,7 @@ describe('bridge failure', () => {
     expect(await adopt(paseo, project)).toMatchObject({ status: 'adopted' });
   });
 
-  // explainImportError (server/adopt/adopt.ts:64-65) puts the daemon's error text in its message, so a token in it is printed.
-  // coder-1's fix (coder-1/paseo-connect-timeout) redacts errors: drop `.fails` once it is merged.
-  test.fails('a token inside the daemon\'s refusal is not printed', async () => {
+  test('a token inside the daemon\'s refusal is not printed', async () => {
     const paseo = new FlowPaseo();
     await adopt(paseo, join(root, 'elsewhere'));
     paseo.importError = 'OpenCode session ses_x is already bound to another Paseo bridge (token tok_secret_123)';
@@ -332,9 +332,28 @@ describe('bridge failure', () => {
     expect(paseo.agents.get('ag_1')!.archived).toBe(false);
   });
 
-  // BUG (server/adopt/paseo.ts:62-64): connectPaseo awaits DaemonClient.connect() with the SDK's default reconnect, so with the daemon
-  // down adopt, attach and team end wait for ever (measured: still waiting after 120 s) instead of failing with "cannot reach Paseo at <url>".
-  test.todo('adopt, attach and team end with the daemon down fail within seconds naming the URL (connectPaseo has no connect timeout)');
+  test('adopt, attach and team end with the daemon down fail within seconds naming the URL, and change nothing', async () => {
+    const server = createServer();
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const url = `ws://127.0.0.1:${(server.address() as { port: number }).port}/ws`;
+    await new Promise(resolve => server.close(resolve));
+    const saved = process.env.AGENT_TEAMS_CONNECT_TIMEOUT_MS;
+    process.env.AGENT_TEAMS_CONNECT_TIMEOUT_MS = '1500';
+    try {
+      const down = { connect: () => connectPaseo(url) };
+      const started = Date.now();
+      await expect(adoptTeam(deps(new FlowPaseo(), project, down), { sessionId: SES, env })).rejects.toThrow(new RegExp(`cannot reach Paseo at ${url.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}: is the daemon running`));
+      expect(treeOf(env.AGENT_TEAMS_HOME!)).toEqual([]);
+      await adoptTwice(new FlowPaseo());
+      const files = treeOf(env.AGENT_TEAMS_HOME!);
+      await expect(attachTeam({ ...deps(new FlowPaseo(), project, down), store }, { sessionId: SES })).rejects.toThrow(/cannot reach Paseo/);
+      await expect(endTeamViaDaemon('p', url)).rejects.toThrow(/cannot reach Paseo/);
+      expect(Date.now() - started).toBeLessThan(8000);
+      expect(treeOf(env.AGENT_TEAMS_HOME!)).toEqual(files);
+    } finally {
+      if (saved === undefined) delete process.env.AGENT_TEAMS_CONNECT_TIMEOUT_MS; else process.env.AGENT_TEAMS_CONNECT_TIMEOUT_MS = saved;
+    }
+  }, 20000);
 
   test('from the orchestrator\'s own turn the unbind is deferred to a helper, never done inside the turn', async () => {
     const paseo = new FlowPaseo();

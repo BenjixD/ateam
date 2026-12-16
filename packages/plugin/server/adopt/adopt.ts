@@ -6,7 +6,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import type { RosterMember } from '../projects';
-import { ORCHESTRATOR_LABEL, projectDir } from '../shared';
+import { ORCHESTRATOR_LABEL, projectDir, safeMessage } from '../shared';
 import type { TeamStore } from '../team/store';
 import { checkProjectDir, realish } from './dirs';
 import { teamIdForSession } from './ids';
@@ -62,9 +62,10 @@ const ALREADY_BOUND = /already bound/i;
 
 /** Paseo's refusals on import, said so that the user knows what to do. Nothing is retried or forced: a binding is never stolen. */
 export function explainImportError(error: Error, sessionId: string): Error {
-  if (ALREADY_BOUND.test(error.message)) return new Error(`session ${sessionId} is bound to another Paseo bridge or agent (${error.message}). Leave it as it is: archive that agent yourself if it is the one to replace, or attach to it.`);
-  if (ALREADY_IMPORTED.test(error.message)) return new Error(`session ${sessionId} is already a Paseo agent (${error.message}); look it up with \`agent-teams team attach\`.`);
-  return error;
+  const reason = safeMessage(error);
+  if (ALREADY_BOUND.test(error.message)) return new Error(`session ${sessionId} is bound to another Paseo bridge or agent (${reason}). Leave it as it is: archive that agent yourself if it is the one to replace, or attach to it.`);
+  if (ALREADY_IMPORTED.test(error.message)) return new Error(`session ${sessionId} is already a Paseo agent (${reason}); look it up with \`agent-teams team attach\`.`);
+  return new Error(reason);
 }
 
 export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<AdoptOutcome> {
@@ -144,7 +145,7 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
         await paseo.setMetadata(agent.id, adoptMetadata(teamId));
         if (agent.workspaceId) await paseo.setWorkspaceMetadata(agent.workspaceId, { team: { project: teamId } });
       } catch (error) {
-        throw new Error(`the session is imported as agent ${agent.id} and recorded in team ${teamId}, but its team metadata could not be set (${(error as Error).message}). Run \`agent-teams team attach\` to finish.`);
+        throw new Error(`the session is imported as agent ${agent.id} and recorded in team ${teamId}, but its team metadata could not be set (${safeMessage(error)}). Run \`agent-teams team attach\` to finish.`);
       }
       return await finish('adopted', agent, team);
     }

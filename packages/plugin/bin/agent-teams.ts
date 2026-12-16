@@ -9,10 +9,11 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
 import { runAdopt, runActivate, runAttach, runMigrate, runUnbind, unbindAfterEnd, type CliResult } from '../server/adopt/command';
+import { callTimeoutMs, closeQuietly, connectTimeoutMs, connectWithin, withDeadline } from '../server/adopt/connect';
 import { checkProjectDir } from '../server/adopt/dirs';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { projectDir, slugify } from '../server/shared';
+import { projectDir, safeMessage, slugify } from '../server/shared';
 import { runTemplates } from '../server/teams/command';
 import { startTeam, type OrchestratorProvider } from '../server/team/start';
 import { agentsDirOf, defaultBinDir, installAgent, onPath, removeAgent } from '../server/agent/install';
@@ -145,16 +146,18 @@ async function main(argv: string[]): Promise<number> {
   try {
     directory = values.dir ? checkProjectDir(values.dir, { allowDir: values['allow-dir'] }) : defaultSpawnDir(values.project);
   } catch (error) {
-    process.stderr.write(`agent-teams: ${(error as Error).message}\n`);
+    process.stderr.write(`agent-teams: ${safeMessage(error)}\n`);
     return 2;
   }
   const client = createPaseoClient({
     url,
+    reconnect: { enabled: false },
+    connectTimeoutMs: connectTimeoutMs(),
     ...(process.env.PASEO_PASSWORD ? { password: process.env.PASEO_PASSWORD } : {}),
-  });
-  await client.connect();
+  } as Parameters<typeof createPaseoClient>[0]);
+  await connectWithin(() => client.connect(), () => client.close(), url);
   try {
-    const started = await startTeam(client, {
+    const started = await withDeadline(() => startTeam(client, {
       directory,
       project: values.project ?? basename(directory),
       template,
@@ -165,14 +168,14 @@ async function main(argv: string[]): Promise<number> {
       model: values.model,
       mode: values.mode,
       thinking: values.thinking,
-    });
+    }), callTimeoutMs('start'), 'the team start', url);
     if (values.json) process.stdout.write(JSON.stringify(started) + '\n');
     else {
       process.stdout.write(`Team ${started.project}: workspace ${started.workspaceId}, orchestrator ${started.agentId} (${started.provider}).\n`);
     }
     return 0;
   } finally {
-    await client.close();
+    await closeQuietly(() => client.close());
   }
 }
 
@@ -228,12 +231,12 @@ function agent(action: 'install' | 'remove', values: { dir?: string; bin?: strin
 /** Asks the plugin in the daemon to end the team, and prints what it closed and what stays (exit 1 when something stays). */
 async function endTeam(project: string, url: string, json: boolean, context: Parameters<typeof unbindAfterEnd>[1]): Promise<number> {
   const outcome = await endTeamViaDaemon(project, url);
-  const unbound = outcome.kept.length ? undefined : await unbindAfterEnd(project, context).catch(error => `The orchestrator session could not be unbound (${(error as Error).message}): run \`agent-teams team unbind\` later.`);
+  const unbound = outcome.kept.length ? undefined : await unbindAfterEnd(project, context).catch(error => `The orchestrator session could not be unbound (${safeMessage(error)}): run \`agent-teams team unbind\` later.`);
   process.stdout.write(json ? JSON.stringify({ ...outcome, ...(unbound ? { unbind: unbound } : {}) }) + '\n' : describeEnd(project, outcome) + (unbound ? unbound + '\n' : ''));
   return outcome.kept.length ? 1 : 0;
 }
 
 main(process.argv.slice(2)).then(code => process.exit(code), error => {
-  process.stderr.write(`agent-teams: ${(error as Error).message}\n`);
+  process.stderr.write(`agent-teams: ${safeMessage(error)}\n`);
   process.exit(1);
 });
