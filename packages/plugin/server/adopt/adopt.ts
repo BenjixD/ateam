@@ -1,0 +1,146 @@
+// `team adopt`: the user's own opencode session becomes the team's orchestrator (no new pane, no hand-off).
+//
+// Two runs, because the CLI cannot call the model's `session.move` tool and Paseo's bridge only binds tools in the session's own
+// directory (spike C1). Run 1 prepares the folder and says what to do; run 2, once the session is in the folder, imports it.
+// Every step is safe to repeat. Nothing here reloads or archives the session it is running in: that interrupts the turn.
+import { mkdirSync } from 'node:fs';
+import type { RosterMember } from '../projects';
+import { ORCHESTRATOR_LABEL, projectDir } from '../shared';
+import type { TeamStore } from '../team/store';
+import { checkProjectDir, realish } from './dirs';
+import { teamIdForSession } from './ids';
+import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from './paseo';
+import type { SessionReader } from './session';
+import { adoptLabels, adoptMetadata, type AdoptedTeam, type AdoptRequest, readRequest, teamOf, writeRequest } from './state';
+import { verifyOrchestrator, type Check } from './verify';
+
+export interface AdoptInput {
+  sessionId: string;
+  template?: string;
+  task?: string;
+  name?: string;
+  /** Absent: ~/.agent-teams/projects/<id>. */
+  dir?: string;
+  allowDir?: boolean;
+  /** The caller's working directory, for the folder check. */
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+export interface AdoptDeps {
+  readSession: SessionReader;
+  connect: () => Promise<AdoptPaseo>;
+  store: TeamStore;
+  /** Starts the detached helper that waits for the session to be idle, reloads it and sends the first prompt. */
+  scheduleActivation: (teamId: string) => void;
+  now?: () => Date;
+}
+
+export type AdoptOutcome =
+  | { status: 'move-needed'; teamId: string; directory: string }
+  | { status: 'adopted' | 'already-adopted'; teamId: string; directory: string; agentId: string; activation: 'scheduled' | 'none'; checks: Check[] };
+
+const ALREADY_IMPORTED = /already imported/i;
+const ALREADY_BOUND = /already bound/i;
+
+/** Paseo's refusals on import, said so that the user knows what to do. Nothing is retried or forced: a binding is never stolen. */
+export function explainImportError(error: Error, sessionId: string): Error {
+  if (ALREADY_BOUND.test(error.message)) return new Error(`session ${sessionId} is bound to another Paseo bridge or agent (${error.message}). Leave it as it is: archive that agent yourself if it is the one to replace, or attach to it.`);
+  if (ALREADY_IMPORTED.test(error.message)) return new Error(`session ${sessionId} is already a Paseo agent (${error.message}); look it up with \`agent-teams team attach\`.`);
+  return error;
+}
+
+export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<AdoptOutcome> {
+  const { store } = deps;
+  const now = () => (deps.now?.() ?? new Date()).toISOString();
+  const sessionId = input.sessionId;
+  const teamId = teamIdForSession(sessionId);
+
+  const session = await deps.readSession(sessionId);
+  if (session.parentId) throw new Error(`session ${sessionId} is a subagent's (its parent is ${session.parentId}): run \`team adopt\` in the main session.`);
+
+  const known = teamOf(store, teamId);
+  const saved = readRequest(store, teamId);
+  const directory = input.dir
+    ? checkProjectDir(input.dir, { allowDir: input.allowDir, cwd: input.cwd })
+    : known?.directory ?? saved?.directory ?? projectDir(teamId, input.env);
+  const request: AdoptRequest = {
+    sessionId,
+    directory,
+    ...pick(input.template ?? saved?.template, 'template'),
+    ...pick(input.task ?? saved?.task, 'task'),
+    ...pick(input.name ?? saved?.name ?? known?.name, 'name'),
+    createdAt: saved?.createdAt ?? now(),
+    ...(saved?.promptSentAt ? { promptSentAt: saved.promptSentAt } : {}),
+  };
+
+  const paseo = await deps.connect();
+  try {
+    const serverId = await paseo.serverId();
+    await paseo.ensureProvider();
+
+    const found = await paseo.findBySession(sessionId);
+    if (found && !found.archived) {
+      if (known?.orchestrator?.agentId === found.id && found.provider === ADOPT_PROVIDER) {
+        return await finish('already-adopted', found, known);
+      }
+      throw new Error(`session ${sessionId} is already the Paseo agent ${found.id} (provider ${found.provider}), and not this team's orchestrator. It was left as it is: archive that agent first if it should be replaced.`);
+    }
+    if (found && found.provider !== ADOPT_PROVIDER) throw new Error(`session ${sessionId} has an archived Paseo agent on provider ${found.provider}: importing it as ${ADOPT_PROVIDER} would not work. Restore or delete that agent first.`);
+
+    if (realish(session.directory) !== realish(directory)) {
+      mkdirSync(directory, { recursive: true });
+      writeRequest(store, teamId, request);
+      return { status: 'move-needed', teamId, directory };
+    }
+
+    writeRequest(store, teamId, request);
+    let agent: AgentInfo;
+    try {
+      agent = await paseo.importSession({ sessionId, cwd: session.directory, labels: adoptLabels(teamId) });
+    } catch (error) {
+      throw explainImportError(error as Error, sessionId);
+    }
+    const team = writeTeam(deps, { teamId, request, agent, serverId, previous: known, title: session.title });
+    try {
+      await paseo.setMetadata(agent.id, adoptMetadata(teamId));
+      if (agent.workspaceId) await paseo.setWorkspaceMetadata(agent.workspaceId, { team: { project: teamId } });
+    } catch (error) {
+      throw new Error(`the session is imported as agent ${agent.id} and recorded in team ${teamId}, but its team metadata could not be set (${(error as Error).message}). Run \`agent-teams team attach\` to finish.`);
+    }
+    return await finish('adopted', agent, team);
+
+    async function finish(status: 'adopted' | 'already-adopted', agentInfo: AgentInfo, adopted: AdoptedTeam): Promise<AdoptOutcome> {
+      const current = (await paseo.get(agentInfo.id)) ?? agentInfo;
+      const checks = verifyOrchestrator({ team: adopted, agent: current, sessionId, sessionDirectory: session.directory });
+      const pending = !readRequest(store, teamId)?.promptSentAt && Boolean(request.template || request.task);
+      const activation = status === 'adopted' || pending ? 'scheduled' : 'none';
+      if (activation === 'scheduled') deps.scheduleActivation(teamId);
+      return { status, teamId, directory: adopted.directory, agentId: agentInfo.id, activation, checks };
+    }
+  } finally {
+    await paseo.close();
+  }
+}
+
+const pick = <K extends string>(value: string | undefined, key: K): Partial<Record<K, string>> => (value?.trim() ? ({ [key]: value } as Record<K, string>) : {});
+
+/** team.json for the adopted session: a new team, or the old record of the same session made current. */
+export function writeTeam(deps: Pick<AdoptDeps, 'store' | 'now'>, args: { teamId: string; request: AdoptRequest; agent: AgentInfo; serverId: string; previous?: AdoptedTeam; title?: string }): AdoptedTeam {
+  const at = (deps.now?.() ?? new Date()).toISOString();
+  const { teamId, request, agent, serverId, previous } = args;
+  const member: RosterMember = { label: ORCHESTRATOR_LABEL, serverId, agentId: agent.id, provider: 'opencode', addedAt: previous?.members.find(m => m.label === ORCHESTRATOR_LABEL)?.addedAt ?? at };
+  const team: AdoptedTeam = {
+    ...(previous ?? { createdAt: at, members: [] }),
+    id: teamId,
+    name: request.name ?? previous?.name ?? args.title ?? teamId,
+    workspaceId: agent.workspaceId,
+    directory: request.directory,
+    serverId,
+    members: [...(previous?.members ?? []).filter(m => m.label !== ORCHESTRATOR_LABEL), member],
+    orchestrator: { sessionId: request.sessionId, agentId: agent.id, serverId, adoptedAt: previous?.orchestrator?.sessionId === request.sessionId && previous.orchestrator.agentId === agent.id ? previous.orchestrator.adoptedAt : at },
+  };
+  delete team.endedAt;
+  deps.store.save(team);
+  return team;
+}
