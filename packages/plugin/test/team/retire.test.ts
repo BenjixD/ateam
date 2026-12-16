@@ -410,6 +410,29 @@ describe('resume: what is refused', () => {
     expect(h.store.get('guess')!.members.map(m => m.label)).toEqual(['orchestrator']);
   });
 
+  test('an agent Paseo archives again while it is resumed (it could not load it) is not back, and not "archived by hand"', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await retirer.retire(h.paseo.api, 'guess', 'coder', { cause: 'requested' });
+    const welcomeBack = h.service.welcomeBack.bind(h.service);
+    h.service.welcomeBack = async (...args) => {
+      const open = await welcomeBack(...args);
+      // As in Paseo: the queued message unarchives it, the load fails, the archive is restored and archive.after fires.
+      h.paseo.agents.get('a-coder')!.archivedAt = '2026-12-14T10:00:01Z';
+      await retirer.onArchived(h.paseo.api, agentOf('coder'));
+      return open;
+    };
+    const before = toOrchestrator().length;
+    await expect(resume('coder')).rejects.toThrow(/Could not bring coder back: Paseo archived agent a-coder again/);
+    expect(charterOf('coder')).toMatchObject({ state: 'retired', resume: { agentId: 'a-coder' } });
+    expect(h.store.get('guess')!.members.map(m => m.label)).toEqual(['orchestrator']);
+    expect(panes.closed.some(p => p.pane === 'PANE-2')).toBe(true);
+    expect(toOrchestrator()).toHaveLength(before);
+    expect(history()).not.toContain('archived by hand');
+
+    h.service.welcomeBack = welcomeBack;
+    await expect(resume('coder')).resolves.toMatchObject({ label: 'coder' });
+  });
+
   test('the tool is the orchestrator\'s, and hands the tasks it still held back to the member', async () => {
     const tool = resumeMemberTool(h.store, retirer);
     const as = (label: string, input: object) => tool.execute(tool.input.parse(input), { agent: agentOf(label), paseo: h.paseo.api, signal: new AbortController().signal });

@@ -79,7 +79,10 @@ export function taskTools(service: TaskService): AgentToolDefinition[] {
     defineAgentTool({
       name: 'task_update',
       title: 'Update your task',
-      description: 'Assignee only. Sets your task\'s state, message or artifacts. input-required, auth-required, completed, failed and rejected need a message (question, reason, or the result in one sentence of at most 200 characters: what was done, the PR or commit; longer detail goes in a file or an artifact); then end your turn.',
+      // Do not change a tool's name, description or input lightly: a running opencode server keeps the definition it first
+      // bound and refuses a different one while any session uses it, so members cannot be opened until opencode restarts
+      // (test/team/toolDefinitions.test.ts). The 200-character limit is enforced below instead.
+      description: 'Assignee only. Sets your task\'s state, message or artifacts. input-required, auth-required, completed, failed and rejected need a message (question, one-sentence result or reason); then end your turn.',
       input: z.object({
         taskId,
         state: z.enum(UPDATE_STATES as [string, ...string[]]).optional(),
