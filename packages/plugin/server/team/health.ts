@@ -166,8 +166,11 @@ export class Health {
   }
 
   /**
-   * Whether the member's agent is dead (closed, errored or deleted) or silent: a task sent to it is still `submitted` after
-   * `silentMs` while it runs no turn and waits for no permission. A lookup that fails for another reason is no verdict.
+   * Whether the member's agent is dead (closed, errored or deleted) or silent. Its real Paseo status decides: a `running` agent, or
+   * one waiting for a permission, is alive however long its task has been open. Silent is an `idle` agent with a task `submitted`
+   * for `silentMs` that has also done nothing for `silentMs`: no turn the plugin saw, and no change to the agent Paseo reports
+   * (`updatedAt`). A member that works but never calls task_update is therefore not touched (its tasks also turn `working` by
+   * themselves when its turn starts). A lookup that fails for another reason is no verdict.
    */
   async inspect(paseo: PaseoApi, teamId: string, entry: RosterMember, options: { silentMs?: number } = {}): Promise<Problem | undefined> {
     let ref;
@@ -183,9 +186,12 @@ export class Health {
     if (status === 'closed') return { kind: 'dead', reason: `its agent is closed${error}` };
     if (status === 'error') return { kind: 'dead', reason: `its agent is in error${error}` };
     if (status === 'running' || (ref.pendingPermissions ?? []).length > 0) return undefined;
+    const snapshot = Date.parse(ref.current()?.updatedAt ?? '');
+    const active = Math.max(Number.isNaN(snapshot) ? 0 : snapshot, this.deps.tasks.lastActivityAt(entry.agentId) ?? 0);
+    const idleFor = this.now() - active;
     const limit = (task: Task) => options.silentMs ?? (teamMeta(task).from === ORCHESTRATOR_LABEL ? this.deps.silentMs ?? SILENT_MS : this.deps.peerSilentMs ?? PEER_SILENT_MS);
     const waiting = this.deps.tasks.openTasksOf(teamId, entry.label)
-      .filter(task => task.status.state === 'TASK_STATE_SUBMITTED' && this.now() - Date.parse(task.status.timestamp ?? '') >= limit(task));
+      .filter(task => task.status.state === 'TASK_STATE_SUBMITTED' && idleFor >= limit(task) && this.now() - Date.parse(task.status.timestamp ?? '') >= limit(task));
     if (waiting.length === 0) return undefined;
     const peers = [...new Set(waiting.map(task => teamMeta(task).from).filter(from => from !== ORCHESTRATOR_LABEL))];
     return { kind: 'silent', reason: `${waiting.map(task => task.id).join(', ')} still submitted and its agent is not working${error}`, ...(peers.length ? { waitedOnBy: peers } : {}) };

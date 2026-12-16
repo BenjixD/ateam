@@ -246,7 +246,7 @@ export class RemoteWatcher {
   private async completeTasks(home: PaseoApi, team: Team, member: RosterMember, startedAt: number, outcome: 'completed' | 'failed', text: string): Promise<void> {
     const { tasks } = this.deps;
     const open = tasks.store.list(team.id, { to: member.label, states: ['TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING'] })
-      .filter(task => Date.parse(task.status.timestamp ?? '') < startedAt)
+      .filter(task => tasks.handedBefore(task, startedAt))
       .reverse();
     for (const task of open) {
       try {

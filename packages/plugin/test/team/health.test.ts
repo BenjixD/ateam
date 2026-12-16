@@ -224,6 +224,69 @@ describe('noticing', () => {
   });
 });
 
+describe('a member that is working is not a dead one', () => {
+  const turnOf = (label: string) => ({ id: `a-${label}`, metadata: { team: { project: 'Guess', label } } });
+  const stateOf = async (id: string) => (await h.call('orchestrator', 'task_get', { taskId: id })).json.state;
+  beforeEach(() => setup());
+
+  test('a task turns working by itself when the member starts its turn, with no task_update and no wake-up for the orchestrator', async () => {
+    const id = await sendTask();
+    h.paseo.sends.length = 0;
+    expect(await stateOf(id)).toBe('submitted');
+    h.service.turnBefore(turnOf('coder'));
+    expect(await stateOf(id)).toBe('working');
+    expect(sendsTo('a-orchestrator')).toEqual([]);
+  });
+
+  test('a member that commits for 40 minutes without calling task_update is neither dead nor silent, and is not replaced', async () => {
+    const id = await sendTask();
+    h.service.turnBefore(turnOf('coder'));
+    coder().status = 'running';
+    offset = 40 * 60_000;
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+    // between turns it is idle, yet it ended a turn a minute ago and its task is working: still not flagged
+    coder().status = 'idle';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+    health.watch(h.paseo.api, 'guess', 1);
+    timers[timers.length - 1].fn();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(launches).toEqual([]);
+    expect(h.paseo.calls.reload).toEqual([]);
+    expect(await stateOf(id)).toBe('working');
+  });
+
+  test('an idle agent that Paseo shows as recently changed is not silent even when the plugin saw no turn', async () => {
+    await sendTask();
+    offset = 10 * 60_000;
+    coder().updatedAt = new Date(Date.now() + 9 * 60_000).toISOString();
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+    coder().updatedAt = new Date(Date.now() - 60 * 60_000).toISOString();
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'silent' });
+  });
+
+  test('an agent that is really closed is dead whatever its task says', async () => {
+    await sendTask();
+    h.service.turnBefore(turnOf('coder'));
+    coder().status = 'closed';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead' });
+  });
+
+  test('agent_card shows the last turn, the open tasks by state, the worktree and the branch, so no git inspection is needed', async () => {
+    await sendTask();
+    h.service.turnBefore(turnOf('coder'));
+    const team = h.team();
+    team.members.find(m => m.label === 'coder')!.worktree = { path: '/wt/coder', branch: 'feat/coder', repo: '/repo', workspaceId: 'w' } as never;
+    h.store.save(team);
+    const card = h.service.agentCards({ team: h.team(), label: 'orchestrator', agentId: 'a-orchestrator' }, 'coder');
+    const meta = JSON.stringify(card);
+    expect(meta).toContain('"worktree":"/wt/coder"');
+    expect(meta).toContain('"branch":"feat/coder"');
+    expect(meta).toContain('"turn":"running"');
+    expect(meta).toMatch(/"lastActivityAt":"\d{4}-/);
+    expect(meta).toContain('"openTasks":{"working":1}');
+  });
+});
+
 describe('a peer that cannot be reached', () => {
   const reviewer = () => h.paseo.agents.get('a-reviewer')!;
   const peerSend = () => h.call('coder', 'task_send', { to: 'reviewer', message: 'please review' });

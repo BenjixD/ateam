@@ -266,7 +266,7 @@ describe('a task for a member on another host', () => {
     expect(messageText(tasksTo('r-open')[0].status.message)).toContain('the model overloaded');
     const second = await sendTask('r-open', 'second');
     await turn(agentId, ['stopped'], { type: 'turn_canceled' });
-    expect(tasksTo('r-open').find(t => t.id === second)?.status.state).toBe('TASK_STATE_SUBMITTED');
+    expect(tasksTo('r-open').find(t => t.id === second)?.status.state).toBe('TASK_STATE_WORKING');
   });
 
   test('a task that arrives during a turn waits for the next one', async () => {

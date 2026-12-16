@@ -20,6 +20,8 @@ interface FakeAgent {
   status: string;
   pendingPermissions: Array<Record<string, unknown>>;
   lastError: string | null;
+  /** The agent's `updatedAt` as Paseo reports it. */
+  updatedAt?: string;
   /** Runs when `ref(id).reload()` is called: a test makes the agent come back (or not). */
   onReload?: () => void;
   reloadError?: Error;
@@ -87,7 +89,7 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
         agent.onReload?.();
         return null;
       },
-      current: () => ({ provider: agent.provider }),
+      current: () => ({ provider: agent.provider, ...(agent.updatedAt ? { updatedAt: agent.updatedAt } : {}) }),
       archive: async () => {
         if (fake.archiveError) throw fake.archiveError;
         agent.archivedAt = '2026-12-14T10:00:00Z';

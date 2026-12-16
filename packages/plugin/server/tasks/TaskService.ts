@@ -136,6 +136,8 @@ export class TaskService {
   private readonly onSent?: TaskServiceDeps['onSent'];
   private readonly onUnreachable?: TaskServiceDeps['onUnreachable'];
   /** Open tasks already reminded about: id -> the status timestamp of the reminder. */
+  /** Tasks the plugin moved to `working` when the member's turn began: id -> the status timestamp it set. Such a task is still one the member has not touched. */
+  private readonly autoWorking = new Map<string, string>();
   private readonly reminded = new Map<string, { timestamp: string; at: number }>();
   private readonly wakeState: WakeState;
   private readonly wakeOptions: WakeOptions;
@@ -560,15 +562,59 @@ export class TaskService {
   /** Agent Card(s): one member's, or the whole team's. */
   agentCards(caller: Caller, label?: string) {
     const { team } = caller;
+    const status = (who: string) => this.statusOf(team, who);
     if (label) {
-      const card = buildAgentCard(team, label);
+      const card = buildAgentCard(team, label, undefined, status(label));
       if (!card) throw new Error(`${label} is not a member of team ${team.name}.`);
       return card;
     }
-    return buildAgentCards(team).map(entry => entry.card);
+    return buildAgentCards(team, undefined, status).map(entry => entry.card);
+  }
+
+  /** What the orchestrator reads on a member's card instead of inspecting its branch: its last turn and its tasks by state. */
+  private statusOf(team: Team, label: string) {
+    const member = this.memberOf(team, label);
+    const at = member ? this.presence.lastSeenAt(member.agentId) : undefined;
+    const tasks: Record<string, number> = {};
+    for (const task of this.openTasksOf(team.id, label)) {
+      const name = toTaskStateName(task.status.state);
+      tasks[name] = (tasks[name] ?? 0) + 1;
+    }
+    return {
+      ...(at !== undefined ? { lastActivityAt: new Date(at).toISOString() } : {}),
+      ...(this.presence.isRunning(member?.agentId ?? '') ? { turn: 'running' as const } : {}),
+      ...(Object.keys(tasks).length ? { openTasks: tasks } : {}),
+    };
   }
 
   /* ---- turn hooks ---- */
+
+  /**
+   * The member started a turn: the tasks it was sent (its prompt was queued, so they are read) and has not touched move from
+   * `submitted` to `working` by themselves. The model is not relied on to call task_update; the sender is not notified.
+   */
+  private markWorking(team: Team, label: string): void {
+    const unread = new Set(this.mail.unread(team.id, label).map(item => item.taskId));
+    for (const task of this.store.list(team.id, { to: label, states: ['TASK_STATE_SUBMITTED'] })) {
+      if (unread.has(task.id)) continue;
+      try {
+        const updated = this.store.update(team.id, task.id, { by: label, state: toTaskState('working') });
+        this.autoWorking.set(task.id, updated.status.timestamp ?? '');
+      } catch (error) {
+        this.log(`could not mark ${task.id} working: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  /** Whether the member had `task` when the turn that began at `startedAt` started: a task that arrived during the turn is for the next one. */
+  handedBefore(task: Task, startedAt: number | undefined): boolean {
+    return startedAt === undefined || this.autoWorking.get(task.id) === (task.status.timestamp ?? '') || Date.parse(task.status.timestamp ?? '') < startedAt;
+  }
+
+  /** When the agent last started or ended a turn that the plugin saw (ms since the epoch). */
+  lastActivityAt(agentId: string): number | undefined {
+    return this.presence.lastSeenAt(agentId);
+  }
 
   /** A member is being created with a first prompt: that turn is not the user's. */
   expectLaunch(teamId: string, label: string): void {
@@ -580,6 +626,7 @@ export class TaskService {
     const { plugin } = this.presence.turnStarted(agent.id, this.now());
     const who = this.identity.lookup(agent);
     if (who?.kind !== 'member') return;
+    this.markWorking(who.team, who.label);
     if (plugin || this.launching.delete(memberKey(who.team.id, who.label))) return;
     // Once per member per half hour: the orchestrator needs to know, not to be told at every turn the user types.
     const key = memberKey(who.team.id, who.label);
@@ -617,7 +664,7 @@ export class TaskService {
     if (label === ORCHESTRATOR_LABEL || outcome !== 'completed' || isRemote(team, member)) return;
     const untouched = this.store.list(team.id, { to: label, states: ['TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING'] })
       // A task that arrived during the turn is queued for the next one, not ignored by this one.
-      .filter(task => startedAt === undefined || Date.parse(task.status.timestamp ?? '') < startedAt);
+      .filter(task => this.handedBefore(task, startedAt));
     const remindedOf = (task: Task) => { const note = this.reminded.get(task.id); return note?.timestamp === (task.status.timestamp ?? '') ? note : undefined; };
     // Reminded once and the turn it asked for also ended without a task_update: the member is stuck, so the orchestrator is told.
     const stuck = untouched.filter(task => { const note = remindedOf(task); return note !== undefined && startedAt !== undefined && startedAt >= note.at; });

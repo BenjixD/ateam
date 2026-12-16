@@ -38,6 +38,12 @@ export class Presence {
     return this.turnEnd.get(agentId);
   }
 
+  /** The last time a turn of the agent started or ended that this process saw (ms); absent: none yet. */
+  lastSeenAt(agentId: string): number | undefined {
+    const times = [this.turnStart.get(agentId), this.turnEnd.get(agentId)].filter((t): t is number => t !== undefined);
+    return times.length ? Math.max(...times) : undefined;
+  }
+
   isRunning(agentId: string): boolean {
     return this.running.has(agentId);
   }
