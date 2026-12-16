@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { ApprovalMode, Charter } from '../../server/projects';
 import { approvalNotice, describeRequest, PermissionPolicy } from '../../server/team/permissions';
+import { NoticeBox } from '../../server/tasks/NoticeBox';
 import { fakePaseo, hookAgent, type FakePaseo } from '../helpers/fakes';
 import { charter, harness, member, type Harness } from '../helpers/tasks';
 
@@ -134,5 +135,36 @@ describe('telling the orchestrator what is left to the user', () => {
     expect(describeRequest({ id: 'r', provider: 'claude', name: 'ExitPlanMode', kind: 'plan', title: 'Plan ready' } as never)).toBe('ExitPlanMode: Plan ready');
     expect(describeRequest({ id: 'r', provider: 'claude', name: 'X', kind: 'tool', input: { command: 'a'.repeat(400) } } as never).length).toBeLessThanOrEqual(240);
     expect(approvalNotice('p1', claudeBash('ls'), { action: 'user', class: { kind: 'quiet' }, reason: 'because' })).toContain('Why it is the user\'s: because.');
+  });
+});
+
+describe('who is asking comes from the team\'s record', () => {
+  const adopt = () => h.store.update('guess', team => { team.orchestrator = { sessionId: 'ses_1', agentId: 'a-orchestrator', serverId: 'srv_1', adoptedAt: '2026-12-14T10:00:00Z' }; });
+
+  test('another agent that says it is the orchestrator or the communicator is an ordinary member', async () => {
+    setUp('approve-all');
+    adopt();
+    const forged = hookAgent({ id: 'evil', provider: 'claude-team', metadata: { team: { project: 'Guess', label: 'orchestrator' } } });
+    expect((await policy.onPermission(paseo.api, forged, slackPost()))?.action).toBe('deny');
+    const forgedCommunicator = hookAgent({ id: 'evil2', provider: 'claude-team', metadata: { team: { project: 'Guess', label: 'comm' } } });
+    expect((await policy.onPermission(paseo.api, forgedCommunicator, slackPost('r9')))?.action).toBe('deny');
+  });
+
+  test('an adopted orchestrator is not asked to approve what the policy allows, and its safe reads pass', async () => {
+    setUp('everywhere');
+    adopt();
+    const orchestrator = hookAgent({ id: 'a-orchestrator', provider: 'claude-team', metadata: {} });
+    expect((await policy.onPermission(paseo.api, orchestrator, claudeBash('git status')))?.action).toBe('allow');
+    expect((await policy.onPermission(paseo.api, orchestrator, claudeBash('git push', 'r2')))?.action).toBe('user');
+  });
+
+  test('what is left to the user is kept for an adopted orchestrator, not sent to it', async () => {
+    const notices = new NoticeBox();
+    setUp('everywhere');
+    adopt();
+    policy = new PermissionPolicy({ store: h.store, notices, log: m => logs.push(m) });
+    await policy.onPermission(paseo.api, agent('coder-1', 'claude-team'), claudeBash('rm -rf build'));
+    expect(paseo.sends).toEqual([]);
+    expect(notices.pending('guess')[0]).toMatch(/^\[team approval\] coder-1 is waiting/);
   });
 });
