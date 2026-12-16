@@ -64,7 +64,7 @@ describe('the hook applies the verdict', () => {
     setUp('approve-all');
     h.store.update('guess', team => { delete team.charter; });
     expect((await policy.onPermission(paseo.api, agent('coder-1', 'claude-team'), slackPost()))?.action).toBe('deny');
-    expect((await policy.onPermission(paseo.api, agent('orchestrator', 'claude-team'), claudeBash('ls')))?.action).toBe('user');
+    expect((await policy.onPermission(paseo.api, agent('orchestrator', 'claude-team'), claudeBash('npm test')))?.action).toBe('user');
   });
 
   test('agents outside a team, and providers the policy does not know, are left alone', async () => {

@@ -135,8 +135,8 @@ export class TeamPlugin {
     const team = await this.ensureTeam(paseo, { workspaceId: agent.workspaceId, cwd: agent.cwd }, meta);
     this.reserved.get(team.id)?.delete(meta.label);
     const orchestrator = orchestratorOf(team);
-    if (meta.label === ORCHESTRATOR_LABEL && orchestrator && orchestrator.agentId !== agent.id) {
-      this.log(`agent ${agent.id} claims to be the orchestrator of ${team.name}, which is ${orchestrator.agentId}: not recorded`);
+    if (meta.label === ORCHESTRATOR_LABEL && team.orchestrator && orchestrator?.agentId !== agent.id) {
+      this.log(`agent ${agent.id} claims to be the orchestrator of ${team.name}, which is ${team.orchestrator.agentId}: not recorded`);
       return;
     }
     const worktree = await this.worktreeOf(paseo, agent, team);
@@ -291,7 +291,7 @@ export class TeamPlugin {
   /** The first open of a spawned orchestrator: the team has no orchestrator yet, so this agent is recorded as it. */
   private async claim(paseo: PaseoApi, request: PluginSessionOpenRequest, meta: TeamMeta) {
     const known = this.deps.store.get(this.deps.store.idOf(meta.project));
-    if (known && (known.orchestrator || known.members.some(m => m.label === ORCHESTRATOR_LABEL))) return undefined;
+    if (known?.orchestrator) return undefined;
     const team = known ?? await this.ensureTeam(paseo, { workspaceId: request.workspaceId, cwd: request.cwd }, meta);
     this.record(team.id, { label: ORCHESTRATOR_LABEL, serverId: await this.identity.serverId(paseo), agentId: request.agentId, provider: baseProvider(request.provider), addedAt: this.now() });
     this.log(`${request.agentId} is the orchestrator of ${team.name} (spawned)`);

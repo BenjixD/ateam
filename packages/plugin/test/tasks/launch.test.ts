@@ -87,7 +87,7 @@ describe('launch_member', () => {
     const result = await run('orchestrator', { member: 'p1', brief: 'Max is 100.' });
     expect(result.isError).toBeUndefined();
     const [call] = h.paseo.calls.agentCreate as any[];
-    expect(call).toMatchObject({ workspaceId: 'wks_1', title: 'p1', config: { provider: 'claude/claude-sonnet-5-5' }, metadata: { team: { project: 'Guess', label: 'p1' } } });
+    expect(call).toMatchObject({ workspaceId: 'wks_1', title: 'p1', config: { provider: 'claude/claude-sonnet-5-5' }, metadata: { team: { project: 'guess', label: 'p1' } } });
     expect(call.prompt).toContain('You are p1 on Guess: plays the guess.');
     expect(call.prompt).toContain('Pick a number.');
     expect(call.prompt).toContain('Max is 100.');

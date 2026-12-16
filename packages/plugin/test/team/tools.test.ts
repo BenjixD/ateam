@@ -39,12 +39,12 @@ const proposal = [
 ];
 
 /** `conversation`: what the orchestrator's timeline holds when it calls the tool (default: it proposed and the user said yes). */
-const call = (input: { template: string }, label = 'orchestrator', options: { conversation?: Array<{ type: string; text: string }>; unattended?: boolean } = {}) => {
+const call = (input: { template: string }, label = 'orchestrator', options: { conversation?: Array<{ type: string; text: string }>; unattended?: boolean; agentId?: string } = {}) => {
   const tool = approveTeamTool(store, async () => templates, () => new Date('2026-12-14T10:00:00Z'));
-  const paseo = fakePaseo();
+  const paseo = fakePaseo('srv_1');
   paseo.addAgent('o1').timeline = options.conversation ?? proposal;
   const team = { project: 'Big change', label, ...(options.unattended ? { unattended: true } : {}) };
-  return tool.execute(input, { agent: hookAgent({ id: 'o1', metadata: { team } }), paseo: paseo.api, signal: new AbortController().signal });
+  return tool.execute(input, { agent: hookAgent({ id: options.agentId ?? (label === 'orchestrator' ? 'o1' : 'c1'), metadata: { team } }), paseo: paseo.api, signal: new AbortController().signal });
 };
 
 describe('approve_team', () => {
@@ -89,7 +89,7 @@ describe('approve_team', () => {
 
   test('a team that is not recorded yet is an error to retry', async () => {
     rmSync(join(root, 'teams'), { recursive: true });
-    expect(await call({ template: 'solo-review' })).toMatchObject({ isError: true, text: expect.stringContaining('not recorded yet') });
+    expect(await call({ template: 'solo-review' })).toMatchObject({ isError: true, text: expect.stringContaining('Only the orchestrator') });
   });
 
   describe('the user\'s yes', () => {
