@@ -54,7 +54,7 @@ describe('the wake', () => {
     expect(toOrchestrator()).toHaveLength(1);
     const [{ text, options }] = toOrchestrator();
     expect(text.startsWith('[task T-1 completed by p1] PR 12 opened')).toBe(true);
-    expect(text).toContain('nobody typed it');
+    expect(text).toContain('Sent by the plugin');
     expect(options).toMatchObject({ activeTurnBehavior: 'queue', sourceAgentId: 'a-p1' });
     expect(await h.service.wakeNow('guess')).toBe('none');
     expect(toOrchestrator()).toHaveLength(1);
@@ -127,13 +127,39 @@ describe('the wake', () => {
   });
 
   test('with the setting off nothing is sent, and the news stays for the next task call', async () => {
-    adoptedHarness(['p1'], { wake: { enabled: () => false, setTimer: () => 0 } });
+    adoptedHarness(['p1'], { wake: { mode: () => 'off', setTimer: () => 0 } });
     await sendTask('p1');
     await finish('p1', 'T-1');
     expect(await h.service.wakeNow('guess')).toBe('off');
     expect(toOrchestrator()).toHaveLength(0);
     const waited = await h.call('orchestrator', 'task_wait', { timeoutSeconds: 0 });
     expect(waited.json.changed).toMatchObject([{ id: 'T-1', state: 'completed' }]);
+  });
+
+  test('notify mode: the user is notified once, nothing is sent to the chat, and the news stays unread for the orchestrator', async () => {
+    const notes: Array<{ title: string; body: string; agentId: string }> = [];
+    adoptedHarness(['p1'], { wake: { mode: () => 'notify', setTimer: () => 0, notify: async note => { notes.push(note); } } });
+    await sendTask('p1');
+    await finish('p1', 'T-1', 'PR 12 opened');
+    h.service.turnBefore(agent('orchestrator'));
+    expect(await h.service.wakeNow('guess')).toBe('woken');
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ agentId: 'a-orchestrator', title: expect.stringContaining('Guess') });
+    expect(notes[0].body).toContain('PR 12 opened');
+    expect(toOrchestrator()).toHaveLength(0);
+    expect(await h.service.wakeNow('guess')).toBe('none');
+    expect(notes).toHaveLength(1);
+    const waited = await h.call('orchestrator', 'task_wait', { timeoutSeconds: 0 });
+    expect(waited.json.changed).toMatchObject([{ id: 'T-1', state: 'completed' }]);
+  });
+
+  test('notify mode with a notification that fails never falls back to a prompt, and does not loop', async () => {
+    const { timers } = adoptedHarness(['p1'], { wake: { mode: () => 'notify', setTimer: () => 0, notify: async () => { throw new Error('no client'); } } });
+    await sendTask('p1');
+    await finish('p1', 'T-1');
+    expect(await h.service.wakeNow('guess')).toBe('failed');
+    expect(toOrchestrator()).toHaveLength(0);
+    expect(timers).toHaveLength(0);
   });
 
   test('an ended team and a spawned orchestrator are never woken', async () => {

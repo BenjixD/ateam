@@ -42,7 +42,7 @@ export default function contribute(server: PluginServerContext) {
   // A prompt for a member on a connected host goes through that host's client (design 6.5).
   const deliver: Deliver = async (paseo, target, text, source) => queueDelivery(await hosts.apiFor(paseo, target.serverId), target, text, source);
   const namer = new Namer({ log });
-  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, wake: { enabled: async () => (await read()).wakeOrchestrator === 'idle' }, wakeState: new WakeState(id => store.folder(id)), log, onSent: event => nameForTask(namer, event), onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) });
+  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, wake: { mode: async () => (await read()).wakeOrchestrator, notify: async ({ agentId, title, body, key }) => { await server.notifications.send({ title, body, key, open: { type: 'agent', agentId } }); } }, wakeState: new WakeState(id => store.folder(id)), log, onSent: event => nameForTask(namer, event), onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) });
   const permissions = new PermissionPolicy({ store, identity, notices, log });
   const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
   const watcher = new RemoteWatcher({ store, tasks, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log });

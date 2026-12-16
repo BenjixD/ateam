@@ -43,9 +43,17 @@ export const queueDelivery: Deliver = async (paseo, target, text, source) => {
  * batched over `debounceMs`, only once it has been idle for `minIdleMs` and not sooner than `minGapMs` after the last wake. Nothing
  * runs while nothing changed: a timer exists only while there is news the orchestrator has not read.
  */
+export type WakeMode = 'idle' | 'notify' | 'off';
+
 export interface WakeOptions {
-  /** `wakeOrchestrator` in the plugin settings: off keeps the old behaviour (the news waits for the next task tool call). Default: on. */
-  enabled?: () => boolean | Promise<boolean>;
+  /**
+   * `wakeOrchestrator` in the plugin settings. `idle`: the orchestrator is prompted (the prompt is a visible user message: neither
+   * Paseo nor opencode lets a plugin hide it). `notify`: only the user is notified, no prompt and no tokens; the orchestrator reads
+   * the news at the user's next message or its next task tool call. `off`: nothing. Default: `idle`.
+   */
+  mode?: () => WakeMode | Promise<WakeMode>;
+  /** Shows the user a notification (Paseo's, with the orchestrator's agent as the target): the `notify` mode. */
+  notify?: (note: { teamId: string; agentId: string; title: string; body: string; key: string }) => Promise<void>;
   debounceMs?: number;
   minIdleMs?: number;
   minGapMs?: number;
@@ -91,7 +99,7 @@ const WAKE_MAX_FAILURES = 5;
 const LAST_WORDS_MAX = 300;
 
 /** Added to a wake prompt: whose it is, and that doing nothing is fine. */
-const WAKE_TRAILER = '(The plugin sent this when your members finished: nobody typed it. Act on it if it needs you, otherwise do nothing and do not message the user just to acknowledge.)';
+const WAKE_TRAILER = '(Sent by the plugin, not typed by the user. Act only if it needs you; do not acknowledge it.)';
 
 /** The user steering a member is noted for the orchestrator at most this often per member. */
 const STEER_NOTE_EVERY_MS = 30 * 60_000;
@@ -129,6 +137,8 @@ export class TaskService {
   /** Team id -> the pending wake timer. */
   private readonly wakeTimers = new Map<string, unknown>();
   private readonly wakeFailures = new Map<string, number>();
+  /** Task ids the user was notified about in `notify` mode, so each news item is announced once. */
+  private readonly notified = new Map<string, Set<string>>();
   private readonly wakePaseo = new Map<string, PaseoApi>();
   private wakesResumed = false;
   /** `<team>/<label>` of members being launched: their first turn is the plugin's, not the user's. */
@@ -679,7 +689,8 @@ export class TaskService {
    * so no timer polls. Returns what happened, for the tests and the log.
    */
   async wakeNow(teamId: string): Promise<'woken' | 'none' | 'busy' | 'later' | 'off' | 'failed'> {
-    if (this.wakeOptions.enabled && !(await this.wakeOptions.enabled())) return 'off';
+    const mode = (await this.wakeOptions.mode?.()) ?? 'idle';
+    if (mode === 'off') return 'off';
     const paseo = this.wakePaseo.get(teamId);
     const team = this.teams.get(teamId);
     const member = team && !team.endedAt && isAdopted(team) ? this.memberOf(team, ORCHESTRATOR_LABEL) : undefined;
@@ -687,10 +698,13 @@ export class TaskService {
       this.wakeState.setPending(teamId, []);
       return 'none';
     }
-    if (this.mail.unread(team.id, ORCHESTRATOR_LABEL).length === 0) {
+    const seen = this.notified.get(team.id) ?? new Set<string>();
+    const news = this.mail.unread(team.id, ORCHESTRATOR_LABEL).filter(item => mode === 'idle' || !seen.has(item.taskId));
+    if (news.length === 0) {
       this.wakeState.setPending(teamId, []);
       return 'none';
     }
+    if (mode === 'notify') return this.notifyUser(team, member, news.map(item => item.taskId), seen);
     // Running or in task_wait: it reads the news in its tool results, and the end of its turn calls this again.
     if (this.presence.isRunning(member.agentId) || this.presence.isWaiting(member.agentId)) return 'busy';
     const at = this.now();
@@ -713,6 +727,23 @@ export class TaskService {
     }
     this.wakeFailures.delete(team.id);
     this.wakeState.woken(team.id, at);
+    return 'woken';
+  }
+
+  /** `notify` mode: the user is told (one notification, no prompt, no tokens); the orchestrator keeps the news unread for its next task call. */
+  private async notifyUser(team: Team, member: RosterMember, ids: string[], seen: Set<string>): Promise<'woken' | 'failed'> {
+    const tasks = ids.map(id => this.store.get(team.id, id)).filter((t): t is Task => Boolean(t));
+    const body = noticePrompt(ORCHESTRATOR_LABEL, tasks).split('\n').filter(line => line.startsWith('[task')).map(line => line.replace(/^\[task (\S+?):? /, '$1 ')).join('\n');
+    try {
+      await this.wakeOptions.notify?.({ teamId: team.id, agentId: member.agentId, title: `${team.name}: ${tasks.length === 1 ? 'a member has news' : `${tasks.length} updates from members`}`, body: truncate(body, 300), key: `${team.id}:${ids.join(',')}` });
+    } catch (error) {
+      this.log(`could not notify the user about ${team.id}: ${(error as Error).message}`);
+      return 'failed';
+    }
+    for (const id of ids) seen.add(id);
+    this.notified.set(team.id, seen);
+    this.wakeState.woken(team.id, this.now());
+    this.wakeState.setPending(team.id, []);
     return 'woken';
   }
 
