@@ -124,11 +124,11 @@ export const allTextOf = (items: TimelineItem[]): string =>
   items.flatMap(item => (item.type === 'assistant_message' && item.text ? [item.text] : isAsk(item) ? [JSON.stringify(item.detail ?? {})] : [])).join('\n');
 
 /**
- * Whether the text proposes a team (or, in a plain session, `team start`) and waits for a yes: it names a team and what is on it,
+ * Whether the text proposes a team (or, in a plain session, `team adopt` or `team start`) and waits for a yes: it names a team and what is on it,
  * and asks for approval. The orchestrator's way of routing to `team` before it may call `approve_team`.
  */
 export function proposesTeam(text: string): boolean {
-  if (/\bteam start\b/i.test(text)) return true;
+  if (/\bteam (start|adopt)\b/i.test(text)) return true;
   const names = /\b(team|template|charter)\b/i.test(text) && /(template|\bmembers?\b|\bworkers?\b|coder|reviewer|researcher|\bcharter\b)/i.test(text);
   const asks = /(approv|confirm|proceed|go ahead|want me to|shall I|should I|your (yes|ok|okay|go-ahead)|let me know|\?)/i.test(text);
   return names && asks;

@@ -22,7 +22,7 @@ Results: `docs/results/baseline-v1.2.6-2026-12-14.md` (routing 178/180, guess-ga
 
 - Paseo plugin `agent-teams` installed from `~/projects/agent-teams/packages/plugin`, built from `main` `59dbc20`. The spike plugin `agent-teams-spike` is still installed.
 - Skills `team-start`, `team-status`, `team-end` linked in `~/.claude/skills` (opencode reads it too).
-- `~/.config/opencode/agents/orchestrator.md` is a link to `packages/plugin/agents/orchestrator.md` (`agent-teams agent install`), and `~/.local/bin/agent-teams` runs this checkout's bundle; the old file is `orchestrator.md.bak-20261215`. In a plain session the agent asks for the project folder, template and task, then hands off with `team start`.
+- `~/.config/opencode/agents/orchestrator.md` is a link to `packages/plugin/agents/orchestrator.md` (`agent-teams agent install`), and `~/.local/bin/agent-teams` runs this checkout's bundle; the old file is `orchestrator.md.bak-20261215`. In a plain session the agent asks for the template and task, then adopts the session with `team adopt` (before 2026-12-15 it asked for a project folder and handed off with `team start`; that is now `team start --spawn`).
 - iterm-mcp main checkout is at 2.0 (`72aefcf`, clean build, tagged `v2.0.0`): 11 tools, CLI unchanged.
 - Old skill links removed; `iterm-spawn` (shell panes only) stays.
 - iterm-mcp projects (agent-teams phases, sandbox-stacks, sandbox-stacks-step1, sandbox-stacks-crd-smoke) are deleted; their files are in `~/.iterm-mcp/archive/`. All iterm-mcp event automations and the sandbox-stacks daily reminder are deleted. The `iterm-mcp health` automation is deleted too (it only kept the 1.x event feed alive). Kept: `PR review watch`.
@@ -30,7 +30,7 @@ Results: `docs/results/baseline-v1.2.6-2026-12-14.md` (routing 178/180, guess-ga
 
 ## Switch-over (done 2026-12-15)
 
-iterm-mcp 2.0 pulled, clean-built and tagged `v2.0.0`; old skill links removed; `iterm-mcp health` automation deleted. Smoke test: `team start` in a throwaway repo, one opencode member added with `paseo run --workspace`, both panes opened in the team's group through the 2.0 CLI, `team end` retired the member, closed the panes and archived the workspace.
+iterm-mcp 2.0 pulled, clean-built and tagged `v2.0.0`; old skill links removed; `iterm-mcp health` automation deleted. Smoke test: `team start` (now `team start --spawn`) in a throwaway repo, one opencode member added with `paseo run --workspace`, both panes opened in the team's group through the 2.0 CLI, `team end` retired the member, closed the panes and archived the workspace.
 
 Left for the user: restart opencode and Claude Code sessions so they load the 11-tool server and the new skills. Optional: `npm link` in `packages/plugin` so `agent-teams` is on the PATH; remove the spike plugin when no longer needed.
 
@@ -40,7 +40,11 @@ No importer exists; start a new team with a handoff note:
 
 1. Write the handoff from `~/.iterm-mcp/archive/sandbox-stacks-step1-*/` (`TEAM.md`, task log), `~/projects/worktrees/stacks/PLAN.md` and the state of its branches and PRs: done, in progress (branch, PR), next.
 2. Optionally write a `sandbox-stacks` template in `~/.config/agent-teams/templates/` from step1's roles.
-3. `cd ~/projects/worktrees/stacks && agent-teams team start <template> --project sandbox-stacks --task-file <handoff>.md`; approve the proposal.
+3. In a plain opencode session, ask for the team and give it the handoff note: the session adopts itself (`agent-teams team adopt <template> --task-file <handoff>.md`, then the move and one more message) and proposes the team in the same conversation; approve it there. (From a script or a Claude Code/Codex session: `agent-teams team start <template> --spawn --dir ~/projects/worktrees/stacks --project sandbox-stacks --task-file <handoff>.md`.)
+
+## In progress: the session is the orchestrator
+
+`team adopt`, `team attach`, `team migrate` and `team start --spawn`; the UUID team id and the new `~/.agent-teams` folders; one identity record (`team.json.orchestrator`) for every tool, task, hook and route. Decisions and contracts are in `docs/design.md` 6.7. Not covered: recovery when the Paseo daemon is dead (needs a Paseo bridge change), Claude Code and Codex sessions as the orchestrator, an already open TUI with a typed draft.
 
 ## Known gaps
 
@@ -50,4 +54,4 @@ No importer exists; start a new team with a handoff note:
 - Remote members: approvals answered after B raises them; archive on B by hand isn't noticed; S7/S8 tested only with a second daemon on the same Mac.
 - Pending task notices are in memory; a plugin restart drops them (tasks are on disk).
 - Plugin settings have no UI in Paseo 0.20.3.
-- Running `team start --project <name>` for a team that already exists: behaviour not checked.
+- Running `team start --spawn --project <name>` for a team that already exists: behaviour not checked.

@@ -21,8 +21,9 @@ const USAGE = `Usage: agent-teams team start [<template>] [options]
 
 start: a Paseo workspace and its orchestrator. With a template name, the orchestrator proposes it to the user.
 end:   every member retires under the same checks as retire_member (its worktree clean and pushed), what could not be closed
-       is listed with the reason (exit 1), and when everyone closed the team's workspace is archived. Project: --project, else
-       the current directory's name.
+       is listed with the reason (exit 1), and when everyone closed the team's workspace is archived. For a team whose
+       orchestrator is your own session, the session is unbound and is a plain session again; the team's folder and history
+       stay. Project: --project, else the current directory's name.
 
 skills: install (or remove) the plugin's skills (team-start, team-status, team-end) as links to this checkout.
   --for <list>          Where: claude (default; ~/.claude/skills, which opencode reads too), opencode (~/.config/opencode/skills), codex (~/.codex/skills), or all.
