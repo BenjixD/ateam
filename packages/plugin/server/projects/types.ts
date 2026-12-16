@@ -146,6 +146,11 @@ export interface OrchestratorIdentity {
    * refuses: there is no clock fallback.
    */
   boundarySeq?: number;
+  /**
+   * The user message the adoption started from, recorded by `adopt` when it is first run: the one message from before the boundary
+   * that an explicit request may be (`approve_team`, explicit.ts). Only an id: the text is read from the timeline when it is needed.
+   */
+  requestAnchor?: { messageId: string };
 }
 
 /** What the plugin keeps for one team. The id is the team's stable id (a UUID for an adopted team, else the slug of the project name), which also names the pane group; `name` is for display. */

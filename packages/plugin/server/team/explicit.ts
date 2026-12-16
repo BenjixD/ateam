@@ -1,0 +1,116 @@
+// An explicit request as approval: the user's own message names the team and asks for it, so no proposal and no second "yes" is needed.
+//
+// Everything here is checkable in code, because `approve_team` is the gate on spending (members, models, worktrees) and a model's
+// "the user already agreed" is not evidence. The message is read from the Paseo timeline by the plugin (never passed in by the model);
+// the check fails closed, and any doubt falls back to the proposal and the user's yes. It stops an accidental or stale approval, not a
+// model that can write user messages through a second client; no variant of the old "yes" check does either.
+import type { Template, TemplateMember } from '../teams/format';
+
+/** The longest message that can be an approval: a pasted tool result or document cannot carry one. */
+const MAX_LENGTH = 4000;
+
+export type Explicit = { ok: true } | { ok: false; reason: string };
+
+const fail = (reason: string): Explicit => ({ ok: false, reason });
+
+/** Harness and plugin text that arrives as a user message and is not the user's. */
+const NOT_THE_USER = /^\s*(?:<background-result|<system-update|\[task\b|\[team\b|\[agent-teams\])/i;
+const QUESTION_START = /^\s*(?:what|which|how|why|when|where|who|can|could|would|should|is|are|do|does|did|compare|explain|show|list|tell|describe|help)\b/i;
+const NO_START = /^\s*(?:no|nope|nah|don'?t|do not|stop|wait|hold on|cancel|not yet)\b/i;
+const NEGATION = /\b(?:not|no|never|without|instead of|rather than|except|skip|drop|don'?t|do not|isn'?t)\b[^.\n]{0,30}$/i;
+const GO_AHEAD = /\b(?:start|launch|spin(?:\s|-)?up|bring(?:\s+(?:it|them))?\s+(?:up|in)|use|create|set\s*up|kick\s*off|add|run|get\s+(?:me|us)|give\s+(?:me|us)|i\s+(?:want|need)|we\s+(?:want|need)|go\s+ahead|do\s+it|yes|ok|okay|please)\b/i;
+
+const NUMBER_WORDS: Record<string, number> = { a: 1, an: 1, one: 1, single: 1, two: 2, both: 2, pair: 2, three: 3, four: 4, five: 5, six: 6 };
+
+/** The plural and singular of a role word match the same way ("reviewer" and "reviewers"). */
+const wordPattern = (word: string) => new RegExp(`\\b${word.replace(/[^a-z0-9]/gi, '').replace(/s$/i, '')}s?\\b`, 'i');
+
+/** How many of `word` the message asks for: the number just before it (up to two words earlier), else one; a bare plural allows two. */
+function quantityOf(text: string, word: string): number {
+  const base = word.replace(/[^a-z0-9]/gi, '').replace(/s$/i, '');
+  const match = new RegExp(`(?:\\b(\\d+|${Object.keys(NUMBER_WORDS).join('|')})\\b\\s+(?:[\\w-]+\\s+)?)?\\b${base}(s?)\\b`, 'i').exec(text);
+  if (!match) return 0;
+  const given = match[1] ? (/^\d+$/.test(match[1]) ? Number(match[1]) : NUMBER_WORDS[match[1].toLowerCase()]) : undefined;
+  return given ?? (match[2] ? 2 : 1);
+}
+
+const normalise = (value: string) => value.toLowerCase().replace(/[_]/g, '-');
+
+/** The tokens of a model id's last path segment that name its family (`gpt`, `sonnet`), not the maker or a version. */
+function familyTokens(model: string): string[] {
+  const last = normalise(model.split('/').pop() ?? model);
+  return last.split(/[-.\s]+/).filter(token => /^[a-z][a-z0-9]{2,}$/.test(token) && !['claude', 'preview', 'latest', 'instruct', 'chat', 'free', 'turbo'].includes(token));
+}
+
+/** A version written next to `family` in the message ("gpt 5.6", "sonnet-4.6"), if any. */
+function versionAfter(text: string, family: string): string | undefined {
+  return new RegExp(`\\b${family}[\\s-]*v?(\\d+(?:[.\\-]\\d+)?)`, 'i').exec(text)?.[1]?.replace('-', '.');
+}
+
+/** Whether the model the draft names is one the message names: its family, the version written next to it, and a routing provider such as openrouter. */
+function modelNamed(text: string, model: string): string | undefined {
+  const lower = text.toLowerCase();
+  const families = familyTokens(model);
+  const family = families.find(token => new RegExp(`\\b${token}`, 'i').test(lower));
+  if (!family) return `the model "${model}" is not one the message names`;
+  const version = versionAfter(text, family);
+  const id = normalise(model).replace(/-/g, '.');
+  if (version && !new RegExp(`(?:^|[^0-9])${version.replace('.', '\\.')}(?:[^0-9]|$)`).test(id)) return `the message says ${family} ${version}, but the model is "${model}"`;
+  const provider = model.includes('/') ? normalise(model.split('/')[0]) : undefined;
+  if (provider && !['anthropic', 'openai', 'google', 'opencode'].includes(provider) && !lower.includes(provider)) return `the model "${model}" goes through ${provider}, which the message does not name`;
+  return undefined;
+}
+
+export interface ExplicitSpec {
+  /** The template `approve_team` was called with and the names of every template that can be named. */
+  template: Template;
+  templateNames: readonly string[];
+  /** Approved by name from the templates folder, unchanged (Tier 1), or a draft of the orchestrator's (Tier 2). */
+  byName: boolean;
+}
+
+/** The checks both tiers share: the message is the user's, says go, is not a question and is not a "no". */
+function userAsked(text: string): Explicit {
+  if (text.length > MAX_LENGTH) return fail('the message is too long to be a request');
+  if (NOT_THE_USER.test(text)) return fail('the message is not the user\'s own');
+  if (NO_START.test(text)) return fail('the message starts with a no');
+  if (QUESTION_START.test(text) || text.includes('?')) return fail('the message is a question, not a request');
+  if (!GO_AHEAD.test(text)) return fail('the message does not ask for the team to be started');
+  return { ok: true };
+}
+
+/** Tier 1: exactly one template is named, it is the one approved, and nothing near the name takes it back. */
+function namedTemplate(text: string, spec: ExplicitSpec): Explicit {
+  const mentioned = spec.templateNames.filter(name => new RegExp(`(?<![\\w-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(text));
+  if (mentioned.length !== 1 || mentioned[0] !== spec.template.name) return fail(mentioned.length ? `the message names ${mentioned.join(', ')}, not only ${spec.template.name}` : `the message does not name the template ${spec.template.name}`);
+  const at = text.search(new RegExp(`(?<![\\w-])${mentioned[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i'));
+  if (NEGATION.test(text.slice(0, at))) return fail(`the message puts a negation before ${mentioned[0]}`);
+  return { ok: true };
+}
+
+/** Tier 2: a draft whose roles, counts and models are all in the message, and that widens nothing the user did not ask for. */
+function namedMembers(text: string, template: Template): Explicit {
+  if (template.members.length === 0 || template.members.length > 6) return fail('the draft has no members, or more than 6');
+  if (template.approval === 'approve-all' && !/approve-all/i.test(text)) return fail('the draft sets approval to approve-all, which the message does not ask for');
+  if (template.external === 'auto' || template.externalTools.length || Object.keys(template.destinations).length) return fail('the draft lets members post outside the team, which a request cannot grant');
+  const groups = new Map<string, TemplateMember[]>();
+  for (const member of template.members) groups.set(member.group, [...(groups.get(member.group) ?? []), member]);
+  for (const [group, members] of groups) {
+    if (members.some(m => m.host)) return fail(`${group} runs on a connected host, which the message does not name`);
+    if (!wordPattern(group).test(text)) return fail(`the message does not mention a ${group}`);
+    const asked = quantityOf(text, group);
+    if (members.length > asked) return fail(`the draft has ${members.length} ${group}s, the message asks for ${asked}`);
+  }
+  for (const member of template.members) {
+    const problem = member.model ? modelNamed(text, member.model) : undefined;
+    if (problem) return fail(`${member.id}: ${problem}`);
+  }
+  return { ok: true };
+}
+
+/** Whether `text`, the user's message, is an explicit request for exactly the team in `spec`. */
+export function explicitRequest(text: string, spec: ExplicitSpec): Explicit {
+  const asked = userAsked(text);
+  if (!asked.ok) return asked;
+  return spec.byName ? namedTemplate(text, spec) : namedMembers(text, spec.template);
+}

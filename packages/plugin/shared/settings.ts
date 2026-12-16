@@ -18,6 +18,8 @@ export const settingsSchema = z.object({
    * orchestrator reads the news at the user's next message or its next task tool call. `off`: the news waits, with no notification.
    */
   wakeOrchestrator: z.enum(['idle', 'notify', 'off']).default('idle'),
+  /** `approve_team` accepts the user's own explicit request (the template or the roles, counts and models named) as approval, without a proposal and a yes. */
+  impliedApproval: z.boolean().default(true),
   /** Every team tool answers without acting (the routing eval). Never for real work. */
   dryRun: z.boolean().default(false),
 });
