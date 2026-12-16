@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { buildTeamPrompt, RECOVERY_RULES, REPORTING_RULES } from '../../server/team/prompt';
+import { buildTeamPrompt, PEER_RULE, RECOVERY_RULES, REPORTING_RULES } from '../../server/team/prompt';
 import { firstPrompt } from '../../server/team/start';
 
 const plugin = join(__dirname, '../..');
@@ -80,5 +80,20 @@ describe('the orchestrator repairs a stuck member quietly', () => {
   test('no example of a report names a task id', () => {
     expect(REPORTING_RULES).not.toMatch(/\bT-\d+/);
     expect(read('skills/team-status/SKILL.md').split('\n')[10]).not.toMatch(/\bT-\d+/);
+  });
+});
+
+describe('an unreachable peer', () => {
+  test('a member tells the orchestrator at once and carries on; a member on another host has no task tools and is not told', () => {
+    expect(buildTeamPrompt(input('coder-1'))).toContain(PEER_RULE);
+    expect(PEER_RULE).toContain('"peer <label> unreachable"');
+    expect(PEER_RULE).toContain('carry on');
+    expect(buildTeamPrompt(input('coder-1', { remoteHost: 'b' }))).not.toContain(PEER_RULE);
+  });
+
+  test('the orchestrator treats that task as a stuck member: the quiet recovery, nothing for the user but the one line', () => {
+    expect(RECOVERY_RULES).toContain('another member sent you a task saying a peer is unreachable');
+    expect(read('agents/orchestrator.md')).toContain('another member sent you a task saying a peer is unreachable');
+    expect(read('skills/team-status/SKILL.md')).toContain('another member sent you a task saying a peer is unreachable');
   });
 });
