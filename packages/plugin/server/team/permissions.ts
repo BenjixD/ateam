@@ -109,8 +109,9 @@ export class PermissionPolicy {
     if (this.told.has(key)) return;
     this.told.add(key);
     const notice = approvalNotice(label, request, verdict, host);
-    if (isAdopted(team) && this.deps.notices) {
-      this.deps.notices.add(team.id, notice);
+    if (isAdopted(team)) {
+      if (this.deps.notices) this.deps.notices.add(team.id, notice);
+      else this.deps.log?.(`${label}: left to the user; the orchestrator is the user's own session and there is nowhere to keep a notice for it`);
       return;
     }
     try {
