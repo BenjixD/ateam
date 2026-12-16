@@ -4,4 +4,5 @@ export { agentTeamsHome, configDir, expandHome, legacyTeamsDir, projectDir, team
 export { readTextFile } from './files';
 export { type Args, str, textOrFile } from './args';
 export { safeMessage } from './redact';
-export { oneSentence } from './text';
+export { sleep } from './sleep';
+export { oneSentence, truncate } from './text';

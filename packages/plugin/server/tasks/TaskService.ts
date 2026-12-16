@@ -1,7 +1,7 @@
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { describeLinks, isAdopted, isRemote, linksOf, orchestratorMember, type RosterMember, type Team } from '../projects';
-import { type Args, ORCHESTRATOR_LABEL, str, textOrFile } from '../shared';
+import { type Args, ORCHESTRATOR_LABEL, sleep, str, textOrFile } from '../shared';
 import {
   isInterruptedState, isTerminalState, type MemberRef, type Task, TASK_STATE_NAMES, type TaskState, type TaskStateName,
   teamMeta, toTaskState, toTaskStateName, UPDATE_STATES,
@@ -20,12 +20,6 @@ import { TaskWaiter } from './TaskWaiter';
 import type { Caller } from './types';
 import { assigneeLabels, decodePageToken, encodePageToken, optionalCount, toArtifactInput } from './taskArgs';
 import { taskView } from './views';
-
-/**
- * The task rules, in the plugin process: who may do what to a task, what each member is told and when, paging. The tools
- * and the turn hooks both call it; it is the only writer of tasks. The caller is a member of a team (see Caller), never
- * named by the call's arguments.
- */
 
 /** States that need a message (the question, the result, the reason), and whose change the sender must act on. */
 const MESSAGE_STATES: readonly TaskStateName[] = ['input-required', 'auth-required', 'completed', 'failed', 'rejected'];
@@ -62,6 +56,9 @@ export interface TaskServiceDeps {
   log?: (message: string) => void;
 }
 
+/** The key of one member of one team, in the maps and sets that track members. */
+const memberKey = (teamId: string, label: string) => `${teamId}/${label}`;
+
 const isOpen = (state: TaskState) => !isTerminalState(state);
 
 /** The user steering a member is noted for the orchestrator at most this often per member. */
@@ -74,6 +71,11 @@ export interface SendResult {
   warning?: string;
 }
 
+/**
+ * The task rules, in the plugin process: who may do what to a task, what each member is told and when, paging. The tools
+ * and the turn hooks both call it; it is the only writer of tasks. The caller is a member of a team (see Caller), never
+ * named by the call's arguments.
+ */
 export class TaskService {
   readonly store: TaskStore;
   readonly mail: MailBox;
@@ -107,7 +109,7 @@ export class TaskService {
       store: this.store,
       readTask: (caller, taskId) => this.readTask(caller, taskId),
       now: this.now,
-      sleep: deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms))),
+      sleep: deps.sleep ?? sleep,
       pollMs: deps.pollMs ?? 250,
     });
   }
@@ -487,7 +489,7 @@ export class TaskService {
 
   /** A member is being created with a first prompt: that turn is not the user's. */
   expectLaunch(teamId: string, label: string): void {
-    this.launching.add(`${teamId}/${label}`);
+    this.launching.add(memberKey(teamId, label));
   }
 
   /** `agent.turn.before`: the agent is running. A worker's turn that nobody asked for is the user steering it. */
@@ -495,9 +497,9 @@ export class TaskService {
     const { plugin } = this.presence.turnStarted(agent.id, this.now());
     const who = this.identity.lookup(agent);
     if (who?.kind !== 'member') return;
-    if (plugin || this.launching.delete(`${who.team.id}/${who.label}`)) return;
+    if (plugin || this.launching.delete(memberKey(who.team.id, who.label))) return;
     // Once per member per half hour: the orchestrator needs to know, not to be told at every turn the user types.
-    const key = `${who.team.id}/${who.label}`;
+    const key = memberKey(who.team.id, who.label);
     const at = this.now();
     if (at - (this.steerNoted.get(key) ?? -Infinity) < STEER_NOTE_EVERY_MS) return;
     this.steerNoted.set(key, at);

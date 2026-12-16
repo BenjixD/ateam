@@ -4,15 +4,16 @@ import { isInterruptedState, isTerminalState, messageText, type Task, teamMeta, 
 import { firstLine } from '../shared/text';
 import { compactTask } from './views';
 
-/** `remote`: a member on another host has no task tools; its final message in the turn is the result (design 6.5). */
 /** A completion notice for the orchestrator is one line; `task_get` has the whole message. */
 export const COMPLETION_LINE_MAX = 160;
-/** `task_update` refuses a longer `completed` message. */
+/** How long a `completed` message is asked to be (members are told this). */
 export const RESULT_MAX = 200;
+/** `task_update` refuses a longer `completed` message. */
 export const RESULT_HARD_MAX = 600;
 const OTHER_LINE_MAX = 400;
 const ARTIFACT_VALUE_MAX = 80;
 
+/** `remote`: a member on another host has no task tools; its final message in the turn is the result (design 6.5). */
 const answerHint = (id: string, remote?: boolean) => remote
   ? `End your turn with the result as your final message; it is recorded as the result of ${id}.`
   : `Answer with task_update (taskId "${id}", state "completed", message = the result in one sentence of at most ${RESULT_MAX} characters: what was done, the PR or commit; anything longer goes in a file or an artifact).`;

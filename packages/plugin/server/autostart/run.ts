@@ -37,7 +37,7 @@ export interface RunOutcome {
   summary: string;
 }
 
-const firstLine = (text: string): string => (text.split('\n').map(l => l.trim()).find(Boolean) ?? '').slice(0, 200);
+const firstOutputLine = (text: string): string => (text.split('\n').map(l => l.trim()).find(Boolean) ?? '').slice(0, 200);
 const URL_IN = /https?:\/\/[^\s"']+/;
 
 /** The live (not ended) teams' orchestrators, from ~/.agent-teams/teams and the old state folder. */
@@ -89,7 +89,7 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
     log('paseo daemon: stopped, starting it (paseo daemon start)');
     const started = await exec(paseo, ['daemon', 'start', '--timeout', String(Math.max(1, Math.round(limits.paseoStartMs / 1000) - 30))], { timeoutMs: limits.paseoStartMs });
     if (started.timedOut) log(`paseo daemon: start did not finish within ${Math.round(limits.paseoStartMs / 1000)}s`);
-    else if (started.code !== 0) log(`paseo daemon: start failed (exit ${started.code}): ${firstLine(started.stderr || started.stdout)}`);
+    else if (started.code !== 0) log(`paseo daemon: start failed (exit ${started.code}): ${firstOutputLine(started.stderr || started.stdout)}`);
     paseoState = (await daemonProbe()) === 'running' ? 'started' : 'failed';
     log(paseoState === 'started' ? 'paseo daemon: started' : 'paseo daemon: still not running');
   }
@@ -111,7 +111,7 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
     log('opencode server: not running, starting it (opencode service start)');
     const started = await exec(opencode, ['service', 'start'], { timeoutMs: limits.opencodeStartMs });
     if (started.timedOut) log(`opencode server: start did not finish within ${Math.round(limits.opencodeStartMs / 1000)}s`);
-    else if (started.code !== 0) log(`opencode server: start failed (exit ${started.code}): ${firstLine(started.stderr || started.stdout)}`);
+    else if (started.code !== 0) log(`opencode server: start failed (exit ${started.code}): ${firstOutputLine(started.stderr || started.stdout)}`);
     opencodeState = 'failed';
     // The wait is bounded on the clock, not by counting polls: each probe and answer check is itself limited to what is left.
     const deadline = now() + limits.opencodeUpWaitMs;
@@ -145,7 +145,7 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
         log(`team ${team}: orchestrator ${agentId} reopened`);
       } else {
         reloadFailed.push(agentId);
-        log(`team ${team}: orchestrator ${agentId} not reopened (${result.timedOut ? 'timed out' : `exit ${result.code}`}): ${firstLine(result.stderr || result.stdout)}`);
+        log(`team ${team}: orchestrator ${agentId} not reopened (${result.timedOut ? 'timed out' : `exit ${result.code}`}): ${firstOutputLine(result.stderr || result.stdout)}`);
       }
     }
     if (!reloaded.length && !reloadFailed.length) log('no live team to reopen');

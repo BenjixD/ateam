@@ -4,7 +4,7 @@
 import type { PaseoApi } from '@getpaseo/client';
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
-import { readTextFile } from '../shared';
+import { readTextFile, sleep as defaultSleep } from '../shared';
 import { orchestratorMember, type AgentProvider, type CharterMember, destinationsBrief, type RosterMember, type Team, WORKERS_DONT_ORCHESTRATE, type WorktreeInfo } from '../projects';
 import type { TaskService } from '../tasks';
 import { createMemberWorktree, planWorktree, type Git, runGit } from '../worktrees';
@@ -138,7 +138,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
     throw error;
   }
 
-  const sleep = deps.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const sleep = deps.sleep ?? defaultSleep;
   const deadline = Date.now() + (deps.recordedWithinMs ?? 15_000);
   for (;;) {
     if (deps.store.get(team.id)?.members.some(m => m.agentId === agent.id)) break;

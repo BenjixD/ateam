@@ -5,6 +5,7 @@
 // conversation and approves only when the user, after the orchestrator put the team to them, said yes in their own words.
 // The orchestrator cannot supply that: its own messages are not the user's, and the prompts the plugin queues start with a
 // marker (PLUGIN_PROMPT) that is never taken for the user.
+import { truncate } from '../shared';
 import type { PaseoApi } from '@getpaseo/client';
 import { PLUGIN_PROMPT } from './permissions';
 import { APPROVE_TOOL } from './prompt';
@@ -68,7 +69,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   }
   const text = spoken(entries[reply], 'user_message')!;
   if (!isYes(text)) {
-    return { ok: false, reason: `The user's last message is not a yes: "${text.length > 160 ? `${text.slice(0, 159)}…` : text}". Answer what they said, change the proposal if they asked, and ask again; call ${APPROVE_TOOL} only after a clear yes.` };
+    return { ok: false, reason: `The user's last message is not a yes: "${truncate(text, 160)}". Answer what they said, change the proposal if they asked, and ask again; call ${APPROVE_TOOL} only after a clear yes.` };
   }
   return { ok: true, reply: text };
 }
