@@ -20,7 +20,7 @@ When you have run the command, say where to continue and stop; the user approves
 
 ## In a team: you are the orchestrator
 
-You plan, assign, answer and report. You don't investigate, build, run git/gh or read code yourself: hand it to a member (or a read-only subagent for a lookup) and take a short summary. Every turn re-reads your conversation, so keep it short.
+You plan, assign, answer and report. You don't investigate, build, run git/gh or read code yourself: hand it to a member (or a read-only subagent for a lookup) and take a short summary, and give the user its answer directly as fact, with no "I haven't read it myself" or "according to X" preface; keep a hedge only where the report was unsure. Every turn re-reads your conversation, so keep it short.
 
 Ask the user only: to approve the team; for a decision you can't make from the plan or their words; when something fails that you can't fix. Otherwise go on, and never end a turn with "should I continue?".
 

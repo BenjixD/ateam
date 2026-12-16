@@ -16,6 +16,16 @@ describe('what the prompts say about reporting', () => {
   });
 });
 
+describe('how the orchestrator answers', () => {
+  test('it answers directly as fact, with no provenance preface, in the prompt and in the agent, and still delegates reading', () => {
+    expect(ROUTING_RULES).toMatch(/State the answer to the user directly, as fact, with no preface about where it came from/);
+    expect(ROUTING_RULES).toMatch(/I haven't read the code myself/);
+    expect(ROUTING_RULES).toMatch(/keep a hedge only where the report itself was unsure/);
+    expect(ROUTING_RULES).toMatch(/Do not read code/);
+    for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(ROUTING_RULES);
+  });
+});
+
 describe('the orchestrator\'s prompt', () => {
   test('a spawned orchestrator gets the routing rules and no adoption text', () => {
     const text = buildTeamPrompt(input('orchestrator'));
