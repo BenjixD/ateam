@@ -8,7 +8,7 @@ import { readTextFile, sleep as defaultSleep } from '../shared';
 import { agentName, summarize } from './names';
 import { orchestratorMember, type AgentProvider, type CharterMember, destinationsBrief, type RosterMember, type Team, WORKERS_DONT_ORCHESTRATE, type WorktreeInfo } from '../projects';
 import type { TaskService } from '../tasks';
-import { createMemberWorktree, planWorktree, type Git, runGit } from '../worktrees';
+import { createMemberWorktree, explainWorktreeError, planWorktree, type Git, runGit, worktreeSource } from '../worktrees';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { type TeamMeta, teamMetaValue } from './meta';
 import { buildTeamPrompt, LAUNCH_TOOL } from './prompt';
@@ -132,9 +132,13 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
   if (hostName) return launchRemote(paseo, deps, team, planned, input, hostName, orchestrator?.provider);
   const provider = await withModel(paseo, memberProvider(planned, orchestrator?.provider));
 
-  const worktree = (input.worktree ?? planned.worktree)
-    ? await createMemberWorktree(paseo, await planWorktree({ directory: team.directory, label: planned.id, project: team.name }, deps.git ?? runGit), { project: team.name, label: planned.id, directory: team.directory })
-    : undefined;
+  let worktree: WorktreeInfo | undefined;
+  if (input.worktree ?? planned.worktree) {
+    // The repository is part of what the user approved (the charter's `repo`): the team's own folder is only one for a team started in a repo.
+    const source = worktreeSource(planned, charter, team.directory);
+    const plan = await planWorktree({ directory: source, label: planned.id, project: team.name }, deps.git ?? runGit).catch(error => { throw explainWorktreeError(error, source, team.directory, planned.id); });
+    worktree = await createMemberWorktree(paseo, plan, { project: team.name, label: planned.id, directory: source });
+  }
   const prompt = firstPromptOf(team, planned.id, input, deps.store.teamFilePath(team.id), worktree);
 
   deps.tasks.expectLaunch(team.id, planned.id);

@@ -59,6 +59,17 @@ describe('parseTemplate', () => {
     expect(b).not.toHaveProperty('host');
   });
 
+  test('repo: a team default and a member override reach the charter; on a host it is an error; without worktree it is ignored', () => {
+    const { template, errors, warnings } = parseTemplate(`${head('repo: ~/projects/agent-teams\n')}## a\nrole: x\nworktree: yes\n\n## b\nrole: y\nworktree: yes\nrepo: /srv/other\n\n## c\nrole: z\nrepo: /srv/x\n`);
+    expect(errors).toEqual([]);
+    expect(warnings).toEqual([expect.stringContaining('repo on c is ignored without worktree: yes')]);
+    expect(template!.repo).toBe('~/projects/agent-teams');
+    const charter = buildCharter(template!);
+    expect(charter.repo).toBe('~/projects/agent-teams');
+    expect(charter.members.map(m => m.repo)).toEqual([undefined, '/srv/other', '/srv/x']);
+    expect(parseTemplate(`${head()}## a\nrole: x\nhost: h\ncwd: /srv\nrepo: /r\n`).errors.join('\n')).toContain('remove repo or host');
+  });
+
   test('cwd without a host, and a worktree on a host, are errors', () => {
     expect(parseTemplate(`${head()}## a\nrole: x\ncwd: /srv\n`).errors.join('\n')).toContain('add "host:" too');
     expect(parseTemplate(`${head()}## a\nrole: x\nhost: h\ncwd: /srv\nworktree: yes\n`).errors.join('\n')).toContain('worktree: no');

@@ -16,6 +16,8 @@ export interface TemplateMember {
   /** Absent: the orchestrator's provider. Set by `agent:`, or opencode when the model is not Anthropic's. */
   agent?: (typeof AGENTS)[number];
   worktree: boolean;
+  /** The git repository its worktree is made from; absent: the template's `repo`. */
+  repo?: string;
   /** Ids it reviews or challenges (a group id is expanded to its members). */
   checks: string[];
   /** A connected Paseo host to run it on (label or server id), and the directory there. Absent: this machine. */
@@ -38,6 +40,8 @@ export interface Template {
   external: 'ask' | 'auto';
   externalTools: string[];
   externalRead: string[];
+  /** The repository the members' worktrees are made from (a member's own `repo` overrides it). */
+  repo?: string;
   /** Where the communicator may post; none: it only drafts. */
   destinations: Destinations;
   /** The text before the first member. */
@@ -102,7 +106,7 @@ export function parseTemplate(source: string): ParseResult {
     if (lines[i].trim()) fail(i + 1, `front matter lines are "key: value", not "${lines[i].trim()}"`);
   }
 
-  const known = new Set(['format', 'name', 'description', 'approval', 'model', 'retire', 'external', 'external-tools', 'external-read']);
+  const known = new Set(['format', 'name', 'description', 'approval', 'model', 'retire', 'external', 'external-tools', 'external-read', 'repo']);
   for (const [key, field] of front.fields) if (!known.has(key) && !isDestinationKey(key)) warnings.push(`line ${field.line}: unknown key "${key}" ignored`);
   const get = (key: string) => front.fields.get(key);
   const pick = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
@@ -127,6 +131,7 @@ export function parseTemplate(source: string): ParseResult {
   const external = pick('external', ['ask', 'auto'] as const, 'ask');
   const destinations = readDestinations(front.fields, fail, message => warnings.push(message));
   const teamModel = get('model')?.value || undefined;
+  const teamRepo = get('repo')?.value || undefined;
 
   // The members: from the first `## ` line on.
   const firstMember = lines.findIndex((l, i) => i > close && /^##[ \t]/.test(l));
@@ -165,7 +170,7 @@ export function parseTemplate(source: string): ParseResult {
   if (firstMember < 0) fail(lines.length, 'the template has no member: add "## <id>" sections');
 
   // Expand x<N> and check ids.
-  const memberKeys = new Set(['role', 'kind', 'model', 'agent', 'worktree', 'host', 'cwd', 'checks', 'talks-to', 'start', 'retire']);
+  const memberKeys = new Set(['role', 'kind', 'model', 'agent', 'worktree', 'repo', 'host', 'cwd', 'checks', 'talks-to', 'start', 'retire']);
   const members: TemplateMember[] = [];
   const checkLines = new Map<string, number>();
   const talkLines = new Map<string, number>();
@@ -202,6 +207,10 @@ export function parseTemplate(source: string): ParseResult {
     const worktreeField = section.fields.get('worktree');
     if (worktreeField?.value && worktreeField.value !== 'yes' && worktreeField.value !== 'no') fail(worktreeField.line, `worktree must be yes or no (not "${worktreeField.value}")`);
     const host = section.fields.get('host')?.value || undefined;
+    const repoField = section.fields.get('repo');
+    const repo = repoField?.value || undefined;
+    if (repo && host) fail(repoField!.line, `${id} runs on host ${host}, which has no worktree: remove repo or host`);
+    if (repo && worktreeField?.value !== 'yes') warnings.push(`line ${repoField!.line}: repo on ${id} is ignored without worktree: yes`);
     const cwd = section.fields.get('cwd')?.value || undefined;
     if (cwd && !host) fail(section.fields.get('cwd')!.line, 'cwd is the directory on a host: add "host:" too');
     if (host && worktreeField?.value === 'yes') fail(worktreeField.line, `${id} runs on host ${host}, where the plugin makes no worktree: use worktree: no`);
@@ -231,6 +240,7 @@ export function parseTemplate(source: string): ParseResult {
         ...(model ? { model } : {}),
         ...(agent ? { agent } : {}),
         worktree: worktreeField?.value === 'yes',
+        ...(repo ? { repo } : {}),
         ...(host ? { host } : {}),
         ...(cwd ? { cwd } : {}),
         checks: list(checksField?.value),
@@ -269,6 +279,7 @@ export function parseTemplate(source: string): ParseResult {
       external,
       externalTools: get('external-tools') ? list(get('external-tools')!.value) : [...DEFAULT_EXTERNAL_TOOLS],
       externalRead: list(get('external-read')?.value),
+      ...(teamRepo ? { repo: teamRepo } : {}),
       destinations,
       rules,
       members,
