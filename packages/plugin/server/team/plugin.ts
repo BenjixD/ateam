@@ -151,8 +151,10 @@ export class TeamPlugin {
     this.record(team.id, member);
 
     if (!isOpencode(agent.provider) || !(await this.deps.settings()).openPanes) return;
+    // Only the orchestrator `team start --spawn` made gets a pane: a team that records an orchestrator (adopted) never does.
+    const spawn = meta.label === ORCHESTRATOR_LABEL && !this.deps.store.get(team.id)?.orchestrator;
     try {
-      const paneId = await this.deps.windows.open(paseo, { agentId: agent.id, group: team.id, title: meta.label, cwd: agent.cwd }, signal);
+      const paneId = await this.deps.windows.open(paseo, { agentId: agent.id, group: team.id, title: meta.label, cwd: agent.cwd, ...(spawn ? { spawn } : {}) }, signal);
       if (!paneId) return;
       this.record(team.id, { ...member, paneSessionId: paneId });
       await paseo.agents.ref(agent.id).setMetadata({ team: teamMetaValue({ ...meta, paneSessionId: paneId }) });

@@ -93,7 +93,7 @@ Panes are built for opencode only for now. Claude and Codex members are full tea
 
 ### 5.2 Who opens panes
 
-**Recommended: the plugin does it, not an agent.** On `agent.create.after` for an opencode team member (other providers get no pane, 5.1), the plugin looks up the opencode server port and session id, runs `iterm-mcp pane open --group <project> --title <label> -- opencode --server … --session …`, and stores the returned `sessionId` in the agent's metadata. On close or archive it runs `iterm-mcp pane close`. The orchestrator still has the iterm-mcp tools for ad-hoc layout ("put coder-2 in its own window"), but nothing depends on it remembering to open a pane.
+**Recommended: the plugin does it, not an agent.** On `agent.create.after` for an opencode team member (other providers get no pane, 5.1), the plugin looks up the opencode server port and session id, runs `iterm-mcp pane open --group <project> --title <label> -- opencode --server … --session …`, and stores the returned `sessionId` in the agent's metadata. On close or archive it runs `iterm-mcp pane close`. The orchestrator never gets a pane, except the one `team start --spawn` makes (the hook passes `--spawn` for it, and `WindowManager` and `iterm-mcp pane open` both refuse a pane titled `orchestrator` without it): the orchestrator of an adopted team is the user's own session. The orchestrator still has the iterm-mcp tools for ad-hoc layout ("put coder-2 in its own window"), but nothing depends on it remembering to open a pane.
 
 This replaces the idea of a "window manager" agent with deterministic code. An agent can still be given the job later; the CLI is the same either way.
 

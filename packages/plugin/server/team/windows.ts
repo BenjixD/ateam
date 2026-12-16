@@ -1,5 +1,6 @@
 // The window manager: opens a pane for an opencode team member and closes it with the agent, through iterm-mcp's CLI.
 import type { PaseoApi } from '@getpaseo/client';
+import { ORCHESTRATOR_LABEL } from '../shared';
 
 /** Runs the iterm-mcp CLI with these arguments and returns its stdout; rejects when it exits non-zero. */
 export type CliRunner = (args: string[], signal?: AbortSignal) => Promise<string>;
@@ -8,9 +9,18 @@ export interface PaneRequest {
   agentId: string;
   /** The pane group: the team id. */
   group: string;
+  /** The member's label. */
   title: string;
   cwd: string;
+  /**
+   * Only for the orchestrator of a spawned team (`team start --spawn`). The orchestrator of an adopted team is the user's own
+   * session: no pane is ever opened for it, with or without this.
+   */
+  spawn?: boolean;
 }
+
+/** Whether the request is for the orchestrator's pane: the label is the title; iterm-mcp's own check reads the same word, trimmed and in any case. */
+export const isOrchestratorPane = (request: Pick<PaneRequest, 'title'>): boolean => request.title.trim().toLowerCase() === ORCHESTRATOR_LABEL;
 
 export interface WindowManagerOptions {
   run: CliRunner;
@@ -42,6 +52,10 @@ export class WindowManager {
    * (no session id in time, or the agent was closed meanwhile).
    */
   async open(paseo: PaseoApi, request: PaneRequest, signal?: AbortSignal): Promise<string | undefined> {
+    if (isOrchestratorPane(request) && !request.spawn) {
+      this.log(`no pane for the orchestrator of ${request.group}: it is the user's own session (only a spawned team gets one)`);
+      return undefined;
+    }
     this.closedEarly.delete(request.agentId);
     this.opening.add(request.agentId);
     try {
@@ -58,7 +72,7 @@ export class WindowManager {
       }
       if (this.closedEarly.has(request.agentId)) return undefined;
       const stdout = await this.options.run(
-        ['pane', 'open', '--group', request.group, '--title', request.title, '--cwd', request.cwd, '--', 'opencode', '--session', sessionId],
+        ['pane', 'open', '--group', request.group, '--title', request.title, '--cwd', request.cwd, ...(request.spawn && isOrchestratorPane(request) ? ['--spawn'] : []), '--', 'opencode', '--session', sessionId],
         signal,
       );
       const paneId = stdout.trim().split('\n').pop()?.trim();
