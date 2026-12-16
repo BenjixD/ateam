@@ -132,8 +132,11 @@ export interface OrchestratorIdentity {
   /** When the session was adopted (ISO 8601). */
   adoptedAt: string;
   /**
-   * The newest timeline sequence number of the session at adoption: the user's yes to a team only counts when it, and the
-   * proposal before it, come after this. Absent: the entries' timestamps are compared with `adoptedAt` instead.
+   * Where the imported history ends: the highest `seqEnd` in the Paseo agent's timeline right after `paseo import` (0 for an
+   * empty one). Sequence numbers are per agent and only grow, so an entry with `seqStart` above it was written after the adoption.
+   * `adopt` reads it from the agent's timeline and keeps it as long as the agent is the same; `attach` fills it in for a record
+   * that has none. The user's yes to a team only counts when it, and the proposal before it, are above it. Absent, approve_team
+   * refuses: there is no clock fallback.
    */
   boundarySeq?: number;
 }

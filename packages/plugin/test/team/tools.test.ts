@@ -200,12 +200,15 @@ describe('approve_team on an adopted session: only what came after the adoption 
   test('the plugin\'s own queued text after the adoption is not a yes', () =>
     refused([...old, ...fresh.slice(0, 2), { type: 'user_message', text: '[team approval] coder is waiting: yes' }]));
 
-  test('without a boundary sequence the entries\' timestamps are compared with the adoption time', async () => {
+  test('without a boundary sequence nothing counts: approval fails closed, whatever the timestamps say', async () => {
     adoptWith({ boundarySeq: undefined });
-    expect(await attempt(fresh)).toMatchObject({ isError: true });
-    expect(afterAdoption({ item: { type: 'user_message' }, timestamp: '2026-12-14T10:00:00Z' }, { at: '2026-12-14T09:00:00Z' })).toBe(true);
-    expect(afterAdoption({ item: { type: 'user_message' }, timestamp: '2026-12-14T08:00:00Z' }, { at: '2026-12-14T09:00:00Z' })).toBe(false);
-    expect(afterAdoption({ item: { type: 'user_message' } }, { at: '2026-12-14T09:00:00Z' })).toBe(false);
+    const result = await attempt(fresh);
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('team attach') });
+    expect(store.get('big-change')!.charter).toBeUndefined();
+    expect(afterAdoption({ item: { type: 'user_message' }, seqStart: 9 }, {})).toBe(false);
+    expect(afterAdoption({ item: { type: 'user_message' }, seqStart: 9 }, { seq: 8 })).toBe(true);
+    expect(afterAdoption({ item: { type: 'user_message' }, seqStart: 8 }, { seq: 8 })).toBe(false);
+    expect(afterAdoption({ item: { type: 'user_message' } }, { seq: 0 })).toBe(false);
     expect(afterAdoption({ item: { type: 'user_message' } })).toBe(true);
   });
 

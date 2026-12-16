@@ -6,18 +6,8 @@ import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared';
 import { teamMetaValue } from '../team/meta';
 import type { TeamStore } from '../team/store';
 
-/**
- * team.json's `orchestrator`: the one identity allowed to act as the orchestrator. Written here during adopt and attach;
- * the type and the resolver belong to the store package, which this mirrors until it lands.
- */
-export interface OrchestratorRecord {
-  sessionId: string;
-  agentId: string;
-  serverId: string;
-  adoptedAt: string;
-}
-
-export type AdoptedTeam = Team & { orchestrator?: OrchestratorRecord };
+/** team.json with its `orchestrator` (the identity type is the store's: projects/types.ts). Kept as a name for the callers. */
+export type AdoptedTeam = Team;
 
 /** What the user asked for in the session that ran `team adopt`; kept until the first prompt reached the orchestrator. */
 export interface AdoptRequest {

@@ -33,7 +33,7 @@ export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<st
         if (!(team.orchestrator === undefined && readTeamMeta(agent.metadata)?.unattended)) {
           const names = [...new Set([loaded.template.name, basename(template).replace(/\.md$/i, ''), template])];
           const { orchestrator } = team;
-          const confirmation = await confirmedByUser(paseo, agent.id, names, orchestrator ? { seq: orchestrator.boundarySeq, at: orchestrator.adoptedAt } : undefined);
+          const confirmation = await confirmedByUser(paseo, agent.id, names, orchestrator ? { seq: orchestrator.boundarySeq } : undefined);
           if (!confirmation.ok) return { isError: true, text: `Not approved: ${confirmation.reason}` };
         }
         const charter = buildCharter(loaded.template, loaded.base, now().toISOString());
