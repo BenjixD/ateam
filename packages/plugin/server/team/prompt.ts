@@ -44,6 +44,12 @@ export const RECOVERY_RULES = "Recover a stuck member yourself, quietly. A membe
 /** What a member does when a peer it may talk to does not answer. The orchestrator's side is RECOVERY_RULES. */
 export const PEER_RULE = 'If a peer you may message cannot be reached (task_send to it errors, or it does not pick the task up), do not wait and do not retry in a loop: at once task_send the orchestrator "peer <label> unreachable" with what you sent it and what you need from it, then carry on with whatever you can do without it. The orchestrator restores or replaces it and hands its tasks over; do not tell the user.';
 
+/** How a member makes its progress visible: the orchestrator answers "where are we" from task state and artifacts, never from git. */
+export const PROGRESS_RULE = 'The very first thing you do on a task, before reading or planning anything, is task_update with state "working" and a message of a few words. As soon as your worktree and branch exist, task_update again with artifacts: [{ name: "worktree", text: <absolute path> }, { name: "branch", text: <branch> }]; use the worktree path your brief gives you, not another. When you open a pull request, task_update with artifacts: [{ name: "pr", text: <url> }]. At each milestone (tests green, pushed) update the message in a few words. The orchestrator reads only these updates; a task that stays "submitted" looks like a stall.';
+
+/** What the orchestrator answers to "where are we", and what it concludes from an agent that has not updated its task. */
+export const STATUS_RULES = 'Answer "where are we" from task state (`task_list`, `task_get`), the artifacts members attach (worktree, branch, PR url, report files) and agent status (`agent_card`); do not run git or gh, read their worktrees or ask a member for a status. An agent that is running but whose task is still "submitted" or has no new update is working, not dead: leave it alone (a member that has not set "working" yet is just slow to start). Treat it as stuck only on the signals in the recovery rules.';
+
 /** A path as one shell word: left alone when it has only safe characters, else in single quotes. */
 export const shellQuote = (value: string): string => (/^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`);
 
@@ -67,6 +73,7 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted }: Pro
     'When a prompt starting "[team approval]" arrives, a member is waiting for the user to allow something. That is one you tell the user, in a line; you cannot answer it and must not try another way around it.',
     REPORTING_RULES,
     RECOVERY_RULES,
+    STATUS_RULES,
     ROUTING_RULES,
     'The user watches your session and may type to you at any time; their instructions come first.',
   ].join('\n\n');
@@ -93,7 +100,7 @@ function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string
     'If the user has to allow something you asked for, wait for their answer; do not try another way around it.',
     remoteHost
       ? 'Your work arrives as prompts starting "[task T-n from ...]". You have no task tools here: do the work, then end your turn with your result as your final message, one sentence of at most 200 characters (what was done, the PR or commit; it is recorded as the result of the task and the orchestrator is told). If you need an answer first, make your final message the question; the orchestrator answers with a new task.'
-      : `Your work arrives as tasks, as a prompt starting "[task T-n from ...]". Do it, then answer with task_update (taskId, state "completed", message = the result in one sentence of at most 200 characters: what was done, the PR or commit), never only in the conversation: a task you answered in chat is still open for the orchestrator, which does not see your chat. Anything longer than the sentence (a review, findings, a plan) goes in a file at ${deliverablePath(teamFile)}, and its path is an artifact of that task_update (artifacts: [{ name, text: path }]). If you need an answer first, task_update with state "input-required" and the question, then end your turn. ${PEER_RULE}`,
+      : `Your work arrives as tasks, as a prompt starting "[task T-n from ...]". Do it, then answer with task_update (taskId, state "completed", message = the result in one sentence of at most 200 characters: what was done, the PR or commit), never only in the conversation: a task you answered in chat is still open for the orchestrator, which does not see your chat. Anything longer than the sentence (a review, findings, a plan) goes in a file at ${deliverablePath(teamFile)}, and its path is an artifact of that task_update (artifacts: [{ name, text: path }]). If you need an answer first, task_update with state "input-required" and the question, then end your turn. ${PROGRESS_RULE} ${PEER_RULE}`,
   ].join('\n\n');
 }
 

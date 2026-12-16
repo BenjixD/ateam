@@ -110,7 +110,7 @@ function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'b
   const text = [
     remoteHost ? undefined : `You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`,
     worktree ? `You work in your own git worktree ${worktree.path} on the branch ${worktree.branch}; stay in it. Commit your work and push the branch before you report a task done (and open a pull request when the repository is on GitHub): your worktree is only closed once everything is pushed.` : undefined,
-    remoteHost ? undefined : `Finish every task with task_update completed: one sentence of result and, for a deliverable (review, findings, plan), the path of its file in ${dirname(teamFile)}/reports/ as an artifact. Never only in chat.`,
+    remoteHost ? undefined : `Finish every task with task_update completed: one sentence of result and, for a deliverable (review, findings, plan), the path of its file in ${dirname(teamFile)}/reports/ as an artifact. Never only in chat.${worktree ? ` Report your worktree (${worktree.path}) and branch as artifacts of your task_update as soon as you start, and the pull request url when you open it.` : ''}`,
     member.context,
     given,
     destinations,

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { buildTeamPrompt, PEER_RULE, RECOVERY_RULES, REPORTING_RULES } from '../../server/team/prompt';
+import { buildTeamPrompt, PEER_RULE, PROGRESS_RULE, RECOVERY_RULES, REPORTING_RULES, STATUS_RULES } from '../../server/team/prompt';
 import { firstPrompt } from '../../server/team/start';
 
 const plugin = join(__dirname, '../..');
@@ -95,5 +95,29 @@ describe('an unreachable peer', () => {
     expect(RECOVERY_RULES).toContain('another member sent you a task saying a peer is unreachable');
     expect(read('agents/orchestrator.md')).toContain('another member sent you a task saying a peer is unreachable');
     expect(read('skills/team-status/SKILL.md')).toContain('another member sent you a task saying a peer is unreachable');
+  });
+});
+
+describe('progress is visible without inspecting git', () => {
+  test('a member sets working first, reports worktree and branch as artifacts, then the PR url', () => {
+    const text = buildTeamPrompt(input('coder-1'));
+    expect(text).toContain(PROGRESS_RULE);
+    expect(PROGRESS_RULE).toContain('The very first thing you do on a task');
+    expect(PROGRESS_RULE).toContain('name: "worktree"');
+    expect(PROGRESS_RULE).toContain('name: "branch"');
+    expect(PROGRESS_RULE).toContain('name: "pr"');
+    expect(buildTeamPrompt(input('coder-1', { remoteHost: 'b' }))).not.toContain(PROGRESS_RULE);
+  });
+
+  test('every task prompt starts with working', () => {
+    expect(readFileSync(join(plugin, 'server/tasks/notices.ts'), 'utf8')).toContain('First task_update (taskId "${id}", state "working")');
+  });
+
+  test('the orchestrator answers where-are-we from task state and treats a running, silent agent as working', () => {
+    for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(STATUS_RULES);
+    expect(read('agents/orchestrator.md')).toContain(STATUS_RULES);
+    expect(read('skills/team-status/SKILL.md')).toContain(STATUS_RULES);
+    expect(STATUS_RULES).toContain('do not run git or gh');
+    expect(STATUS_RULES).toContain('working, not dead');
   });
 });
