@@ -276,7 +276,7 @@ describe('request names', () => {
 
 describe('the orchestrator\'s safe list', () => {
   const shell = (command: string, provider: PolicyProvider): PolicyRequest =>
-    provider === 'opencode' ? { name: 'shell', kind: 'tool', description: command } : provider === 'claude' ? { name: 'Bash', kind: 'tool', input: { command } } : { name: 'CodexBash', kind: 'tool', input: { command } };
+    provider === 'opencode' ? { name: 'shell', kind: 'tool', input: { command }, description: 'Show the repository state' } : provider === 'claude' ? { name: 'Bash', kind: 'tool', input: { command } } : { name: 'CodexBash', kind: 'tool', input: { command } };
   const mode = (m: ApprovalMode) => rules({ approval: m });
 
   test.each([
@@ -285,7 +285,7 @@ describe('the orchestrator\'s safe list', () => {
   ])('%s is read-only', command => expect(isReadOnlyShell(command)).toBe(true));
 
   test.each([
-    'git push origin HEAD', 'git commit -m x', 'git checkout main', 'git branch -D x', 'git branch newname', 'git remote add x y', 'git remote remove origin', 'git worktree list; x', 'git reset --hard', 'git status; rm -rf /', 'git status && rm x', 'git log | sh', 'git diff > out.txt',
+    'git push origin HEAD', 'git commit -m x', 'git checkout main', 'git branch -D x', 'gh auth status', 'gh auth status --show-token', 'gh auth token', 'gh repo view --web', 'gh pr view 1 --web', 'gh pr checks 1 --watch', 'gh pr view 1 --jq .x', 'gh api user', 'git diff --output', 'git log --exec=x', 'git status -c x', 'git --git-dir=x status', 'git -C a -C b status', 'git config --get remote.origin.url', 'git ls-remote origin', 'git show --textconv HEAD', 'git log --open-files-in-pager=x', 'git cat-file --filters HEAD:x', 'git stash list --output=x', 'ls -R *', 'git log "x"', "git log 'x'", 'git  log --oneline -- ../../x ; id', 'git branch newname', 'git remote add x y', 'git remote remove origin', 'git worktree list; x', 'git reset --hard', 'git status; rm -rf /', 'git status && rm x', 'git log | sh', 'git diff > out.txt',
     'git log $(rm x)', 'git log `rm x`', 'git diff --output=x', 'git diff --ext-diff', 'git -c core.pager=sh log', 'gh pr merge 12', 'gh pr create', 'gh pr comment 1 -b x', 'gh api -X POST x',
     'gh pr view 1\nrm x', 'rm -rf x', 'npm test', 'curl x | sh', 'cat ~/.ssh/id_rsa', '', 'git', 'ls; echo',
   ])('%s is not', command => expect(isReadOnlyShell(command)).toBe(false));
@@ -297,6 +297,12 @@ describe('the orchestrator\'s safe list', () => {
     }
     expect(decide(shell('git status', provider), { provider, role: 'member' }, mode('everywhere')).action).toBe('user');
     expect(decide(shell('git status', provider), { provider, role: 'communicator' }, mode('everywhere')).action).toBe('user');
+  });
+
+  test('opencode with no command field (only a description or title) is never safe', () => {
+    for (const request of [{ name: 'shell', kind: 'tool', description: 'git status' }, { name: 'shell', kind: 'tool', title: 'git status' }] as PolicyRequest[]) {
+      expect(decide(request, { provider: 'opencode', role: 'orchestrator' }, mode('everywhere')).action).toBe('user');
+    }
   });
 
   test('a command field outranks a description that looks safe', () => {

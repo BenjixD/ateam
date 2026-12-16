@@ -124,19 +124,19 @@ function safeGit(words: string[]): boolean {
   return Boolean(grammar) && matches(grammar, args);
 }
 
-const GH_FLAGS: readonly RegExp[] = [
+const GH_READ_FLAGS: readonly RegExp[] = [
   /^-(?:R|L|s|a|l|B|H|q|S)$/, /^-[ap]$/,
   /^--(?:repo|limit|state|author|assignee|label|base|head|search|json|app|branch|status|workflow|user|event|commit|name-only|patch|comments|required|fail-fast|log|log-failed|exit-status|compare|verbose|color|draft)(?:=[\w@%+:,./~^-]+)?$/,
 ];
 const GH: Record<string, Grammar> = {
-  'pr view': { flags: GH_FLAGS, operands: true },
-  'pr diff': { flags: GH_FLAGS, operands: true },
-  'pr list': { flags: GH_FLAGS, operands: true },
-  'pr status': { flags: GH_FLAGS, operands: true },
-  'pr checks': { flags: GH_FLAGS, operands: true },
-  'run view': { flags: GH_FLAGS, operands: true },
-  'run list': { flags: GH_FLAGS, operands: true },
-  'repo view': { flags: GH_FLAGS, operands: true },
+  'pr view': { flags: GH_READ_FLAGS, operands: true },
+  'pr diff': { flags: GH_READ_FLAGS, operands: true },
+  'pr list': { flags: GH_READ_FLAGS, operands: true },
+  'pr status': { flags: GH_READ_FLAGS, operands: true },
+  'pr checks': { flags: GH_READ_FLAGS, operands: true },
+  'run view': { flags: GH_READ_FLAGS, operands: true },
+  'run list': { flags: GH_READ_FLAGS, operands: true },
+  'repo view': { flags: GH_READ_FLAGS, operands: true },
 };
 
 function safeGh(words: string[]): boolean {
