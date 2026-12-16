@@ -1,6 +1,6 @@
 # Migration status
 
-Where the move from iterm-mcp orchestration to agent-teams on Paseo stands, and what is left. Updated 2026-12-15.
+Where the move from iterm-mcp orchestration to agent-teams on Paseo stands, and what is left. Updated 2026-12-16.
 
 ## Done
 
@@ -15,12 +15,19 @@ Where the move from iterm-mcp orchestration to agent-teams on Paseo stands, and 
 | 6 Remote members, option a; S7 pass, S8 fail (no plugin RPC in the SDK) | #5 |
 | 7a iterm-mcp 2.0, the thin shim | iterm-mcp #90 (`f087a0c`), lockfile fix `72aefcf` |
 | 7b Skills `team-start` / `team-status` / `team-end`, `skills install`, routing eval | #6 (`59dbc20`) |
+| 8 `agent install`; the four built-in templates as files in the repo, overridden by `~/.config/agent-teams/templates`; `templates list`, `show` and `copy` | #7, #8 |
+| 9 The session is the orchestrator: `team adopt`, `attach`, `migrate`, `start --spawn`; one identity record; state in `~/.agent-teams/{projects,teams}/<id>`; behaviour tests | #9 to #12 |
+| 10 The CLI gives up on a dead or stuck daemon (connect and per-call timeouts) and redacts secrets in what it prints | #14 |
+| 11 No iTerm pane for the orchestrator unless `--spawn` | #15, iterm-mcp #91 |
+| 12 Outcomes-only orchestrator reporting; one-line notices | #16 |
+| 13 `autostart install`, `uninstall` and `status` (launchd), and the README setup guide | #17, #18 |
+| 14 Resume restores the bound `task_update`; a member Paseo re-archives during resume is not counted as back | #19 |
 
 Results: `docs/results/baseline-v1.2.6-2026-12-14.md` (routing 178/180, guess-game 5/12 under heavy load), `docs/results/routing-agent-teams-2026-12-15.md` (Claude 90/90, opencode 90/90, Codex 24/30).
 
 ## This machine
 
-- Paseo plugin `agent-teams` installed from `~/projects/agent-teams/packages/plugin`, built from `main` `59dbc20`. The spike plugin `agent-teams-spike` is still installed.
+- Paseo plugin `agent-teams` installed from `~/projects/agent-teams/packages/plugin` (the checkout's `main`; it was `59dbc20` on 2026-12-15; after a `git pull` rebuild and `paseo plugin reload agent-teams`, see the README). The spike plugin `agent-teams-spike` is still installed.
 - Skills `team-start`, `team-status`, `team-end` linked in `~/.claude/skills` (opencode reads it too).
 - `~/.config/opencode/agents/orchestrator.md` is a link to `packages/plugin/agents/orchestrator.md` (`agent-teams agent install`), and `~/.local/bin/agent-teams` runs this checkout's bundle; the old file is `orchestrator.md.bak-20261215`. In a plain session the agent asks for the template and task, then adopts the session with `team adopt` (before 2026-12-15 it asked for a project folder and handed off with `team start`; that is now `team start --spawn`).
 - iterm-mcp main checkout is at 2.0 (`72aefcf`, clean build, tagged `v2.0.0`): 11 tools, CLI unchanged.
@@ -42,9 +49,9 @@ No importer exists; start a new team with a handoff note:
 2. Optionally write a `sandbox-stacks` template in `~/.config/agent-teams/templates/` from step1's roles.
 3. In a plain opencode session, ask for the team and give it the handoff note: the session adopts itself (`agent-teams team adopt <template> --task-file <handoff>.md`, then the move and one more message) and proposes the team in the same conversation; approve it there. (From a script or a Claude Code/Codex session: `agent-teams team start <template> --spawn --dir ~/projects/worktrees/stacks --project sandbox-stacks --task-file <handoff>.md`.)
 
-## In progress: the session is the orchestrator
+## The session is the orchestrator (done)
 
-`team adopt`, `team attach`, `team migrate` and `team start --spawn`; the UUID team id and the new `~/.agent-teams` folders; one identity record (`team.json.orchestrator`) for every tool, task, hook and route. Decisions and contracts are in `docs/design.md` 6.7. Not covered: recovery when the Paseo daemon is dead (needs a Paseo bridge change; and `team adopt`, `attach` and `end` wait for ever on a daemon that is down, because `connectPaseo` has no connect timeout), Claude Code and Codex sessions as the orchestrator, an already open TUI with a typed draft.
+`team adopt`, `team attach`, `team migrate` and `team start --spawn`; the UUID team id and the `~/.agent-teams` folders; one identity record (`team.json.orchestrator`) for every tool, task, hook and route. Decisions and contracts are in `docs/design.md` 6.7; timeouts, redaction, autostart and recovery in 6.8. Not covered: Claude Code and Codex sessions as the orchestrator (they use `--spawn`), an already open TUI with a typed draft, and an adopted session's own turns while the Paseo daemon is down: Paseo's bridge in opencode does not catch that error, so the fix is in Paseo. The CLI itself no longer waits for ever on a dead daemon: it stops with a message, and `team attach` after Paseo is back rebinds the session.
 
 ## Known gaps
 
