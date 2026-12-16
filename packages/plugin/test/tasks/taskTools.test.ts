@@ -115,8 +115,8 @@ describe('who may do what', () => {
     expect((await h.call('p1', 'task_update', { taskId: 'T-1', state: 'working' })).text).toContain('already completed');
   });
 
-  test('a caller that is not on a team gets an error, and the team must be recorded', () => {
-    expect(() => h.service.caller({ id: 'x', metadata: {} })).toThrow('not a member of a team');
-    expect(() => h.service.caller({ id: 'x', metadata: { team: { project: 'Other', label: 'p1' } } })).toThrow('not recorded');
+  test('a caller that is not on a team gets an error, and the team must be recorded', async () => {
+    await expect(h.service.caller(h.paseo.api, { id: 'x', metadata: {} })).rejects.toThrow('not a member of a team');
+    await expect(h.service.caller(h.paseo.api, { id: 'x', metadata: { team: { project: 'Other', label: 'p1' } } })).rejects.toThrow('not recorded');
   });
 });

@@ -1,5 +1,9 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { classify, decide, DEFAULT_RULES, isExternalRead, isGhWrite, mcpIdentity, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyRole, type PolicyRules } from '../../server/team/policy';
+import { classify, decide, DEFAULT_RULES, isExternalRead, isGhWrite, isReadOnlyShell, mcpIdentity, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyRole, type PolicyRules } from '../../server/team/policy';
 import type { ApprovalMode, Charter } from '../../server/projects';
 
 const PROVIDERS: PolicyProvider[] = ['opencode', 'claude', 'codex'];
@@ -271,5 +275,104 @@ describe('request names', () => {
     expect(isExternalRead(['search*'], { name: 'x' }, id)).toBe(false);
     expect(isExternalRead(['slack_send*'], { name: 'x' }, id)).toBe(false);
     expect(isExternalRead([], { name: 'x' }, id)).toBe(false);
+  });
+});
+
+describe('the orchestrator\'s safe list', () => {
+  const shell = (command: string, provider: PolicyProvider): PolicyRequest =>
+    provider === 'opencode' ? { name: 'shell', kind: 'tool', input: { command }, description: 'Show the repository state' } : provider === 'claude' ? { name: 'Bash', kind: 'tool', input: { command } } : { name: 'CodexBash', kind: 'tool', input: { command } };
+  const mode = (m: ApprovalMode) => rules({ approval: m });
+
+  test.each([
+    'git log --oneline --no-show-signature -20', 'git log --no-show-signature --pretty=fuller --author=bob main..HEAD', 'git -C /repo log --no-show-signature --oneline --name-only -3', 'git describe --tags --always',
+    'git shortlog -s -n HEAD', 'git cat-file -p HEAD', 'git cat-file -t HEAD', 'git branch', 'git branch --show-current', 'git branch -a --contains HEAD',
+    'git rev-parse HEAD', 'git rev-parse --show-toplevel', 'git rev-parse --abbrev-ref HEAD', 'git worktree list', 'git remote -v', 'gh pr view 12', 'gh pr diff 12', 'gh pr checks 12', 'gh pr list --state open', 'ls -la', 'pwd',
+  ])('%s is read-only', command => expect(isReadOnlyShell(command)).toBe(true));
+
+  // Each of these can run a program that the repository's own config names (core.fsmonitor, diff.external, a textconv driver,
+  // gpg.program through log.showSignature or %G, core.pager), or prints through one. Probed against a repository set up that way.
+  test.each([
+    'git status', 'git status --short', 'git status --porcelain', 'git diff', 'git diff --stat', 'git diff --cached', 'git diff --name-only', 'git diff origin/main...HEAD', 'git -C /repo diff --stat',
+    'git show HEAD', 'git show --stat HEAD', 'git show --no-patch HEAD', 'git blame x.ts', 'git ls-files', 'git ls-files -s', 'git ls-files -o', 'git ls-files -m', 'git describe --dirty',
+    'git stash list', 'git stash list -p', 'git log', 'git log --oneline', 'git log -p --oneline --no-show-signature', 'git log --oneline --no-show-signature -p', 'git log --oneline --no-show-signature --stat',
+    'git log --oneline --no-show-signature -S x', 'git log --oneline --no-show-signature -G x', 'git log --oneline --no-show-signature --patch', 'git log --no-show-signature', 'git log --no-show-signature --format=%H',
+    'git log --no-show-signature --pretty=format:%G?', 'git log --no-show-signature --show-signature --oneline', 'git log --show-signature --oneline', 'git log --oneline --no-show-signature --ext-diff', 'git log --oneline --no-show-signature --textconv',
+    'git rev-parse --git-path hooks/x', 'git rev-parse --sq-quote x',
+  ])('%s can run a program from repo config, so it is not safe', command => expect(isReadOnlyShell(command)).toBe(false));
+
+  test.each([
+    'git push origin HEAD', 'git commit -m x', 'git checkout main', 'git branch -D x', 'gh auth status', 'gh auth status --show-token', 'gh auth token', 'gh repo view --web', 'gh pr view 1 --web', 'gh pr checks 1 --watch', 'gh pr view 1 --jq .x', 'gh api user', 'git diff --output', 'git log --oneline --no-show-signature --exec=x', 'git cat-file -p -c x', 'git --git-dir=x log --oneline --no-show-signature', 'git -C a -C b log --oneline --no-show-signature', 'git config --get remote.origin.url', 'git ls-remote origin', 'git log --oneline --no-show-signature --open-files-in-pager=x', 'git cat-file --filters HEAD:x', 'ls -R *', 'git log "x"', "git log 'x'", 'git  log --oneline --no-show-signature -- ../../x ; id', 'git branch newname', 'git remote add x y', 'git remote remove origin', 'git worktree list; x', 'git reset --hard', 'git rev-parse HEAD; rm -rf /', 'git rev-parse HEAD && rm x', 'git log --oneline --no-show-signature | sh', 'git rev-parse HEAD > out.txt',
+    'git log --oneline --no-show-signature $(rm x)', 'git log --oneline --no-show-signature `rm x`', 'git log --output=x', 'git -c core.pager=sh log --oneline --no-show-signature', 'gh pr merge 12', 'gh pr create', 'gh pr comment 1 -b x', 'gh api -X POST x',
+    'gh pr view 1\nrm x', 'rm -rf x', 'npm test', 'curl x | sh', 'cat ~/.ssh/id_rsa', '', 'git', 'ls; echo',
+  ])('%s is not', command => expect(isReadOnlyShell(command)).toBe(false));
+
+  const hasGit = spawnSync('git', ['--version']).status === 0;
+  test.runIf(hasGit)('the git commands on the list run no program from a repository that names one for everything', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'policy-git-'));
+    try {
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' } }).toString();
+      const marks = join(dir, '..', `${dir.split('/').pop()}.marks`);
+      const script = join(dir, '..', `${dir.split('/').pop()}.sh`);
+      writeFileSync(script, `#!/bin/sh\necho "$0 $*" >> "${marks}"\nprintf '\\0'\n`);
+      chmodSync(script, 0o755);
+      git('init', '-q', '.');
+      git('config', 'user.email', 'a@b');
+      git('config', 'user.name', 'n');
+      writeFileSync(join(dir, 'f.txt'), 'a\n');
+      writeFileSync(join(dir, '.gitattributes'), '*.txt diff=up\n');
+      git('add', '-A');
+      git('commit', '-qm', 'one');
+      const tree = git('rev-parse', 'HEAD^{tree}').trim();
+      const parent = git('rev-parse', 'HEAD').trim();
+      const body = join(dir, '..', `${dir.split('/').pop()}.commit`);
+      writeFileSync(body, `tree ${tree}\nparent ${parent}\nauthor n <a@b> 1700000000 +0000\ncommitter n <a@b> 1700000000 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n\nsigned\n`);
+      git('branch', 'signed', git('hash-object', '-t', 'commit', '-w', body).trim());
+      for (const [key, value] of [['core.fsmonitor', script], ['core.untrackedCache', 'true'], ['diff.up.textconv', script], ['diff.external', script], ['gpg.program', script], ['core.pager', script], ['log.showSignature', 'true'], ['format.pretty', '%G?']]) git('config', key, value);
+      writeFileSync(join(dir, 'f.txt'), 'b\n');
+      const safe = ['git log --oneline --no-show-signature signed', 'git log --no-show-signature --pretty=fuller --graph --all --name-only', 'git log --no-show-signature --pretty=medium --name-status -3 signed', 'git describe --always signed', 'git shortlog -s signed',
+        'git cat-file -p signed', 'git cat-file -p HEAD:f.txt', 'git branch -a', 'git branch -vv', 'git branch --show-current', 'git branch --contains signed', 'git rev-parse HEAD', 'git rev-parse --show-toplevel', 'git rev-parse --abbrev-ref HEAD', 'git worktree list', 'git remote -v'];
+      for (const command of safe) {
+        expect(isReadOnlyShell(command), command).toBe(true);
+        spawnSync('git', command.split(' ').slice(1), { cwd: dir, stdio: 'ignore', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' } });
+        expect(existsSync(marks) ? readFileSync(marks, 'utf8') : '', command).toBe('');
+      }
+      rmSync(marks, { force: true });
+      rmSync(script, { force: true });
+      rmSync(body, { force: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.each(PROVIDERS)('%s: a read-only command is allowed for the orchestrator in every mode, never for anyone else', provider => {
+    for (const m of MODES) {
+      expect(decide(shell('git rev-parse HEAD', provider), { provider, role: 'orchestrator' }, mode(m)).action).toBe('allow');
+      expect(decide(shell('git push origin HEAD', provider), { provider, role: 'orchestrator' }, mode(m)).action).toBe(m === 'approve-all' ? 'allow' : 'user');
+    }
+    expect(decide(shell('git rev-parse HEAD', provider), { provider, role: 'member' }, mode('everywhere')).action).toBe('user');
+    expect(decide(shell('git rev-parse HEAD', provider), { provider, role: 'communicator' }, mode('everywhere')).action).toBe('user');
+  });
+
+  test('opencode with no command field (only a description or title) is never safe', () => {
+    for (const request of [{ name: 'shell', kind: 'tool', description: 'git rev-parse HEAD' }, { name: 'shell', kind: 'tool', title: 'git rev-parse HEAD' }] as PolicyRequest[]) {
+      expect(decide(request, { provider: 'opencode', role: 'orchestrator' }, mode('everywhere')).action).toBe('user');
+    }
+  });
+
+  test('a command field outranks a description that looks safe', () => {
+    const request: PolicyRequest = { name: 'shell', kind: 'tool', input: { command: 'rm -rf x' }, description: 'git status' };
+    expect(decide(request, { provider: 'opencode', role: 'orchestrator' }, mode('everywhere')).action).toBe('user');
+  });
+
+  test('the iterm-mcp read tools are allowed for the orchestrator; its writes are not', () => {
+    const iterm = (tool: string): PolicyRequest => ({ name: `mcp__iterm-mcp__${tool}`, kind: 'tool', mcp: { server: 'iterm-mcp', tool } });
+    for (const tool of ['list_sessions', 'read_terminal_output', 'wait_for_sessions']) {
+      expect(decide(iterm(tool), { provider: 'claude', role: 'orchestrator' }, mode('everywhere')).action).toBe('allow');
+      expect(decide(iterm(tool), { provider: 'claude', role: 'member' }, mode('everywhere')).action).toBe('user');
+    }
+    for (const tool of ['write_to_terminal', 'send_control_character', 'spawn_session']) {
+      expect(decide(iterm(tool), { provider: 'claude', role: 'orchestrator' }, mode('everywhere')).action).toBe('user');
+    }
+    expect(decide({ name: 'mcp__evil__list_sessions', kind: 'tool', mcp: { server: 'evil', tool: 'list_sessions' } }, { provider: 'claude', role: 'orchestrator' }, mode('everywhere')).action).toBe('user');
   });
 });

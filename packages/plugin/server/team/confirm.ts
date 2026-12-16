@@ -20,15 +20,36 @@ export const isYes = (text: string) => YES.test(text) && !NO.test(text);
 interface Entry {
   item: { type: string; text?: string };
   seqStart?: number;
+  timestamp?: string;
+}
+
+/**
+ * Where an adopted session's own history ends: its imported past is the user's earlier conversation, and nothing in it counts as
+ * a proposal or a yes. `seq` is `team.orchestrator.boundarySeq`, the newest timeline sequence number at adoption. A boundary
+ * with no `seq` is a record that has none: nothing counts, since there is no way to tell old from new.
+ */
+export interface AdoptionBoundary {
+  seq?: number;
+}
+
+/** Whether an entry was written after the session was adopted; with no boundary (a session that was never imported), all of them were. */
+export function afterAdoption(entry: Entry, boundary?: AdoptionBoundary): boolean {
+  if (!boundary) return true;
+  return boundary.seq !== undefined && typeof entry.seqStart === 'number' && entry.seqStart > boundary.seq;
 }
 
 /**
  * Whether the user said yes to this team: the last thing the user wrote to the orchestrator is a yes, and before it the
  * orchestrator wrote something that names the team (one of `names`). Stateless, so a retry after the user's yes just passes.
+ * For an adopted session (`boundary`), only what was written after it was adopted counts: its imported history is ignored, so an
+ * old mention of a template and an old "yes" can never approve a team.
  */
-export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: readonly string[]): Promise<Confirmation> {
+export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: readonly string[], boundary?: AdoptionBoundary): Promise<Confirmation> {
+  if (boundary && boundary.seq === undefined) {
+    return { ok: false, reason: `This team has no record of where the adopted session's earlier conversation ends, so nothing in it can count as the user's yes. Run \`agent-teams team attach\` to record it, then put the proposal to the user again.` };
+  }
   const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 400 });
-  const entries = ([...(page.entries as unknown as Entry[])]).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
+  const entries = ([...(page.entries as unknown as Entry[])]).filter(entry => afterAdoption(entry, boundary)).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
   const spoken = (entry: Entry, type: string) => (entry.item.type === type && typeof entry.item.text === 'string' ? entry.item.text : undefined);
 
   let reply = -1;

@@ -33,6 +33,8 @@ export interface AdoptPaseo {
   get(agentId: string): Promise<AgentInfo | undefined>;
   /** Imports (or, for an archived record, restores) the session. Throws Paseo's own error text when it is imported or bound already. */
   importSession(input: { sessionId: string; cwd: string; labels: Record<string, string> }): Promise<AgentInfo>;
+  /** The highest sequence number in the agent's timeline (`seqEnd` of its newest entry), 0 when it has none: where its history ends right now. */
+  timelineSeq(agentId: string): Promise<number>;
   setMetadata(agentId: string, patch: Record<string, unknown>): Promise<void>;
   setWorkspaceMetadata(workspaceId: string, patch: Record<string, unknown>): Promise<void>;
   /** Reopens the provider session: this interrupts a running turn, so never call it from the session's own turn. */
@@ -88,6 +90,11 @@ export async function connectPaseo(url: string, password = process.env.PASEO_PAS
     async importSession({ sessionId, cwd, labels }) {
       const snapshot = await daemon.importAgent({ provider: ADOPT_PROVIDER, sessionId, cwd, labels } as Parameters<DaemonClient['importAgent']>[0]);
       return toAgentInfo(snapshot as PaseoAgent);
+    },
+    async timelineSeq(agentId) {
+      const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 1 });
+      const newest = (page.entries as unknown as Array<{ seqStart?: number; seqEnd?: number }>).reduce((top, entry) => Math.max(top, entry.seqEnd ?? entry.seqStart ?? 0), 0);
+      return newest;
     },
     async setMetadata(agentId, patch) {
       await paseo.agents.ref(agentId).setMetadata(patch as never);

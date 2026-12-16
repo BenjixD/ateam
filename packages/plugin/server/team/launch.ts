@@ -4,11 +4,12 @@
 import type { PaseoApi } from '@getpaseo/client';
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
-import { ORCHESTRATOR_LABEL, readTextFile } from '../shared';
-import { type AgentProvider, type CharterMember, destinationsBrief, type RosterMember, type Team, WORKERS_DONT_ORCHESTRATE, type WorktreeInfo } from '../projects';
+import { readTextFile } from '../shared';
+import { orchestratorMember, type AgentProvider, type CharterMember, destinationsBrief, type RosterMember, type Team, WORKERS_DONT_ORCHESTRATE, type WorktreeInfo } from '../projects';
 import type { TaskService } from '../tasks';
 import { createMemberWorktree, planWorktree, type Git, runGit } from '../worktrees';
-import { readTeamMeta, type TeamMeta, teamMetaValue } from './meta';
+import { failed, Identity, orchestratorCaller } from './identity';
+import { type TeamMeta, teamMetaValue } from './meta';
 import { buildTeamPrompt, LAUNCH_TOOL } from './prompt';
 import { baseProvider, ensureTeamProviders, toTeamProvider } from './providers';
 import type { PolicyProvider } from './policy';
@@ -69,6 +70,8 @@ export interface LaunchDeps {
   remote?: RemoteSupport;
   templatesDir?: () => Promise<string>;
   now?: () => Date;
+  /** Who the caller is (identity.ts). Default: one over `store`. */
+  identity?: Identity;
 }
 
 /** The first prompt of a member: who it is, the charter's brief for it, and the orchestrator's additions, with the placeholders filled in. */
@@ -110,7 +113,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
   if (running) throw new Error(`${planned.id} is already on the team (agent ${running.agentId}); give it work with task_send.`);
   if (planned.state === 'retired') throw new Error(`${planned.id} retired earlier${planned.resume?.branch ? ` (branch ${planned.resume.branch})` : ''}: bring it back with resume_member, which keeps its session and branch.`);
 
-  const orchestrator = team.members.find(m => m.label === ORCHESTRATOR_LABEL);
+  const orchestrator = orchestratorMember(team);
   const hostName = input.host ?? planned.host;
   if (hostName) return launchRemote(paseo, deps, team, planned, input, hostName, orchestrator?.provider);
   const provider = await withModel(paseo, memberProvider(planned, orchestrator?.provider));
@@ -127,7 +130,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
     agent = await workspace.agents.create({
       config: { provider },
       title: planned.id,
-      metadata: { team: teamMetaValue({ project: team.name, label: planned.id }) },
+      metadata: { team: teamMetaValue({ project: team.id, label: planned.id }) },
       prompt,
     });
   } catch (error) {
@@ -165,7 +168,7 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
   const api = await remote.hosts.apiFor(paseo, host.serverId);
 
   const provider = await withModel(api, memberProvider(planned, orchestratorProvider));
-  const meta: TeamMeta = { project: team.name, label: planned.id };
+  const meta: TeamMeta = { project: team.id, label: planned.id };
   const config = await remoteConfig(api, host.label, provider, team, meta);
   const roster = (agentId: string): RosterMember => ({
     label: planned.id, serverId: host.serverId, agentId, provider: baseProvider(provider), host: host.label, cwd,
@@ -175,7 +178,7 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
 
   let agent;
   try {
-    agent = await api.agents.create({ config, cwd, title: planned.id, metadata: { 'agent-teams-remote': { project: team.name, label: planned.id, origin: team.serverId } } });
+    agent = await api.agents.create({ config, cwd, title: planned.id, metadata: { 'agent-teams-remote': { project: team.id, label: planned.id, origin: team.serverId } } });
   } catch (error) {
     throw new Error(`${planned.id} could not be started on ${host.label}: ${(error as Error).message}`);
   }
@@ -189,7 +192,7 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
   recordMember(deps.store, team.id, member);
 
   const prompt = [
-    buildTeamPrompt({ meta, team: deps.store.get(team.id), teamFile: deps.store.teamFilePath(team.id), templatesDir: (await deps.templatesDir?.()) ?? '', remoteHost: host.label }),
+    buildTeamPrompt({ meta: { ...meta, project: team.name }, team: deps.store.get(team.id), teamFile: deps.store.teamFilePath(team.id), templatesDir: (await deps.templatesDir?.()) ?? '', remoteHost: host.label }),
     firstPromptOf(team, planned.id, input, deps.store.teamFilePath(team.id), undefined, host.label),
     'Reply with one line when you are ready; tasks follow as prompts.',
   ].join('\n\n');
@@ -227,6 +230,7 @@ async function remoteConfig(api: PaseoApi, host: string, provider: string, team:
 }
 
 export function launchMemberTool(deps: LaunchDeps) {
+  const identity = deps.identity ?? new Identity({ store: deps.store });
   return defineAgentTool({
     name: LAUNCH_TOOL,
     title: 'Start a team member',
@@ -240,10 +244,9 @@ export function launchMemberTool(deps: LaunchDeps) {
       cwd: z.string().optional().describe('With host: the directory on that host the member works in'),
     }),
     execute: async (input, { agent, paseo }) => {
-      const meta = readTeamMeta(agent.metadata);
-      if (!meta || meta.label !== ORCHESTRATOR_LABEL) return { isError: true, text: `Only the orchestrator can call ${LAUNCH_TOOL}.` };
-      const team = deps.store.get(deps.store.idOf(meta.project));
-      if (!team) return { isError: true, text: `Team ${meta.project} is not recorded yet; try again in a moment.` };
+      const caller = await orchestratorCaller(identity, LAUNCH_TOOL, { agent, paseo });
+      if (failed(caller)) return caller;
+      const team = caller.team;
       try {
         return { text: JSON.stringify(await launchMember(paseo, deps, team, input)) };
       } catch (error) {

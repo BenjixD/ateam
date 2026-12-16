@@ -5,9 +5,10 @@
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
-import { charterMemberOf } from '../projects';
+import { charterMemberOf, isAdopted, orchestratorMember, type Team } from '../projects';
 import { resolveRoleKind } from '../projects/roleKind';
-import { ORCHESTRATOR_LABEL } from '../shared';
+import type { NoticeBox } from '../tasks/NoticeBox';
+import { Identity, type Principal } from './identity';
 import { readTeamMeta } from './meta';
 import { commandText, decide, rulesOf, type PolicyProvider, type PolicyRole, type Verdict } from './policy';
 import { baseProvider } from './providers';
@@ -18,10 +19,15 @@ export const PLUGIN_PROMPT = /^\[(?:task|team)\b/;
 
 const POLICY_PROVIDERS: readonly string[] = ['opencode', 'claude', 'codex'];
 
-/** The role of a team member: the orchestrator, the charter member whose kind is communicator, or any other member (also one the charter does not list). */
-export function roleOf(store: TeamStore, project: string, label: string): PolicyRole {
-  if (label === ORCHESTRATOR_LABEL) return 'orchestrator';
-  const member = charterMemberOf(store.get(store.idOf(project))?.charter, label);
+/**
+ * The role of an agent on a team, from who the team recorded it to be: the orchestrator, the charter member whose kind is
+ * communicator, or any other member. An agent whose label the roster does not back (or no record at all) is an ordinary member,
+ * the strictest role: it never gets the orchestrator's or the communicator's rules from what it says about itself.
+ */
+export function roleOf(team: Team | undefined, principal: Principal | undefined): PolicyRole {
+  if (principal?.kind === 'orchestrator') return 'orchestrator';
+  if (principal?.kind !== 'member') return 'member';
+  const member = charterMemberOf(team?.charter, principal.label);
   return member && resolveRoleKind(member.kind, member.id, member.role) === 'communicator' ? 'communicator' : 'member';
 }
 
@@ -43,6 +49,10 @@ export const approvalNotice = (label: string, request: AgentPermissionRequest, v
 
 export interface PermissionDeps {
   store: TeamStore;
+  /** Who an agent is on a team. Default: one over `store`. */
+  identity?: Identity;
+  /** Where what the orchestrator must be told waits when the orchestrator is the user's own session, which no prompt may interrupt. Default: a prompt is queued. */
+  notices?: NoticeBox;
   log?: (message: string) => void;
 }
 
@@ -50,7 +60,11 @@ export class PermissionPolicy {
   /** Requests the orchestrator was already told about: Paseo can fire the hook twice for one request. */
   private readonly told = new Set<string>();
 
-  constructor(private readonly deps: PermissionDeps) {}
+  private readonly identity: Identity;
+
+  constructor(private readonly deps: PermissionDeps) {
+    this.identity = deps.identity ?? new Identity({ store: deps.store, log: deps.log });
+  }
 
   /**
    * Applies the policy to a team member's request. Returns the verdict, or undefined for an agent that is not on a team (or runs
@@ -60,11 +74,13 @@ export class PermissionPolicy {
   async onPermission(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata' | 'provider'>, request: AgentPermissionRequest, remote?: { home: PaseoApi; host: string }): Promise<Verdict | undefined> {
     const meta = readTeamMeta(agent.metadata);
     const provider = baseProvider(agent.provider);
-    if (!meta || !POLICY_PROVIDERS.includes(provider)) return undefined;
-    const team = this.deps.store.get(this.deps.store.idOf(meta.project));
-    const role = roleOf(this.deps.store, meta.project, meta.label);
+    const principal = await this.identity.resolve(paseo, agent, { server: remote?.host, verifySession: true });
+    if ((!meta && !principal) || !POLICY_PROVIDERS.includes(provider)) return undefined;
+    const team = principal?.team ?? this.deps.store.get(this.deps.store.idOf(meta!.project));
+    const label = principal?.label ?? meta!.label;
+    const role = roleOf(team, principal);
     const verdict = decide(request, { provider: provider as PolicyProvider, role }, rulesOf(team?.charter));
-    this.deps.log?.(`${meta.label} (${role}, ${provider}): ${request.name} -> ${verdict.action} (${verdict.class.kind}: ${verdict.reason})`);
+    this.deps.log?.(`${label} (${role}, ${provider}): ${request.name} -> ${verdict.action} (${verdict.class.kind}: ${verdict.reason})`);
 
     const ref = paseo.agents.ref(agent.id);
     if (verdict.action === 'allow') {
@@ -72,23 +88,34 @@ export class PermissionPolicy {
     } else if (verdict.action === 'deny') {
       await ref.respondToPermission({ requestId: request.id, response: { behavior: 'deny', message: verdict.message } });
     } else if (role !== 'orchestrator') {
-      await this.tellOrchestrator(remote?.home ?? paseo, meta.project, meta.label, request, verdict, remote?.host);
+      await this.tellOrchestrator(remote?.home ?? paseo, team, label, request, verdict, remote?.host);
     }
     return verdict;
   }
 
-  /** Queues a prompt for the orchestrator: a member is waiting for the user. A failure is logged and does not touch the request. */
-  private async tellOrchestrator(paseo: PaseoApi, project: string, label: string, request: AgentPermissionRequest, verdict: Verdict, host?: string): Promise<void> {
-    const key = `${project}:${request.id}`;
-    if (this.told.has(key)) return;
-    this.told.add(key);
-    const orchestrator = this.deps.store.get(this.deps.store.idOf(project))?.members.find(m => m.label === ORCHESTRATOR_LABEL);
-    if (!orchestrator) {
+  /**
+   * Tells the orchestrator a member is waiting for the user. The orchestrator is the agent the team recorded, wherever its
+   * label is. When it is the user's own session the notice waits (NoticeBox) until the user's next turn or its next
+   * task_wait, so that nothing starts a turn while the user types; otherwise a prompt is queued. A failure is logged and does
+   * not touch the request.
+   */
+  private async tellOrchestrator(paseo: PaseoApi, team: Team | undefined, label: string, request: AgentPermissionRequest, verdict: Verdict, host?: string): Promise<void> {
+    const orchestrator = team && orchestratorMember(team);
+    if (!team || !orchestrator) {
       this.deps.log?.(`${label}: left to the user, but the team has no orchestrator to tell`);
       return;
     }
+    const key = `${team.id}:${request.id}`;
+    if (this.told.has(key)) return;
+    this.told.add(key);
+    const notice = approvalNotice(label, request, verdict, host);
+    if (isAdopted(team)) {
+      if (this.deps.notices) this.deps.notices.add(team.id, notice);
+      else this.deps.log?.(`${label}: left to the user; the orchestrator is the user's own session and there is nowhere to keep a notice for it`);
+      return;
+    }
     try {
-      await paseo.agents.ref(orchestrator.agentId).send(approvalNotice(label, request, verdict, host), { activeTurnBehavior: 'queue' });
+      await paseo.agents.ref(orchestrator.agentId).send(notice, { activeTurnBehavior: 'queue' });
     } catch (error) {
       this.deps.log?.(`${label}: could not tell the orchestrator about a request left to the user: ${(error as Error).message}`);
     }

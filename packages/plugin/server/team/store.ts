@@ -1,15 +1,21 @@
 // The teams the plugin keeps: one folder per team with team.json (the state) and TEAM.md (what members read).
 // Written only by the plugin (design 6.1); all writes are synchronous, so two hooks never interleave a read-modify-write.
+// The teams live in `~/.agent-teams/teams/<id>`. A team that is only in the old state folder is read from there (read-only) and
+// written to the new one with its next change; `agent-teams team migrate` moves the rest of its files.
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderTeamFile } from '../projects';
 import type { Team } from '../projects';
-import { slugify, stateDir, writeFileAtomic } from '../shared';
+import { legacyTeamsDir, slugify, teamsDir, writeFileAtomic } from '../shared';
 
 export class TeamStore {
-  constructor(private readonly dir: string = join(stateDir(), 'teams')) {}
+  /** `legacyDir`: where teams were kept before; read-only, and only a team missing from `dir` is read from it. Absent: no fallback. */
+  constructor(
+    private readonly dir: string = teamsDir(),
+    private readonly legacyDir: string | undefined = dir === teamsDir() ? legacyTeamsDir() : undefined,
+  ) {}
 
-  /** The team id for a project name. */
+  /** The team id for a project name. A team id (a UUID, or an old slug) is its own project key, so a name and an id both find the team. */
   idOf(project: string): string {
     return slugify(project);
   }
@@ -18,21 +24,40 @@ export class TeamStore {
     return join(this.dir, id);
   }
 
+  /** Where the team was kept before state moved, when it is still there and not yet in the new folder. */
+  legacyFolder(id: string): string | undefined {
+    if (!this.legacyDir || existsSync(join(this.folder(id), 'team.json'))) return undefined;
+    const folder = join(this.legacyDir, id);
+    return existsSync(join(folder, 'team.json')) ? folder : undefined;
+  }
+
   teamFilePath(id: string): string {
     return join(this.folder(id), 'TEAM.md');
   }
 
-  get(id: string): Team | undefined {
+  private read(dir: string, id: string): Team | undefined {
     try {
-      return JSON.parse(readFileSync(join(this.folder(id), 'team.json'), 'utf8')) as Team;
+      return JSON.parse(readFileSync(join(dir, id, 'team.json'), 'utf8')) as Team;
     } catch {
       return undefined;
     }
   }
 
+  get(id: string): Team | undefined {
+    return this.read(this.dir, id) ?? (this.legacyDir ? this.read(this.legacyDir, id) : undefined);
+  }
+
   list(): Team[] {
-    if (!existsSync(this.dir)) return [];
-    return readdirSync(this.dir).flatMap(id => this.get(id) ?? []);
+    const ids = new Set<string>();
+    for (const dir of [this.dir, this.legacyDir]) {
+      if (dir && existsSync(dir)) for (const id of readdirSync(dir)) ids.add(id);
+    }
+    return [...ids].flatMap(id => this.get(id) ?? []);
+  }
+
+  /** The team whose orchestrator is this Paseo agent: found from what the plugin recorded, never from the agent's own metadata. */
+  findByOrchestrator(agentId: string): Team | undefined {
+    return this.list().find(team => team.orchestrator?.agentId === agentId);
   }
 
   save(team: Team): void {

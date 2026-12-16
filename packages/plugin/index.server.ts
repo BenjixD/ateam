@@ -6,11 +6,13 @@ import { TeamPlugin } from './server/team/plugin';
 import { TeamStore } from './server/team/store';
 import { launchMemberTool } from './server/team/launch';
 import { PermissionPolicy } from './server/team/permissions';
+import { Identity } from './server/team/identity';
 import { agentCardTool, taskTools } from './server/team/taskTools';
 import { approveTeamTool } from './server/team/tools';
 import { endTeamRpc, endTeamTool, resumeMemberTool, retireMemberTool } from './server/team/retireTools';
 import { Retirer } from './server/team/retire';
 import { type Deliver, queueDelivery, TaskService, TaskStore } from './server/tasks';
+import { NoticeBox } from './server/tasks/NoticeBox';
 import { RemoteHosts, RemoteWatcher } from './server/team/remote';
 import { withDryRun } from './server/team/dryRun';
 import { WindowManager } from './server/team/windows';
@@ -30,12 +32,15 @@ export default function contribute(server: PluginServerContext) {
   const folder = async () => templatesDir(process.env, (await read()).templatesFolder);
 
   const store = new TeamStore();
+  const identity = new Identity({ store, log });
+  // What waits for an orchestrator that is the user's own session: nothing may start a turn in it while the user types.
+  const notices = new NoticeBox(id => store.folder(id));
   let retirer: Retirer;
   const hosts = new RemoteHosts();
   // A prompt for a member on a connected host goes through that host's client (design 6.5).
   const deliver: Deliver = async (paseo, target, text, source) => queueDelivery(await hosts.apiFor(paseo, target.serverId), target, text, source);
-  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, deliver, log, onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) });
-  const permissions = new PermissionPolicy({ store, log });
+  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, log, onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) });
+  const permissions = new PermissionPolicy({ store, identity, notices, log });
   const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
   const watcher = new RemoteWatcher({ store, tasks, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log });
   const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };
@@ -43,12 +48,13 @@ export default function contribute(server: PluginServerContext) {
   const dryRun = async () => (await read()).dryRun;
   const plugin = new TeamPlugin({
     store,
+    identity,
     windows,
     retirer,
     settings: read,
     templatesDir: folder,
     memberTools: () => taskTools(tasks).map(tool => withDryRun(tool, dryRun)),
-    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir), launchMemberTool({ store, tasks, remote, templatesDir: folder }), agentCardTool(tasks), retireMemberTool(store, retirer), resumeMemberTool(store, retirer), endTeamTool(store, retirer)].map(tool => withDryRun(tool, dryRun)),
+    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity), launchMemberTool({ store, tasks, remote, templatesDir: folder, identity }), agentCardTool(tasks), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
     log,
   });
 
@@ -63,7 +69,7 @@ export default function contribute(server: PluginServerContext) {
   const safely = (name: string, run: () => Promise<unknown>) => run().catch(error => log(`${name} failed: ${(error as Error).stack ?? error}`));
 
   server.addHook('agent.create.before', async ({ request }, { paseo }) => plugin.onCreateBefore(request, paseo));
-  server.addHook('agent.open.before', async ({ request }) => plugin.onOpenBefore(request));
+  server.addHook('agent.open.before', async ({ request }, { paseo }) => plugin.onOpenBefore(request, paseo));
   server.addHook('agent.create.after', async ({ agent }, { paseo, signal }) => {
     await safely('agent.create.after', () => plugin.onCreateAfter(agent, paseo, signal));
   });

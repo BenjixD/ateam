@@ -339,7 +339,7 @@ describe('agent.open.before: the team in the prompt', () => {
   const solo = () => parseTemplate(readFileSync(join(__dirname, '../../templates/solo-review.md'), 'utf8')).template!;
 
   test('a member gets its place, the TEAM.md path and the rule for workers, after what was already there', async () => {
-    const out = await plugin.onOpenBefore(openRequest());
+    const out = await plugin.onOpenBefore(openRequest(), paseo.api);
     expect(out.appendSystemPrompt![0]).toBe('existing');
     expect(out.appendSystemPrompt).toHaveLength(2);
     const text = out.appendSystemPrompt![1];
@@ -352,7 +352,7 @@ describe('agent.open.before: the team in the prompt', () => {
   test('with a charter: its rules, the member\'s role and brief, and who it may message', async () => {
     await plugin.onCreateAfter(member('o1', 'opencode', 'orchestrator'), paseo.api);
     store.update('big-change', team => { team.charter = buildCharter(solo()); });
-    const out = await plugin.onOpenBefore(openRequest({ metadata: teamMeta('reviewer') }));
+    const out = await plugin.onOpenBefore(openRequest({ metadata: teamMeta('reviewer') }), paseo.api);
     const text = out.appendSystemPrompt!.at(-1)!;
     expect(text).toMatch(/You are reviewer on the team "Big change": /);
     expect(text).toContain('## Charter');
@@ -361,14 +361,14 @@ describe('agent.open.before: the team in the prompt', () => {
   });
 
   test('the orchestrator gets approve_team and the templates folder; a worker gets only the member tools', async () => {
-    const out = await plugin.onOpenBefore(openRequest({ metadata: teamMeta('orchestrator') }));
+    const out = await plugin.onOpenBefore(openRequest({ metadata: teamMeta('orchestrator') }), paseo.api);
     expect(out.tools.map(t => t.name)).toEqual(['task_send', 'approve_team']);
     expect(out.appendSystemPrompt!.at(-1)).toContain(join(root, 'templates'));
     expect(out.appendSystemPrompt!.at(-1)).toContain('call approve_team');
   });
 
   test('the orchestrator is told to put the team to the user and what to do with a [team approval] prompt', async () => {
-    const text = (await plugin.onOpenBefore(openRequest({ metadata: teamMeta('orchestrator') }))).appendSystemPrompt!.at(-1)!;
+    const text = (await plugin.onOpenBefore(openRequest({ metadata: teamMeta('orchestrator') }), paseo.api)).appendSystemPrompt!.at(-1)!;
     expect(text).toContain('Propose one to the user in the conversation');
     expect(text).toContain('The plugin checks that the user said yes');
     expect(text).toContain('"[team approval]"');
@@ -377,30 +377,30 @@ describe('agent.open.before: the team in the prompt', () => {
   test('a member is told it cannot post outside the team; the communicator that it may', async () => {
     await plugin.onCreateAfter(member('c1', 'opencode', 'coder'), paseo.api);
     store.update('big-change', team => { team.charter = buildCharter(parseTemplate(readFileSync(join(__dirname, '../../templates/full-team.md'), 'utf8')).template!); });
-    const coder = (await plugin.onOpenBefore(openRequest({ metadata: teamMeta('coder-1') }))).appendSystemPrompt!.at(-1)!;
+    const coder = (await plugin.onOpenBefore(openRequest({ metadata: teamMeta('coder-1') }), paseo.api)).appendSystemPrompt!.at(-1)!;
     expect(coder).toContain('is denied to you; only the communicator does it');
-    const communicator = (await plugin.onOpenBefore(openRequest({ metadata: teamMeta('communicator') }))).appendSystemPrompt!.at(-1)!;
+    const communicator = (await plugin.onOpenBefore(openRequest({ metadata: teamMeta('communicator') }), paseo.api)).appendSystemPrompt!.at(-1)!;
     expect(communicator).toContain('the only member that may post outside the team');
   });
 
   test('once there is a charter the orchestrator is told to keep within it', async () => {
     await plugin.onCreateAfter(member('o1', 'opencode', 'orchestrator'), paseo.api);
     store.update('big-change', team => { team.charter = buildCharter(solo()); });
-    const out = await plugin.onOpenBefore(openRequest({ metadata: teamMeta('orchestrator') }));
+    const out = await plugin.onOpenBefore(openRequest({ agentId: 'o1', metadata: teamMeta('orchestrator') }), paseo.api);
     expect(out.appendSystemPrompt!.at(-1)).toContain('approved the charter "solo-review"');
   });
 
   test('a reopened agent has the current charter, since the text is not saved on it', async () => {
     await plugin.onCreateAfter(member('c1', 'opencode', 'coder'), paseo.api);
-    expect((await plugin.onOpenBefore(openRequest({ metadata: teamMeta('coder') }))).appendSystemPrompt!.at(-1)).not.toContain('## Charter');
+    expect((await plugin.onOpenBefore(openRequest({ agentId: 'c1', metadata: teamMeta('coder') }), paseo.api)).appendSystemPrompt!.at(-1)).not.toContain('## Charter');
     store.update('big-change', team => { team.charter = buildCharter(solo()); });
-    expect((await plugin.onOpenBefore(openRequest({ metadata: teamMeta('coder'), reason: 'resume' }))).appendSystemPrompt!.at(-1)).toContain('## Charter');
+    expect((await plugin.onOpenBefore(openRequest({ agentId: 'c1', metadata: teamMeta('coder'), reason: 'resume' }), paseo.api)).appendSystemPrompt!.at(-1)).toContain('## Charter');
   });
 
   test('agents that are not on a team, and background agents, are untouched', async () => {
     const plain = openRequest({ metadata: {} });
-    expect(await plugin.onOpenBefore(plain)).toBe(plain);
+    expect(await plugin.onOpenBefore(plain, paseo.api)).toBe(plain);
     const background = openRequest({ background: true });
-    expect(await plugin.onOpenBefore(background)).toBe(background);
+    expect(await plugin.onOpenBefore(background, paseo.api)).toBe(background);
   });
 });

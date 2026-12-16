@@ -52,6 +52,9 @@ class FakePaseo implements AdoptPaseo {
     if (this.importThenFail) throw new Error(this.importThenFail);
     return agent;
   }
+  /** Where each agent's timeline ends; grows when a test says the conversation went on. */
+  seqs = new Map<string, number>();
+  async timelineSeq(id: string) { return this.seqs.get(id) ?? 7; }
   async setMetadata(id: string, patch: Record<string, unknown>) { this.calls.push('setMetadata'); const a = this.agents.get(id)!; a.metadata = { ...a.metadata, ...patch }; }
   async setWorkspaceMetadata() { this.calls.push('setWorkspaceMetadata'); }
   async reload(id: string) { this.calls.push(`reload ${id}`); }
@@ -118,7 +121,7 @@ describe('adopt', () => {
     if (out.status === 'move-needed') throw new Error('unreachable');
     expect(out.checks.filter(c => !c.ok)).toEqual([]);
     const team = teamOf(store, ID)!;
-    expect(team.orchestrator).toEqual({ sessionId: SES, agentId: 'ag_1', serverId: 'srv_1', adoptedAt: '2026-12-15T00:00:00.000Z' });
+    expect(team.orchestrator).toEqual({ sessionId: SES, agentId: 'ag_1', serverId: 'srv_1', adoptedAt: '2026-12-15T00:00:00.000Z', boundarySeq: 7 });
     expect(team.directory).toBe(project);
     expect(team.members.map(m => m.label)).toEqual(['orchestrator']);
     expect(paseo.agents.get('ag_1')!.metadata).toEqual({ team: expect.objectContaining({ project: ID, label: 'orchestrator' }) });
@@ -138,6 +141,19 @@ describe('adopt', () => {
     expect(await adoptTeam(d, { sessionId: SES })).toMatchObject({ status: 'already-adopted', agentId: 'ag_1', activation: 'none' });
     expect(paseo.calls.filter(c => c === 'import')).toHaveLength(1);
     expect(scheduled).toHaveLength(1);
+  });
+
+  test('the boundary is where the timeline ended at import; a repeat keeps it, a record without one gets it from the timeline', async () => {
+    const paseo = new FakePaseo();
+    const d = deps(paseo, { directory: project }, []);
+    mkdirSync(project, { recursive: true });
+    await adoptTeam(d, { sessionId: SES, dir: project, allowDir: true });
+    paseo.seqs.set('ag_1', 40);
+    await adoptTeam(d, { sessionId: SES });
+    expect(teamOf(store, ID)!.orchestrator!.boundarySeq).toBe(7);
+    store.update(ID, team => { delete team.orchestrator!.boundarySeq; });
+    await adoptTeam(d, { sessionId: SES });
+    expect(teamOf(store, ID)!.orchestrator!.boundarySeq).toBe(40);
   });
 
   test('a subagent session is refused before anything is touched', async () => {

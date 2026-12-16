@@ -10,7 +10,7 @@ import { startTeam } from '../../server/team/start';
 import { TeamStore } from '../../server/team/store';
 import { buildCharter } from '../../server/teams';
 import { parseTemplate } from '../../server/teams/format';
-import { slugify, stateDir } from '../../server/shared';
+import { slugify, teamsDir } from '../../server/shared';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -145,7 +145,7 @@ if (!process.argv.includes('--keep')) {
   for (const id of labels.keys()) execFileSync('paseo', ['delete', id], { stdio: 'ignore' });
   await sleep(1500);
   await workspace.archive().catch(() => undefined);
-  rmSync(join(stateDir(), 'teams', teamId), { recursive: true, force: true });
+  rmSync(join(teamsDir(), teamId), { recursive: true, force: true });
   for (const p of providers) if (existsSync(outside(p))) rmSync(outside(p));
   console.log('cleaned up');
 }
