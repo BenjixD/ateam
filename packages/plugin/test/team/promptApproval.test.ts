@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { AMEND_RULES, buildTeamPrompt, NOTE_TOOL, STATE_RULES, STATE_TOOL, PEER_RULE, PROGRESS_RULE, RECOVERY_RULES, REPORTING_RULES, STATUS_RULES } from '../../server/team/prompt';
+import { AMEND_RULES, buildTeamPrompt, STATE_RULES, STATE_TOOL, PEER_RULE, PROGRESS_RULE, RECOVERY_RULES, REPORTING_RULES, STATUS_RULES } from '../../server/team/prompt';
 import { firstPrompt } from '../../server/team/start';
 import { BUILTIN_TEMPLATES } from '../../server/teams/builtin';
 import { buildCharter } from '../../server/teams';
@@ -149,7 +149,7 @@ describe('the team state', () => {
     expect(read('agents/orchestrator.md')).toContain(STATUS_RULES);
     expect(STATUS_RULES).toContain('`team_state`');
     expect(STATUS_RULES).toContain('never from git, gh, a worktree or a subagent');
-    expect(STATE_RULES).toContain('`team_note`');
+    expect(STATE_RULES).toContain('`team_state` with what changed');
     for (const word of ['decision', 'merge order', 'follow-up', 'keep-open']) expect(STATE_RULES).toContain(word);
     expect(STATE_RULES).toContain('Never ask the user something the state already records');
   });
@@ -160,6 +160,5 @@ describe('the team state', () => {
 
   test('the tool names are constants', () => {
     expect(STATE_TOOL).toBe('team_state');
-    expect(NOTE_TOOL).toBe('team_note');
   });
 });
