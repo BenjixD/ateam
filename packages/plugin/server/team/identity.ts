@@ -21,14 +21,17 @@ export interface ResolveOptions {
   server?: string;
 }
 
+/** How long a passed session check stands: the agent can be restarted on another session, so it is read again after this. */
+export const VERIFY_TTL_MS = 30_000;
+
 export type AgentRef = Pick<PluginHookAgent, 'id' | 'metadata'>;
 
 export class Identity {
   private self?: Promise<string>;
-  /** `<agent>:<session>` pairs already checked. */
-  private readonly verified = new Set<string>();
+  /** `<agent>:<session>` pairs already checked, with when the check stops counting. */
+  private readonly verified = new Map<string, number>();
 
-  constructor(private readonly deps: { store: TeamStore; log?: (message: string) => void }) {}
+  constructor(private readonly deps: { store: TeamStore; log?: (message: string) => void; now?: () => number; verifyTtlMs?: number }) {}
 
   /** This daemon's server id. */
   serverId(paseo: PaseoApi): Promise<string> {
@@ -72,7 +75,10 @@ export class Identity {
   /** Whether the Paseo agent runs the provider session the team recorded. Fails closed: an agent whose session cannot be read does not pass. */
   private async sessionMatches(paseo: PaseoApi, agentId: string, sessionId: string): Promise<boolean> {
     const key = `${agentId}:${sessionId}`;
-    if (this.verified.has(key)) return true;
+    const now = (this.deps.now ?? Date.now)();
+    const until = this.verified.get(key);
+    if (until !== undefined && until > now) return true;
+    this.verified.delete(key);
     try {
       const ref = paseo.agents.ref(agentId);
       await ref.refresh();
@@ -84,7 +90,7 @@ export class Identity {
       this.deps.log?.(`could not read the session of ${agentId}: ${(error as Error).message}`);
       return false;
     }
-    this.verified.add(key);
+    this.verified.set(key, now + (this.deps.verifyTtlMs ?? VERIFY_TTL_MS));
     return true;
   }
 }

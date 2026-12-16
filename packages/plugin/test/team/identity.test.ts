@@ -88,6 +88,18 @@ describe('the resolver', () => {
     expect(await unknown.resolve(paseo.api, hookAgent({ id: 'ghost' }), { verifySession: true })).toBeUndefined();
   });
 
+  test('a passed session check stands for a short while only: after it the agent is read again', async () => {
+    let clock = 1_000;
+    const timed = new Identity({ store, now: () => clock, verifyTtlMs: 10_000 });
+    const ask = () => timed.resolve(paseo.api, hookAgent({ id: 'agent-user' }), { verifySession: true });
+    expect(await ask()).toMatchObject({ kind: 'orchestrator' });
+    paseo.agents.get('agent-user')!.sessionId = 'ses_restarted_elsewhere';
+    clock += 9_000;
+    expect(await ask()).toMatchObject({ kind: 'orchestrator' });
+    clock += 2_000;
+    expect(await ask()).toBeUndefined();
+  });
+
   test('a team from before sessions were adopted: the roster member labelled orchestrator, matched by agent', async () => {
     store.save({ ...adopted({ id: 'old', name: 'Old' }), orchestrator: undefined, members: [{ label: 'orchestrator', serverId: 'srv_1', agentId: 'o1', provider: 'opencode', addedAt: 'now' }] });
     expect(await identity.resolve(paseo.api, agentOf('o1', 'orchestrator', 'Old'))).toMatchObject({ kind: 'orchestrator' });

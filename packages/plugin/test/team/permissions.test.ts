@@ -153,9 +153,19 @@ describe('who is asking comes from the team\'s record', () => {
   test('an adopted orchestrator is not asked to approve what the policy allows, and its safe reads pass', async () => {
     setUp('everywhere');
     adopt();
+    paseo.addAgent('a-orchestrator', { sessionId: 'ses_1' });
     const orchestrator = hookAgent({ id: 'a-orchestrator', provider: 'claude-team', metadata: {} });
     expect((await policy.onPermission(paseo.api, orchestrator, claudeBash('git status')))?.action).toBe('allow');
     expect((await policy.onPermission(paseo.api, orchestrator, claudeBash('git push', 'r2')))?.action).toBe('user');
+  });
+
+  test('an agent that is not running the recorded session gets no orchestrator rights, even if its id is the recorded one', async () => {
+    setUp('everywhere');
+    adopt();
+    paseo.addAgent('a-orchestrator', { sessionId: 'ses_elsewhere' });
+    const imposter = hookAgent({ id: 'a-orchestrator', provider: 'claude-team', metadata: {} });
+    expect(await policy.onPermission(paseo.api, imposter, claudeBash('git status'))).toBeUndefined();
+    expect(paseo.permissionResponses).toEqual([]);
   });
 
   test('what is left to the user is kept for an adopted orchestrator, not sent to it', async () => {
