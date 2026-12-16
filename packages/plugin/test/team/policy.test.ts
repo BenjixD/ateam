@@ -3,7 +3,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { classify, decide, DEFAULT_RULES, isExternalRead, isGhWrite, isReadOnlyShell, mcpIdentity, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyRole, type PolicyRules } from '../../server/team/policy';
+import { classify, decide, DEFAULT_RULES, isExternalRead, mcpIdentity, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyRole, type PolicyRules } from '../../server/team/policy';
+import { isGhWrite, isReadOnlyShell } from '../../server/team/shellCommands';
 import type { ApprovalMode, Charter } from '../../server/projects';
 
 const PROVIDERS: PolicyProvider[] = ['opencode', 'claude', 'codex'];
