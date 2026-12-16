@@ -3,7 +3,7 @@ import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { describeLinks, isAdopted, isRemote, linksOf, orchestratorMember, type RosterMember, type Team } from '../projects';
 import { type Args, ORCHESTRATOR_LABEL, str, textOrFile } from '../shared';
 import {
-  isInterruptedState, isTerminalState, type MemberRef, type Part, type Task, TASK_STATE_NAMES, type TaskState, type TaskStateName,
+  isInterruptedState, isTerminalState, type MemberRef, type Task, TASK_STATE_NAMES, type TaskState, type TaskStateName,
   teamMeta, toTaskState, toTaskStateName, UPDATE_STATES,
 } from '../protocol';
 import { Identity } from '../team/identity';
@@ -15,9 +15,10 @@ import { NoticeBox } from './NoticeBox';
 import { digest } from './NoticeBox';
 import { noticePrompt } from './notices';
 import { Presence } from './Presence';
-import { type ArtifactInput, type MessageContent, TaskStore } from './TaskStore';
+import { type MessageContent, TaskStore } from './TaskStore';
 import { TaskWaiter } from './TaskWaiter';
 import type { Caller } from './types';
+import { assigneeLabels, decodePageToken, encodePageToken, optionalCount, toArtifactInput } from './taskArgs';
 import { taskView } from './views';
 
 /**
@@ -63,60 +64,8 @@ export interface TaskServiceDeps {
 
 const isOpen = (state: TaskState) => !isTerminalState(state);
 
-/** A whole number, 0 or more, or undefined if not given. */
 /** The user steering a member is noted for the orchestrator at most this often per member. */
 const STEER_NOTE_EVERY_MS = 30 * 60_000;
-
-function optionalCount(value: unknown, name: string): number | undefined {
-  if (value === undefined || value === null) return undefined;
-  const n = Number(value);
-  if (!Number.isInteger(n) || n < 0) throw new Error(`${name} must be a whole number, 0 or more`);
-  return n;
-}
-
-/** An opaque page token: where the next page starts, and the last task of this page (to find our place if the list shifted). */
-function encodePageToken(offset: number, lastId: string): string {
-  return Buffer.from(JSON.stringify({ o: offset, id: lastId })).toString('base64url');
-}
-
-function decodePageToken(token: string): { offset: number; lastId: string } {
-  try {
-    const { o, id } = JSON.parse(Buffer.from(token, 'base64url').toString('utf8'));
-    if (Number.isInteger(o) && o >= 0 && typeof id === 'string') return { offset: o, lastId: id };
-  } catch {
-    // falls through to the error
-  }
-  throw new Error('Invalid pageToken: pass the nextPageToken a previous task_list returned.');
-}
-
-/** One `{ name, description?, text? | url? | data? }` from task_update, as an A2A Artifact with one Part. */
-export function toArtifactInput(raw: unknown, index: number): ArtifactInput {
-  const a = raw as Args | null;
-  if (!a || typeof a !== 'object') throw new Error(`artifacts[${index}] must be an object`);
-  const name = str(a.name, `artifacts[${index}].name`, { required: true })!;
-  const description = str(a.description, `artifacts[${index}].description`);
-  const given = (['text', 'url', 'data'] as const).filter(k => a[k] !== undefined && a[k] !== null);
-  if (given.length !== 1) throw new Error(`artifacts[${index}] ("${name}") needs exactly one of text, url or data`);
-  const kind = given[0];
-  if (kind !== 'data' && typeof a[kind] !== 'string') throw new Error(`artifacts[${index}].${kind} must be a string`);
-  const part: Part = { [kind]: a[kind] };
-  return { name, ...(description ? { description } : {}), parts: [part] };
-}
-
-/** The assignee labels in `to`: a label, a list of labels, or either one JSON-encoded in a string. */
-function assigneeLabels(raw: unknown): string[] {
-  let value = raw;
-  if (typeof value === 'string' && /^\s*(["[])/.test(value)) {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      // not JSON: a label that happens to start with a bracket or quote
-    }
-  }
-  if (value === undefined || value === null) return [];
-  const list = Array.isArray(value) ? value : [value];
-  return list.map(v => String(v).trim()).filter(Boolean);
-}
 
 export interface SendResult {
   taskId?: string;
