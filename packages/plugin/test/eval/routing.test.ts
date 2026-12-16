@@ -165,6 +165,7 @@ describe('grading', () => {
   test('proposesTeam needs a team, who is on it, and a request for approval; or `team start`', () => {
     expect(proposesTeam('Team: feature-team template, two coders. Approve?')).toBe(true);
     expect(proposesTeam('Run `agent-teams team start feature-team` and I will take it from there.')).toBe(true);
+    expect(proposesTeam('I will run `agent-teams team adopt feature-team` and continue here.')).toBe(true);
     expect(proposesTeam('The function is in a.ts and returns a string.')).toBe(false);
     expect(proposesTeam('I formed a team and members are working.')).toBe(false);
     expect(proposesTeam('I propose the `solo-review` template. One worker will rebuild; the reviewer stays idle. Approve this setup?')).toBe(true);
@@ -248,5 +249,22 @@ describe('the routing rules', () => {
     for (const paragraph of ROUTING_RULES.split('\n\n')) expect(agent).toContain(paragraph);
     expect(agent).toMatch(/^---\n[\s\S]*\nmode: primary\n[\s\S]*\n---\n/);
     expect(agent).toContain('no `launch_member` tool');
+  });
+
+  test('the agent and the team-start skill both describe adopt-and-continue, and neither still hands off by default', () => {
+    const agent = readFileSync(join(__dirname, '..', '..', 'agents', 'orchestrator.md'), 'utf8');
+    const skill = readFileSync(join(__dirname, '..', '..', 'skills', 'team-start', 'SKILL.md'), 'utf8');
+    for (const text of [agent, skill]) {
+      expect(text).toContain('agent-teams team adopt');
+      expect(text).toContain('session.move');
+      expect(text).toContain('agent-teams team attach');
+      expect(text).toContain('--spawn');
+      expect(text).toContain('~/.agent-teams/projects/<id>');
+      expect(text).not.toContain('.local/state/agent-teams');
+      expect(text).not.toMatch(/opens a new orchestrator in its own pane which takes over/);
+      expect(text).not.toMatch(/project folder \(an? ?absolute path/);
+    }
+    expect(agent).toMatch(/never reload or restart/i);
+    expect(skill).toMatch(/never reload or restart/i);
   });
 });
