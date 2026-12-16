@@ -98,6 +98,19 @@ describe('the wake', () => {
     expect(timers).toHaveLength(1);
   });
 
+  test('a watcher in task_wait (a subagent looping it) gets the news first: no prompt while it waits, none after it read it', async () => {
+    const { timers } = adoptedHarness(['p1']);
+    await sendTask('p1');
+    const watching = h.call('orchestrator', 'task_wait', { timeoutSeconds: 5 });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await finish('p1', 'T-1', 'done');
+    expect((await watching).json.changed).toMatchObject([{ id: 'T-1', state: 'completed' }]);
+    if (timers.length) timers.shift()!.run();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(await h.service.wakeNow('guess')).toBe('none');
+    expect(toOrchestrator()).toHaveLength(0);
+  });
+
   test('news read in the orchestrator\'s own tool call is not sent again', async () => {
     adoptedHarness(['p1']);
     await sendTask('p1');
