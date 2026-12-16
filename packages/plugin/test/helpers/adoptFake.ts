@@ -8,6 +8,8 @@ export class FlowPaseo implements AdoptPaseo {
   /** Replaces ensureProvider (the real one writes the daemon's config). */
   onEnsureProvider?: () => Promise<void>;
   importError?: string;
+  /** The newest timeline sequence number of every agent: where its history ends now. */
+  seq = 0;
   closed = false;
   private next = 1;
   private gate?: { count: number; waiting: Array<() => void>; reached: () => void };
@@ -58,6 +60,7 @@ export class FlowPaseo implements AdoptPaseo {
     this.agents.set(agent.id, agent);
     return agent;
   }
+  async timelineSeq(id: string) { this.calls.push(`timelineSeq ${id}`); return this.seq; }
   async setMetadata(id: string, patch: Record<string, unknown>) { this.calls.push(`setMetadata ${id}`); const a = this.agents.get(id)!; a.metadata = { ...a.metadata, ...patch }; }
   async setWorkspaceMetadata(id: string) { this.calls.push(`setWorkspaceMetadata ${id}`); }
   async reload(id: string) { this.calls.push(`reload ${id}`); }

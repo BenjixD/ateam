@@ -1,5 +1,5 @@
 // Flow tests for "the session you talk to is the orchestrator" (research/decisions.md, package 3), CLI half: adopt, attach, unbind.
-// The identity, spoofing, notices and approve_team groups need package 2 (PR #11) and are in test/adopt/identity.test.ts.
+// The identity, spoofing, notices and approve_team groups (plugin half) are in test/adopt/identity.test.ts.
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -241,6 +241,37 @@ describe('restart and attach', () => {
   });
 });
 
+describe('the adoption boundary (where the user\'s earlier conversation ends)', () => {
+  test('adopt records the newest timeline sequence number at the import, and a repeat leaves it', async () => {
+    const paseo = new FlowPaseo();
+    paseo.seq = 7;
+    await adoptTwice(paseo);
+    expect(teamOf(store, ID)!.orchestrator?.boundarySeq).toBe(7);
+    paseo.seq = 12;
+    await adopt(paseo, project);
+    expect(teamOf(store, ID)!.orchestrator?.boundarySeq).toBe(7);
+  });
+
+  test('a restore after team end keeps the old boundary: the history since then is not turned into the past', async () => {
+    const paseo = new FlowPaseo();
+    paseo.seq = 7;
+    await adoptTwice(paseo);
+    await unbind({ store, paseo, teamId: ID, sleep: async () => {}, pollMs: 1, timeoutMs: 20 });
+    paseo.seq = 30;
+    await attachTeam(deps(paseo, project), { sessionId: SES });
+    expect(teamOf(store, ID)!.orchestrator?.boundarySeq).toBe(7);
+  });
+
+  test('a record from before boundarySeq gets one from attach (the end of the timeline today)', async () => {
+    const paseo = new FlowPaseo();
+    await adoptTwice(paseo);
+    store.update(ID, team => { delete team.orchestrator!.boundarySeq; });
+    paseo.seq = 9;
+    await attachTeam(deps(paseo, project), { sessionId: SES });
+    expect(teamOf(store, ID)!.orchestrator?.boundarySeq).toBe(9);
+  });
+});
+
 describe('bridge failure', () => {
   test('a session bound to another bridge is never stolen: the refusal names it, its own single-use nonce is not printed, nothing is archived, reloaded or recorded, and a retry after it is released works', async () => {
     const paseo = new FlowPaseo();
@@ -340,14 +371,4 @@ describe('two clients (CLI)', () => {
     expect(paseo.agents.size).toBe(1);
     expect(teamOf(store, ID)?.orchestrator?.agentId).toBe('ag_1');
   });
-});
-
-// The plugin half is written and green on top of PR #11 (branch coder-3/adopt-identity-tests, test/adopt/identity.test.ts); it moves
-// here once #11 is in main. Until then these are the contracts it checks.
-describe('needs PR #11 (identity, gating, notices, confirm boundary)', () => {
-  test.todo('spoofing: an agent with the real team metadata and import labels but another {agent, server} gets no tools and no prompt, and every orchestrator tool refuses it');
-  test.todo('spoofing: the real agent on another provider session is refused for tools that act; a roster entry labelled orchestrator is an ordinary member');
-  test.todo('notices: a member\'s task or a permission request for an adopted orchestrator is stored, starts no turn, and is delivered once by task_wait');
-  test.todo('confirm boundary: the imported history never approves a team; a proposal and a yes after adoption approve it');
-  test.todo('two clients: two overlapping approve_team calls approve one charter');
 });
