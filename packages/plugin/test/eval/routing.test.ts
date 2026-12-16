@@ -264,6 +264,8 @@ describe('the routing rules', () => {
       expect(text).not.toMatch(/opens a new orchestrator in its own pane which takes over/);
       expect(text).not.toMatch(/project folder \(an? ?absolute path/);
     }
+    expect(skill).toContain('does not count');
+    expect(skill).not.toMatch(/Skip only if the user said "just do it", or named a template and you changed nothing\.\s+Show/);
     expect(agent).toMatch(/never reload or restart/i);
     expect(skill).toMatch(/never reload or restart/i);
   });
