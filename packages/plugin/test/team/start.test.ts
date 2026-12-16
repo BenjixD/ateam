@@ -56,7 +56,7 @@ describe('startTeam', () => {
     await startTeam(paseo.api, { ...input, task: 'Kick off workers for docs/plan.md' });
     await startTeam(paseo.api, { ...input, template: 'feature-team', task: 'Kick off workers for docs/plan.md' });
     const prompts = (paseo.calls.agentCreate as any[]).map(call => call.prompt as string);
-    expect(prompts[0]).toMatch(/^The user's request, passed on by the session that started this team:\n\nKick off workers for docs\/plan.md\n\nPick the template that fits/);
+    expect(prompts[0]).toMatch(/^The user's request, passed on by the plain session that handed this team off:\n\nKick off workers for docs\/plan.md\n\nPick the template that fits/);
     expect(prompts[1]).toMatch(/Kick off workers for docs\/plan.md\n\nThe user started this team with the template "feature-team"/);
     expect(firstPrompt(undefined, '  ')).toBeUndefined();
   });
