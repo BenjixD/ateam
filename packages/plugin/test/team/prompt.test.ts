@@ -1,7 +1,20 @@
 import { describe, expect, test } from 'vitest';
-import { ADOPTED_RULES, buildTeamPrompt, ROUTING_RULES } from '../../server/team/prompt';
+import { ADOPTED_RULES, buildTeamPrompt, REPORTING_RULES, ROUTING_RULES } from '../../server/team/prompt';
 
 const input = (label: string, extra = {}) => ({ meta: { project: 'big-change', label }, teamFile: '/t/TEAM.md', templatesDir: '/templates', ...extra });
+
+describe('what the prompts say about reporting', () => {
+  test('the orchestrator reports outcomes only, in a sentence, and workers give a one-sentence result', () => {
+    for (const adopted of [false, true]) {
+      const text = buildTeamPrompt(input('orchestrator', { adopted }));
+      expect(text).toContain(REPORTING_RULES);
+      expect(REPORTING_RULES).toMatch(/only an outcome/);
+      expect(REPORTING_RULES).toMatch(/Say nothing when a worker starts, makes progress, finishes or is retired/);
+    }
+    expect(buildTeamPrompt(input('coder-1'))).toMatch(/one sentence of at most 200 characters/);
+    expect(buildTeamPrompt(input('coder-1', { remoteHost: 'b' }))).toMatch(/one sentence of at most 200 characters/);
+  });
+});
 
 describe('the orchestrator\'s prompt', () => {
   test('a spawned orchestrator gets the routing rules and no adoption text', () => {

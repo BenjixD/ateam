@@ -5,7 +5,9 @@ import { messageText, type Message, type Part, type Task, TEAM_EXTENSION_URI, ty
  * task_list.
  */
 
-const LAST_MESSAGE_MAX = 400;
+/** task_wait's one-line view of a result (task_get has the whole message); anything else, a question, failure or instruction, keeps more. */
+const LAST_MESSAGE_MAX = 160;
+const LAST_MESSAGE_ACT_MAX = 400;
 const ARTIFACT_VALUE_MAX = 200;
 
 function cut(text: string, max: number): string {
@@ -32,7 +34,7 @@ function partView(part: Part): Record<string, unknown> {
 
 function lastMessageText(task: Task): string {
   const last = task.history?.length ? task.history[task.history.length - 1] : task.status.message;
-  return cut(messageText(last), LAST_MESSAGE_MAX);
+  return cut(messageText(last), task.status.state === 'TASK_STATE_COMPLETED' ? LAST_MESSAGE_MAX : LAST_MESSAGE_ACT_MAX);
 }
 
 function writer(task: Task, message: Message): string {

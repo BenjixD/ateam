@@ -4,3 +4,4 @@ export { agentTeamsHome, configDir, expandHome, legacyTeamsDir, projectDir, proj
 export { readTextFile } from './files';
 export { type Args, clamp, optionalString, str, textOrFile } from './args';
 export { redactSecrets, safeMessage } from './redact';
+export { firstLine, oneSentence } from './text';

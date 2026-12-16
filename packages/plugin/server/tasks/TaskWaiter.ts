@@ -121,6 +121,10 @@ export class TaskWaiter {
       if (update.by === watch.caller.label) continue;
       const relevant = watch.named ? watch.named.has(update.taskId) : this.watchesByDefault(watch, update.from, update.to);
       if (!relevant) continue;
+      // The orchestrator's default watch is outcomes: a worker moving to `working` (without a message) is not news, and
+      // does not end its wait. Tasks to it, and tasks it names, always are.
+      if (!watch.named && watch.caller.label === ORCHESTRATOR_LABEL && update.to !== watch.caller.label && !update.summary
+        && (update.status.state === 'TASK_STATE_WORKING' || update.status.state === 'TASK_STATE_SUBMITTED')) continue;
       const at = ids.indexOf(update.taskId);
       if (at >= 0) ids.splice(at, 1);
       ids.push(update.taskId);

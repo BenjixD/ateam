@@ -55,3 +55,28 @@ export class NoticeBox {
     return list;
   }
 }
+
+const NOTICE_MAX = 200;
+const DIGEST_MAX = 800;
+
+/**
+ * What the orchestrator reads from the notices it takes: repeats dropped, each notice cut to a line, and the total capped. The
+ * team's own notices (`[team ...]`: an approval waiting for the user, a member that did not retire cleanly) are never cut or
+ * dropped: someone has to act on them.
+ */
+export function digest(notices: string[]): string[] {
+  const unique = [...new Set(notices)];
+  const kept = unique.filter(text => text.startsWith('[team'));
+  const rest = unique.filter(text => !text.startsWith('[team'));
+  const out: string[] = [];
+  let size = 0;
+  let dropped = 0;
+  for (const text of rest) {
+    const line = text.length > NOTICE_MAX ? `${text.slice(0, NOTICE_MAX - 1)}…` : text;
+    if (size + line.length > DIGEST_MAX) { dropped++; continue; }
+    out.push(line);
+    size += line.length;
+  }
+  if (dropped) out.push(`(+${dropped} more notices; task_list has the state of every task)`);
+  return [...kept, ...out];
+}

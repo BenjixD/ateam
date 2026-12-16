@@ -7,7 +7,7 @@ import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { messageText } from '../protocol';
 import { charterMemberOf, isRemote, retireOf, type ResumeInfo, type RosterMember, type Team, type WorktreeInfo } from '../projects';
-import { ORCHESTRATOR_LABEL } from '../shared';
+import { ORCHESTRATOR_LABEL, oneSentence } from '../shared';
 import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
 import { appendHistory, type CleanupOptions, createMemberWorktree, type Git, planWorktree, removeWorktree, runGit, worktreeBlocker } from '../worktrees';
@@ -19,12 +19,6 @@ import type { WindowManager } from './windows';
 
 /** A blocked automatic retire is looked at again after this long. */
 export const RECHECK_MS = 60_000;
-
-/** One sentence: the first line of a result, cut. */
-const oneSentence = (text: string | undefined): string | undefined => {
-  const line = text?.split('\n')[0].trim();
-  return line ? (line.length > 200 ? `${line.slice(0, 199)}…` : line) : undefined;
-};
 
 const PR_URL = /https?:\/\/[^\s)>\]]+\/pull\/\d+/;
 
@@ -169,7 +163,10 @@ export class Retirer {
     const outcome = await this.retire(paseo, teamId, label, { cause: 'finished', summary: pending.summary, pr: pending.pr });
     if (outcome.retired) {
       this.pending.delete(key);
-      await this.deps.tasks.notifyOrchestrator(paseo, team, `[team] ${outcome.message}`);
+      // The completion already told the orchestrator the result, and a closing member retiring is what the charter promised: it only
+      // hears of the retire when something is off (a kept worktree, tasks canceled). HISTORY.md and `resume_member` have the rest.
+      if (outcome.worktree === 'kept' || outcome.openTasks?.length) await this.deps.tasks.notifyOrchestrator(paseo, team, `[team] ${outcome.message}`);
+      else this.log(`${label} retired after its task: ${outcome.message}`);
       return;
     }
     if (!outcome.reason) return;
