@@ -11,6 +11,12 @@ export const settingsSchema = z.object({
   itermCli: z.string().default(DEFAULT_ITERM_CLI),
   /** Open a pane for every opencode team member. */
   openPanes: z.boolean().default(true),
+  /**
+   * `idle`: when members finish, an orchestrator that is the user's own session and has been idle for a while is sent one prompt
+   * with the news (no polling: nothing runs while nothing changed). `off`: the news waits until the user writes or the
+   * orchestrator calls a task tool.
+   */
+  wakeOrchestrator: z.enum(['idle', 'off']).default('idle'),
   /** Every team tool answers without acting (the routing eval). Never for real work. */
   dryRun: z.boolean().default(false),
 });

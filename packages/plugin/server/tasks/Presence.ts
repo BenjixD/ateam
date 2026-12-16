@@ -9,6 +9,8 @@ export class Presence {
   private readonly expected = new Set<string>();
   /** When the agent's current turn began (ms). */
   private readonly turnStart = new Map<string, number>();
+  /** When the agent's last turn ended (ms). */
+  private readonly turnEnd = new Map<string, number>();
   /** Whether the agent's current turn is one the plugin asked for. */
   private readonly pluginTurn = new Set<string>();
 
@@ -22,12 +24,18 @@ export class Presence {
   }
 
   /** The turn's start, and whether the plugin asked for it. */
-  turnEnded(agentId: string): { startedAt?: number; plugin: boolean } {
+  turnEnded(agentId: string, at?: number): { startedAt?: number; plugin: boolean } {
     this.running.delete(agentId);
+    if (at !== undefined) this.turnEnd.set(agentId, at);
     const startedAt = this.turnStart.get(agentId);
     this.turnStart.delete(agentId);
     const plugin = this.pluginTurn.delete(agentId);
     return { startedAt, plugin };
+  }
+
+  /** When the agent's last turn ended that this process saw; absent: none since the plugin started. */
+  lastTurnEndedAt(agentId: string): number | undefined {
+    return this.turnEnd.get(agentId);
   }
 
   isRunning(agentId: string): boolean {

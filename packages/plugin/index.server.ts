@@ -13,6 +13,7 @@ import { endTeamRpc, endTeamTool, resumeMemberTool, retireMemberTool } from './s
 import { Retirer } from './server/team/retire';
 import { type Deliver, queueDelivery, TaskService, TaskStore } from './server/tasks';
 import { NoticeBox } from './server/tasks/NoticeBox';
+import { WakeState } from './server/tasks/WakeState';
 import { RemoteHosts, RemoteWatcher } from './server/team/remote';
 import { withDryRun } from './server/team/dryRun';
 import { WindowManager } from './server/team/windows';
@@ -23,7 +24,7 @@ const log = (message: string) => console.log(`[agent-teams] ${message}`);
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(teamSettings);
-  const defaults: TeamSettings = { templatesFolder: '', itermCli: DEFAULT_ITERM_CLI, openPanes: true, dryRun: false };
+  const defaults: TeamSettings = { templatesFolder: '', itermCli: DEFAULT_ITERM_CLI, openPanes: true, wakeOrchestrator: 'idle', dryRun: false };
   const read = async (): Promise<TeamSettings> => {
     const state = await settings.read();
     if (state.status === 'ready') return state.values;
@@ -41,7 +42,7 @@ export default function contribute(server: PluginServerContext) {
   // A prompt for a member on a connected host goes through that host's client (design 6.5).
   const deliver: Deliver = async (paseo, target, text, source) => queueDelivery(await hosts.apiFor(paseo, target.serverId), target, text, source);
   const namer = new Namer({ log });
-  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, log, onSent: event => nameForTask(namer, event), onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) });
+  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, wake: { enabled: async () => (await read()).wakeOrchestrator === 'idle' }, wakeState: new WakeState(id => store.folder(id)), log, onSent: event => nameForTask(namer, event), onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) });
   const permissions = new PermissionPolicy({ store, identity, notices, log });
   const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
   const watcher = new RemoteWatcher({ store, tasks, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log });
@@ -89,10 +90,13 @@ export default function contribute(server: PluginServerContext) {
 
   server.addHook('agent.turn.before', async ({ agent }, { paseo }) => {
     await safely('agent.turn.before', async () => tasks.turnBefore(agent));
+    // After a restart of this daemon, an orchestrator with unread news is woken again, once any hook gives the plugin a client.
+    await safely('wakes', async () => tasks.resumeWakes(paseo));
     // Members on connected hosts are followed again after a restart of this daemon, once any hook gives the plugin a client.
     void safely('remote members', () => watcher.ensure(paseo));
   });
   server.addHook('agent.turn.after', async ({ agent, outcome }, { paseo }) => {
+    await safely('wakes', async () => tasks.resumeWakes(paseo));
     await safely('agent.turn.after', () => tasks.turnAfter(paseo, agent, outcome.kind));
     await safely('agent.turn.after (retire)', () => retirer.onTurnEnd(paseo, agent));
   });

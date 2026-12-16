@@ -98,6 +98,50 @@ describe('merged queued messages', () => {
   });
 });
 
+describe('a member that stays silent with a task open', () => {
+  const silentTurn = async (label = 'p1') => {
+    await new Promise(resolve => setTimeout(resolve, 3));
+    h.service.turnBefore(agent(label));
+    await h.service.turnAfter(h.paseo.api, agent(label), 'completed');
+  };
+
+  test('after the reminder, a second silent turn flags the task input-required with its last words and tells the orchestrator', async () => {
+    h = harness(['p1']);
+    h.paseo.addAgent('a-p1').timeline.push({ type: 'assistant_message', text: 'I wrote the review to reviews/p1.md' });
+    await h.call('orchestrator', 'task_send', { to: 'p1', message: 'review it' });
+    h.paseo.sends.length = 0;
+    await silentTurn();
+    expect(sendsTo('p1')).toHaveLength(1);
+    h.paseo.sends.length = 0;
+    await silentTurn();
+    expect(sendsTo('p1')).toHaveLength(0);
+    const task = (await h.call('orchestrator', 'task_get', { taskId: 'T-1' })).json;
+    expect(task.state).toBe('input-required');
+    expect(task.history.at(-1).text).toContain('p1 stopped without task_update');
+    expect(task.history.at(-1).text).toContain('I wrote the review to reviews/p1.md');
+    expect(sendsTo('orchestrator')[0].text).toContain('[task T-1: p1 needs an answer]');
+  });
+
+  test('it is never marked completed from its words, and the orchestrator can send it on with task_reply', async () => {
+    h = harness(['p1']);
+    await h.call('orchestrator', 'task_send', { to: 'p1', message: 'review it' });
+    await silentTurn();
+    await silentTurn();
+    await h.call('orchestrator', 'task_reply', { taskId: 'T-1', message: 'continue' });
+    expect((await h.call('orchestrator', 'task_get', { taskId: 'T-1' })).json.state).toBe('working');
+  });
+
+  test('a member that answers after the reminder is left alone', async () => {
+    h = harness(['p1']);
+    await h.call('orchestrator', 'task_send', { to: 'p1', message: 'review it' });
+    await silentTurn();
+    await h.call('p1', 'task_update', { taskId: 'T-1', state: 'completed', message: 'done' });
+    h.paseo.sends.length = 0;
+    await silentTurn();
+    expect(h.paseo.sends.filter(s => s.text.includes('stopped without'))).toHaveLength(0);
+  });
+});
+
 describe('the user steering a worker', () => {
   test('a turn nobody asked for is noted for the orchestrator, a turn the plugin asked for is not', async () => {
     h = harness(['p1']);
