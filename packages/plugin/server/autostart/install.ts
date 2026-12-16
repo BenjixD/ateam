@@ -107,8 +107,8 @@ export async function statusAutostart(e: InstallEnv, o: Pick<InstallOptions, 'no
   const installed = existsSync(file);
   const printed = await launchctl(e, ['print', `${e.domain}/${LABEL}`]);
   const loaded = printed.code === 0;
-  const lastExit = /last exit code = (\S+)/.exec(printed.stdout)?.[1];
-  const daemon = await e.exec(probe.paseo ?? 'paseo', ['daemon', 'status', '--json'], { timeoutMs: 15_000 });
+  const lastExit = /last exit code = (\d+|\(never exited\))/.exec(printed.stdout)?.[1];
+  const daemon = await e.exec(probe.paseo ?? 'paseo', ['daemon', 'status', '--json'], { timeoutMs: 30_000 });
   let daemonText = 'not running';
   if (daemon.code === 127) daemonText = 'paseo not found';
   else if (daemon.timedOut) daemonText = 'did not answer';
@@ -120,7 +120,7 @@ export async function statusAutostart(e: InstallEnv, o: Pick<InstallOptions, 'no
       daemonText = 'status unreadable';
     }
   }
-  const oc = await e.exec(probe.opencode ?? 'opencode', ['service', 'status'], { timeoutMs: 15_000 });
+  const oc = await e.exec(probe.opencode ?? 'opencode', ['service', 'status'], { timeoutMs: 30_000 });
   const url = oc.code === 0 ? /https?:\/\/[^\s"']+/.exec(oc.stdout)?.[0] : undefined;
   let ocText = oc.code === 127 ? 'opencode not found' : oc.timedOut ? 'did not answer' : 'not running';
   if (url) ocText = (await probe.answers(url, 3000)) ? `running (${url})` : `listed at ${url} but not answering`;

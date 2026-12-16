@@ -6,7 +6,7 @@ import { TeamStore } from '../team/store';
 import type { Exec, ExecResult } from './exec';
 
 /** How long each step may take (the job as a whole is bounded by their sum). */
-export const LIMITS = { probeMs: 15_000, paseoStartMs: 150_000, opencodeStartMs: 60_000, opencodeUpWaitMs: 30_000, reloadMs: 60_000, settleMs: 3_000, pollMs: 1_000 };
+export const LIMITS = { probeMs: 30_000, paseoStartMs: 150_000, opencodeStartMs: 60_000, opencodeUpWaitMs: 30_000, reloadMs: 60_000, settleMs: 3_000, pollMs: 1_000 };
 
 export interface LiveOrchestrator {
   team: string;
