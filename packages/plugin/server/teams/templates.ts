@@ -62,21 +62,37 @@ export interface TemplateEntry {
   source: TemplateSource;
 }
 
-/** Every valid template (the user's folder wins over the built-in of the same name), and a line for each file of the folder that is not one. */
-export function listTemplates(dir: string = templatesDir(), builtin: BuiltinTemplates = BUILTIN_TEMPLATES): { found: TemplateEntry[]; problems: string[] } {
+export interface InvalidTemplate { name: string; file: string; error: string }
+
+/**
+ * Every valid template (the user's folder wins over the built-in of the same name), a line for each file of the folder
+ * that is not one, and the invalid user files that carry a built-in's name: they shadow it, so it is not found and
+ * asking for it reports the error instead of silently using the built-in.
+ */
+export function listTemplates(dir: string = templatesDir(), builtin: BuiltinTemplates = BUILTIN_TEMPLATES): { found: TemplateEntry[]; problems: string[]; shadowing: InvalidTemplate[] } {
   const byName = new Map<string, TemplateEntry>();
   for (const file of Object.keys(builtin).sort()) {
     const parsed = parseTemplate(builtin[file]);
     if (parsed.template) byName.set(parsed.template.name, { file, template: parsed.template, text: builtin[file], source: 'built-in' });
   }
   const problems: string[] = [];
+  const shadowing: InvalidTemplate[] = [];
   for (const file of templateFiles(dir)) {
     const text = readFileSync(join(dir, file), 'utf8');
     const parsed = parseTemplate(text);
-    if (parsed.template) byName.set(parsed.template.name, { file, template: parsed.template, text, source: byName.has(parsed.template.name) ? 'yours, overrides built-in' : 'yours' });
-    else if (/^name:/m.test(text)) problems.push(`${file}: ${parsed.errors[0]}`);
+    if (parsed.template) {
+      byName.set(parsed.template.name, { file, template: parsed.template, text, source: byName.has(parsed.template.name) ? 'yours, overrides built-in' : 'yours' });
+      continue;
+    }
+    const declared = text.match(/^name:[ \t]*(.+?)[ \t]*$/m)?.[1];
+    if (!declared) continue;
+    problems.push(`${file}: ${parsed.errors[0]}`);
+    if (byName.get(declared)?.source === 'built-in') {
+      byName.delete(declared);
+      shadowing.push({ name: declared, file, error: parsed.errors.join('; ') });
+    }
   }
-  return { found: [...byName.values()].sort((a, b) => a.template.name.localeCompare(b.template.name)), problems };
+  return { found: [...byName.values()].sort((a, b) => a.template.name.localeCompare(b.template.name)), problems, shadowing };
 }
 
 /** The names of the valid templates, built-in and the user's. */
@@ -141,8 +157,10 @@ export function loadTemplate(team: string, dir: string = templatesDir(), builtin
 /** The template called `name` (or by file name): the user's if the folder has one, else the built-in. */
 export function findTemplate(name: string, dir: string = templatesDir(), builtin: BuiltinTemplates = BUILTIN_TEMPLATES): TemplateEntry {
   const wanted = name.trim();
-  const { found } = listTemplates(dir, builtin);
+  const { found, shadowing } = listTemplates(dir, builtin);
   const hit = found.find(f => f.template.name === wanted) ?? found.find(f => f.file === wanted || f.file === `${wanted}.md`);
+  const broken = shadowing.find(b => b.name === wanted || b.file === wanted || b.file === `${wanted}.md`);
+  if (broken && !hit) throw new Error(`Your template ${broken.file} (named "${broken.name}", which overrides the built-in) is not valid: ${broken.error}. Fix or delete it.`);
   if (!hit) throw new Error(`Unknown team template "${wanted}". Available: ${found.length ? found.map(f => f.template.name).join(', ') : 'none'} (built-in, and in ${dir}).`);
   return hit;
 }

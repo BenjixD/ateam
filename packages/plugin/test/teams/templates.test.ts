@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { BUILTIN_TEMPLATES } from '../../server/teams/builtin';
-import { copyTemplate, listTemplates, loadTemplate, setUpTemplates, templateNames, templatesDir, writeIndex } from '../../server/teams/templates';
+import { copyTemplate, findTemplate, listTemplates, loadTemplate, setUpTemplates, templateNames, templatesDir, writeIndex } from '../../server/teams/templates';
 
 const sample = (name: string, extra = '') => `---\nformat: 1\nname: ${name}\ndescription: the ${name} team\napproval: approve-all\n---\n## a\nrole: does a${extra}\n`;
 
@@ -41,6 +41,13 @@ describe('built-in templates', () => {
     for (const file of files) expect(BUILTIN_TEMPLATES[file]).toBe(readFileSync(fileURLToPath(new URL(`../../templates/${file}`, import.meta.url)), 'utf8'));
   });
 
+  test('they carry no environment-specific pins or references to files that are not shipped', () => {
+    for (const text of Object.values(BUILTIN_TEMPLATES)) {
+      expect(text).not.toMatch(/^(model|agent):/m);
+      expect(text).not.toMatch(/iterm-project-status|watcher\.md|gpt-5/);
+    }
+  });
+
   test('all of them are valid and listed without any file in the user folder', () => {
     expect(templateNames(dir)).toEqual(['feature-team', 'full-team', 'research-pair', 'solo-review']);
     expect(listTemplates(dir).found.every(f => f.source === 'built-in')).toBe(true);
@@ -54,6 +61,31 @@ describe('built-in templates', () => {
     const found = listTemplates(dir, { 'one.md': sample('one'), 'two.md': sample('two') }).found;
     expect(found.map(f => [f.template.name, f.source])).toEqual([['extra', 'yours'], ['one', 'yours, overrides built-in'], ['two', 'built-in']]);
     expect(loadTemplate('one', dir, { 'one.md': sample('one') }).template.members[0].model).toBe('m1');
+  });
+});
+
+describe('an invalid user template with a built-in name', () => {
+  const builtin = { 'one.md': sample('one') };
+  beforeEach(() => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'one.md'), `---\nformat: 1\nname: one\napproval: approve-all\n---\n## a\n`);
+  });
+
+  test('shadows the built-in: it is not found, and asking for it reports the error', () => {
+    expect(templateNames(dir, builtin)).toEqual([]);
+    expect(() => loadTemplate('one', dir, builtin)).toThrow(/Your template one\.md .*"one".* is not valid: line 6: member "a" has no role/);
+    expect(() => findTemplate('one.md', dir, builtin)).toThrow(/is not valid/);
+  });
+
+  test('the index flags it instead of listing the built-in', () => {
+    writeIndex(dir, builtin);
+    const index = readFileSync(join(dir, 'INDEX.md'), 'utf8');
+    expect(index).not.toContain('- one: ');
+    expect(index).toContain('- one.md: line 6: member "a" has no role');
+  });
+
+  test('copy fails the same way', () => {
+    expect(() => copyTemplate('one', { dir, builtin, to: join(root, 'd') })).toThrow(/is not valid/);
   });
 });
 

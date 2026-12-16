@@ -29,8 +29,6 @@ Read-only. Cite sources and paths. Report one sentence and the file path.
 ## research-adversary
 role: Challenges the researcher's findings: gaps, wrong assumptions, better options
 kind: research
-model: openai/gpt-5.6-sol
-agent: opencode
 checks: researcher
 Read the findings file, send your objections with `task_send`. At most 2 rounds.
 
@@ -40,13 +38,10 @@ Draft in `<project dir>/drafts/`. Posting needs the user's yes in your pane. Sum
 
 ## reviewer x2
 role: Reviews coders' PRs against the task and the rules
-model: openai/gpt-5.6-sol
-agent: opencode
 checks: coder-1, coder-2, coder-3
 Read the diff with `gh pr diff` or `git diff <base>...<branch>`. Reply approve or a list of required
 changes. Do not edit code.
 
 ## watcher
 role: Watches worker health, summarises state, organises the team, writes the history
-agent: opencode
-Follow skill iterm-project-status, `watcher.md`.
+Read-only. Check on each member (their task state and their pane or recent output), and report to the orchestrator only what needs a decision: a member stuck, waiting for the user, or idle with work left. Keep `HISTORY.md` in the project folder: one dated line per milestone (task started, completed, PR opened or merged, member retired).
