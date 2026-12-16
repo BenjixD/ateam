@@ -20,15 +20,37 @@ export const isYes = (text: string) => YES.test(text) && !NO.test(text);
 interface Entry {
   item: { type: string; text?: string };
   seqStart?: number;
+  timestamp?: string;
+}
+
+/**
+ * Where an adopted session's own history ends: its imported past is the user's earlier conversation, and nothing in it counts as
+ * a proposal or a yes. `seq`: the newest timeline sequence number at adoption; absent, an entry counts only when its timestamp
+ * is after `at`.
+ */
+export interface AdoptionBoundary {
+  seq?: number;
+  at?: string;
+}
+
+/** Whether an entry was written after the session was adopted; with no boundary (a session that was never imported), all of them were. */
+export function afterAdoption(entry: Entry, boundary?: AdoptionBoundary): boolean {
+  if (!boundary) return true;
+  if (boundary.seq !== undefined) return typeof entry.seqStart === 'number' && entry.seqStart > boundary.seq;
+  const at = boundary.at ? Date.parse(boundary.at) : NaN;
+  const written = entry.timestamp ? Date.parse(entry.timestamp) : NaN;
+  return !Number.isNaN(at) && !Number.isNaN(written) && written > at;
 }
 
 /**
  * Whether the user said yes to this team: the last thing the user wrote to the orchestrator is a yes, and before it the
  * orchestrator wrote something that names the team (one of `names`). Stateless, so a retry after the user's yes just passes.
+ * For an adopted session (`boundary`), only what was written after it was adopted counts: its imported history is ignored, so an
+ * old mention of a template and an old "yes" can never approve a team.
  */
-export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: readonly string[]): Promise<Confirmation> {
+export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: readonly string[], boundary?: AdoptionBoundary): Promise<Confirmation> {
   const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 400 });
-  const entries = ([...(page.entries as unknown as Entry[])]).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
+  const entries = ([...(page.entries as unknown as Entry[])]).filter(entry => afterAdoption(entry, boundary)).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
   const spoken = (entry: Entry, type: string) => (entry.item.type === type && typeof entry.item.text === 'string' ? entry.item.text : undefined);
 
   let reply = -1;
