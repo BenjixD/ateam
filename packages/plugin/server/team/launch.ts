@@ -76,7 +76,17 @@ export interface LaunchDeps {
 }
 
 /** What the member is called: its label and, in at most six words, what it is for (the brief it was launched with, else its role). */
-const memberName = (planned: CharterMember, input: Pick<LaunchInput, 'brief'>): string => agentName(planned.id, summarize(input.brief ?? '') || summarize(planned.role));
+function memberName(planned: CharterMember, input: Pick<LaunchInput, 'brief' | 'briefFile'>): string {
+  let brief = input.brief;
+  if (input.briefFile) {
+    try {
+      brief = readTextFile(input.briefFile, 'briefFile');
+    } catch {
+      // The prompt reports an unreadable file; the name falls back to the role.
+    }
+  }
+  return agentName(planned.id, summarize(brief ?? '') || summarize(planned.role));
+}
 
 /** The first prompt of a member: who it is, the charter's brief for it, and the orchestrator's additions, with the placeholders filled in. */
 function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'brief' | 'briefFile'>, teamFile: string, worktree?: WorktreeInfo, remoteHost?: string): string {
