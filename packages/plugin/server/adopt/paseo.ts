@@ -1,6 +1,7 @@
 // What adopt, attach and activate need from Paseo, as a small interface (the tests fake it) and the implementation over the daemon client.
 import { createPaseoApi, type PaseoAgent } from '@getpaseo/client';
 import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
+import { redactSecrets } from '../shared/redact';
 import { connectDaemonClient } from './connect';
 import { ensureTeamProviders, teamProviderId } from '../team/providers';
 
@@ -53,7 +54,7 @@ export function toAgentInfo(agent: PaseoAgent): AgentInfo {
     archived: Boolean(agent.archivedAt),
     ...(agent.persistence?.sessionId ? { sessionId: agent.persistence.sessionId } : {}),
     ...(agent.runtimeInfo?.sessionId ? { runtimeSessionId: agent.runtimeInfo.sessionId } : {}),
-    ...(agent.lastError ? { lastError: String(typeof agent.lastError === 'string' ? agent.lastError : JSON.stringify(agent.lastError)) } : {}),
+    ...(agent.lastError ? { lastError: redactSecrets(String(typeof agent.lastError === 'string' ? agent.lastError : JSON.stringify(agent.lastError))) } : {}),
     labels: agent.labels ?? {},
     metadata: (agent.metadata ?? {}) as Record<string, unknown>,
   };

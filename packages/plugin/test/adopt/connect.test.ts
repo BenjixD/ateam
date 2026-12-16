@@ -16,7 +16,7 @@ describe('connecting to a daemon that is down', () => {
   test('a refused connection fails with a plain message instead of retrying forever', async () => {
     const url = `ws://127.0.0.1:${await closedPort()}/ws`;
     const started = Date.now();
-    await expect(connectDaemonClient(url, undefined, 5000)).rejects.toThrow(/cannot reach the Paseo daemon at ws:\/\/127\.0\.0\.1:\d+\/ws.*Start Paseo/);
+    await expect(connectDaemonClient(url, undefined, 5000)).rejects.toThrow(/cannot reach Paseo at ws:\/\/127\.0\.0\.1:\d+\/ws: is the daemon running/);
     expect(Date.now() - started).toBeLessThan(5000);
     await expect(connectPaseo(url)).rejects.toBeInstanceOf(DaemonUnreachableError);
   }, 15000);

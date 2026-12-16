@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
-import { legacyTeamsDir, teamsDir } from '../shared';
+import { legacyTeamsDir, safeMessage, teamsDir } from '../shared';
 import { TeamStore } from '../team/store';
 import { activate, unbind } from './activate';
 import { adoptTeam, type AdoptOutcome } from './adopt';
@@ -110,7 +110,7 @@ export async function runAdopt(args: AdoptArgs, ctx: CommandContext): Promise<Cl
     const failed = outcome.status !== 'move-needed' && outcome.checks.some(c => !c.ok);
     return { code: outcome.status === 'move-needed' ? 3 : failed ? 1 : 0, out: describeAdopt(outcome), json: outcome };
   } catch (error) {
-    return { code: 1, err: `${(error as Error).message}\n` };
+    return { code: 1, err: `${safeMessage(error)}\n` };
   }
 }
 
@@ -124,7 +124,7 @@ export async function runAttach(args: { team?: string; session?: string }, ctx: 
     }, { sessionId: args.team ? undefined : sessionId, teamId: args.team });
     return { code: outcome.ok ? 0 : 1, out: describeAttach(outcome), json: outcome };
   } catch (error) {
-    return { code: 1, err: `${(error as Error).message}\n` };
+    return { code: 1, err: `${safeMessage(error)}\n` };
   }
 }
 

@@ -2,6 +2,7 @@
 // so every command that reached for it (end, attach, adopt, unbind, start --spawn) hung; here it fails with a plain message instead.
 import { DaemonClient } from '@getpaseo/client/internal/daemon-client';
 import { randomUUID } from 'node:crypto';
+import { redactSecrets, safeMessage } from '../shared/redact';
 
 export const DEFAULT_CONNECT_TIMEOUT_MS = 8000;
 
@@ -12,7 +13,7 @@ export function connectTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
 
 export class DaemonUnreachableError extends Error {
   constructor(url: string, reason: string) {
-    super(`cannot reach the Paseo daemon at ${url} (${reason}). Start Paseo (\`paseo daemon start\`) and run the command again.`);
+    super(`cannot reach Paseo at ${redactSecrets(url)}: is the daemon running? (${safeMessage(new Error(reason))}). Start it with \`paseo daemon start\` and run the command again.`);
     this.name = 'DaemonUnreachableError';
   }
 }
