@@ -41,9 +41,17 @@ export class Identity {
 
   /** The team an agent is in and its place there, or undefined when the recorded identities do not say it is on a team. */
   async resolve(paseo: PaseoApi, agent: AgentRef, options: ResolveOptions = {}): Promise<Principal | undefined> {
-    const server = options.anyServer ? undefined : await this.serverId(paseo);
-    const sameServer = (serverId: string) => server === undefined || serverId === server;
+    const principal = this.lookup(agent, options.anyServer ? undefined : await this.serverId(paseo));
+    if (principal?.kind === 'orchestrator' && options.verifySession && principal.team.orchestrator && !(await this.sessionMatches(paseo, agent.id, principal.team.orchestrator.sessionId))) return undefined;
+    return principal;
+  }
 
+  /**
+   * `resolve` without the session check and, with no `server`, without the server check: for turn hooks, which only route. A
+   * hook runs on this daemon, so it passes nothing for an agent it follows itself.
+   */
+  lookup(agent: AgentRef, server?: string): Principal | undefined {
+    const sameServer = (serverId: string) => server === undefined || serverId === server;
     const adopted = this.deps.store.findByOrchestrator(agent.id);
     const hint = readTeamMeta(agent.metadata);
     const team = adopted ?? (hint ? this.deps.store.get(this.deps.store.idOf(hint.project)) : undefined);
@@ -51,9 +59,7 @@ export class Identity {
 
     const orchestrator = orchestratorOf(team);
     if (orchestrator && orchestrator.agentId === agent.id) {
-      if (!sameServer(orchestrator.serverId)) return undefined;
-      if (options.verifySession && team.orchestrator && !(await this.sessionMatches(paseo, agent.id, team.orchestrator.sessionId))) return undefined;
-      return { kind: 'orchestrator', team, label: ORCHESTRATOR_LABEL };
+      return sameServer(orchestrator.serverId) ? { kind: 'orchestrator', team, label: ORCHESTRATOR_LABEL } : undefined;
     }
     if (!hint || hint.label === ORCHESTRATOR_LABEL) return undefined;
     const member = team.members.find(m => m.label === hint.label && m.agentId === agent.id && sameServer(m.serverId));
