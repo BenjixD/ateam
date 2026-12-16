@@ -12,6 +12,7 @@ import type { TeamStore } from '../team/store';
 import { buildAgentCard, buildAgentCards } from './agentCard';
 import { MailBox, mailText } from './MailBox';
 import { NoticeBox } from './NoticeBox';
+import { digest } from './NoticeBox';
 import { noticePrompt } from './notices';
 import { Presence } from './Presence';
 import { type ArtifactInput, type MessageContent, TaskStore } from './TaskStore';
@@ -63,6 +64,9 @@ export interface TaskServiceDeps {
 const isOpen = (state: TaskState) => !isTerminalState(state);
 
 /** A whole number, 0 or more, or undefined if not given. */
+/** The user steering a member is noted for the orchestrator at most this often per member. */
+const STEER_NOTE_EVERY_MS = 30 * 60_000;
+
 function optionalCount(value: unknown, name: string): number | undefined {
   if (value === undefined || value === null) return undefined;
   const n = Number(value);
@@ -131,6 +135,7 @@ export class TaskService {
   private readonly deliver: Deliver;
   private readonly waiter: TaskWaiter;
   private readonly now: () => number;
+  private readonly steerNoted = new Map<string, number>();
   private readonly log: (message: string) => void;
   private readonly onCompleted?: TaskServiceDeps['onCompleted'];
   /** Open tasks already reminded about: id -> the status timestamp of the reminder. */
@@ -542,6 +547,11 @@ export class TaskService {
     const who = this.identity.lookup(agent);
     if (who?.kind !== 'member') return;
     if (plugin || this.launching.delete(`${who.team.id}/${who.label}`)) return;
+    // Once per member per half hour: the orchestrator needs to know, not to be told at every turn the user types.
+    const key = `${who.team.id}/${who.label}`;
+    const at = this.now();
+    if (at - (this.steerNoted.get(key) ?? -Infinity) < STEER_NOTE_EVERY_MS) return;
+    this.steerNoted.set(key, at);
     this.addNote(who.team.id, `[agent-teams] The user is steering ${who.label} directly (a turn typed into its session). Expect its tasks to take longer or change.`);
   }
 
@@ -588,7 +598,7 @@ export class TaskService {
 
   /** What is waiting for the orchestrator, taken: it reads it now. Nothing for any other member. */
   drainNotes(caller: Caller): string[] {
-    return caller.label === ORCHESTRATOR_LABEL ? this.notices.drain(caller.team.id) : [];
+    return caller.label === ORCHESTRATOR_LABEL ? digest(this.notices.drain(caller.team.id)) : [];
   }
 
   /** Queues the notes about user steering for the orchestrator, unless it is running or waiting (it reads them in its wait result, or after its turn). */
@@ -603,7 +613,7 @@ export class TaskService {
     if (notes.length === 0) return;
     this.presence.expectTurn(orchestrator.agentId);
     try {
-      await this.deliver(paseo, orchestrator, [...new Set(notes)].join('\n'));
+      await this.deliver(paseo, orchestrator, digest(notes).join('\n'));
     } catch (error) {
       this.log(`could not tell the orchestrator about the user: ${(error as Error).message}`);
     }

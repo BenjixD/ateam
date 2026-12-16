@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { MAX_WAIT_SECONDS, UPDATE_STATES } from '../protocol';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import type { TaskService } from '../tasks';
+import { RESULT_HARD_MAX } from '../tasks/notices';
 import { listView } from '../tasks/views';
 import type { Caller } from '../tasks/types';
 
@@ -78,14 +79,19 @@ export function taskTools(service: TaskService): AgentToolDefinition[] {
     defineAgentTool({
       name: 'task_update',
       title: 'Update your task',
-      description: 'Assignee only. Sets your task\'s state, message or artifacts. input-required, auth-required, completed, failed and rejected need a message (question, one-sentence result or reason); then end your turn.',
+      description: 'Assignee only. Sets your task\'s state, message or artifacts. input-required, auth-required, completed, failed and rejected need a message (question, reason, or the result in one sentence of at most 200 characters: what was done, the PR or commit; longer detail goes in a file or an artifact); then end your turn.',
       input: z.object({
         taskId,
         state: z.enum(UPDATE_STATES as [string, ...string[]]).optional(),
         message: z.string().optional().describe('Question, result or reason.'),
         artifacts: z.array(z.object({ name: z.string(), text: z.string().optional(), url: z.string().optional() })).optional().describe('e.g. a branch or file paths.'),
       }),
-      execute: guarded(service, (caller, input, { paseo }) => service.update(paseo, caller, input)),
+      execute: guarded(service, (caller, input, { paseo }) => {
+        if (input.state === 'completed' && input.message && input.message.length > RESULT_HARD_MAX) {
+          throw new Error(`the result is ${input.message.length} characters: keep message to one sentence (what was done, the PR or commit) and put detail in a file under the team folder or in an artifact.`);
+        }
+        return service.update(paseo, caller, input);
+      }),
     }),
     defineAgentTool({
       name: 'task_reply',

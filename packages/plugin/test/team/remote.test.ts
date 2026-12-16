@@ -354,7 +354,7 @@ describe('retire, resume and the end of the team for a member on another host', 
     expect(charterOf('r-open')).toMatchObject({ state: 'retired', resume: { serverId: 'srv_b', agentId, summary: 'done: 3 files' } });
     expect(watcher.isWatching(agentId)).toBe(false);
     expect(b.subscriptions.get(agentId)).toBe(0);
-    expect(toOrchestrator()).toContain('Its agent on b is archived');
+    expect(toOrchestrator()).not.toContain('finished');
     expect(history()).toContain('r-open');
   });
 

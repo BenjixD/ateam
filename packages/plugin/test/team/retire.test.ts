@@ -114,12 +114,21 @@ describe('automatic retire', () => {
       checkout: { branch: 'feat/coder' },
     });
     expect(history()).toContain('coder retired: Added a.txt');
-    const told = toOrchestrator().join('\n');
-    expect(told).toContain('coder finished: Added a.txt');
-    expect(told).toContain('worktree removed');
-    expect(told).toContain('branch feat/coder, PR https://github.com/o/r/pull/7');
-    expect(told).toContain('resume_member');
+    // The completion already told the orchestrator; a clean retire is not a second message.
+    expect(toOrchestrator().join('\n')).not.toContain('coder finished');
+    expect(history()).toContain('Resume: resume_member "coder"');
     expect(h.store.teamFilePath('guess') && readFileSync(h.store.teamFilePath('guess'), 'utf8')).toContain('coder: retired');
+  });
+
+  test('a retire that had to keep its worktree is the one retire the orchestrator is told about', async () => {
+    const wt = worktreeOf('coder');
+    commitFile(wt.path, 'a.txt', true);
+    (h.paseo.api.workspaces as { archive: unknown }).archive = async () => ({ error: null, directoryLeftBehind: { reason: 'a process holds it' } });
+    await giveAndComplete('coder', 'Added a.txt');
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+    expect(charterOf('coder').state).toBe('retired');
+    expect(existsSync(wt.path)).toBe(true);
+    expect(toOrchestrator().join('\n')).toMatch(/coder finished: Added a\.txt.*worktree kept/s);
   });
 
   test('it does not retire in the middle of the turn that completed the task', async () => {

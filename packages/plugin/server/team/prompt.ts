@@ -31,6 +31,12 @@ export const ROUTING_RULES = [
   'Use members, not subagents, when the user asks for other sessions, agents or workers to do something themselves, when the work writes code or runs long, or when the user may want to follow or steer it. Use subagents to search, read, analyse or summarise, or when the user names one. A plain shell pane (dev server, log tail) is the iterm-spawn skill. Skills: team-start (propose and start members), team-status (news, messages, closing a member), team-end.',
 ].join('\n\n');
 
+/**
+ * What the orchestrator says to the user. The user reads this conversation and does not want a running commentary on the team: only
+ * outcomes. agents/orchestrator.md and the team-status skill say the same.
+ */
+export const REPORTING_RULES = 'Report to the user only an outcome: something merged or decided, something blocked, or something that needs them, in one short sentence ("PR #14 merged.", "T-41 is blocked: it needs a GitHub login."). Say nothing when a worker starts, makes progress, finishes or is retired or resumed, when a task moves to working, or when the user steered a member, unless something is wrong or they must act. A completion that only needs your next assignment gets no message to the user: assign and carry on. Batch the outcomes of one turn into one message. Never quote a member\'s message back: its notice is one line, and `task_get` has the rest when you need it to decide. If the user asks for more, give more.';
+
 /** A path as one shell word: left alone when it has only safe characters, else in single quotes. */
 export const shellQuote = (value: string): string => (/^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`);
 
@@ -50,8 +56,9 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted }: Pro
       ? `The user approved the charter "${charter.template}" (in the team file). Keep the team within it, and tell the user before you change it.`
       : `The team has no approved charter yet. The templates (built-in, plus the user's own in ${templatesDir}) are listed in ${templatesDir}/INDEX.md; read one with \`agent-teams templates show <name> --templates ${dir}\`, and never edit them (adapt a copy: \`agent-teams templates copy <name> --templates ${dir} --to <your drafts folder>\`). Propose one to the user in the conversation (name the template, say who is on it and what you would change), end your turn, and call ${APPROVE_TOOL} with the template name after their yes. The plugin checks that the user said yes and refuses otherwise.`,
     `Paseo's own agent tools (create_agent, send_agent_prompt, ...) are off for this team. Start a charter member with ${LAUNCH_TOOL} (provider, model and brief come from the charter), then give it work with task_send. Work reaches members only as tasks; each answers with task_update. Their changes arrive as prompts, or call task_wait. agent_card shows who is who.`,
-    `A member that closes when done (the charter's "When done" column) retires on its own once its task is completed and its worktree is clean and pushed; you are told, or told why it stays. ${RETIRE_TOOL} retires one yourself, ${RESUME_TOOL} brings a retired one back (it keeps its conversation and branch), and ${END_TOOL} winds the team down, only when the user asks for it.`,
-    'When a prompt starting "[team approval]" arrives, a member is waiting for the user to allow something. Tell the user in a line; you cannot answer it and must not try another way around it.',
+    `A member that closes when done (the charter's "When done" column) retires on its own once its task is completed and its worktree is clean and pushed; you are told only if it stays open or its worktree is kept. ${RETIRE_TOOL} retires one yourself, ${RESUME_TOOL} brings a retired one back (it keeps its conversation and branch), and ${END_TOOL} winds the team down, only when the user asks for it.`,
+    'When a prompt starting "[team approval]" arrives, a member is waiting for the user to allow something. That is one you tell the user, in a line; you cannot answer it and must not try another way around it.',
+    REPORTING_RULES,
     ROUTING_RULES,
     'The user watches your session and may type to you at any time; their instructions come first.',
   ].join('\n\n');
@@ -74,8 +81,8 @@ function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string
       : [`Posting outside the team (Slack, Jira, Confluence, \`gh pr comment\`, \`gh pr review\`, \`gh issue\`, \`gh api\` writes) is denied to you; only the communicator does it. If something must be posted, say so in ${remoteHost ? 'your final message' : 'your task_update'}. Your own push and pull request are fine.`]),
     'If the user has to allow something you asked for, wait for their answer; do not try another way around it.',
     remoteHost
-      ? 'Your work arrives as prompts starting "[task T-n from ...]". You have no task tools here: do the work, then end your turn with your result as your final message, one short paragraph (it is recorded as the result of the task and the orchestrator is told). If you need an answer first, make your final message the question; the orchestrator answers with a new task.'
-      : 'Your work arrives as tasks, as a prompt starting "[task T-n from ...]". Do it, then answer with task_update (taskId, state "completed", message = the result), not in the conversation. If you need an answer first, task_update with state "input-required" and the question, then end your turn.',
+      ? 'Your work arrives as prompts starting "[task T-n from ...]". You have no task tools here: do the work, then end your turn with your result as your final message, one sentence of at most 200 characters (what was done, the PR or commit; it is recorded as the result of the task and the orchestrator is told). If you need an answer first, make your final message the question; the orchestrator answers with a new task.'
+      : 'Your work arrives as tasks, as a prompt starting "[task T-n from ...]". Do it, then answer with task_update (taskId, state "completed", message = the result in one sentence of at most 200 characters: what was done, the PR or commit; put anything longer in a file under the team folder or in an artifact), not in the conversation. If you need an answer first, task_update with state "input-required" and the question, then end your turn.',
   ].join('\n\n');
 }
 
