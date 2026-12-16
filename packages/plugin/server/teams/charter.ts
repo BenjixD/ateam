@@ -21,10 +21,11 @@ function describeChanges(base: Template, draft: Template): string[] {
   for (const [group, now] of after) {
     const was = before.get(group);
     if (!was) { changes.push(`${now.length} ${group} added`); continue; }
-    for (const key of ['model', 'agent', 'worktree', 'host', 'cwd', 'start', 'retire'] as const) {
+    for (const key of ['model', 'agent', 'worktree', 'repo', 'host', 'cwd', 'start', 'retire'] as const) {
       if (was[0][key] !== now[0][key]) changes.push(`${group} ${key}: ${was[0][key] ?? 'default'} → ${now[0][key] ?? 'default'}`);
     }
   }
+  if (base.repo !== draft.repo) changes.push(`repo: ${base.repo ?? 'none'} → ${draft.repo ?? 'none'}`);
   for (const key of ['approval', 'retire', 'external'] as const) {
     if (base[key] !== draft[key]) changes.push(`${key}: ${base[key]} → ${draft[key]}`);
   }
@@ -44,6 +45,7 @@ export function buildCharter(template: Template, base?: Template, approvedAt: st
     external: template.external,
     externalTools: template.externalTools,
     externalRead: template.externalRead,
+    ...(template.repo ? { repo: template.repo } : {}),
     ...(Object.keys(template.destinations).length ? { destinations: template.destinations } : {}),
     ...(template.rules ? { rules: template.rules } : {}),
     ...(changes.length ? { changes } : {}),
@@ -55,6 +57,7 @@ export function buildCharter(template: Template, base?: Template, approvedAt: st
       ...(m.model ? { model: m.model } : {}),
       ...(m.agent ? { agent: m.agent } : {}),
       worktree: m.worktree,
+      ...(m.repo ? { repo: m.repo } : {}),
       ...(m.host ? { host: m.host } : {}),
       ...(m.cwd ? { cwd: m.cwd } : {}),
       checks: m.checks,

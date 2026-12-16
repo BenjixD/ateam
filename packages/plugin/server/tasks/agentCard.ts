@@ -8,7 +8,15 @@ const MODES = ['text/plain', 'application/json'];
 const teamRole = (label: string) => (label === ORCHESTRATOR_LABEL ? 'orchestrator' : 'worker');
 
 /** The card of one member, or undefined when the team has no member with this label (on the roster or in the charter). */
-export function buildAgentCard(team: Team, label: string, version = '0.1.0'): AgentCard | undefined {
+export interface MemberStatus {
+  /** The last turn of the member's agent that the plugin saw start or end. */
+  lastActivityAt?: string;
+  turn?: 'running';
+  /** Its open tasks by state. */
+  openTasks?: Record<string, number>;
+}
+
+export function buildAgentCard(team: Team, label: string, version = '0.1.0', status: MemberStatus = {}): AgentCard | undefined {
   const rostered: RosterMember | undefined = label === ORCHESTRATOR_LABEL ? orchestratorMember(team) : team.members.find(m => m.label === label);
   const planned = team.charter?.members.find(m => m.id === label);
   if (!rostered && !planned && label !== ORCHESTRATOR_LABEL) return undefined;
@@ -32,6 +40,8 @@ export function buildAgentCard(team: Team, label: string, version = '0.1.0'): Ag
           member: teamRole(label),
           ...(rostered ? { provider: rostered.provider, serverId: rostered.serverId, agentId: rostered.agentId } : {}),
           ...(planned ? { state: planned.state } : {}),
+          ...(rostered?.worktree ? { worktree: rostered.worktree.path, branch: rostered.worktree.branch } : {}),
+          ...status,
         },
       }],
     },
@@ -42,10 +52,10 @@ export function buildAgentCard(team: Team, label: string, version = '0.1.0'): Ag
 }
 
 /** Every member's card, the orchestrator's first: the roster, then the planned charter members not started yet. */
-export function buildAgentCards(team: Team, version?: string): Array<{ label: string; card: AgentCard }> {
+export function buildAgentCards(team: Team, version?: string, status?: (label: string) => MemberStatus): Array<{ label: string; card: AgentCard }> {
   const labels = [ORCHESTRATOR_LABEL, ...team.members.map(m => m.label), ...(team.charter?.members.map(m => m.id) ?? [])];
   return [...new Set(labels)].flatMap(label => {
-    const card = buildAgentCard(team, label, version);
+    const card = buildAgentCard(team, label, version, status?.(label));
     return card ? [{ label, card }] : [];
   });
 }

@@ -11,6 +11,13 @@ export const settingsSchema = z.object({
   itermCli: z.string().default(DEFAULT_ITERM_CLI),
   /** Open a pane for every opencode team member. */
   openPanes: z.boolean().default(true),
+  /**
+   * `idle`: when members finish, an orchestrator that is the user's own session and has been idle for a while is sent one prompt
+   * with the news (no polling: nothing runs while nothing changed). That prompt is a user message in the chat: Paseo and opencode
+   * give a plugin no way to hide it. `notify`: nothing is sent to the chat; the user gets a Paseo notification instead, and the
+   * orchestrator reads the news at the user's next message or its next task tool call. `off`: the news waits, with no notification.
+   */
+  wakeOrchestrator: z.enum(['idle', 'notify', 'off']).default('idle'),
   /** Every team tool answers without acting (the routing eval). Never for real work. */
   dryRun: z.boolean().default(false),
 });

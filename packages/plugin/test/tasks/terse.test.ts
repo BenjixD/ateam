@@ -100,6 +100,7 @@ describe('the user steering a worker', () => {
     let clock = Date.parse('2026-12-15T10:00:00Z');
     h = harness(['p1'], undefined, { service: { now: () => clock } });
     await h.call('orchestrator', 'task_send', { to: 'p1', message: 'go' });
+    await h.call('p1', 'task_update', { taskId: 'T-1', state: 'completed', message: 'done' });
     h.paseo.sends.length = 0;
     const steer = async () => { h.service.turnBefore(agent('p1')); await h.service.turnAfter(h.paseo.api, agent('p1'), 'completed'); };
     await steer();

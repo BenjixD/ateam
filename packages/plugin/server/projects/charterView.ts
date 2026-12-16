@@ -59,6 +59,17 @@ function externalLine(charter: Charter): string {
   return [rule, '', 'Destinations (the only places the communicator may post; `external: auto` counts only for a service with a place granted):', ...(destinations.length ? destinations.map(line => `- ${line}`) : ['- none approved: the communicator only drafts, nothing is posted.'])].join('\n');
 }
 
+/** The repositories the members' worktrees are made from, one phrase each; empty when the charter names none. */
+function repoLines(charter: Charter): string[] {
+  const own = charter.members.filter(m => m.worktree && m.repo);
+  const byRepo = new Map<string, string[]>();
+  for (const m of own) byRepo.set(m.repo!, [...(byRepo.get(m.repo!) ?? []), m.id]);
+  return [
+    ...(charter.repo ? [`${charter.repo} (default)`] : []),
+    ...[...byRepo].map(([repo, ids]) => `${repo} (${collapse(ids)})`),
+  ];
+}
+
 /** The "## Charter" section of TEAM.md. */
 export function renderCharter(charter: Charter): string[] {
   const changes = charter.changes?.length ? ` (changes: ${charter.changes.join('; ')})` : '';
@@ -68,6 +79,7 @@ export function renderCharter(charter: Charter): string[] {
     `Template: ${charter.template}${changes} · Approval: ${charter.approval}${charter.approvedAt ? ` · Approved: ${stamp(charter.approvedAt)} (recorded when the orchestrator created the project)` : ''}`,
     '',
     ...(charter.rules ? [`Rules: ${charter.rules.replace(/^Rules:\s*/i, '')}`, ''] : []),
+    ...(repoLines(charter).length ? [`Worktrees are made from: ${repoLines(charter).join('; ')}.`, ''] : []),
     'Hierarchy:',
     '',
     '```',

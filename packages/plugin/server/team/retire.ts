@@ -74,6 +74,8 @@ export interface RetirerDeps {
   remote?: RemoteSupport;
   /** Runs `fn` after `ms`; returns a cancel. Default: an unreferenced timer. */
   schedule?: (fn: () => void, ms: number) => () => void;
+  /** A member the roster lists but whose agent is dead is brought back or replaced by `resume` instead of refused (health.ts). */
+  health?: { revive(paseo: PaseoApi, team: Team, label: string): Promise<{ agentId: string; message: string; openTasks: string[] } | undefined> };
 }
 
 interface Pending {
@@ -113,6 +115,11 @@ export class Retirer {
 
   private key(teamId: string, label: string): string {
     return `${teamId}/${label}`;
+  }
+
+  /** The member is being retired or resumed right now. */
+  isBusy(teamId: string, label: string): boolean {
+    return this.busy.has(this.key(teamId, label));
   }
 
   /** Other members' worktrees: none may be inside the one being removed. */
@@ -369,7 +376,12 @@ export class Retirer {
     const team = this.deps.store.get(teamId);
     if (!team) throw new Error(`Team ${teamId} is not recorded.`);
     const rostered = team.members.find(m => m.label === label);
-    if (rostered) throw new Error(`${label} is on the team already (agent ${rostered.agentId}); give it work with task_send.`);
+    if (rostered) {
+      // Still listed as active, but its agent may be closed or errored: that is brought back, not refused.
+      const revived = await this.deps.health?.revive(paseo, team, label);
+      if (revived) return { label, agentId: revived.agentId, openTasks: revived.openTasks, message: revived.message };
+      throw new Error(`${label} is on the team already (agent ${rostered.agentId}); give it work with task_send.`);
+    }
     const planned = charterMemberOf(team.charter, label);
     if (!planned) throw new Error(`${label} is not on the charter, so there is nothing to resume.`);
     if (planned.state !== 'retired' || !planned.resume) throw new Error(`${label} is ${planned.state}, not retired${planned.state === 'planned' ? ': start it with launch_member' : ''}.`);

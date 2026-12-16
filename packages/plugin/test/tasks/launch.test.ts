@@ -1,7 +1,8 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
+import { worktreeProblems } from '../../server/worktrees';
 import { launchMember, launchMemberTool, memberProvider, withModel } from '../../server/team/launch';
 import { hookAgent } from '../helpers/fakes';
 import { makeRepo } from '../helpers/repo';
@@ -61,6 +62,61 @@ describe('launch_member with a worktree', () => {
     expect(result.isError).toBe(true);
     expect(result.text).toMatch(/not in a git repository/);
     expect(h.paseo.calls.agentCreate).toEqual([]);
+  });
+
+  describe('the repository comes from the charter', () => {
+    const withTeamFolder = async (members: Parameters<typeof setup>[0], repoOf: (r: Awaited<ReturnType<typeof setup>>) => { charter?: string }) => {
+      const r = await setup(members);
+      const folder = join(root, 'team-folder');
+      mkdirSync(folder);
+      const team = h.store.get('guess')!;
+      team.directory = folder;
+      team.charter!.repo = repoOf(r).charter;
+      h.store.save(team);
+      return { r, folder };
+    };
+
+    test('a team folder that is not a repository still gets worktrees from the charter repo', async () => {
+      const { r } = await withTeamFolder([member('coder', { worktree: true, state: 'planned' })], r => ({ charter: r.repo }));
+      const result = await run('orchestrator', { member: 'coder' });
+      expect(result.isError).toBeUndefined();
+      expect((h.paseo.calls.workspaceCreate as any[])[0]).toMatchObject({ source: { kind: 'worktree', cwd: r.repo, branchName: 'feat/coder' } });
+      expect(JSON.parse(result.text!).worktree.repo).toBe(r.repo);
+    });
+
+    test('a member\'s own repo beats the charter\'s', async () => {
+      const { r } = await withTeamFolder([member('a', { worktree: true, state: 'planned' }), member('b', { worktree: true, state: 'planned' })], () => ({ charter: undefined }));
+      const second = join(root, 'second');
+      mkdirSync(second);
+      const other = makeRepo(second);
+      const team = h.store.get('guess')!;
+      team.charter!.repo = r.repo;
+      team.charter!.members[1].repo = other.repo;
+      h.store.save(team);
+      h.paseo.worktreeRoot = r.worktrees;
+      await run('orchestrator', { member: 'a' });
+      await run('orchestrator', { member: 'b' });
+      expect((h.paseo.calls.workspaceCreate as any[]).map(c => c.source.cwd)).toEqual([r.repo, other.repo]);
+    });
+
+    test('with no repo anywhere the failure says what to set, and a tool argument cannot name one', async () => {
+      await withTeamFolder([member('coder', { worktree: true, state: 'planned' })], () => ({ charter: undefined }));
+      const result = await run('orchestrator', { member: 'coder' });
+      expect(result.isError).toBe(true);
+      expect(result.text).toMatch(/not in a git repository/);
+      expect(result.text).toMatch(/repo: <path>/);
+      expect((launchMemberTool({ store: h.store, tasks: h.service }).input as unknown as { shape: object }).shape).not.toHaveProperty('repo');
+    });
+
+    test('worktreeProblems names every worktree member that could not launch, before anything is made', async () => {
+      const { r, folder } = await withTeamFolder([member('a', { worktree: true }), member('b', { worktree: true }), member('c', {}), member('d', { worktree: true })], r => ({ charter: r.repo }));
+      const charter = h.store.get('guess')!.charter!;
+      charter.members[1].repo = join(root, 'nope');
+      charter.members[3].repo = r.repo;
+      const problems = await worktreeProblems(charter, { teamDirectory: folder, project: 'Guess' });
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toMatch(/^b: .*does not exist/);
+    });
   });
 
   test('an agent that cannot be created takes its worktree workspace back', async () => {

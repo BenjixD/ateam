@@ -1,0 +1,385 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { Health, type HealthDeps } from '../../server/team/health';
+import { launchMember, type LaunchDeps } from '../../server/team/launch';
+import { Retirer } from '../../server/team/retire';
+import { recordMember } from '../../server/team/roster';
+import type { WindowManager } from '../../server/team/windows';
+import { harness, member, type Harness } from '../helpers/tasks';
+
+let h: Harness;
+let offset = 0;
+let health: Health;
+let launches: Array<{ input: unknown; options: unknown }>;
+let launchFails: (options: { defaultModel?: boolean }) => string | undefined;
+let timers: Array<{ fn: () => void; ms: number; canceled: boolean }>;
+let paneCloses: string[];
+
+const windows = { close: async (agentId: string) => { paneCloses.push(agentId); }, open: async () => undefined } as unknown as WindowManager;
+const coder = () => h.paseo.agents.get('a-coder')!;
+/** What the orchestrator was told: queued to it as a prompt, or waiting for it as a note. */
+const notes = () => {
+  const path = join(h.store.folder('guess'), 'notes.json');
+  return [...h.paseo.sends.filter(s => s.agentId === 'a-orchestrator').map(s => s.text), existsSync(path) ? readFileSync(path, 'utf8') : ''].join('\n');
+};
+const history = () => readFileSync(join(h.store.folder('guess'), 'HISTORY.md'), 'utf8');
+const sendsTo = (id: string) => h.paseo.sends.filter(s => s.agentId === id).map(s => s.text);
+
+let raised: Promise<void>[] = [];
+
+function setup(options: Partial<HealthDeps> = {}, peers = false) {
+  raised = [];
+  offset = 0;
+  launches = [];
+  launchFails = () => undefined;
+  timers = [];
+  paneCloses = [];
+  const service = { onUnreachable: ({ paseo, team, from, to, taskId, reason }: { paseo: any; team: any; from: string; to: string; taskId: string; reason: string }) => { raised.push(health.unreachable(paseo, team.id, to, { from, taskId, reason })); } };
+  h = peers
+    ? harness(['coder', 'reviewer'], [member('coder', { state: 'active' }), member('reviewer', { state: 'active', checks: ['coder'] })], { service })
+    : harness(['coder'], [member('coder', { state: 'active' })], { service });
+  h.paseo.addAgent('a-orchestrator');
+  h.paseo.addAgent('a-reviewer');
+  h.paseo.addAgent('a-coder');
+  health = new Health({
+    store: h.store, tasks: h.service, windows,
+    launch: async (paseo, team, input: any, launchOptions) => {
+      launches.push({ input, options: launchOptions });
+      const failure = launchFails(launchOptions);
+      if (failure) throw new Error(failure);
+      const id = `a-new-${launches.length}`;
+      h.paseo.addAgent(id);
+      recordMember(h.store, team.id, { label: input.member, serverId: 'srv_1', agentId: id, provider: 'opencode', addedAt: 'now' });
+      return { agentId: id, label: input.member, provider: 'opencode' };
+    },
+    now: () => Date.now() + offset,
+    sleep: async () => {},
+    aliveWithinMs: 3000,
+    pickupWithinMs: 3000,
+    schedule: (fn, ms) => { const timer = { fn, ms, canceled: false }; timers.push(timer); return () => { timer.canceled = true; }; },
+    ...options,
+  });
+}
+
+const sendTask = async () => ((await h.call('orchestrator', 'task_send', { to: 'coder', message: 'do it' })).json[0].taskId as string);
+const entry = () => h.store.get('guess')!.members.find(m => m.label === 'coder')!;
+
+afterEach(() => h?.cleanup());
+
+describe('what counts as a dead or silent member', () => {
+  beforeEach(() => setup());
+
+  test('a closed or errored agent is dead, with its last error', async () => {
+    coder().status = 'closed';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead', reason: expect.stringContaining('closed') });
+    coder().status = 'error';
+    coder().lastError = 'model not found: foo';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead', reason: expect.stringContaining('model not found: foo') });
+  });
+
+  test('an idle agent with no task is fine, and a running one is fine', async () => {
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+    await sendTask();
+    offset = 60 * 60_000;
+    coder().status = 'running';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+  });
+
+  test('a task still submitted after five minutes at an idle agent is silent; sooner it is not', async () => {
+    const id = await sendTask();
+    offset = 4 * 60_000;
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+    offset = 6 * 60_000;
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'silent', reason: expect.stringContaining(id) });
+    coder().pendingPermissions = [{ id: 'p' }];
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+  });
+
+  test('a lookup that fails for another reason is no verdict, and a deleted agent is dead', async () => {
+    const ref = h.paseo.api.agents.ref;
+    h.paseo.api.agents.ref = (() => { throw new Error('socket closed'); }) as never;
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+    h.paseo.api.agents.ref = (() => { throw new Error('Agent not found'); }) as never;
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead' });
+    h.paseo.api.agents.ref = ref;
+  });
+});
+
+describe('healing', () => {
+  beforeEach(() => setup());
+
+  test('a reload that brings the agent back sends it its tasks again, and nothing replaces it', async () => {
+    const id = await sendTask();
+    coder().status = 'closed';
+    coder().onReload = () => { coder().status = 'idle'; };
+    health = new Health({ ...(health as any).deps, sleep: async () => { coder().status = 'running'; } });
+    const result = await health.revive(h.paseo.api, h.team(), 'coder');
+    expect(result).toMatchObject({ agentId: 'a-coder', replaced: false, openTasks: [id] });
+    expect(h.paseo.calls.reload).toEqual(['a-coder']);
+    expect(launches).toEqual([]);
+    expect(sendsTo('a-coder').some(text => text.includes('restarted you') && text.includes(id))).toBe(true);
+    expect(notes().trim()).toBe('');
+    expect(history()).toContain('reloaded');
+  });
+
+  test('a reload that does not help replaces the member: tasks and worktree move over, the orchestrator hears one line', async () => {
+    const id = await sendTask();
+    coder().status = 'error';
+    coder().lastError = 'bad model';
+    const team = h.team();
+    const worktree = { path: h.root, branch: 'feat/coder', repo: '/repo', workspaceId: 'wks_9' } as never;
+    team.members.find(m => m.label === 'coder')!.worktree = worktree;
+    h.store.save(team);
+    const result = await health.revive(h.paseo.api, h.team(), 'coder');
+    expect(result).toMatchObject({ agentId: 'a-new-1', replaced: true, openTasks: [id] });
+    expect(launches).toEqual([{ input: expect.objectContaining({ member: 'coder', brief: expect.stringContaining('take over') }), options: { reuseWorktree: worktree, defaultModel: false } }]);
+    expect(h.paseo.calls.archive).toEqual(['a-coder']);
+    expect(paneCloses).toEqual(['a-coder']);
+    expect(entry().agentId).toBe('a-new-1');
+    expect(h.team().charter!.members[0]).toMatchObject({ state: 'active', agentId: 'a-new-1' });
+    expect(sendsTo('a-new-1').some(text => text.includes('You replace an earlier coder') && text.includes(id))).toBe(true);
+    const told = notes();
+    expect(told).toContain('Replacing coder with a new worker');
+    expect(told).not.toContain('bad model');
+    expect(history()).toContain('bad model');
+  });
+
+  test('when the charter model is what failed, the second start uses the provider default', async () => {
+    await sendTask();
+    coder().status = 'closed';
+    launchFails = options => (options.defaultModel ? undefined : 'coder could not start with opencode/x: model not found');
+    const result = await health.revive(h.paseo.api, h.team(), 'coder');
+    expect(result?.replaced).toBe(true);
+    expect(launches.map(l => (l.options as any).defaultModel)).toEqual([false, true]);
+    expect(history()).toContain('the first start failed: coder could not start');
+  });
+
+  test('when no member can be started, the tasks wait as input-required and the orchestrator is told why', async () => {
+    const id = await sendTask();
+    coder().status = 'closed';
+    launchFails = () => 'no provider';
+    await expect(health.revive(h.paseo.api, h.team(), 'coder')).rejects.toThrow(/could not be replaced: no provider/);
+    const task = (await h.call('orchestrator', 'task_get', { taskId: id }));
+    expect(task.json.state).toBe('input-required');
+    expect(task.json.history[1].text).toContain('launch_member coder again');
+    expect(notes()).toContain('no new worker could be started');
+    expect(h.team().members.map(m => m.label)).toEqual(['orchestrator']);
+    expect(h.team().charter!.members[0].state).toBe('planned');
+  });
+
+  test('a healthy member is left alone: revive gives nothing back', async () => {
+    expect(await health.revive(h.paseo.api, h.team(), 'coder')).toBeUndefined();
+    expect(h.paseo.calls.reload).toEqual([]);
+  });
+
+  test('resume_member on a member whose agent is dead brings it back instead of "on the team already"', async () => {
+    await sendTask();
+    coder().status = 'closed';
+    const retirer = new Retirer({ store: h.store, tasks: h.service, windows, health });
+    const outcome = await retirer.resume(h.paseo.api, 'guess', 'coder');
+    expect(outcome).toMatchObject({ label: 'coder', agentId: 'a-new-1' });
+    coder().status = 'idle';
+    h.paseo.addAgent('a-new-1');
+    await expect(retirer.resume(h.paseo.api, 'guess', 'coder')).rejects.toThrow(/on the team already/);
+  });
+});
+
+describe('noticing', () => {
+  beforeEach(() => setup());
+
+  test('a sweep is armed by work, heals what it finds and re-arms only while tasks are open', async () => {
+    await sendTask();
+    health.watch(h.paseo.api, 'guess');
+    health.watch(h.paseo.api, 'guess');
+    expect(timers.filter(t => !t.canceled)).toHaveLength(1);
+    expect(timers[0].ms).toBe(60_000);
+    coder().status = 'closed';
+    timers[0].fn();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(launches).toHaveLength(1);
+    expect(entry().agentId).toBe('a-new-1');
+    expect(timers).toHaveLength(2);
+    await h.call('orchestrator', 'task_cancel', { taskId: h.service.openTasksOf('guess', 'coder')[0].id });
+    timers[1].fn();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(timers).toHaveLength(2);
+  });
+
+  test('the close hook of a member looks again soon; the orchestrator is not looked at', () => {
+    health.onClosed(h.paseo.api, { id: 'a-coder', metadata: { team: { project: 'Guess', label: 'coder' } } } as never);
+    health.onClosed(h.paseo.api, { id: 'a-orchestrator', metadata: { team: { project: 'Guess', label: 'orchestrator' } } } as never);
+    expect(timers.map(t => t.ms)).toEqual([5000]);
+  });
+
+  test('a member being retired or resumed is skipped', async () => {
+    setup({ busy: () => true });
+    await sendTask();
+    coder().status = 'closed';
+    health.watch(h.paseo.api, 'guess');
+    timers[0].fn();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(launches).toEqual([]);
+    expect(h.paseo.calls.reload).toEqual([]);
+  });
+});
+
+describe('a member that is working is not a dead one', () => {
+  const turnOf = (label: string) => ({ id: `a-${label}`, metadata: { team: { project: 'Guess', label } } });
+  const stateOf = async (id: string) => (await h.call('orchestrator', 'task_get', { taskId: id })).json.state;
+  beforeEach(() => setup());
+
+  test('a task turns working by itself when the member starts its turn, with no task_update and no wake-up for the orchestrator', async () => {
+    const id = await sendTask();
+    h.paseo.sends.length = 0;
+    expect(await stateOf(id)).toBe('submitted');
+    h.service.turnBefore(turnOf('coder'));
+    expect(await stateOf(id)).toBe('working');
+    expect(sendsTo('a-orchestrator')).toEqual([]);
+  });
+
+  test('a member that commits for 40 minutes without calling task_update is neither dead nor silent, and is not replaced', async () => {
+    const id = await sendTask();
+    h.service.turnBefore(turnOf('coder'));
+    coder().status = 'running';
+    offset = 40 * 60_000;
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+    // between turns it is idle, yet it ended a turn a minute ago and its task is working: still not flagged
+    coder().status = 'idle';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+    health.watch(h.paseo.api, 'guess', 1);
+    timers[timers.length - 1].fn();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(launches).toEqual([]);
+    expect(h.paseo.calls.reload).toEqual([]);
+    expect(await stateOf(id)).toBe('working');
+  });
+
+  test('an idle agent that Paseo shows as recently changed is not silent even when the plugin saw no turn', async () => {
+    await sendTask();
+    offset = 10 * 60_000;
+    coder().updatedAt = new Date(Date.now() + 9 * 60_000).toISOString();
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+    coder().updatedAt = new Date(Date.now() - 60 * 60_000).toISOString();
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'silent' });
+  });
+
+  test('an agent that is really closed is dead whatever its task says', async () => {
+    await sendTask();
+    h.service.turnBefore(turnOf('coder'));
+    coder().status = 'closed';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead' });
+  });
+
+  test('agent_card shows the last turn, the open tasks by state, the worktree and the branch, so no git inspection is needed', async () => {
+    await sendTask();
+    h.service.turnBefore(turnOf('coder'));
+    const team = h.team();
+    team.members.find(m => m.label === 'coder')!.worktree = { path: '/wt/coder', branch: 'feat/coder', repo: '/repo', workspaceId: 'w' } as never;
+    h.store.save(team);
+    const card = h.service.agentCards({ team: h.team(), label: 'orchestrator', agentId: 'a-orchestrator' }, 'coder');
+    const meta = JSON.stringify(card);
+    expect(meta).toContain('"worktree":"/wt/coder"');
+    expect(meta).toContain('"branch":"feat/coder"');
+    expect(meta).toContain('"turn":"running"');
+    expect(meta).toMatch(/"lastActivityAt":"\d{4}-/);
+    expect(meta).toContain('"openTasks":{"working":1}');
+  });
+});
+
+describe('a peer that cannot be reached', () => {
+  const reviewer = () => h.paseo.agents.get('a-reviewer')!;
+  const peerSend = () => h.call('coder', 'task_send', { to: 'reviewer', message: 'please review' });
+
+  test('a failed task_send to a peer tells the worker to carry on, raises "peer unreachable" to the orchestrator and replaces the peer', async () => {
+    setup({}, true);
+    reviewer().status = 'closed';
+    h.paseo.sendError = new Error('agent is closed');
+    const sent = await peerSend();
+    h.paseo.sendError = undefined;
+    const [{ taskId, warning }] = sent.json;
+    expect(warning).toMatch(/reviewer is unreachable.*told the orchestrator.*Do not work around it/);
+    await Promise.all(raised);
+    expect(notes()).toContain('peer unreachable: reviewer (coder could not send it');
+    expect(launches).toHaveLength(1);
+    expect((launches[0].input as any).member).toBe('reviewer');
+    expect(sendsTo('a-new-1').some(text => text.includes(taskId))).toBe(true);
+    expect(notes()).toContain('Replacing reviewer with a new worker');
+  });
+
+  test('a peer that is merely running is not reloaded when a send to it fails', async () => {
+    setup({}, true);
+    reviewer().status = 'running';
+    h.paseo.sendError = new Error('timeout');
+    await peerSend();
+    h.paseo.sendError = undefined;
+    await Promise.all(raised);
+    expect(h.paseo.calls.reload).toEqual([]);
+    expect(launches).toEqual([]);
+    expect(sendsTo('a-orchestrator')).toEqual([]);
+    expect((await h.call('orchestrator', 'task_list')).text).toContain('peer unreachable: reviewer');
+  });
+
+  test('a peer task left submitted for two minutes raises "peer unreachable" from the sweep, sooner than the orchestrator\'s five', async () => {
+    setup({}, true);
+    const [{ taskId }] = (await peerSend()).json;
+    const orchestratorTask = (await h.call('orchestrator', 'task_send', { to: 'coder', message: 'x' })).json[0].taskId;
+    offset = 3 * 60_000;
+    expect(await health.inspect(h.paseo.api, 'guess', h.team().members.find(m => m.label === 'coder')!)).toBeUndefined();
+    const problem = await health.inspect(h.paseo.api, 'guess', h.team().members.find(m => m.label === 'reviewer')!);
+    expect(problem).toMatchObject({ kind: 'silent', waitedOnBy: ['coder'], reason: expect.stringContaining(taskId) });
+    expect(orchestratorTask).toBeTruthy();
+    health.watch(h.paseo.api, 'guess', 1);
+    timers[timers.length - 1].fn();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(notes()).toContain('peer unreachable: reviewer (coder waits on it)');
+    expect(launches.length + h.paseo.calls.reload.length).toBeGreaterThan(0);
+  });
+
+  test('a task sent is looked at after 15 seconds, and a later send does not push that out', () => {
+    setup({}, true);
+    health.taskSent(h.paseo.api, 'guess');
+    health.watch(h.paseo.api, 'guess');
+    health.taskSent(h.paseo.api, 'guess');
+    expect(timers.filter(t => !t.canceled).map(t => t.ms)).toEqual([15_000]);
+  });
+});
+
+describe('launch_member surfaces a start that fails', () => {
+  let deps: LaunchDeps;
+  beforeEach(() => {
+    setup();
+    const team = h.team();
+    team.members = team.members.filter(m => m.label !== 'coder');
+    team.charter!.members[0].state = 'planned';
+    h.store.save(team);
+    deps = { store: h.store, tasks: h.service, recordedWithinMs: 5, startCheckMs: 2000, sleep: async () => {}, health: { revive: (paseo, t, label) => health.revive(paseo, t, label) } };
+  });
+
+  test('an agent that ends up in error fails the launch with the reason, the model list, and nothing left running', async () => {
+    h.paseo.api.workspaces.ref = ((id: string) => ({ id, agents: { create: async () => { const agent = h.paseo.addAgent('agent-x'); agent.status = 'error'; agent.lastError = 'ProviderModelNotFoundError: nope'; return { id: 'agent-x' }; } } })) as never;
+    (h.paseo.api as any).providers = { listModels: async () => ({ models: [{ id: 'good-model' }, { id: 'old', legacy: true }] }) };
+    await expect(launchMember(h.paseo.api, deps, h.team(), { member: 'coder' })).rejects.toThrow(/coder could not start with opencode\/anthropic\/claude-sonnet-5-5: ProviderModelNotFoundError: nope.*opencode offers: good-model/);
+    expect(h.paseo.calls.archive).toEqual(['agent-x']);
+    expect(h.team().members.map(m => m.label)).toEqual(['orchestrator']);
+    expect(h.team().charter!.members[0].state).toBe('planned');
+  });
+
+  test('an agent that is closed straight away fails the same way; one that runs is fine', async () => {
+    h.paseo.api.workspaces.ref = ((id: string) => ({ id, agents: { create: async () => { h.paseo.addAgent('agent-y').status = 'closed'; return { id: 'agent-y' }; } } })) as never;
+    await expect(launchMember(h.paseo.api, deps, h.team(), { member: 'coder' })).rejects.toThrow(/its agent is closed/);
+    h.paseo.api.workspaces.ref = ((id: string) => ({ id, agents: { create: async () => { h.paseo.addAgent('agent-z').status = 'running'; return { id: 'agent-z' }; } } })) as never;
+    expect(await launchMember(h.paseo.api, deps, h.team(), { member: 'coder' })).toMatchObject({ agentId: 'agent-z' });
+  });
+
+  test('a member on the roster whose agent is dead is revived by launch_member instead of refused', async () => {
+    const team = h.team();
+    team.members.push({ label: 'coder', serverId: 'srv_1', agentId: 'a-coder', provider: 'opencode', addedAt: 'now' });
+    team.charter!.members[0].state = 'active';
+    h.store.save(team);
+    coder().status = 'closed';
+    const result = await launchMember(h.paseo.api, deps, h.team(), { member: 'coder' });
+    expect(result).toMatchObject({ agentId: 'a-new-1', note: expect.stringContaining('replaced with a new worker') });
+  });
+});
+

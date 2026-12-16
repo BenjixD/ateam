@@ -1,7 +1,7 @@
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { describeLinks, isAdopted, isRemote, linksOf, orchestratorMember, type RosterMember, type Team } from '../projects';
-import { type Args, ORCHESTRATOR_LABEL, sleep, str, textOrFile } from '../shared';
+import { type Args, ORCHESTRATOR_LABEL, sleep, str, textOrFile, truncate } from '../shared';
 import {
   isInterruptedState, isTerminalState, type MemberRef, type Task, TASK_STATE_NAMES, type TaskState, type TaskStateName,
   teamMeta, toTaskState, toTaskStateName, UPDATE_STATES,
@@ -16,6 +16,7 @@ import { digest } from './NoticeBox';
 import { noticePrompt } from './notices';
 import { Presence } from './Presence';
 import { type MessageContent, TaskStore } from './TaskStore';
+import { WakeState } from './WakeState';
 import { TaskWaiter } from './TaskWaiter';
 import type { Caller } from './types';
 import { assigneeLabels, decodePageToken, encodePageToken, optionalCount, toArtifactInput } from './taskArgs';
@@ -37,6 +38,29 @@ export const queueDelivery: Deliver = async (paseo, target, text, source) => {
   });
 };
 
+/**
+ * When the orchestrator that is the user's own session is woken about news from its members. The plugin sends it one queued prompt,
+ * batched over `debounceMs`, only once it has been idle for `minIdleMs` and not sooner than `minGapMs` after the last wake. Nothing
+ * runs while nothing changed: a timer exists only while there is news the orchestrator has not read.
+ */
+export type WakeMode = 'idle' | 'notify' | 'off';
+
+export interface WakeOptions {
+  /**
+   * `wakeOrchestrator` in the plugin settings. `idle`: the orchestrator is prompted (the prompt is a visible user message: neither
+   * Paseo nor opencode lets a plugin hide it). `notify`: only the user is notified, no prompt and no tokens; the orchestrator reads
+   * the news at the user's next message or its next task tool call. `off`: nothing. Default: `idle`.
+   */
+  mode?: () => WakeMode | Promise<WakeMode>;
+  /** Shows the user a notification (Paseo's, with the orchestrator's agent as the target): the `notify` mode. */
+  notify?: (note: { teamId: string; agentId: string; title: string; body: string; key: string }) => Promise<void>;
+  debounceMs?: number;
+  minIdleMs?: number;
+  minGapMs?: number;
+  /** A timer that does not keep the process alive. Default: `setTimeout`. */
+  setTimer?: (run: () => void, ms: number) => unknown;
+}
+
 export interface TaskServiceDeps {
   store: TaskStore;
   teams: TeamStore;
@@ -48,10 +72,15 @@ export interface TaskServiceDeps {
   mail?: MailBox;
   presence?: Presence;
   now?: () => number;
+  wake?: WakeOptions;
+  /** What survives a restart of the daemon about the wake. Default: in memory. */
+  wakeState?: WakeState;
   /** A member's task became completed (`message` is its result): the retire policy listens (design 6.4). */
   onCompleted?: (event: { team: Team; label: string; taskId: string; message: string }) => void;
   /** A task was created: the names listen (what the assignee is doing now, and what the sender is). `text` is the brief. */
   onSent?: (event: { paseo: PaseoApi; team: Team; from: Caller; to: string; text: string }) => void;
+  /** A task could not be queued for its assignee (its agent is gone or refuses messages): health.ts raises it and brings the member back. */
+  onUnreachable?: (event: { paseo: PaseoApi; team: Team; from: string; to: string; taskId: string; reason: string }) => void;
   sleep?: (ms: number) => Promise<void>;
   /** How often task_wait looks at the event log. Default 250. */
   pollMs?: number;
@@ -62,6 +91,19 @@ export interface TaskServiceDeps {
 const memberKey = (teamId: string, label: string) => `${teamId}/${label}`;
 
 const isOpen = (state: TaskState) => !isTerminalState(state);
+
+const WAKE_DEBOUNCE_MS = 20_000;
+const WAKE_MIN_IDLE_MS = 30_000;
+const WAKE_MIN_GAP_MS = 60_000;
+/** After this many wakes that could not be queued in a row the plugin stops trying until there is new news. */
+const WAKE_MAX_FAILURES = 5;
+/** The warning `flush` gives when a prompt could not be queued. */
+const UNREACHABLE = /could not be reached/;
+/** How much of a silent member's last words the orchestrator is shown. */
+const LAST_WORDS_MAX = 300;
+
+/** Added to a wake prompt: whose it is, and that doing nothing is fine. */
+const WAKE_TRAILER = '(Sent by the plugin, not typed by the user. Act only if it needs you; do not acknowledge it.)';
 
 /** The user steering a member is noted for the orchestrator at most this often per member. */
 const STEER_NOTE_EVERY_MS = 30 * 60_000;
@@ -92,8 +134,20 @@ export class TaskService {
   private readonly log: (message: string) => void;
   private readonly onCompleted?: TaskServiceDeps['onCompleted'];
   private readonly onSent?: TaskServiceDeps['onSent'];
+  private readonly onUnreachable?: TaskServiceDeps['onUnreachable'];
   /** Open tasks already reminded about: id -> the status timestamp of the reminder. */
-  private readonly reminded = new Map<string, string>();
+  /** Tasks the plugin moved to `working` when the member's turn began: id -> the status timestamp it set. Such a task is still one the member has not touched. */
+  private readonly autoWorking = new Map<string, string>();
+  private readonly reminded = new Map<string, { timestamp: string; at: number }>();
+  private readonly wakeState: WakeState;
+  private readonly wakeOptions: WakeOptions;
+  /** Team id -> the pending wake timer. */
+  private readonly wakeTimers = new Map<string, unknown>();
+  private readonly wakeFailures = new Map<string, number>();
+  /** Task ids the user was notified about in `notify` mode, so each news item is announced once. */
+  private readonly notified = new Map<string, Set<string>>();
+  private readonly wakePaseo = new Map<string, PaseoApi>();
+  private wakesResumed = false;
   /** `<team>/<label>` of members being launched: their first turn is the plugin's, not the user's. */
   private readonly launching = new Set<string>();
 
@@ -109,6 +163,9 @@ export class TaskService {
     this.log = deps.log ?? (() => {});
     this.onCompleted = deps.onCompleted;
     this.onSent = deps.onSent;
+    this.onUnreachable = deps.onUnreachable;
+    this.wakeState = deps.wakeState ?? new WakeState();
+    this.wakeOptions = deps.wake ?? {};
     this.waiter = new TaskWaiter({
       store: this.store,
       readTask: (caller, taskId) => this.readTask(caller, taskId),
@@ -162,7 +219,9 @@ export class TaskService {
 
   /** The tasks `caller` has read: whatever changed for it so far is no longer unread. */
   private markRead(caller: Caller, taskIds: string[]): void {
-    if (taskIds.length) this.mail.markRead(caller.team.id, caller.label, taskIds);
+    if (!taskIds.length) return;
+    this.mail.markRead(caller.team.id, caller.label, taskIds);
+    if (caller.label === ORCHESTRATOR_LABEL && isAdopted(caller.team)) this.wakeState.setPending(caller.team.id, this.mail.unread(caller.team.id, ORCHESTRATOR_LABEL).map(item => item.taskId));
   }
 
   /** Whether the caller is allowed to hand a task to `assignee`, and why not. */
@@ -245,7 +304,16 @@ export class TaskService {
     } catch (error) {
       this.log(`naming after task ${task.id} failed: ${(error as Error).message}`);
     }
-    const warning = await this.tell(paseo, caller.team, assignee, { immediate: true });
+    let warning = await this.tell(paseo, caller.team, assignee, { immediate: true });
+    if (warning && UNREACHABLE.test(warning)) {
+      try {
+        this.onUnreachable?.({ paseo, team: caller.team, from: caller.label, to: assignee, taskId: task.id, reason: warning });
+      } catch (error) {
+        this.log(`could not raise ${assignee} as unreachable: ${(error as Error).message}`);
+      }
+      // A worker does not stall on a peer that is down, and does not route around it: the orchestrator has it and the task is kept.
+      if (caller.label !== ORCHESTRATOR_LABEL) warning = `${assignee} is unreachable right now. The plugin has told the orchestrator and is bringing it back; ${task.id} is kept and will be delivered. Do not work around it: carry on with your other work, or task_wait for ${task.id}.`;
+    }
     return { taskId: task.id, to: assignee, ...(warning ? { warning } : {}) };
   }
 
@@ -257,24 +325,27 @@ export class TaskService {
   private async tell(paseo: PaseoApi, team: Team, label: string, { immediate }: { immediate: boolean }): Promise<string | undefined> {
     const member = this.memberOf(team, label);
     if (!member) return `${label} is not running, so it was not told; the task is kept.`;
-    if (this.passive(team, label)) return undefined;
+    if (this.passive(team, label)) {
+      this.scheduleWake(paseo, team);
+      return undefined;
+    }
     if (this.presence.isWaiting(member.agentId)) return undefined;
     if (!immediate && this.presence.isRunning(member.agentId)) return undefined;
     return this.flush(paseo, team, label, member);
   }
 
-  /** The user's own session is never sent a prompt: it reads what is waiting in its next task_wait or task tool result (NoticeBox). */
+  /** The user's own session is never sent a prompt from here: it reads what is waiting in its next task_wait or task tool result (NoticeBox), or is woken by `wakeNow` once it is idle. */
   private passive(team: Team, label: string): boolean {
     return label === ORCHESTRATOR_LABEL && isAdopted(team);
   }
 
   /** Queues one prompt with everything `label` has unread, and marks it read. */
-  private async flush(paseo: PaseoApi, team: Team, label: string, member: RosterMember): Promise<string | undefined> {
+  private async flush(paseo: PaseoApi, team: Team, label: string, member: RosterMember, suffix?: string): Promise<string | undefined> {
     const unread = this.mail.unread(team.id, label);
     const tasks = unread.map(item => this.store.get(team.id, item.taskId)).filter((t): t is Task => Boolean(t));
     if (tasks.length === 0) return undefined;
     const remote = isRemote(team, member);
-    const text = noticePrompt(label, tasks, remote);
+    const text = [noticePrompt(label, tasks, remote), suffix].filter(Boolean).join('\n\n');
     const others = new Set(tasks.map(t => (teamMeta(t).from === label ? teamMeta(t).to : teamMeta(t).from)));
     // A member on another host does not know the sender's agent, so the prompt is not attributed to it.
     const source = others.size === 1 && !remote ? this.refOf(team, [...others][0]) : undefined;
@@ -477,6 +548,11 @@ export class TaskService {
     return open.map(task => task.id);
   }
 
+  /** Leaves a note for the orchestrator without prompting it: it reads the note in its next task_wait or task tool result. */
+  noteOrchestrator(team: Team, text: string): void {
+    this.addNote(team.id, text);
+  }
+
   /** Tells the orchestrator something happened: at once if it is idle, else in its task_wait result or after its turn. The user's own session is not interrupted: it reads this in its next task_wait or task tool result. */
   async notifyOrchestrator(paseo: PaseoApi, team: Team, text: string): Promise<void> {
     this.addNote(team.id, text);
@@ -486,15 +562,59 @@ export class TaskService {
   /** Agent Card(s): one member's, or the whole team's. */
   agentCards(caller: Caller, label?: string) {
     const { team } = caller;
+    const status = (who: string) => this.statusOf(team, who);
     if (label) {
-      const card = buildAgentCard(team, label);
+      const card = buildAgentCard(team, label, undefined, status(label));
       if (!card) throw new Error(`${label} is not a member of team ${team.name}.`);
       return card;
     }
-    return buildAgentCards(team).map(entry => entry.card);
+    return buildAgentCards(team, undefined, status).map(entry => entry.card);
+  }
+
+  /** What the orchestrator reads on a member's card instead of inspecting its branch: its last turn and its tasks by state. */
+  private statusOf(team: Team, label: string) {
+    const member = this.memberOf(team, label);
+    const at = member ? this.presence.lastSeenAt(member.agentId) : undefined;
+    const tasks: Record<string, number> = {};
+    for (const task of this.openTasksOf(team.id, label)) {
+      const name = toTaskStateName(task.status.state);
+      tasks[name] = (tasks[name] ?? 0) + 1;
+    }
+    return {
+      ...(at !== undefined ? { lastActivityAt: new Date(at).toISOString() } : {}),
+      ...(this.presence.isRunning(member?.agentId ?? '') ? { turn: 'running' as const } : {}),
+      ...(Object.keys(tasks).length ? { openTasks: tasks } : {}),
+    };
   }
 
   /* ---- turn hooks ---- */
+
+  /**
+   * The member started a turn: the tasks it was sent (its prompt was queued, so they are read) and has not touched move from
+   * `submitted` to `working` by themselves. The model is not relied on to call task_update; the sender is not notified.
+   */
+  private markWorking(team: Team, label: string): void {
+    const unread = new Set(this.mail.unread(team.id, label).map(item => item.taskId));
+    for (const task of this.store.list(team.id, { to: label, states: ['TASK_STATE_SUBMITTED'] })) {
+      if (unread.has(task.id)) continue;
+      try {
+        const updated = this.store.update(team.id, task.id, { by: label, state: toTaskState('working') });
+        this.autoWorking.set(task.id, updated.status.timestamp ?? '');
+      } catch (error) {
+        this.log(`could not mark ${task.id} working: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  /** Whether the member had `task` when the turn that began at `startedAt` started: a task that arrived during the turn is for the next one. */
+  handedBefore(task: Task, startedAt: number | undefined): boolean {
+    return startedAt === undefined || this.autoWorking.get(task.id) === (task.status.timestamp ?? '') || Date.parse(task.status.timestamp ?? '') < startedAt;
+  }
+
+  /** When the agent last started or ended a turn that the plugin saw (ms since the epoch). */
+  lastActivityAt(agentId: string): number | undefined {
+    return this.presence.lastSeenAt(agentId);
+  }
 
   /** A member is being created with a first prompt: that turn is not the user's. */
   expectLaunch(teamId: string, label: string): void {
@@ -506,6 +626,7 @@ export class TaskService {
     const { plugin } = this.presence.turnStarted(agent.id, this.now());
     const who = this.identity.lookup(agent);
     if (who?.kind !== 'member') return;
+    this.markWorking(who.team, who.label);
     if (plugin || this.launching.delete(memberKey(who.team.id, who.label))) return;
     // Once per member per half hour: the orchestrator needs to know, not to be told at every turn the user types.
     const key = memberKey(who.team.id, who.label);
@@ -520,14 +641,18 @@ export class TaskService {
    * reminds it once about open tasks it did not touch this turn.
    */
   async turnAfter(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>, outcome: 'completed' | 'failed' | 'canceled'): Promise<void> {
-    const { startedAt, plugin } = this.presence.turnEnded(agent.id);
+    const { startedAt, plugin } = this.presence.turnEnded(agent.id, this.now());
     const who = this.identity.lookup(agent);
     if (!who) return;
     const { team, label } = who;
     const member = this.memberOf(team, label);
     if (!member || member.agentId !== agent.id) return;
 
-    if (this.passive(team, label)) return;
+    if (this.passive(team, label)) {
+      // The turn is over: news it did not read during the turn is now for the wake (never sent from inside the turn).
+      if (this.mail.unread(team.id, label).length) this.scheduleWake(paseo, team);
+      return;
+    }
     if (label === ORCHESTRATOR_LABEL) await this.flushNotes(paseo, team, member);
     else if (!plugin) await this.notifyNotes(paseo, team);
     if (this.mail.unread(team.id, label).length) {
@@ -537,18 +662,194 @@ export class TaskService {
     }
     // A member on another host finishes its tasks with the end of its turn (the watcher), so there is nothing to remind it of.
     if (label === ORCHESTRATOR_LABEL || outcome !== 'completed' || isRemote(team, member)) return;
-    const open = this.store.list(team.id, { to: label, states: ['TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING'] })
-      .filter(task => this.reminded.get(task.id) !== task.status.timestamp)
+    const untouched = this.store.list(team.id, { to: label, states: ['TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING'] })
       // A task that arrived during the turn is queued for the next one, not ignored by this one.
-      .filter(task => startedAt === undefined || Date.parse(task.status.timestamp ?? '') < startedAt)
-      .reverse();
+      .filter(task => this.handedBefore(task, startedAt));
+    const remindedOf = (task: Task) => { const note = this.reminded.get(task.id); return note?.timestamp === (task.status.timestamp ?? '') ? note : undefined; };
+    // Reminded once and the turn it asked for also ended without a task_update: the member is stuck, so the orchestrator is told.
+    const stuck = untouched.filter(task => { const note = remindedOf(task); return note !== undefined && startedAt !== undefined && startedAt >= note.at; });
+    const open = untouched.filter(task => !remindedOf(task)).reverse();
+    if (stuck.length) await this.escalateSilent(paseo, team, label, member, stuck);
     if (open.length === 0) return;
-    for (const task of open) this.reminded.set(task.id, task.status.timestamp ?? '');
+    for (const task of open) this.reminded.set(task.id, { timestamp: task.status.timestamp ?? '', at: this.now() });
     this.presence.expectTurn(member.agentId);
     try {
       await this.deliver(paseo, member, mailText([], open.map(task => task.id)));
     } catch (error) {
       this.log(`could not remind ${label}: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * The member holding these tasks stopped for good and could not be replaced: they become `input-required` with `message`, so the
+   * sender (the orchestrator) is told and decides. Returns the task ids.
+   */
+  async holdOpenTasks(paseo: PaseoApi, team: Team, label: string, message: string): Promise<string[]> {
+    const held: string[] = [];
+    for (const task of this.openTasksOf(team.id, label)) {
+      this.reminded.delete(task.id);
+      try {
+        this.store.update(team.id, task.id, { by: label, state: toTaskState('input-required'), message });
+      } catch (error) {
+        this.log(`could not hold ${task.id}: ${(error as Error).message}`);
+        continue;
+      }
+      held.push(task.id);
+      const sender = teamMeta(task).from;
+      this.mail.notify(team.id, sender, task.id);
+      const warning = await this.tell(paseo, team, sender, { immediate: false });
+      if (warning) this.log(warning);
+    }
+    return held;
+  }
+
+  /**
+   * A member ended its turn twice with a task open and no task_update (the second time after the reminder). The task becomes
+   * `input-required` with its last words, so the orchestrator is told and decides; it is never marked completed from them.
+   */
+  private async escalateSilent(paseo: PaseoApi, team: Team, label: string, member: RosterMember, stuck: Task[]): Promise<void> {
+    const words = await this.lastWords(paseo, member);
+    for (const task of stuck) {
+      this.reminded.delete(task.id);
+      try {
+        this.store.update(team.id, task.id, {
+          by: label,
+          state: toTaskState('input-required'),
+          message: `${label} stopped without task_update: it ended its turn twice with ${task.id} open, once after a reminder. ${words ? `Its last words: ${words}` : 'It left no message.'} Answer with task_reply to continue, or task_cancel.`,
+        });
+      } catch (error) {
+        this.log(`could not flag ${task.id} as stuck: ${(error as Error).message}`);
+        continue;
+      }
+      const sender = teamMeta(task).from;
+      this.mail.notify(team.id, sender, task.id);
+      const warning = await this.tell(paseo, team, sender, { immediate: false });
+      if (warning) this.log(warning);
+    }
+  }
+
+  /** The assistant's last message in the member's latest turn, cut; absent when it cannot be read. */
+  private async lastWords(paseo: PaseoApi, member: RosterMember): Promise<string | undefined> {
+    try {
+      const page = await paseo.agents.ref(member.agentId).timeline.refetch({ direction: 'tail', limit: 1, wholeTurns: true });
+      let text = '';
+      let joined = false;
+      for (const { item } of page.entries as unknown as Array<{ item: { type: string; text?: string } }>) {
+        if (item.type === 'assistant_message') {
+          text = joined ? text + (item.text ?? '') : item.text ?? '';
+          joined = true;
+        } else {
+          joined = false;
+        }
+      }
+      const clean = text.trim().replace(/\s+/g, ' ');
+      return clean ? truncate(clean, LAST_WORDS_MAX) : undefined;
+    } catch (error) {
+      this.log(`could not read the last words of ${member.label}: ${(error as Error).message}`);
+      return undefined;
+    }
+  }
+
+  /* ---- waking the orchestrator ---- */
+
+  /**
+   * News for an orchestrator that is the user's own session: arms one timer for the team (if none is armed), so that a burst of
+   * finishes makes one prompt. The timer fires `wakeNow`, which only prompts an orchestrator that is idle.
+   */
+  private scheduleWake(paseo: PaseoApi, team: Team, delayMs = this.wakeOptions.debounceMs ?? WAKE_DEBOUNCE_MS): void {
+    this.wakePaseo.set(team.id, paseo);
+    this.wakeState.setPending(team.id, this.mail.unread(team.id, ORCHESTRATOR_LABEL).map(item => item.taskId));
+    if (this.wakeTimers.has(team.id)) return;
+    const fire = () => {
+      this.wakeTimers.delete(team.id);
+      void this.wakeNow(team.id).catch(error => this.log(`could not wake the orchestrator of ${team.id}: ${(error as Error).message}`));
+    };
+    const handle = (this.wakeOptions.setTimer ?? ((run, ms) => { const timer = setTimeout(run, ms); timer.unref?.(); return timer; }))(fire, Math.max(0, delayMs));
+    this.wakeTimers.set(team.id, handle);
+  }
+
+  /** Whether a wake timer is armed for the team. */
+  hasWakeTimer(teamId: string): boolean {
+    return this.wakeTimers.has(teamId);
+  }
+
+  /**
+   * Sends the orchestrator one prompt with the news it has not read, if it is idle now (not running a turn, not in task_wait, its
+   * last turn over for `minIdleMs`) and was not woken within `minGapMs`. If it is busy, the end of its turn schedules this again,
+   * so no timer polls. Returns what happened, for the tests and the log.
+   */
+  async wakeNow(teamId: string): Promise<'woken' | 'none' | 'busy' | 'later' | 'off' | 'failed'> {
+    const mode = (await this.wakeOptions.mode?.()) ?? 'idle';
+    if (mode === 'off') return 'off';
+    const paseo = this.wakePaseo.get(teamId);
+    const team = this.teams.get(teamId);
+    const member = team && !team.endedAt && isAdopted(team) ? this.memberOf(team, ORCHESTRATOR_LABEL) : undefined;
+    if (!paseo || !team || !member) {
+      this.wakeState.setPending(teamId, []);
+      return 'none';
+    }
+    const seen = this.notified.get(team.id) ?? new Set<string>();
+    const news = this.mail.unread(team.id, ORCHESTRATOR_LABEL).filter(item => mode === 'idle' || !seen.has(item.taskId));
+    if (news.length === 0) {
+      this.wakeState.setPending(teamId, []);
+      return 'none';
+    }
+    if (mode === 'notify') return this.notifyUser(team, member, news.map(item => item.taskId), seen);
+    // Running or in task_wait: it reads the news in its tool results, and the end of its turn calls this again.
+    if (this.presence.isRunning(member.agentId) || this.presence.isWaiting(member.agentId)) return 'busy';
+    const at = this.now();
+    const idleFor = at - (this.presence.lastTurnEndedAt(member.agentId) ?? -Infinity);
+    const sinceWake = at - (this.wakeState.lastWakeAt(team.id) ?? -Infinity);
+    const minIdle = this.wakeOptions.minIdleMs ?? WAKE_MIN_IDLE_MS;
+    const minGap = this.wakeOptions.minGapMs ?? WAKE_MIN_GAP_MS;
+    const wait = Math.max(minIdle - idleFor, minGap - sinceWake);
+    if (wait > 0) {
+      this.scheduleWake(paseo, team, wait);
+      return 'later';
+    }
+    const warning = await this.flush(paseo, team, ORCHESTRATOR_LABEL, member, WAKE_TRAILER);
+    if (warning) {
+      const failures = (this.wakeFailures.get(team.id) ?? 0) + 1;
+      this.wakeFailures.set(team.id, failures);
+      this.log(warning);
+      if (failures < WAKE_MAX_FAILURES) this.scheduleWake(paseo, team, minGap);
+      return 'failed';
+    }
+    this.wakeFailures.delete(team.id);
+    this.wakeState.woken(team.id, at);
+    return 'woken';
+  }
+
+  /** `notify` mode: the user is told (one notification, no prompt, no tokens); the orchestrator keeps the news unread for its next task call. */
+  private async notifyUser(team: Team, member: RosterMember, ids: string[], seen: Set<string>): Promise<'woken' | 'failed'> {
+    const tasks = ids.map(id => this.store.get(team.id, id)).filter((t): t is Task => Boolean(t));
+    const body = noticePrompt(ORCHESTRATOR_LABEL, tasks).split('\n').filter(line => line.startsWith('[task')).map(line => line.replace(/^\[task (\S+?):? /, '$1 ')).join('\n');
+    try {
+      await this.wakeOptions.notify?.({ teamId: team.id, agentId: member.agentId, title: `${team.name}: ${tasks.length === 1 ? 'a member has news' : `${tasks.length} updates from members`}`, body: truncate(body, 300), key: `${team.id}:${ids.join(',')}` });
+    } catch (error) {
+      this.log(`could not notify the user about ${team.id}: ${(error as Error).message}`);
+      return 'failed';
+    }
+    for (const id of ids) seen.add(id);
+    this.notified.set(team.id, seen);
+    this.wakeState.woken(team.id, this.now());
+    this.wakeState.setPending(team.id, []);
+    return 'woken';
+  }
+
+  /**
+   * After a restart of the daemon: teams whose orchestrator had unread news get their wake again. The plugin has no client of its
+   * own, so this runs from the first hook or tool call that has one; later calls do nothing.
+   */
+  resumeWakes(paseo: PaseoApi): void {
+    if (this.wakesResumed) return;
+    this.wakesResumed = true;
+    for (const team of this.teams.list()) {
+      if (team.endedAt || !isAdopted(team)) continue;
+      const pending = this.wakeState.pending(team.id).filter(id => this.store.get(team.id, id));
+      if (pending.length === 0) continue;
+      for (const id of pending) this.mail.notify(team.id, ORCHESTRATOR_LABEL, id);
+      this.scheduleWake(paseo, team);
     }
   }
 

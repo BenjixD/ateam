@@ -43,6 +43,11 @@ export interface CharterMember {
   /** Absent: the orchestrator's provider. */
   agent?: AgentProvider;
   worktree: boolean;
+  /**
+   * The git repository its worktree is made from (`~` allowed). Absent: the charter's `repo`, else the team's directory, which
+   * for an adopted team is not a repository. Approved with the team: `launch_member` takes no repository of its own.
+   */
+  repo?: string;
   /** Ids this member reviews or challenges. */
   checks: string[];
   /** Ids it may message directly besides the orchestrator and its reviewer links (`linksOf`); the pair is symmetric. Absent: none. */
@@ -87,6 +92,8 @@ export interface Charter {
   externalRead: string[];
   /** Where the communicator may post; absent or empty: it only drafts. */
   destinations?: Destinations;
+  /** The repository that members' worktrees are made from, unless the member names its own (`repo` of a charter member). */
+  repo?: string;
   /** The template's text before its first member, copied as the team rules. */
   rules?: string;
   /** What the orchestrator changed from the template, one line each. */

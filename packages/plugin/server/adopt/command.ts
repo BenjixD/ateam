@@ -7,10 +7,12 @@ import { TeamStore } from '../team/store';
 import { activate, unbind } from './activate';
 import { adoptTeam, type AdoptOutcome } from './adopt';
 import { attachTeam, type AttachOutcome } from './attach';
+import { lockHeld } from './lock';
 import { migrateTeams, type MigrateResult } from './migrate';
 import { connectPaseo } from './paseo';
+import { proceed } from './proceed';
 import { readSession } from './session';
-import { SESSION_ID } from './ids';
+import { SESSION_ID, teamIdForSession } from './ids';
 import type { Check } from './verify';
 
 export interface CliResult {
@@ -33,31 +35,42 @@ export interface CommandContext {
 const adoptStore = (env: NodeJS.ProcessEnv = process.env) => new TeamStore(teamsDir(env));
 
 /** Starts `team activate` detached, so it outlives the turn that asked for it; it logs to `<team folder>/activate.log`. */
-function spawnActivation(ctx: CommandContext, teamId: string, options: { sendRequest: boolean; unbind?: boolean }): void {
-  if (!ctx.bundle) return;
+function spawnActivation(ctx: CommandContext, teamId: string, options: { sendRequest: boolean; unbind?: boolean; proceed?: boolean }): boolean {
+  if (!ctx.bundle) return false;
   const folder = adoptStore(ctx.env).folder(teamId);
   mkdirSync(folder, { recursive: true });
   const log = openSync(join(folder, 'activate.log'), 'a');
   try {
-    spawn(process.execPath, [ctx.bundle, 'team', options.unbind ? 'unbind' : 'activate', teamId, '--url', ctx.url, ...(options.sendRequest || options.unbind ? [] : ['--no-request'])], {
+    spawn(process.execPath, [ctx.bundle, 'team', options.proceed ? 'proceed' : options.unbind ? 'unbind' : 'activate', teamId, '--url', ctx.url, ...(options.sendRequest || options.unbind || options.proceed ? [] : ['--no-request'])], {
       detached: true, stdio: ['ignore', log, log], env: ctx.env,
     }).unref();
   } finally {
     closeSync(log);
   }
+  return true;
 }
 
 const failedChecks = (checks: Check[]) => checks.filter(c => !c.ok).map(c => `  - ${c.name}${c.detail ? ` (${c.detail})` : ''}`);
 const notChecked = (checks: Check[]) => checks.filter(c => c.notChecked).map(c => `  - ${c.name}: ${c.notChecked}`);
 
-export function describeAdopt(outcome: AdoptOutcome): string {
+export function describeAdopt(outcome: AdoptOutcome, options: { helper?: boolean } = {}): string {
+  if (outcome.status === 'move-needed' && options.helper) {
+    return [
+      `team: ${outcome.teamId}`,
+      `folder: ${outcome.directory}`,
+      `Team ${outcome.teamId} is prepared. One thing is left for you, and the rest happens by itself:`,
+      `1. In this turn, call the opencode session.move tool with directory "${outcome.directory}" (in execute: \`await tools.opencode.session.move({ directory: ${JSON.stringify(outcome.directory)} })\`) and do nothing that depends on the new folder in that call. The move takes effect when this turn ends.`,
+      '2. End this turn with one short line to the user, for example: "Moving into the team folder; the team continues by itself in a moment. If nothing happens in about a minute, say continue." Do not run `agent-teams team adopt` again unless the user says continue: a helper is already waiting for the move, imports the session and sends you the request, with no message from the user.',
+      '',
+    ].join('\n');
+  }
   if (outcome.status === 'move-needed') {
     return [
       `team: ${outcome.teamId}`,
       `folder: ${outcome.directory}`,
       `Team ${outcome.teamId} is prepared. Two things are left:`,
       `1. In this turn, call the opencode session.move tool with directory "${outcome.directory}" (in execute: \`await tools.opencode.session.move({ directory: ${JSON.stringify(outcome.directory)} })\`) and do nothing that depends on the new folder in that call. The move takes effect when this turn ends.`,
-      '2. End this turn with one short line to the user. In your next turn run `agent-teams team adopt` again, with no arguments: it continues from here.',
+      '2. End this turn with one short line to the user, saying that the team continues when they write next. In that next turn run `agent-teams team adopt` again, with no arguments: it continues from here.',
       '',
     ].join('\n');
   }
@@ -102,13 +115,22 @@ export async function runAdopt(args: AdoptArgs, ctx: CommandContext): Promise<Cl
   const sessionId = sessionOf(args.session, ctx.env);
   if (!sessionId) return { code: 2, err: `${NO_SESSION}\n` };
   if (!SESSION_ID.test(sessionId)) return { code: 2, err: `"${sessionId}" is not an opencode session id (ses_...)\n` };
+  const store = adoptStore(ctx.env);
+  const teamId = teamIdForSession(sessionId);
+  // The helper from run 1 is waiting for the move or finishing the import: running the steps here as well would race it.
+  if (ctx.bundle && lockHeld(store.folder(teamId))) {
+    const out = `Team ${teamId}: a helper is already continuing the adoption (log: ${join(store.folder(teamId), 'activate.log')}). End your turn and run nothing else; if nothing has happened after a minute, run this again.\n`;
+    return { code: 3, out, json: { status: 'in-progress', teamId } };
+  }
   try {
     const outcome = await adoptTeam({
-      readSession, connect: () => connectPaseo(ctx.url), store: adoptStore(ctx.env),
-      scheduleActivation: teamId => spawnActivation(ctx, teamId, { sendRequest: true }),
+      readSession, connect: () => connectPaseo(ctx.url), store,
+      scheduleActivation: id => { spawnActivation(ctx, id, { sendRequest: true }); },
     }, { sessionId, template: args.template, task: args.task, name: args.name, dir: args.dir, allowDir: args.allowDir, cwd: ctx.cwd, env: ctx.env });
     const failed = outcome.status !== 'move-needed' && outcome.checks.some(c => !c.ok);
-    return { code: outcome.status === 'move-needed' ? 3 : failed ? 1 : 0, out: describeAdopt(outcome), json: outcome };
+    // Run 1: the helper waits for the move and does run 2 and the activation, so the user does not have to write again.
+    const helper = outcome.status === 'move-needed' && spawnActivation(ctx, outcome.teamId, { sendRequest: true, proceed: true });
+    return { code: outcome.status === 'move-needed' ? 3 : failed ? 1 : 0, out: describeAdopt(outcome, { helper }), json: outcome };
   } catch (error) {
     return { code: 1, err: `${safeMessage(error)}\n` };
   }
@@ -126,6 +148,15 @@ export async function runAttach(args: { team?: string; session?: string }, ctx: 
   } catch (error) {
     return { code: 1, err: `${safeMessage(error)}\n` };
   }
+}
+
+/** The detached helper `team proceed <id>`, started by adopt run 1: waits for the session to move into the team's folder, imports it and activates it. */
+export async function runProceed(args: { team?: string }, ctx: CommandContext): Promise<CliResult> {
+  if (!args.team) return { code: 2, err: 'Usage: agent-teams team proceed <team id>\n' };
+  const stamp = (m: string) => process.stdout.write(`${new Date().toISOString()} ${m}\n`);
+  const result = await proceed({ store: adoptStore(ctx.env), readSession, connect: () => connectPaseo(ctx.url), teamId: args.team, env: ctx.env, log: stamp });
+  stamp(result);
+  return { code: result === 'adopted' || result === 'already-adopted' || result === 'busy' ? 0 : 1 };
 }
 
 /** The detached helper (`team activate <id>`): waits for idle, reloads, sends the request. Quiet; its log is activate.log. */

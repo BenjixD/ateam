@@ -41,7 +41,7 @@ export async function planWorktree(input: PlanInput, git: Git = runGit): Promise
   const label = slugify(input.label);
   if (!label) throw new Error('A worktree needs a label: it names the directory and the branch.');
   const directory = resolve(expandHome(input.directory));
-  if (!existsSync(directory) || !statSync(directory).isDirectory()) throw new Error(`The team's directory does not exist or is not a directory: ${directory}`);
+  if (!existsSync(directory) || !statSync(directory).isDirectory()) throw new Error(`The directory ${directory} does not exist or is not a directory.`);
 
   const top = await git(directory, ['rev-parse', '--show-toplevel']);
   const common = await git(directory, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
@@ -74,6 +74,39 @@ export async function planWorktree(input: PlanInput, git: Git = runGit): Promise
     return { repo, base, ...name, existing: false };
   }
   throw new Error(`No worktree for ${label}: ${reasons.join('; ')}.${project ? '' : ' (Without a project name there is no second name to try.)'} Use another label, or remove what is in the way.`);
+}
+
+/**
+ * The directory a charter member's worktree is made from: its own `repo`, else the charter's, else the team's directory (a repository
+ * only for a team started in one; an adopted team's folder is not).
+ */
+export function worktreeSource(member: { repo?: string }, charter: { repo?: string } | undefined, teamDirectory: string): string {
+  const repo = member.repo ?? charter?.repo;
+  return repo ? resolve(expandHome(repo)) : teamDirectory;
+}
+
+/** Why `planWorktree` failed, and, when the directory it used was the team's own, what to set. */
+export function explainWorktreeError(error: unknown, source: string, teamDirectory: string, label: string): Error {
+  const message = (error as Error).message;
+  if (source !== teamDirectory) return error as Error;
+  return new Error(`${message} Name the repository ${label}'s worktree is made from: \`repo: <path>\` on the member or the team in the template (the charter is approved with it), or launch ${label} with worktree: false.`);
+}
+
+/**
+ * What would stop a worktree member of the charter from launching, one line each: run it before the charter is recorded, so a
+ * wrong repository is found while the user is still being asked, not at the launch after their yes. Empty: all can launch.
+ */
+export async function worktreeProblems(charter: { repo?: string; members: Array<{ id: string; repo?: string; worktree: boolean; host?: string }> }, input: { teamDirectory: string; project: string }, git: Git = runGit): Promise<string[]> {
+  const problems: string[] = [];
+  for (const member of charter.members.filter(m => m.worktree && !m.host)) {
+    const source = worktreeSource(member, charter, input.teamDirectory);
+    try {
+      await planWorktree({ directory: source, label: member.id, project: input.project }, git);
+    } catch (error) {
+      problems.push(`${member.id}: ${explainWorktreeError(error, source, input.teamDirectory, member.id).message}`);
+    }
+  }
+  return problems;
 }
 
 /**
