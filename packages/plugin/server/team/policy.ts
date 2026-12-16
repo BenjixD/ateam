@@ -43,7 +43,7 @@ export type RequestClass =
   | { kind: 'gh-write' }
   /** A request the provider only raises because the plugin made it ask (opencode's reads): never the user's business. */
   | { kind: 'quiet' }
-  /** A read-only shell command (`git status`, `gh pr view`) or a read tool of iterm-mcp: the orchestrator's safe list. */
+  /** A read-only shell command (`git log --oneline --no-show-signature`, `gh pr view`) or a read tool of iterm-mcp: the orchestrator's safe list. */
   | { kind: 'safe-read'; what: 'shell' | 'iterm' }
   /** Everything else the provider asked about: a shell command, an edit, a directory outside the workspace, another MCP tool. */
   | { kind: 'action'; what: 'shell' | 'edit' | 'external-directory' | 'mcp' | 'other' };
@@ -82,26 +82,35 @@ interface Grammar {
 }
 
 const GIT_VALUE = '[\\w@%+:,./~^-]+';
-const diffFlags: readonly RegExp[] = [
-  /^--(?:stat|shortstat|numstat|name-only|name-status|oneline|graph|decorate|all|no-color|cached|staged|porcelain|short|branch|patch|no-patch|merges|no-merges|first-parent|reverse|follow|abbrev-commit|no-abbrev-commit|check|summary|raw|compact-summary|full-index|binary|minimal|histogram|patience|ignore-space-change|ignore-all-space|cc|no-renames|topo-order|date-order|no-walk|tags|remotes|root|dirstat|ignored|long|no-ext-diff|no-textconv|left-right|cherry-pick|boundary|stat-width|patch-with-stat|show-stash|ahead-behind|no-ahead-behind)$/,
-  new RegExp(`^--(?:max-count|since|until|after|before|author|committer|grep|format|pretty|date|diff-filter|stat|abbrev|unified|color|word-diff|untracked-files|find-renames|relative|decorate|skip)=${GIT_VALUE}$`),
+
+/**
+ * What `git log` may take. Each of these was run against a repository whose config names a program for everything that can
+ * name one (`core.fsmonitor`, `diff.<driver>.textconv`, `diff.external`, `gpg.program` with `log.showSignature`, `format.pretty`
+ * and `pretty.<name>` with `%G`, `core.pager`), and none of them ran one. Patches, `--stat`, `-S`/`-G` (textconv) and `--format`
+ * (`%G` runs gpg) are left out. The two flags every `git log` must carry are in `safeGitLog`.
+ */
+const LOG_FLAGS: readonly RegExp[] = [
+  /^--(?:graph|decorate|all|no-color|merges|no-merges|first-parent|reverse|follow|abbrev-commit|no-abbrev-commit|topo-order|date-order|tags|remotes|root|name-only|name-status)$/,
+  new RegExp(`^--(?:max-count|since|until|after|before|author|committer|grep|date|diff-filter|decorate|abbrev|skip)=${GIT_VALUE}$`),
   /^-\d+$/,
-  /^-[pbswuvaqnUMCx]\d*$/,
   /^--$/,
 ];
+const LOG_FORMAT = /^(?:--oneline|--pretty=(?:oneline|short|medium|full|fuller|reference|raw|email))$/;
 
 const GIT: Record<string, Grammar> = {
-  status: { flags: diffFlags, operands: true },
-  log: { flags: diffFlags, operands: true },
-  diff: { flags: diffFlags, operands: true },
-  show: { flags: diffFlags, operands: true },
-  blame: { flags: [/^--(?:porcelain|line-porcelain|show-email|show-name|show-number|root)$/, /^-[wePflnsL]$/, /^--$/], operands: true },
-  describe: { flags: [/^--(?:tags|always|dirty|long|all|first-parent|contains)$/, /^--abbrev=\d+$/], operands: true },
+  describe: { flags: [/^--(?:tags|always|long|all|first-parent|contains)$/, /^--abbrev=\d+$/], operands: true },
   shortlog: { flags: [/^--(?:summary|numbered|email)$/, /^-[sne]$/, /^--$/], operands: true },
   'cat-file': { flags: [/^-[ptse]$/], operands: true },
-  'ls-files': { flags: [/^--(?:cached|others|ignored|exclude-standard|deleted|modified|stage|full-name|error-unmatch|abbrev)$/, /^-[cosdm]$/, /^--$/], operands: true },
-  'rev-parse': { flags: [/^--[a-z-]+$/], operands: true },
+  'rev-parse': { flags: [/^--(?:show-toplevel|show-prefix|show-cdup|git-dir|git-common-dir|absolute-git-dir|is-inside-work-tree|is-bare-repository|is-shallow-repository|abbrev-ref|symbolic-full-name|symbolic|verify|quiet|all|branches|tags|remotes)$/, /^--short(?:=\d+)?$/], operands: true },
 };
+
+/**
+ * `git log` with the two flags that close the config paths to a program: `--no-show-signature` (`log.showSignature` would run
+ * `gpg.program` on a signed commit) and an explicit built-in format (the default comes from `format.pretty`, which can hold `%G`).
+ */
+function safeGitLog(args: string[]): boolean {
+  return args.includes('--no-show-signature') && args.some(a => LOG_FORMAT.test(a)) && matches({ flags: [...LOG_FLAGS, LOG_FORMAT, /^--no-show-signature$/], operands: true }, args);
+}
 
 const GIT_BRANCH_FLAGS = [/^(?:-a|-r|-v|-vv|--all|--remotes|--list|--show-current|--verbose)$/, /^--(?:contains|merged|no-merged|points-at)$/];
 
@@ -115,7 +124,7 @@ function safeGit(words: string[]): boolean {
   if (!sub) return false;
   if (sub === 'worktree') return args[0] === 'list' && args.slice(1).every(a => a === '--porcelain');
   if (sub === 'remote') return args.length === 0 || (args.length === 1 && args[0] === '-v');
-  if (sub === 'stash') return args[0] === 'list' && args.slice(1).every(a => diffFlags.some(f => f.test(a)) || !a.startsWith('-'));
+  if (sub === 'log') return safeGitLog(args);
   if (sub === 'branch') {
     const listing = args.some(a => /^--(?:list|contains|merged|no-merged|points-at)$/.test(a));
     return args.every(a => (a.startsWith('-') ? GIT_BRANCH_FLAGS.some(f => f.test(a)) : listing));
@@ -153,7 +162,7 @@ function matches(grammar: Grammar, args: readonly string[]): boolean {
 
 /**
  * Whether a shell command only reads: one simple command, matched word by word against a grammar per allowed command (git status,
- * log, diff, show and a few more; gh pr view/diff/list/status/checks, gh run view/list, gh repo view; pwd; ls). Every flag must be in
+ * log with a built-in format, describe, rev-parse and a few more; gh pr view/diff/list/status/checks, gh run view/list, gh repo view; pwd; ls). Every flag must be in
  * that command's list, so a flag nobody listed (`--output`, `-c`, `--ext-diff`, `--exec`, `--web`, `--show-token`) is refused, and
  * the words are plain: no quotes, globs, variables, chaining, pipes, redirection or substitution. Anything else is not safe.
  */

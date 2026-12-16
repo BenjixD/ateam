@@ -155,7 +155,7 @@ describe('who is asking comes from the team\'s record', () => {
     adopt();
     paseo.addAgent('a-orchestrator', { sessionId: 'ses_1' });
     const orchestrator = hookAgent({ id: 'a-orchestrator', provider: 'claude-team', metadata: {} });
-    expect((await policy.onPermission(paseo.api, orchestrator, claudeBash('git status')))?.action).toBe('allow');
+    expect((await policy.onPermission(paseo.api, orchestrator, claudeBash('git rev-parse HEAD')))?.action).toBe('allow');
     expect((await policy.onPermission(paseo.api, orchestrator, claudeBash('git push', 'r2')))?.action).toBe('user');
   });
 
@@ -164,7 +164,7 @@ describe('who is asking comes from the team\'s record', () => {
     adopt();
     paseo.addAgent('a-orchestrator', { sessionId: 'ses_elsewhere' });
     const imposter = hookAgent({ id: 'a-orchestrator', provider: 'claude-team', metadata: {} });
-    expect(await policy.onPermission(paseo.api, imposter, claudeBash('git status'))).toBeUndefined();
+    expect(await policy.onPermission(paseo.api, imposter, claudeBash('git rev-parse HEAD'))).toBeUndefined();
     expect(paseo.permissionResponses).toEqual([]);
   });
 
