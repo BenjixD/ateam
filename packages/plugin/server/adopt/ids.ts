@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 
 /** Frozen: changing it changes every adopted team's id. */
-export const TEAM_NAMESPACE = 'b7c1e3a2-5d4f-4a86-9c0e-3f6a1d2b8e47';
+const TEAM_NAMESPACE = 'b7c1e3a2-5d4f-4a86-9c0e-3f6a1d2b8e47';
 
 const bytesOf = (uuid: string) => Buffer.from(uuid.replace(/-/g, ''), 'hex');
 

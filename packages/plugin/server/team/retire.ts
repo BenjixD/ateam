@@ -18,7 +18,7 @@ import type { TeamStore } from './store';
 import type { WindowManager } from './windows';
 
 /** A blocked automatic retire is looked at again after this long. */
-export const RECHECK_MS = 60_000;
+const RECHECK_MS = 60_000;
 
 const PR_URL = /https?:\/\/[^\s)>\]]+\/pull\/\d+/;
 

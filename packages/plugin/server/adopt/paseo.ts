@@ -45,7 +45,7 @@ export interface AdoptPaseo {
   close(): Promise<void>;
 }
 
-export function toAgentInfo(agent: PaseoAgent): AgentInfo {
+function toAgentInfo(agent: PaseoAgent): AgentInfo {
   return {
     id: agent.id,
     provider: agent.provider,

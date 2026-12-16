@@ -24,7 +24,7 @@ const POLICY_PROVIDERS: readonly string[] = ['opencode', 'claude', 'codex'];
  * communicator, or any other member. An agent whose label the roster does not back (or no record at all) is an ordinary member,
  * the strictest role: it never gets the orchestrator's or the communicator's rules from what it says about itself.
  */
-export function roleOf(team: Team | undefined, principal: Principal | undefined): PolicyRole {
+function roleOf(team: Team | undefined, principal: Principal | undefined): PolicyRole {
   if (principal?.kind === 'orchestrator') return 'orchestrator';
   if (principal?.kind !== 'member') return 'member';
   const member = charterMemberOf(team?.charter, principal.label);

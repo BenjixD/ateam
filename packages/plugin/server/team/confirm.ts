@@ -16,7 +16,7 @@ const YES = /\b(yes|yep|yeah|yup|y|ok|okay|approve[ds]?|approval|go ahead|go for
 const NO = /^\s*(?:no|nope|nah|don'?t|do not|stop|wait|hold on|cancel|not yet)\b/i;
 
 /** Whether a message from the user reads as a yes (a "no ..." at the start wins over a "yes" later in it). */
-export const isYes = (text: string) => YES.test(text) && !NO.test(text);
+const isYes = (text: string) => YES.test(text) && !NO.test(text);
 
 interface Entry {
   item: { type: string; text?: string };

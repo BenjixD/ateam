@@ -20,7 +20,7 @@ export interface PaneRequest {
 }
 
 /** Whether the request is for the orchestrator's pane: the label is the title; iterm-mcp's own check reads the same word, trimmed and in any case. */
-export const isOrchestratorPane = (request: Pick<PaneRequest, 'title'>): boolean => request.title.trim().toLowerCase() === ORCHESTRATOR_LABEL;
+const isOrchestratorPane = (request: Pick<PaneRequest, 'title'>): boolean => request.title.trim().toLowerCase() === ORCHESTRATOR_LABEL;
 
 export interface WindowManagerOptions {
   run: CliRunner;

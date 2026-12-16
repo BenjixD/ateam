@@ -21,7 +21,7 @@ export function templatesDir(env: NodeJS.ProcessEnv = process.env, override?: st
 /** The templates the plugin has built in: file name to text. Generated from `templates/` into `builtin.ts` (`npm run gen:templates`). */
 export type BuiltinTemplates = Readonly<Record<string, string>>;
 
-export type TemplateSource = 'built-in' | 'yours' | 'yours, overrides built-in';
+type TemplateSource = 'built-in' | 'yours' | 'yours, overrides built-in';
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 

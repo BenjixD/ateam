@@ -22,7 +22,7 @@ export interface ResolveOptions {
 }
 
 /** How long a passed session check stands: the agent can be restarted on another session, so it is read again after this. */
-export const VERIFY_TTL_MS = 30_000;
+const VERIFY_TTL_MS = 30_000;
 
 export type AgentRef = Pick<PluginHookAgent, 'id' | 'metadata'>;
 

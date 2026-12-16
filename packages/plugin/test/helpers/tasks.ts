@@ -8,13 +8,13 @@ import { taskTools } from '../../server/team/taskTools';
 import { TeamStore } from '../../server/team/store';
 import { fakePaseo, hookAgent, type FakePaseo } from './fakes';
 
-export const PROJECT = 'Guess';
+const PROJECT = 'Guess';
 
 export const member = (id: string, extra: Partial<CharterMember> = {}): CharterMember => ({
   id, role: `${id} role`, worktree: false, checks: [], start: 'now', state: 'active', ...extra,
 });
 
-export const roster = (label: string, provider = 'opencode'): RosterMember => ({
+const roster = (label: string, provider = 'opencode'): RosterMember => ({
   label, serverId: 'srv_1', agentId: `a-${label}`, provider, addedAt: 'now',
 });
 

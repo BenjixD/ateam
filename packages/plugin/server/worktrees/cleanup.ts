@@ -11,7 +11,7 @@ export interface CleanupOptions {
   git?: Git;
 }
 
-export const isInside = (directory: string, parent: string): boolean => {
+const isInside = (directory: string, parent: string): boolean => {
   const dir = realPath(directory);
   const root = realPath(parent);
   return dir === root || dir.startsWith(root + sep);

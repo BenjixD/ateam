@@ -62,7 +62,7 @@ export interface TaskFilter {
 }
 
 /** The first line of `text`, cut to `max` characters with an ellipsis. */
-export function summarize(text: string, max = 120): string {
+function summarize(text: string, max = 120): string {
   const line = text.trim().split(/\r?\n/, 1)[0].trim();
   return line.length > max ? `${line.slice(0, Math.max(0, max - 1)).trimEnd()}…` : line;
 }

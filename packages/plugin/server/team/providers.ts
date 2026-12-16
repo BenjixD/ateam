@@ -4,10 +4,10 @@
 import type { PaseoApi } from '@getpaseo/client';
 
 /** The providers a team member can run on. */
-export const TEAM_BASES = ['opencode', 'claude', 'codex'] as const;
+const TEAM_BASES = ['opencode', 'claude', 'codex'] as const;
 export type TeamBase = (typeof TEAM_BASES)[number];
 
-export const TEAM_SUFFIX = '-team';
+const TEAM_SUFFIX = '-team';
 
 /**
  * Paseo 0.20.3's `orchestration` tool group (`BUILTIN_TOOL_METADATA` in the server): the tools that start, message and

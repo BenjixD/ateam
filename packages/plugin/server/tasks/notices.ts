@@ -5,9 +5,9 @@ import { firstLine } from '../shared/text';
 import { compactTask } from './views';
 
 /** A completion notice for the orchestrator is one line; `task_get` has the whole message. */
-export const COMPLETION_LINE_MAX = 160;
+const COMPLETION_LINE_MAX = 160;
 /** How long a `completed` message is asked to be (members are told this). */
-export const RESULT_MAX = 200;
+const RESULT_MAX = 200;
 /** `task_update` refuses a longer `completed` message. */
 export const RESULT_HARD_MAX = 600;
 const OTHER_LINE_MAX = 400;
@@ -25,7 +25,7 @@ function artifactLine(task: Task): string {
 }
 
 /** What one task means for `label`, as a short block of text: its newest message, who wrote it and what to do. */
-export function noticeFor(label: string, task: Task, remote?: boolean): string {
+function noticeFor(label: string, task: Task, remote?: boolean): string {
   const meta = teamMeta(task);
   const last = task.history?.length ? task.history[task.history.length - 1] : undefined;
   const text = messageText(last ?? task.status.message);
