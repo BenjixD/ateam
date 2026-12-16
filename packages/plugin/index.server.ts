@@ -12,9 +12,13 @@ import { amendTeamTool, approveTeamTool } from './server/team/tools';
 import { endTeamRpc, endTeamTool, resumeMemberTool, retireMemberTool } from './server/team/retireTools';
 import { Retirer } from './server/team/retire';
 import { Health } from './server/team/health';
+import { TeamNotes, TeamState } from './server/team/teamState';
+import { teamStateTool } from './server/team/teamStateTool';
+import { readTeamMeta } from './server/team/meta';
 import { type Deliver, queueDelivery, TaskService, TaskStore } from './server/tasks';
 import { NoticeBox } from './server/tasks/NoticeBox';
 import { WakeState } from './server/tasks/WakeState';
+import { CursorStore } from './server/tasks/CursorStore';
 import { RemoteHosts, RemoteWatcher } from './server/team/remote';
 import { withDryRun } from './server/team/dryRun';
 import { WindowManager } from './server/team/windows';
@@ -40,18 +44,22 @@ export default function contribute(server: PluginServerContext) {
   const notices = new NoticeBox(id => store.folder(id));
   let retirer: Retirer;
   let health: Health;
+  let state: TeamState;
+  const notes = new TeamNotes(id => store.folder(id));
   const hosts = new RemoteHosts();
   // A prompt for a member on a connected host goes through that host's client (design 6.5).
   const deliver: Deliver = async (paseo, target, text, source) => queueDelivery(await hosts.apiFor(paseo, target.serverId), target, text, source);
   const namer = new Namer({ log });
-  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, wake: { mode: async () => (await read()).wakeOrchestrator, notify: async ({ agentId, title, body, key }) => { await server.notifications.send({ title, body, key, open: { type: 'agent', agentId } }); } }, wakeState: new WakeState(id => store.folder(id)), log, onSent: event => { nameForTask(namer, event); health.taskSent(event.paseo, event.team.id); }, onUnreachable: ({ paseo, team, from, to, taskId, reason }) => { void health.unreachable(paseo, team.id, to, { from, taskId, reason }); }, onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) });
+  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, wake: { mode: async () => (await read()).wakeOrchestrator, notify: async ({ agentId, title, body, key }) => { await server.notifications.send({ title, body, key, open: { type: 'agent', agentId } }); } }, wakeState: new WakeState(id => store.folder(id)), cursors: new CursorStore(id => store.folder(id)), log, onSent: event => { nameForTask(namer, event); health.taskSent(event.paseo, event.team.id); state.touch(event.paseo, event.team.id); }, onUnreachable: ({ paseo, team, from, to, taskId, reason }) => { void health.unreachable(paseo, team.id, to, { from, taskId, reason }); }, onCompleted: ({ team, label, message }) => { retirer.noteCompleted(team, label, message); state.touch(undefined, team.id); } });
+  state = new TeamState({ store, tasks, notes, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
+  const touched = (paseo: Parameters<TeamState['touch']>[0], agent: { metadata?: unknown }) => { const meta = readTeamMeta(agent.metadata as never); if (meta) state.touch(paseo, store.idOf(meta.project)); };
   const permissions = new PermissionPolicy({ store, identity, notices, log });
   const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
   const watcher = new RemoteWatcher({ store, tasks, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log });
   const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };
   const launchDeps: LaunchDeps = { store, tasks, remote, templatesDir: folder, identity, health: { revive: (paseo, team, label) => health.revive(paseo, team, label) } };
   health = new Health({ store, tasks, windows, remote, launch: (paseo, team, input, options) => launchMember(paseo, launchDeps, team, input, options), busy: (teamId, label) => retirer.isBusy(teamId, label), log });
-  retirer = new Retirer({ store, tasks, windows, remote, namer, openPanes: async () => (await read()).openPanes, health, log });
+  retirer = new Retirer({ store, tasks, windows, remote, namer, openPanes: async () => (await read()).openPanes, health, notes, log });
   const dryRun = async () => (await read()).dryRun;
   const plugin = new TeamPlugin({
     store,
@@ -61,7 +69,7 @@ export default function contribute(server: PluginServerContext) {
     settings: read,
     templatesDir: folder,
     memberTools: () => taskTools(tasks).map(tool => withDryRun(tool, dryRun)),
-    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval), amendTeamTool(store, { replace: (paseo, team, label, why) => health.replaceNow(paseo, team, label, why, { strictModel: true }), impliedApproval: async () => (await read()).impliedApproval }, identity), launchMemberTool(launchDeps), agentCardTool(tasks), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
+    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval), amendTeamTool(store, { replace: (paseo, team, label, why) => health.replaceNow(paseo, team, label, why, { strictModel: true }), impliedApproval: async () => (await read()).impliedApproval }, identity), launchMemberTool(launchDeps), agentCardTool(tasks), teamStateTool(store, state, notes, identity), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
     log,
   });
 
@@ -79,13 +87,16 @@ export default function contribute(server: PluginServerContext) {
   server.addHook('agent.open.before', async ({ request }, { paseo }) => plugin.onOpenBefore(request, paseo));
   server.addHook('agent.create.after', async ({ agent }, { paseo, signal }) => {
     await safely('agent.create.after', () => plugin.onCreateAfter(agent, paseo, signal));
+    touched(paseo, agent);
   });
   server.addHook('agent.close.after', async ({ agent }, { paseo }) => {
     await safely('agent.close.after', async () => health.onClosed(paseo, agent));
     await safely('agent.close.after', () => plugin.onClosed(agent));
+    touched(paseo, agent);
   });
   server.addHook('agent.archive.after', async ({ agent }, { paseo }) => {
     await safely('agent.archive.after', () => plugin.onArchived(agent, paseo));
+    touched(paseo, agent);
   });
   server.handle(endTeamRpc, async ({ project }, { paseo }) => {
     const teamId = store.idOf(project);
@@ -104,6 +115,7 @@ export default function contribute(server: PluginServerContext) {
     await safely('wakes', async () => tasks.resumeWakes(paseo));
     await safely('agent.turn.after', () => tasks.turnAfter(paseo, agent, outcome.kind));
     await safely('agent.turn.after (retire)', () => retirer.onTurnEnd(paseo, agent));
+    touched(paseo, agent);
   });
   server.addHook('agent.permission.before', async ({ agent, request }, { paseo }) => {
     await safely('agent.permission.before', () => permissions.onPermission(paseo, agent, request));

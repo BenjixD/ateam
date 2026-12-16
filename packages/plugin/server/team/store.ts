@@ -60,6 +60,14 @@ export class TeamStore {
     return this.list().find(team => team.orchestrator?.agentId === agentId);
   }
 
+  /**
+   * The not ended team that has this agent on its roster under this label, whatever its metadata says about the team: a member
+   * started before teams were keyed by id carries the team's name (a slug that is not the folder of an adopted team's UUID).
+   */
+  findByMember(agentId: string, label: string): Team | undefined {
+    return this.list().find(team => !team.endedAt && team.members.some(m => m.agentId === agentId && m.label === label));
+  }
+
   save(team: Team): void {
     mkdirSync(this.folder(team.id), { recursive: true });
     writeFileAtomic(join(this.folder(team.id), 'team.json'), JSON.stringify(team, null, 2) + '\n');

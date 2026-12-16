@@ -7,7 +7,7 @@ import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { messageText } from '../protocol';
 import { agentName, type Namer, summarize } from './names';
-import { charterMemberOf, isRemote, retireOf, type ResumeInfo, type RosterMember, type Team, type WorktreeInfo } from '../projects';
+import { charterMemberOf, isRemote, linksOf, retireOf, type ResumeInfo, type RosterMember, type Team, type WorktreeInfo } from '../projects';
 import { ORCHESTRATOR_LABEL, oneSentence } from '../shared';
 import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
@@ -74,6 +74,8 @@ export interface RetirerDeps {
   remote?: RemoteSupport;
   /** Runs `fn` after `ms`; returns a cancel. Default: an unreferenced timer. */
   schedule?: (fn: () => void, ms: number) => () => void;
+  /** What the orchestrator recorded: a member marked keep-open, or with follow-ups still to come, does not retire on its own. */
+  notes?: { keepOpen(teamId: string, label: string): boolean; followUpsFor(teamId: string, label: string): Array<{ id: string }> };
   /** A member the roster lists but whose agent is dead is brought back or replaced by `resume` instead of refused (health.ts). */
   health?: { revive(paseo: PaseoApi, team: Team, label: string): Promise<{ agentId: string; message: string; openTasks: string[] } | undefined> };
 }
@@ -171,6 +173,16 @@ export class Retirer {
       return;
     }
     if (this.deps.tasks.openTasksOf(teamId, label).length) return;
+    const hold = this.holdReason(team, label);
+    if (hold) {
+      // Held quietly: nothing is told, and it is looked at again until the hold lifts (a keep-open member is looked at again at the end of its next turn, not on a timer).
+      if (hold.permanent) return;
+      this.rechecks.set(key, this.schedule(() => {
+        this.rechecks.delete(key);
+        this.attempt(paseo, teamId, label).catch(error => this.log(`retire check of ${label} failed: ${(error as Error).message}`));
+      }, this.deps.recheckMs ?? RECHECK_MS));
+      return;
+    }
 
     const outcome = await this.retire(paseo, teamId, label, { cause: 'finished', summary: pending.summary, pr: pending.pr });
     if (outcome.retired) {
@@ -191,6 +203,21 @@ export class Retirer {
       this.attempt(paseo, teamId, label).catch(error => this.log(`retire check of ${label} failed: ${(error as Error).message}`));
     };
     this.rechecks.set(key, this.schedule(recheck, this.deps.recheckMs ?? RECHECK_MS));
+  }
+
+  /**
+   * Why a member that closes when done stays for now, when work may still reach it: the orchestrator marked it keep-open, a
+   * follow-up is recorded for it, or a member it checks, is checked by or talks to still holds open tasks (a reviewer gets the
+   * fixes back, a coder gets the review). `retire_member` ignores all of this.
+   */
+  private holdReason(team: Team, label: string): { why: string; permanent?: boolean } | undefined {
+    const notes = this.deps.notes;
+    if (notes?.keepOpen(team.id, label)) return { why: 'marked keep-open', permanent: true };
+    const followUps = notes?.followUpsFor(team.id, label) ?? [];
+    if (followUps.length) return { why: `follow-up ${followUps.map(f => f.id).join(', ')} is recorded for it` };
+    const busy = (team.charter ? linksOf(team.charter, label) : []).filter(peer => team.members.some(m => m.label === peer) && this.deps.tasks.openTasksOf(team.id, peer).length > 0);
+    if (busy.length) return { why: `${busy.join(', ')} still has open tasks and may send it work` };
+    return undefined;
   }
 
   /* ---- retire ---- */

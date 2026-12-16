@@ -31,6 +31,8 @@ class FakePaseo implements AdoptPaseo {
   calls: string[] = [];
   providerError?: string;
   importError?: string;
+  /** Makes reload fail (the bridge could not bind). */
+  reloadError?: string;
   /** The import makes the agent, then fails (a dropped connection). */
   importThenFail?: string;
   server = 'srv_1';
@@ -57,7 +59,12 @@ class FakePaseo implements AdoptPaseo {
   async timelineSeq(id: string) { return this.seqs.get(id) ?? 7; }
   async setMetadata(id: string, patch: Record<string, unknown>) { this.calls.push('setMetadata'); const a = this.agents.get(id)!; a.metadata = { ...a.metadata, ...patch }; }
   async setWorkspaceMetadata() { this.calls.push('setWorkspaceMetadata'); }
-  async reload(id: string) { this.calls.push(`reload ${id}`); }
+  async reload(id: string) {
+    this.calls.push(`reload ${id}`);
+    if (this.reloadError) throw new Error(this.reloadError);
+    const agent = this.agents.get(id);
+    if (agent && agent.status === 'closed') agent.status = 'idle';
+  }
   async archive(id: string) { this.calls.push(`archive ${id}`); this.agents.get(id)!.archived = true; }
   async send(id: string, text: string) { this.calls.push(`send ${id}: ${text}`); }
   async close() { this.calls.push('close'); this.closed = true; }
@@ -336,6 +343,34 @@ describe('attach', () => {
     expect(paseo.calls.some(c => c.startsWith('reload'))).toBe(false);
   });
 
+  test('a closed (not archived) agent is reopened at once, not waited for', async () => {
+    const paseo = new FakePaseo();
+    await adopted(paseo);
+    paseo.agents.get('ag_1')!.status = 'closed';
+    const out = await attachTeam({ ...deps(paseo, { directory: project }), scheduleActivation: () => { throw new Error('no helper: nothing is running'); }, timing: { sleep: async () => {}, pollMs: 1, timeoutMs: 50 } }, { sessionId: SES });
+    expect(out).toMatchObject({ action: 'reloaded', agentId: 'ag_1', ok: true });
+    expect(paseo.calls).toContain('reload ag_1');
+  });
+
+  test('a closed agent whose reload fails is archived and restored by importing the session again', async () => {
+    const paseo = new FakePaseo();
+    await adopted(paseo);
+    paseo.agents.get('ag_1')!.status = 'closed';
+    paseo.reloadError = 'agent_refresh_failed: Cannot connect the Paseo tool bridge to OpenCode';
+    const out = await attachTeam({ ...deps(paseo, { directory: project }), scheduleActivation: () => { throw new Error('no'); }, timing: { sleep: async () => {}, pollMs: 1, timeoutMs: 50 } }, { sessionId: SES });
+    expect(out).toMatchObject({ action: 'restored', agentId: 'ag_1', ok: true });
+    expect(paseo.calls.filter(c => /^(reload|archive|import)/.test(c))).toEqual(['reload ag_1', 'archive ag_1', 'import']);
+  });
+
+  test('a closed agent that cannot be reopened either way says why, with both reasons', async () => {
+    const paseo = new FakePaseo();
+    await adopted(paseo);
+    paseo.agents.get('ag_1')!.status = 'closed';
+    paseo.reloadError = 'bridge bind failed';
+    paseo.importError = 'import refused';
+    await expect(attachTeam(deps(paseo, { directory: project }), { sessionId: SES })).rejects.toThrow(/ag_1 is closed.*reload failed \(bridge bind failed\).*restoring it failed too/s);
+  });
+
   test('an archived agent is restored by importing it again, and the record is repaired', async () => {
     const paseo = new FakePaseo();
     await adopted(paseo);
@@ -424,6 +459,17 @@ describe('activate', () => {
     expect(readRequest(store, ID)?.promptSentAt).toBeDefined();
     await activate({ store, paseo, teamId: ID, ...fast, timeoutMs: 100 });
     expect(paseo.calls.filter(c => c.startsWith('send ag_1'))).toHaveLength(1);
+  });
+
+  test('a closed orchestrator is reloaded straight away, not waited for', async () => {
+    const paseo = new FakePaseo();
+    mkdirSync(project, { recursive: true });
+    await adoptTeam(deps(paseo, { directory: project }), { sessionId: SES, task: 'x', env: { AGENT_TEAMS_HOME: root } });
+    paseo.agents.get('ag_1')!.status = 'closed';
+    paseo.calls.length = 0;
+    paseo.closed = false;
+    expect(await activate({ store, paseo, teamId: ID, ...fast })).toBe('activated');
+    expect(paseo.calls.filter(c => c.startsWith('reload'))).toHaveLength(1);
   });
 
   test('never reloads a session that stays busy', async () => {
