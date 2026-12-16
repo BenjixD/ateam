@@ -1,0 +1,62 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, test } from 'vitest';
+import { buildTeamPrompt } from '../../server/team/prompt';
+import { firstPrompt } from '../../server/team/start';
+
+const plugin = join(__dirname, '../..');
+const read = (file: string) => readFileSync(join(plugin, file), 'utf8');
+const input = (label: string, extra = {}) => ({ meta: { project: 'big-change', label }, teamFile: '/t/team/TEAM.md', templatesDir: '/templates', ...extra });
+
+describe('explicit requests are not asked about again', () => {
+  test('the orchestrator agent never asks for a template, passes the message on whole, and starts at once on an explicit request', () => {
+    const text = read('agents/orchestrator.md');
+    expect(text).toContain('do not ask for a template');
+    expect(text).toContain('whole message, as they wrote it and not a summary');
+    expect(text).toContain('call `approve_team` at once, launch the members');
+    expect(text).not.toContain('ask in one short message for what it does not already say: the template');
+  });
+
+  test('the team-start skill skips the template question and the proposal when the request names the team, and keeps both otherwise', () => {
+    const text = read('skills/team-start/SKILL.md');
+    expect(text).toContain('Never ask for the template');
+    expect(text).toContain('nothing to propose or wait for');
+    expect(text).toContain('If `approve_team` refuses, or you chose or changed anything the user did not say, propose and wait');
+    expect(text).not.toContain('Always in an adopted session');
+  });
+
+  test('the prompts tell the orchestrator to call approve_team at once on an explicit request, in a spawned or an adopted session', () => {
+    for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain('call approve_team at once');
+    expect(firstPrompt('feature-team', 'start it')).toContain('call approve_team at once');
+    expect(firstPrompt(undefined, 'two reviewers')).toContain('approve_team tells you when it needs the yes');
+  });
+});
+
+describe('every task ends with task_update and a deliverable path', () => {
+  test('a member is told never to answer only in chat, and where a deliverable goes', () => {
+    const text = buildTeamPrompt(input('reviewer-1'));
+    expect(text).toContain('never only in the conversation');
+    expect(text).toContain('/t/team/reports/<taskId>-<your label>.md');
+    expect(text).toContain('artifacts: [{ name, text: path }]');
+  });
+
+  test('a member on another host answers with its final message, as before', () => {
+    expect(buildTeamPrompt(input('reviewer-1', { remoteHost: 'b' }))).not.toContain('reports/');
+  });
+
+  test('the reviewer and researcher lines of the templates say task_update, not reply', () => {
+    for (const file of ['full-team', 'feature-team', 'solo-review']) expect(read(`templates/${file}.md`)).not.toMatch(/\bReply\b/);
+    expect(read('templates/full-team.md')).toContain('task_update');
+  });
+});
+
+describe('the watcher is told only what it can see', () => {
+  test('it reads the team folder, does not claim to see panes or other members\' tasks, and does not poll', () => {
+    for (const file of ['full-team', 'feature-team']) {
+      const text = read(`templates/${file}.md`);
+      expect(text).not.toContain('their pane or recent output');
+      expect(text).not.toContain('Check on each member');
+      expect(text).toContain('events.jsonl');
+    }
+  });
+});

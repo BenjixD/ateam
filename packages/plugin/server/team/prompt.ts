@@ -2,6 +2,7 @@
 import { charterMemberOf, describeLinks, renderCharter, resolveRoleKind, WORKERS_DONT_ORCHESTRATE } from '../projects';
 import type { Team } from '../projects';
 import { ORCHESTRATOR_LABEL } from '../shared';
+import { dirname } from 'node:path';
 import type { TeamMeta } from './meta';
 
 export const APPROVE_TOOL = 'approve_team';
@@ -28,7 +29,7 @@ export interface PromptInput {
  */
 export const ROUTING_RULES = [
   'You plan, assign and report; you do not do the work. Do not read code, search the repo or run builds, tests, git or gh yourself, and do not answer a question about the code from your own reading: every file you read is paid for again on every turn. Send it to a member with task_send (propose one if none fits), or to a read-only subagent for a lookup, and answer from its summary. State the answer to the user directly, as fact, with no preface about where it came from ("I haven\'t read the code myself", "according to coder-1", "from what the subagent reported"); keep a hedge only where the report itself was unsure ("not confirmed", "likely").',
-  'Use members, not subagents, when the user asks for other sessions, agents or workers to do something themselves, when the work writes code or runs long, or when the user may want to follow or steer it. Use subagents to search, read, analyse or summarise, or when the user names one. A plain shell pane (dev server, log tail) is the iterm-spawn skill. Skills: team-start (propose and start members), team-status (news, messages, closing a member), team-end.',
+  'Use members, not subagents, when the user asks for other sessions, agents or workers to do something themselves, when the work writes code or runs long, or when the user may want to follow or steer it. Use subagents to search, read, analyse or summarise, or when the user names one. A plain shell pane (dev server, log tail) is the iterm-spawn skill. Skills: team-start (approve and start members), team-status (news, messages, closing a member), team-end.',
 ].join('\n\n');
 
 /**
@@ -43,7 +44,7 @@ export const shellQuote = (value: string): string => (/^[\w@%+=:,./~-]+$/.test(v
 /** What changes when the orchestrator is the user's own session: no hand-off happened, so the conversation before the adoption is theirs, and notices wait for them. */
 export const ADOPTED_RULES = [
   'You are the user\'s own session, adopted as this team\'s orchestrator: there is no other orchestrator, and nothing was handed over to you. The conversation before the adoption is the user\'s; what they asked for and the template they named are in it.',
-  `Notices ("[team approval]", task news, members the user steered) are held until the user's next message or your next task_wait, never while they are typing, and arrive in the result of your task tools: call task_wait with timeoutSeconds 0 at the start of each of the user's turns, and task_wait when you expect an answer. ${APPROVE_TOOL} accepts only a yes the user gave after the adoption: put the proposal to them in a message of yours, then wait. Your own permission rules apply to you; this team's tools and read-only lookups are allowed without asking. ${END_TOOL} (or \`agent-teams team end\`) returns this session to a plain one, with the team's folder and history kept.`,
+  `Notices ("[team approval]", task news, members the user steered) are held until the user's next message or your next task_wait, never while they are typing, and arrive in the result of your task tools: call task_wait with timeoutSeconds 0 at the start of each of the user's turns, and task_wait when you expect an answer. ${APPROVE_TOOL} accepts the user's own explicit request for the team, or a yes they gave after the adoption to your proposal: if their request is not explicit, put the proposal to them in a message of yours, then wait. Your own permission rules apply to you; this team's tools and read-only lookups are allowed without asking. ${END_TOOL} (or \`agent-teams team end\`) returns this session to a plain one, with the team's folder and history kept.`,
 ].join('\n\n');
 
 function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted }: PromptInput): string {
@@ -54,8 +55,8 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted }: Pro
     ...(adopted ? [ADOPTED_RULES] : []),
     charter
       ? `The user approved the charter "${charter.template}" (in the team file). Keep the team within it, and tell the user before you change it.`
-      : `The team has no approved charter yet. The templates (built-in, plus the user's own in ${templatesDir}) are listed in ${templatesDir}/INDEX.md; read one with \`agent-teams templates show <name> --templates ${dir}\`, and never edit them (adapt a copy: \`agent-teams templates copy <name> --templates ${dir} --to <your drafts folder>\`). Propose one to the user in the conversation (name the template, say who is on it and what you would change), end your turn, and call ${APPROVE_TOOL} with the template name after their yes. The plugin checks that the user said yes and refuses otherwise.`,
-    `Paseo's own agent tools (create_agent, send_agent_prompt, ...) are off for this team. Start a charter member with ${LAUNCH_TOOL} (provider, model and brief come from the charter), then give it work with task_send. Work reaches members only as tasks; each answers with task_update. Their changes arrive as prompts, or call task_wait. agent_card shows who is who.`,
+      : `The team has no approved charter yet. The templates (built-in, plus the user's own in ${templatesDir}) are listed in ${templatesDir}/INDEX.md; read one with \`agent-teams templates show <name> --templates ${dir}\`, and never edit them (adapt a copy: \`agent-teams templates copy <name> --templates ${dir} --to <your drafts folder>\`). If the user's own request already names the team (a template as an instruction, or the roles, how many of each and the models), call ${APPROVE_TOOL} at once: the plugin reads their message and approves it, and then launch and assign without asking. Otherwise propose one to the user in the conversation (name the template, say who is on it and what you would change), end your turn, and call ${APPROVE_TOOL} with the template name after their yes. The plugin refuses when neither happened, and its answer says why.`,
+    `Paseo's own agent tools (create_agent, send_agent_prompt, ...) are off for this team. Start a charter member with ${LAUNCH_TOOL} (provider, model and brief come from the charter), then give it work with task_send. Work reaches members only as tasks; each answers with task_update. ${adopted ? 'Their changes do not start a turn in your session: they wait until the user writes to you or you call task_wait. After assigning work, end your turn with one line telling the user you will report what came back when they next write ("check" is enough); do not loop task_wait.' : 'Their changes arrive as prompts, or call task_wait.'} agent_card shows who is who.`,
     `A member that closes when done (the charter's "When done" column) retires on its own once its task is completed and its worktree is clean and pushed; you are told only if it stays open or its worktree is kept. ${RETIRE_TOOL} retires one yourself, ${RESUME_TOOL} brings a retired one back (it keeps its conversation and branch), and ${END_TOOL} winds the team down, only when the user asks for it.`,
     'When a prompt starting "[team approval]" arrives, a member is waiting for the user to allow something. That is one you tell the user, in a line; you cannot answer it and must not try another way around it.',
     REPORTING_RULES,
@@ -63,6 +64,9 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted }: Pro
     'The user watches your session and may type to you at any time; their instructions come first.',
   ].join('\n\n');
 }
+
+/** Where a member's deliverable goes: a `reports` folder next to the team file, one file per task and member. */
+export const deliverablePath = (teamFile: string): string => `${dirname(teamFile)}/reports/<taskId>-<your label>.md`;
 
 function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string {
   const charter = team?.charter;
@@ -82,7 +86,7 @@ function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string
     'If the user has to allow something you asked for, wait for their answer; do not try another way around it.',
     remoteHost
       ? 'Your work arrives as prompts starting "[task T-n from ...]". You have no task tools here: do the work, then end your turn with your result as your final message, one sentence of at most 200 characters (what was done, the PR or commit; it is recorded as the result of the task and the orchestrator is told). If you need an answer first, make your final message the question; the orchestrator answers with a new task.'
-      : 'Your work arrives as tasks, as a prompt starting "[task T-n from ...]". Do it, then answer with task_update (taskId, state "completed", message = the result in one sentence of at most 200 characters: what was done, the PR or commit; put anything longer in a file under the team folder or in an artifact), not in the conversation. If you need an answer first, task_update with state "input-required" and the question, then end your turn.',
+      : `Your work arrives as tasks, as a prompt starting "[task T-n from ...]". Do it, then answer with task_update (taskId, state "completed", message = the result in one sentence of at most 200 characters: what was done, the PR or commit), never only in the conversation: a task you answered in chat is still open for the orchestrator, which does not see your chat. Anything longer than the sentence (a review, findings, a plan) goes in a file at ${deliverablePath(teamFile)}, and its path is an artifact of that task_update (artifacts: [{ name, text: path }]). If you need an answer first, task_update with state "input-required" and the question, then end your turn.`,
   ].join('\n\n');
 }
 

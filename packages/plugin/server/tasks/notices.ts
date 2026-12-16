@@ -16,7 +16,7 @@ const ARTIFACT_VALUE_MAX = 80;
 /** `remote`: a member on another host has no task tools; its final message in the turn is the result (design 6.5). */
 const answerHint = (id: string, remote?: boolean) => remote
   ? `End your turn with the result as your final message; it is recorded as the result of ${id}.`
-  : `Answer with task_update (taskId "${id}", state "completed", message = the result in one sentence of at most ${RESULT_MAX} characters: what was done, the PR or commit; anything longer goes in a file or an artifact).`;
+  : `Answer with task_update (taskId "${id}", state "completed", message = the result in one sentence of at most ${RESULT_MAX} characters: what was done, the PR or commit; anything longer goes in a file in the team folder's reports/ and its path in artifacts). Never answer only in the conversation.`;
 
 function artifactLine(task: Task): string {
   const artifacts = compactTask(task).artifacts;

@@ -386,8 +386,9 @@ describe('agent.open.before: the team in the prompt', () => {
 
   test('the orchestrator is told to put the team to the user and what to do with a [team approval] prompt', async () => {
     const text = (await plugin.onOpenBefore(openRequest({ metadata: teamMeta('orchestrator') }), paseo.api)).appendSystemPrompt!.at(-1)!;
-    expect(text).toContain('Propose one to the user in the conversation');
-    expect(text).toContain('The plugin checks that the user said yes');
+    expect(text).toContain('propose one to the user in the conversation');
+    expect(text).toContain('already names the team');
+    expect(text).toContain('The plugin refuses when neither happened');
     expect(text).toContain('"[team approval]"');
   });
 

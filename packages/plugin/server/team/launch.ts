@@ -1,6 +1,7 @@
 // launch_member: the orchestrator starts a charter member as a Paseo agent in the team workspace (design 6.1 step 3).
 // The plugin's hooks do the rest, as for any agent created there: the member joins on its team provider, is recorded,
 // and gets its pane (opencode only).
+import { dirname } from 'node:path';
 import type { PaseoApi } from '@getpaseo/client';
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
@@ -109,6 +110,7 @@ function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'b
   const text = [
     remoteHost ? undefined : `You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`,
     worktree ? `You work in your own git worktree ${worktree.path} on the branch ${worktree.branch}; stay in it. Commit your work and push the branch before you report a task done (and open a pull request when the repository is on GitHub): your worktree is only closed once everything is pushed.` : undefined,
+    remoteHost ? undefined : `Finish every task with task_update completed: one sentence of result and, for a deliverable (review, findings, plan), the path of its file in ${dirname(teamFile)}/reports/ as an artifact. Never only in chat.`,
     member.context,
     given,
     destinations,
