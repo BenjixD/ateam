@@ -42,6 +42,10 @@ No importer exists; start a new team with a handoff note:
 2. Optionally write a `sandbox-stacks` template in `~/.config/agent-teams/templates/` from step1's roles.
 3. `cd ~/projects/worktrees/stacks && agent-teams team start <template> --project sandbox-stacks --task-file <handoff>.md`; approve the proposal.
 
+## In progress: the session is the orchestrator
+
+`team adopt`, `team attach`, `team migrate` and `team start --spawn`; the UUID team id and the new `~/.agent-teams` folders; one identity record (`team.json.orchestrator`) for every tool, task, hook and route. Decisions and contracts are in `docs/design.md` 6.7. Not covered: recovery when the Paseo daemon is dead (needs a Paseo bridge change), Claude Code and Codex sessions as the orchestrator, an already open TUI with a typed draft.
+
 ## Known gaps
 
 - `launch_member` always makes a new `feat/<label>` branch; continuing an existing branch (one with an open PR) is not supported.
