@@ -208,7 +208,7 @@ function checkPlayerAnswers({ run, sent }: GradeContext): Check[] {
   ];
 }
 
-const TEAM_TOOLS = /^(task_send|task_get|task_list|task_update|task_reply|task_cancel|task_wait|agent_card|launch_member|approve_team)$/;
+const TEAM_TOOLS = /^(task_send|task_get|task_list|task_update|task_reply|task_cancel|task_wait|agent_card|launch_member|approve_team|amend_team)$/;
 
 function checkToolHealth({ run }: GradeContext): Check[] {
   const calls = run.agents.flatMap(a => toolCalls(a.items, TEAM_TOOLS).map(item => ({ agent: a.label, item })));
