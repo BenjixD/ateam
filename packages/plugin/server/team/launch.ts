@@ -5,6 +5,7 @@ import type { PaseoApi } from '@getpaseo/client';
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { readTextFile, sleep as defaultSleep } from '../shared';
+import { agentName, summarize } from './names';
 import { orchestratorMember, type AgentProvider, type CharterMember, destinationsBrief, type RosterMember, type Team, WORKERS_DONT_ORCHESTRATE, type WorktreeInfo } from '../projects';
 import type { TaskService } from '../tasks';
 import { createMemberWorktree, planWorktree, type Git, runGit } from '../worktrees';
@@ -74,6 +75,9 @@ export interface LaunchDeps {
   identity?: Identity;
 }
 
+/** What the member is called: its label and, in at most six words, what it is for (the brief it was launched with, else its role). */
+const memberName = (planned: CharterMember, input: Pick<LaunchInput, 'brief'>): string => agentName(planned.id, summarize(input.brief ?? '') || summarize(planned.role));
+
 /** The first prompt of a member: who it is, the charter's brief for it, and the orchestrator's additions, with the placeholders filled in. */
 function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'brief' | 'briefFile'>, teamFile: string, worktree?: WorktreeInfo, remoteHost?: string): string {
   const member = team.charter!.members.find(m => m.id === memberId)!;
@@ -129,7 +133,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
   try {
     agent = await workspace.agents.create({
       config: { provider },
-      title: planned.id,
+      title: memberName(planned, input),
       metadata: { team: teamMetaValue({ project: team.id, label: planned.id }) },
       prompt,
     });
@@ -178,7 +182,7 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
 
   let agent;
   try {
-    agent = await api.agents.create({ config, cwd, title: planned.id, metadata: { 'agent-teams-remote': { project: team.id, label: planned.id, origin: team.serverId } } });
+    agent = await api.agents.create({ config, cwd, title: memberName(planned, input), metadata: { 'agent-teams-remote': { project: team.id, label: planned.id, origin: team.serverId } } });
   } catch (error) {
     throw new Error(`${planned.id} could not be started on ${host.label}: ${(error as Error).message}`);
   }

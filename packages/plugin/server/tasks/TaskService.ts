@@ -50,6 +50,8 @@ export interface TaskServiceDeps {
   now?: () => number;
   /** A member's task became completed (`message` is its result): the retire policy listens (design 6.4). */
   onCompleted?: (event: { team: Team; label: string; taskId: string; message: string }) => void;
+  /** A task was created: the names listen (what the assignee is doing now, and what the sender is). `text` is the brief. */
+  onSent?: (event: { paseo: PaseoApi; team: Team; from: Caller; to: string; text: string }) => void;
   sleep?: (ms: number) => Promise<void>;
   /** How often task_wait looks at the event log. Default 250. */
   pollMs?: number;
@@ -89,6 +91,7 @@ export class TaskService {
   private readonly steerNoted = new Map<string, number>();
   private readonly log: (message: string) => void;
   private readonly onCompleted?: TaskServiceDeps['onCompleted'];
+  private readonly onSent?: TaskServiceDeps['onSent'];
   /** Open tasks already reminded about: id -> the status timestamp of the reminder. */
   private readonly reminded = new Map<string, string>();
   /** `<team>/<label>` of members being launched: their first turn is the plugin's, not the user's. */
@@ -105,6 +108,7 @@ export class TaskService {
     this.now = deps.now ?? Date.now;
     this.log = deps.log ?? (() => {});
     this.onCompleted = deps.onCompleted;
+    this.onSent = deps.onSent;
     this.waiter = new TaskWaiter({
       store: this.store,
       readTask: (caller, taskId) => this.readTask(caller, taskId),
@@ -236,6 +240,11 @@ export class TaskService {
       return { to: assignee, error: (error as Error).message };
     }
     this.mail.notify(caller.team.id, assignee, task.id);
+    try {
+      this.onSent?.({ paseo, team: caller.team, from: caller, to: assignee, text: typeof message === 'string' ? message : message.map(part => part.text ?? '').join('\n') });
+    } catch (error) {
+      this.log(`naming after task ${task.id} failed: ${(error as Error).message}`);
+    }
     const warning = await this.tell(paseo, caller.team, assignee, { immediate: true });
     return { taskId: task.id, to: assignee, ...(warning ? { warning } : {}) };
   }

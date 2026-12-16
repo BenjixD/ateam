@@ -17,6 +17,8 @@ let panes: { closed: Array<{ agentId: string; pane?: string }>; opened: Array<{ 
 let timers: Array<{ fn: () => void; ms: number; canceled: boolean }>;
 let repoRoot: string;
 
+const renamed: Array<{ target: unknown; name: string }> = [];
+
 const windows = () => ({
   close: async (agentId: string, pane?: string) => {
     if (panes.closeError) throw panes.closeError;
@@ -40,6 +42,7 @@ async function setup(options: Options = {}): Promise<void> {
   repoRoot = realPath(mkdtempSync(join(tmpdir(), 'agent-teams-retire-')));
   r = makeRepo(repoRoot);
   panes = { closed: [], opened: [] };
+  renamed.length = 0;
   timers = [];
   h = harness([], labels.map(label => member(label, { kind: 'developer', worktree: true, agent: options.provider as never })), {
     service: { onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) },
@@ -48,6 +51,7 @@ async function setup(options: Options = {}): Promise<void> {
   h.paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Guess', directory: r.repo, metadata: {} });
   retirer = new Retirer({
     store: h.store, tasks: h.service, windows: windows(), openPanes: async () => true,
+    namer: { rename: async (_paseo: unknown, target: unknown, name: string) => { renamed.push({ target, name }); } } as never,
     now: () => new Date('2026-12-14T10:00:00Z'),
     schedule: (fn, ms) => {
       const timer = { fn, ms, canceled: false };
@@ -367,6 +371,7 @@ describe.each(['opencode', 'claude', 'codex'])('resume (%s)', provider => {
     expect(panes.opened).toHaveLength(provider === 'opencode' ? 1 : 0);
     if (provider === 'opencode') expect(panes.opened[0].cwd).toBe(wt.path);
     expect(h.paseo.agents.get('a-coder')!.metadata.team).toMatchObject({ project: 'Guess', label: 'coder' });
+    expect(renamed).toEqual([{ target: { agentId: 'a-coder', provider }, name: 'coder: coder role' }]);
   });
 
   test('a retired member can be retired and resumed again', async () => {

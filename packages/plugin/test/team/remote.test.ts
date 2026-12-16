@@ -88,7 +88,7 @@ describe('launching a member on a connected host', () => {
     const out = await launch({ member: 'r-open' });
     expect(out).toMatchObject({ label: 'r-open', serverId: 'srv_b', host: 'b', cwd: '/b/dir' });
     expect(b.created).toHaveLength(1);
-    expect(b.created[0]).toMatchObject({ cwd: '/b/dir', title: 'r-open', config: { provider: 'opencode-team/anthropic/claude-sonnet-5-5' } });
+    expect(b.created[0]).toMatchObject({ cwd: '/b/dir', title: 'r-open: codes on B', config: { provider: 'opencode-team/anthropic/claude-sonnet-5-5' } });
     expect(b.created[0].prompt).toBeUndefined();
     expect(Object.keys(b.created[0].metadata)).toEqual(['agent-teams-remote']);
     expect(h.paseo.created).toEqual([]);

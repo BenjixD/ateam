@@ -28,7 +28,7 @@ describe('startTeam', () => {
     expect(paseo.calls.agentCreate).toEqual([expect.objectContaining({
       workspaceId: 'wks_1',
       config: { provider: 'opencode/anthropic/claude-opus-5-5', modeId: 'orchestrator', thinkingOptionId: 'medium' },
-      title: 'orchestrator',
+      title: 'Orchestrator: Big change',
       metadata: { team: { project: 'Big change', label: 'orchestrator' } },
       prompt: expect.stringContaining('template \"feature-team\"'),
     })]);
