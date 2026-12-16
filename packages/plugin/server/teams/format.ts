@@ -61,7 +61,7 @@ const FIELD = /^([a-z][a-z0-9-]*):[ \t]*(.*)$/;
 const HEADING = /^##[ \t]+(\S+)(?:[ \t]+x(\d+))?[ \t]*$/;
 
 /** Is this model id one Claude Code can run? (`claude-sonnet-5-5`, `anthropic/...`, the aliases `sonnet`, `opus`, `haiku`.) */
-function isAnthropicModel(model: string): boolean {
+export function isAnthropicModel(model: string): boolean {
   if (/^(claude|anthropic\/|sonnet|opus|haiku)/i.test(model)) return true;
   return !model.includes('/') && !/^(gpt|o\d|gemini|grok|llama|deepseek|mistral)/i.test(model);
 }

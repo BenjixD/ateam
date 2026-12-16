@@ -5,6 +5,7 @@
 // the check fails closed, and any doubt falls back to the proposal and the user's yes. It stops an accidental or stale approval, not a
 // model that can write user messages through a second client; no variant of the old "yes" check does either.
 import { DEFAULT_EXTERNAL_TOOLS } from '../projects';
+import type { Change } from '../teams/amend';
 import type { Template, TemplateMember } from '../teams/format';
 
 /** The longest message that can be an approval: a pasted tool result or document cannot carry one. */
@@ -71,12 +72,12 @@ export interface ExplicitSpec {
 }
 
 /** The checks both tiers share: the message is the user's, says go, is not a question and is not a "no". */
-function userAsked(text: string): Explicit {
+function userAsked(text: string, goAhead: RegExp = GO_AHEAD): Explicit {
   if (text.length > MAX_LENGTH) return fail('the message is too long to be a request');
   if (NOT_THE_USER.test(text)) return fail('the message is not the user\'s own');
   if (NO_START.test(text)) return fail('the message starts with a no');
   if (QUESTION_START.test(text) || text.includes('?')) return fail('the message is a question, not a request');
-  if (!GO_AHEAD.test(text)) return fail('the message does not ask for the team to be started');
+  if (!goAhead.test(text)) return fail('the message does not ask for the team to be started');
   return { ok: true };
 }
 
@@ -118,4 +119,49 @@ export function explicitRequest(text: string, spec: ExplicitSpec): Explicit {
   const asked = userAsked(text);
   if (!asked.ok) return asked;
   return spec.byName ? namedTemplate(text, spec) : namedMembers(text, spec.template);
+}
+
+const AMEND_VERB = /\b(?:add|bring|replace|swap|switch|change|remove|drop|get\s+rid\s+of|take\s+out|retire|dismiss|use|start|launch|spin(?:\s|-)?up|restart|reload|upgrade|move|need|want|go\s+ahead|do\s+it|yes|ok|okay|please)\b/i;
+const REMOVE_VERB = /\b(?:remove|drop|get\s+rid\s+of|take\s+out|retire|dismiss|delete|no\s+longer\s+need)\b/i;
+const SWAP_VERB = /\b(?:replace|swap|switch|change|use|move|upgrade|restart|reload|instead)\b/i;
+const MAX_IMPLIED_CHANGES = 4;
+
+/** The first word of a member id or role kind: what the user calls it (`reviewer-gpt` is a "reviewer"). */
+const roleWord = (id: string) => id.split(/[-_]/)[0];
+
+/**
+ * An explicit request for exactly these changes to the approved team: the message asks for them (add, remove, swap), names each member
+ * (its id, or its role and how many) and each model it sets, and takes nothing back. `known`: the ids and kinds of the members now on
+ * the charter. A change a request cannot carry (a new member on a host, anything with the team's approval or outside posting) is not
+ * a field of an amendment at all.
+ */
+export function explicitAmendment(text: string, changes: readonly Change[], known: ReadonlyMap<string, string | undefined>): Explicit {
+  const asked = userAsked(text, AMEND_VERB);
+  if (!asked.ok) return asked;
+  if (changes.length === 0 || changes.length > MAX_IMPLIED_CHANGES) return fail(`a request carries 1 to ${MAX_IMPLIED_CHANGES} changes`);
+  const lower = text.toLowerCase();
+  const adds = new Map<string, number>();
+  for (const change of changes) {
+    const word = roleWord(change.id);
+    const idMentioned = new RegExp(`(?<![\\w-])${change.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').exec(text);
+    const kindMentioned = !idMentioned && (wordPattern(word).exec(text) ?? (known.get(change.id) ? wordPattern(known.get(change.id)!).exec(text) : null));
+    const mention = idMentioned ?? kindMentioned;
+    if (!mention) return fail(`the message does not mention ${change.id}${change.op === 'add' ? ` or a ${word}` : ''}`);
+    if (NEGATION.test(text.slice(Math.max(0, mention.index - 40), mention.index)) && change.op !== 'remove') return fail(`the message puts a negation before ${change.id}`);
+    if (change.op === 'remove') {
+      if (!REMOVE_VERB.test(text)) return fail(`the message does not ask to remove ${change.id}`);
+      continue;
+    }
+    if (change.op === 'add') {
+      adds.set(word, (adds.get(word) ?? 0) + 1);
+      if (!idMentioned && adds.get(word)! > quantityOf(text, word)) return fail(`the change adds ${adds.get(word)} ${word}s, the message asks for ${quantityOf(text, word)}`);
+    } else if (!SWAP_VERB.test(text) && !/\bdead|stuck|not\s+respond/.test(lower)) {
+      return fail(`the message does not ask to ${change.op} ${change.id}`);
+    }
+    for (const model of [change.model].filter(Boolean) as string[]) {
+      const problem = modelNamed(text, model);
+      if (problem) return fail(`${change.id}: ${problem}`);
+    }
+  }
+  return { ok: true };
 }

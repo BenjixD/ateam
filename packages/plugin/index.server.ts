@@ -8,7 +8,7 @@ import { type LaunchDeps, launchMember, launchMemberTool } from './server/team/l
 import { PermissionPolicy } from './server/team/permissions';
 import { Identity } from './server/team/identity';
 import { agentCardTool, taskTools } from './server/team/taskTools';
-import { approveTeamTool } from './server/team/tools';
+import { amendTeamTool, approveTeamTool } from './server/team/tools';
 import { endTeamRpc, endTeamTool, resumeMemberTool, retireMemberTool } from './server/team/retireTools';
 import { Retirer } from './server/team/retire';
 import { Health } from './server/team/health';
@@ -61,7 +61,7 @@ export default function contribute(server: PluginServerContext) {
     settings: read,
     templatesDir: folder,
     memberTools: () => taskTools(tasks).map(tool => withDryRun(tool, dryRun)),
-    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval), launchMemberTool(launchDeps), agentCardTool(tasks), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
+    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval), amendTeamTool(store, { replace: (paseo, team, label, why) => health.replaceNow(paseo, team, label, why, { strictModel: true }), impliedApproval: async () => (await read()).impliedApproval }, identity), launchMemberTool(launchDeps), agentCardTool(tasks), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
     log,
   });
 

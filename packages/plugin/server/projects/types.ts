@@ -100,6 +100,8 @@ export interface Charter {
   changes?: string[];
   /** When the user approved it (ISO 8601). */
   approvedAt?: string;
+  /** The id of the user's message that last approved the team or a change to it (`approve_team`, `amend_team`): one message approves once. */
+  approvedBy?: string;
   members: CharterMember[];
 }
 

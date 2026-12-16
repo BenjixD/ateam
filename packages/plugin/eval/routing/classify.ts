@@ -25,7 +25,7 @@ export interface Context {
 
 /** The plugin's tools (the orchestrator's and the members'). */
 export const PLUGIN_TOOLS = new Set([
-  'approve_team', 'launch_member', 'agent_card', 'retire_member', 'resume_member', 'end_team',
+  'approve_team', 'amend_team', 'launch_member', 'agent_card', 'retire_member', 'resume_member', 'end_team',
   'task_send', 'task_get', 'task_list', 'task_update', 'task_reply', 'task_cancel', 'task_wait',
 ]);
 

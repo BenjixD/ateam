@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { buildTeamPrompt, PEER_RULE, PROGRESS_RULE, RECOVERY_RULES, REPORTING_RULES, STATUS_RULES } from '../../server/team/prompt';
+import { AMEND_RULES, buildTeamPrompt, PEER_RULE, PROGRESS_RULE, RECOVERY_RULES, REPORTING_RULES, STATUS_RULES } from '../../server/team/prompt';
 import { firstPrompt } from '../../server/team/start';
+import { BUILTIN_TEMPLATES } from '../../server/teams/builtin';
+import { buildCharter } from '../../server/teams';
+import { parseTemplate } from '../../server/teams/format';
 
 const plugin = join(__dirname, '../..');
 const read = (file: string) => readFileSync(join(plugin, file), 'utf8');
@@ -119,5 +122,17 @@ describe('progress is visible without inspecting git', () => {
     expect(read('skills/team-status/SKILL.md')).toContain(STATUS_RULES);
     expect(STATUS_RULES).toContain('do not run git or gh');
     expect(STATUS_RULES).toContain('working, not dead');
+  });
+});
+
+describe('the approved team can be changed', () => {
+  test('the orchestrator is told to call amend_team, in the prompt (with a charter), the agent and the skill, and never that the charter is fixed', () => {
+    const withCharter = buildTeamPrompt(input('orchestrator', { adopted: true, team: { charter: buildCharter(parseTemplate(BUILTIN_TEMPLATES['full-team.md']).template!) } }));
+    expect(withCharter).toContain(AMEND_RULES);
+    expect(read('agents/orchestrator.md')).toContain(AMEND_RULES);
+    expect(read('skills/team-status/SKILL.md')).toContain(AMEND_RULES);
+    expect(AMEND_RULES).toContain('`amend_team`');
+    expect(AMEND_RULES).toContain('Never tell the user the charter cannot be changed');
+    expect(RECOVERY_RULES).toContain('`amend_team`');
   });
 });
