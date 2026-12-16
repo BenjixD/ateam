@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { parseArgs } from 'node:util';
 import { createPaseoClient } from '@getpaseo/client';
-import { slugify, stateDir } from '../server/shared';
+import { slugify, teamsDir } from '../server/shared';
 import { endTeamViaDaemon } from '../server/team/endClient';
 import { startTeam, type OrchestratorProvider } from '../server/team/start';
 import { DEFAULT_ITERM_CLI } from '../shared/settings';
@@ -269,7 +269,7 @@ async function endTeam(dir: string, project: string, teamId: string, url: string
 
 /** Copies what the grader reads into the run folder: the team's state, and every agent's timeline. */
 async function collect(client: RunOptions['client'], dir: string, teamId: string, workspaceId: string): Promise<void> {
-  const state = join(stateDir(), 'teams', teamId);
+  const state = join(teamsDir(), teamId);
   if (existsSync(state)) cpSync(state, join(dir, 'team'), { recursive: true });
   const { entries } = await client.agents.list({ filter: { includeArchived: true } } as never);
   const agents = (entries as Array<{ agent: any }>).map(e => e.agent).filter(a => a.workspaceId === workspaceId);
@@ -290,7 +290,7 @@ async function cleanUp(client: RunOptions['client'], workspaceId: string, teamId
   for (const id of ids) await run('paseo', ['delete', id]).catch(() => undefined);
   await sleep(1500);
   await client.workspaces.ref(workspaceId).archive().catch(error => process.stderr.write(`   could not archive the workspace: ${(error as Error).message}\n`));
-  rmSync(join(stateDir(), 'teams', teamId), { recursive: true, force: true });
+  rmSync(join(teamsDir(), teamId), { recursive: true, force: true });
   process.stdout.write(`   cleaned up ${ids.length} agent(s), the workspace and the team's state\n`);
 }
 

@@ -16,7 +16,7 @@ import { TeamStore } from '../../server/team/store';
 import { TaskStore } from '../../server/tasks';
 import { buildCharter } from '../../server/teams';
 import { parseTemplate } from '../../server/teams/format';
-import { slugify, stateDir } from '../../server/shared';
+import { slugify, teamsDir } from '../../server/shared';
 import { DEFAULT_ITERM_CLI } from '../../shared/settings';
 
 const BASE = realpathSync(process.env.LIVE_BASE ?? tmpdir());
@@ -243,7 +243,7 @@ try {
       const listed = JSON.parse(execFileSync('paseo', ['workspace', 'ls', '--json', '--host', '127.0.0.1:6768'], { encoding: 'utf8' })) as Array<{ workspaceId: string; cwd: string }>;
       for (const w of listed.filter(w => w.cwd.includes(`agent-teams-live-remote-${stamp}`))) { try { execFileSync('paseo', ['workspace', 'archive', w.workspaceId, '--host', '127.0.0.1:6768'], { stdio: 'ignore' }); } catch { /* gone */ } }
     } catch { /* host gone */ }
-    rmSync(join(stateDir(), 'teams', teamId), { recursive: true, force: true });
+    rmSync(join(teamsDir(), teamId), { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
     console.log('cleaned up');
   } else console.log(`kept: ${root}, team ${teamId}`);

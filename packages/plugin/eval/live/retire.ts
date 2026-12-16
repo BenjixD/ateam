@@ -14,7 +14,7 @@ import { startTeam } from '../../server/team/start';
 import { TeamStore } from '../../server/team/store';
 import { buildCharter } from '../../server/teams';
 import { parseTemplate } from '../../server/teams/format';
-import { slugify, stateDir } from '../../server/shared';
+import { slugify, teamsDir } from '../../server/shared';
 import { DEFAULT_ITERM_CLI } from '../../shared/settings';
 
 const BASE = realpathSync(process.env.LIVE_BASE ?? tmpdir());
@@ -266,7 +266,7 @@ try {
     const { entries: workspaces } = await (client as any).workspaces.list?.().catch(() => ({ entries: [] })) ?? { entries: [] };
     void workspaces;
     for (const workspaceId of new Set([started.workspaceId, ...MEMBERS.map(m => rosterOf(m)?.worktree?.workspaceId ?? charterOf(m)?.checkout?.workspaceId)].filter(Boolean) as string[])) await client.workspaces.ref(workspaceId).archive().catch(() => undefined);
-    rmSync(join(stateDir(), 'teams', teamId), { recursive: true, force: true });
+    rmSync(join(teamsDir(), teamId), { recursive: true, force: true });
     try { execFileSync('git', ['worktree', 'prune'], { cwd: repo }); } catch { /* repo gone */ }
     for (const path of leftovers) rmSync(path, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
