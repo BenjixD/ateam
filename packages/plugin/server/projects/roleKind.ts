@@ -69,11 +69,6 @@ export function resolveRoleKind(explicit: RoleKind | undefined, label: string | 
   return explicit ?? inferRoleKind(label, role);
 }
 
-/** Reviewers and watchers wait for work by design: no alarm for waiting (whether they close when done is `resolveRetire`). */
-export function isOnCallKind(kind: RoleKind | undefined): boolean {
-  return kind === 'reviewer' || kind === 'watcher';
-}
-
 /** Whether a finished member's pane closes (`close`) or stays open for the next task (`keep`). */
 export type Retire = 'close' | 'keep';
 

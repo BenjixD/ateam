@@ -1,5 +1,5 @@
 // What adopt keeps for a team besides team.json: the request it was started with, and the identity the Paseo agent carries.
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Team } from '../projects';
 import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared';
@@ -46,7 +46,5 @@ export function writeRequest(store: TeamStore, id: string, request: AdoptRequest
   mkdirSync(store.folder(id), { recursive: true });
   writeFileAtomic(requestFile(store, id), JSON.stringify(request, null, 2) + '\n', { mode: 0o600 });
 }
-
-export const hasRequest = (store: TeamStore, id: string) => existsSync(requestFile(store, id));
 
 export const teamOf = (store: TeamStore, id: string): AdoptedTeam | undefined => store.get(id) as AdoptedTeam | undefined;

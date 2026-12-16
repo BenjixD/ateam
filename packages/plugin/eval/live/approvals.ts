@@ -4,7 +4,7 @@
 //   npm run live:approvals -- <approve-all|orchestrator-only|everywhere> [opencode,claude,codex] [--keep]
 // Run it from a terminal on your Mac after `paseo plugin install "$PWD"`. The "user" in it allows what is left to them.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdirSync, rmSync, existsSync } from 'node:fs';
 import { createPaseoClient } from '@getpaseo/client';
 import { startTeam } from '../../server/team/start';
 import { TeamStore } from '../../server/team/store';

@@ -14,10 +14,6 @@ export function str(value: unknown, name: string, { required = false }: { requir
   return value;
 }
 
-/** Like str, but any non-blank value is accepted and turned into a string. */
-export const optionalString = (value: unknown): string | undefined =>
-  value === undefined || value === null || String(value).trim() === '' ? undefined : String(value);
-
 /**
  * The text of `entry[field]`, or of the file `entry[`${field}File`]` names; at most one of them.
  * `prefix` goes before the names in error messages (e.g. `messages[0].`). Missing: undefined, or an error if `required`.
@@ -30,7 +26,3 @@ export function textOrFile(entry: Args | null | undefined, field: string, { pref
   if (text !== undefined) throw new Error(`Pass ${prefix}${field} or ${prefix}${fileField}, not both`);
   return readTextFile(file, `${prefix}${fileField}`);
 }
-
-/** A number argument limited to [min, max]; `fallback` when it is missing or not a number. */
-export const clamp = (value: unknown, fallback: number, min: number, max: number) =>
-  Math.max(min, Math.min(max, Number(value) || fallback));
