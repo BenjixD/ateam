@@ -170,8 +170,25 @@ describe('agent.create.after: pane for opencode members', () => {
   });
 
   test('a provider id with a model (opencode/anthropic/...) counts as opencode', async () => {
-    await plugin.onCreateAfter(member('w1', 'opencode/anthropic/claude-opus-5-5', 'orchestrator'), paseo.api);
+    await plugin.onCreateAfter(member('w1', 'opencode/anthropic/claude-opus-5-5', 'coder-1'), paseo.api);
     expect(cli).toHaveLength(1);
+  });
+
+  test('a spawned team\'s orchestrator (the team records none of its own) gets its pane, with --spawn', async () => {
+    await plugin.onCreateAfter(member('o1', 'opencode/anthropic/claude-opus-5-5', 'orchestrator', { cwd: '/repo' }), paseo.api);
+    expect(cli).toEqual([['pane', 'open', '--group', 'big-change', '--title', 'orchestrator', '--cwd', '/repo', '--spawn', '--', 'opencode', '--session', 'ses_o1']]);
+  });
+
+  test('an adopted team never gets an orchestrator pane, whatever agent claims it', async () => {
+    store.save({
+      id: 'big-change', name: 'Big change', workspaceId: 'wks_1', directory: '/repo', serverId: 'srv_test', createdAt: 'now',
+      orchestrator: { sessionId: 'ses_user', agentId: 'o1', serverId: 'srv_test', adoptedAt: 'now', boundarySeq: 0 },
+      members: [{ label: 'orchestrator', serverId: 'srv_test', agentId: 'o1', provider: 'opencode', addedAt: 'now' }],
+    });
+    await plugin.onCreateAfter(member('o1', 'opencode', 'orchestrator'), paseo.api);
+    await plugin.onCreateAfter(member('o2', 'opencode', 'orchestrator'), paseo.api);
+    expect(cli).toEqual([]);
+    expect(store.get('big-change')!.members.find(m => m.label === 'orchestrator')!.paneSessionId).toBeUndefined();
   });
 
   test.each(['claude', 'codex'])('a %s member is on the roster and gets no pane', async provider => {

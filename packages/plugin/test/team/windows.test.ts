@@ -19,6 +19,30 @@ describe('WindowManager.open', () => {
     expect(calls).toEqual([['pane', 'open', '--group', 'big-change', '--title', 'coder-1', '--cwd', '/repo', '--', 'opencode', '--session', 'ses_abc']]);
   });
 
+  test.each(['orchestrator', 'Orchestrator', ' ORCHESTRATOR '])('no pane is opened for the orchestrator (title %j) unless the team is spawned: the CLI is not even called', async title => {
+    const calls: string[][] = [];
+    const { windows, sleeps } = setup(async args => { calls.push(args); return 'PANE-1'; });
+    const paseo = fakePaseo();
+    paseo.addAgent('a1', { sessionId: 'ses_abc' });
+    expect(await windows.open(paseo.api, { ...request, title })).toBeUndefined();
+    expect(await windows.open(paseo.api, { ...request, title, spawn: false })).toBeUndefined();
+    expect(calls).toEqual([]);
+    expect(sleeps).toEqual([]);
+  });
+
+  test('a spawned team\'s orchestrator gets its pane, and the CLI is told with --spawn; a member never gets the flag', async () => {
+    const calls: string[][] = [];
+    const { windows } = setup(async args => { calls.push(args); return 'PANE-1'; });
+    const paseo = fakePaseo();
+    paseo.addAgent('a1', { sessionId: 'ses_abc' });
+    expect(await windows.open(paseo.api, { ...request, title: 'orchestrator', spawn: true })).toBe('PANE-1');
+    expect(await windows.open(paseo.api, { ...request, spawn: true })).toBe('PANE-1');
+    expect(calls).toEqual([
+      ['pane', 'open', '--group', 'big-change', '--title', 'orchestrator', '--cwd', '/repo', '--spawn', '--', 'opencode', '--session', 'ses_abc'],
+      ['pane', 'open', '--group', 'big-change', '--title', 'coder-1', '--cwd', '/repo', '--', 'opencode', '--session', 'ses_abc'],
+    ]);
+  });
+
   test('polls until the session id appears', async () => {
     const { windows, sleeps } = setup(async () => 'P');
     const paseo = fakePaseo();
