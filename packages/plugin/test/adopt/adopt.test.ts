@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { activate, waitIdle } from '../../server/adopt/activate';
+import { activate, unbind, waitIdle } from '../../server/adopt/activate';
 import { adoptTeam, type AdoptDeps } from '../../server/adopt/adopt';
 import { attachTeam } from '../../server/adopt/attach';
 import { checkProjectDir } from '../../server/adopt/dirs';
@@ -51,6 +51,7 @@ class FakePaseo implements AdoptPaseo {
   async setMetadata(id: string, patch: Record<string, unknown>) { this.calls.push('setMetadata'); const a = this.agents.get(id)!; a.metadata = { ...a.metadata, ...patch }; }
   async setWorkspaceMetadata() { this.calls.push('setWorkspaceMetadata'); }
   async reload(id: string) { this.calls.push(`reload ${id}`); }
+  async archive(id: string) { this.calls.push(`archive ${id}`); this.agents.get(id)!.archived = true; }
   async send(id: string, text: string) { this.calls.push(`send ${id}: ${text}`); }
   async close() { this.calls.push('close'); this.closed = true; }
 }
@@ -273,6 +274,33 @@ describe('activate', () => {
   });
 });
 
+describe('unbind (team end)', () => {
+  const fast = { sleep: async () => {}, pollMs: 1, timeoutMs: 20 };
+  const adopted = async (paseo: FakePaseo) => {
+    mkdirSync(project, { recursive: true });
+    await adoptTeam(deps(paseo, { directory: project }), { sessionId: SES, env: { AGENT_TEAMS_HOME: root } });
+    paseo.closed = false;
+    paseo.calls.length = 0;
+  };
+
+  test('archives the idle orchestrator agent, once', async () => {
+    const paseo = new FakePaseo();
+    await adopted(paseo);
+    expect(await unbind({ store, paseo, teamId: ID, ...fast })).toBe('unbound');
+    expect(paseo.calls).toEqual(['archive ag_1']);
+    expect(await unbind({ store, paseo, teamId: ID, ...fast })).toBe('already');
+  });
+
+  test('a busy session is not archived; an unknown team is reported', async () => {
+    const paseo = new FakePaseo();
+    await adopted(paseo);
+    paseo.agents.get('ag_1')!.status = 'running';
+    expect(await unbind({ store, paseo, teamId: ID, ...fast })).toBe('not-idle');
+    expect(paseo.calls).toEqual([]);
+    expect(await unbind({ store, paseo, teamId: 'nope', ...fast })).toBe('no-team');
+  });
+});
+
 describe('migrate', () => {
   test('copies a legacy team, leaves the source, skips existing, reports missing, dry-run copies nothing', () => {
     const from = join(root, 'old');
@@ -287,5 +315,15 @@ describe('migrate', () => {
     expect(existsSync(join(from, 'alpha', 'team.json'))).toBe(true);
     expect(migrateTeams({ from, to })).toEqual([{ id: 'alpha', action: 'exists' }]);
     expect(migrateTeams({ from, to, ids: ['nope', '../x'] })).toEqual([{ id: 'nope', action: 'missing' }, { id: '../x', action: 'missing' }]);
+  });
+});
+
+describe('what adopt prints', () => {
+  test('run 1 names the team and the folder on lines of their own, and the move', async () => {
+    const { describeAdopt } = await import('../../server/adopt/command');
+    const text = describeAdopt({ status: 'move-needed', teamId: ID, directory: project });
+    expect(text.split('\n').slice(0, 2)).toEqual([`team: ${ID}`, `folder: ${project}`]);
+    expect(text).toMatch(/session\.move/);
+    expect(text).toMatch(/end this turn/i);
   });
 });

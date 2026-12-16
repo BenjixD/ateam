@@ -8,7 +8,7 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
-import { runAdopt, runActivate, runAttach, runMigrate, type CliResult } from '../server/adopt/command';
+import { runAdopt, runActivate, runAttach, runMigrate, runUnbind, unbindAfterEnd, type CliResult } from '../server/adopt/command';
 import { checkProjectDir } from '../server/adopt/dirs';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -105,14 +105,15 @@ async function main(argv: string[]): Promise<number> {
     if (err) process.stderr.write(err);
     return code;
   }
-  const TEAM_ACTIONS = ['start', 'end', 'adopt', 'attach', 'activate', 'migrate'];
+  const TEAM_ACTIONS = ['start', 'end', 'adopt', 'attach', 'activate', 'unbind', 'migrate'];
   if (values.help || group !== 'team' || !TEAM_ACTIONS.includes(action) || extra.length) {
     process.stderr.write(USAGE);
     return values.help ? 0 : 2;
   }
   const url = values.url ?? process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws';
-  if (action === 'end') return endTeam(template ?? values.project ?? basename(resolve(values.dir ?? process.cwd())), url, values.json ?? false);
   const context = { env: process.env, cwd: process.cwd(), url, bundle: fileURLToPath(import.meta.url) };
+  if (action === 'end') return endTeam(template ?? values.project ?? basename(resolve(values.dir ?? process.cwd())), url, values.json ?? false, context);
+  if (action === 'unbind') return (await runUnbind({ team: template }, context)).code;
   if (action === 'migrate') return print(runMigrate({ team: template, all: values.all, dryRun: values['dry-run'] }, context), values.json);
   if (action === 'attach') return print(await runAttach({ team: template, session: values.session }, context), values.json);
   if (action === 'activate') return (await runActivate({ team: template, sendRequest: !values['no-request'] }, context)).code;
@@ -225,9 +226,10 @@ function agent(action: 'install' | 'remove', values: { dir?: string; bin?: strin
 }
 
 /** Asks the plugin in the daemon to end the team, and prints what it closed and what stays (exit 1 when something stays). */
-async function endTeam(project: string, url: string, json: boolean): Promise<number> {
+async function endTeam(project: string, url: string, json: boolean, context: Parameters<typeof unbindAfterEnd>[1]): Promise<number> {
   const outcome = await endTeamViaDaemon(project, url);
-  process.stdout.write(json ? JSON.stringify(outcome) + '\n' : describeEnd(project, outcome));
+  const unbound = outcome.kept.length ? undefined : await unbindAfterEnd(project, context).catch(error => `The orchestrator session could not be unbound (${(error as Error).message}): run \`agent-teams team unbind\` later.`);
+  process.stdout.write(json ? JSON.stringify({ ...outcome, ...(unbound ? { unbind: unbound } : {}) }) + '\n' : describeEnd(project, outcome) + (unbound ? unbound + '\n' : ''));
   return outcome.kept.length ? 1 : 0;
 }
 

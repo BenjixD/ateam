@@ -34,6 +34,8 @@ export interface AdoptPaseo {
   /** Reopens the provider session: this interrupts a running turn, so never call it from the session's own turn. */
   reload(agentId: string): Promise<void>;
   send(agentId: string, text: string): Promise<void>;
+  /** Archives the agent: its provider session closes and the bridge unbinds, so the opencode session is plain again. */
+  archive(agentId: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -92,6 +94,9 @@ export async function connectPaseo(url: string, password = process.env.PASEO_PAS
     },
     async send(agentId, text) {
       await paseo.agents.ref(agentId).send(text);
+    },
+    async archive(agentId) {
+      await paseo.agents.ref(agentId).archive();
     },
     async close() {
       // Closing is cleanup: its own error ("Daemon client closed" from a pending subscription) must not turn a finished step into a failure.

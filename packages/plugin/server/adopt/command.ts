@@ -4,7 +4,7 @@ import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { legacyTeamsDir, teamsDir } from '../shared';
 import { TeamStore } from '../team/store';
-import { activate } from './activate';
+import { activate, unbind } from './activate';
 import { adoptTeam, type AdoptOutcome } from './adopt';
 import { attachTeam, type AttachOutcome } from './attach';
 import { migrateTeams, type MigrateResult } from './migrate';
@@ -33,13 +33,13 @@ export interface CommandContext {
 export const adoptStore = (env: NodeJS.ProcessEnv = process.env) => new TeamStore(teamsDir(env));
 
 /** Starts `team activate` detached, so it outlives the turn that asked for it; it logs to `<team folder>/activate.log`. */
-export function spawnActivation(ctx: CommandContext, teamId: string, options: { sendRequest: boolean }): void {
+export function spawnActivation(ctx: CommandContext, teamId: string, options: { sendRequest: boolean; unbind?: boolean }): void {
   if (!ctx.bundle) return;
   const folder = adoptStore(ctx.env).folder(teamId);
   mkdirSync(folder, { recursive: true });
   const log = openSync(join(folder, 'activate.log'), 'a');
   try {
-    spawn(process.execPath, [ctx.bundle, 'team', 'activate', teamId, '--url', ctx.url, ...(options.sendRequest ? [] : ['--no-request'])], {
+    spawn(process.execPath, [ctx.bundle, 'team', options.unbind ? 'unbind' : 'activate', teamId, '--url', ctx.url, ...(options.sendRequest || options.unbind ? [] : ['--no-request'])], {
       detached: true, stdio: ['ignore', log, log], env: ctx.env,
     }).unref();
   } finally {
@@ -52,7 +52,9 @@ const failedChecks = (checks: Check[]) => checks.filter(c => !c.ok).map(c => `  
 export function describeAdopt(outcome: AdoptOutcome): string {
   if (outcome.status === 'move-needed') {
     return [
-      `Team ${outcome.teamId} is prepared in ${outcome.directory}. Two things are left:`,
+      `team: ${outcome.teamId}`,
+      `folder: ${outcome.directory}`,
+      `Team ${outcome.teamId} is prepared. Two things are left:`,
       `1. In this turn, call the opencode session.move tool with directory "${outcome.directory}" (in execute: \`await tools.opencode.session.move({ directory: ${JSON.stringify(outcome.directory)} })\`) and do nothing that depends on the new folder in that call. The move takes effect when this turn ends.`,
       '2. End this turn with one short line to the user. In your next turn run `agent-teams team adopt` again, with no arguments: it continues from here.',
       '',
@@ -141,4 +143,40 @@ export function runMigrate(args: { team?: string; all?: boolean; dryRun?: boolea
   if (!args.team && !args.all) return { code: 2, err: 'Usage: agent-teams team migrate <team id> | --all [--dry-run]\n' };
   const results = migrateTeams({ from: legacyTeamsDir(ctx.env), to: teamsDir(ctx.env), ids: args.team ? [args.team] : undefined, dryRun: args.dryRun });
   return { code: results.some(r => r.action === 'missing') ? 1 : 0, out: describeMigrate(results), json: results };
+}
+
+/** The helper `team unbind <id>`: waits for the orchestrator's session to be idle, then archives its agent. */
+export async function runUnbind(args: { team?: string }, ctx: CommandContext): Promise<CliResult> {
+  if (!args.team) return { code: 2, err: 'Usage: agent-teams team unbind <team id>\n' };
+  const paseo = await connectPaseo(ctx.url);
+  try {
+    const result = await unbind({ store: adoptStore(ctx.env), paseo, teamId: args.team, log: m => process.stdout.write(`${new Date().toISOString()} ${m}\n`) });
+    process.stdout.write(`${new Date().toISOString()} ${result}\n`);
+    return { code: result === 'unbound' || result === 'already' ? 0 : 1 };
+  } finally {
+    await paseo.close();
+  }
+}
+
+/**
+ * After `team end` closed everyone: an adopted team's orchestrator is the user's own session, so it is unbound (its agent archived).
+ * From that session's own turn a helper does it once the turn is over; from anywhere else it is done now. Returns a line to print.
+ */
+export async function unbindAfterEnd(project: string, ctx: CommandContext): Promise<string | undefined> {
+  const store = adoptStore(ctx.env);
+  const team = store.get(project) ?? store.list().find(t => t.name === project);
+  const orchestrator = (team as { orchestrator?: { sessionId: string } } | undefined)?.orchestrator;
+  if (!team || !orchestrator) return undefined;
+  if (ctx.env.OPENCODE_SESSION_ID === orchestrator.sessionId) {
+    if (!ctx.bundle) return undefined;
+    spawnActivation(ctx, team.id, { sendRequest: false, unbind: true });
+    return 'This session is the orchestrator: it is unbound from Paseo when this turn is over, and is a plain session again (the folder and history stay). Say so and end your turn.';
+  }
+  const paseo = await connectPaseo(ctx.url);
+  try {
+    const result = await unbind({ store, paseo, teamId: team.id });
+    return result === 'unbound' ? 'The orchestrator session is unbound from Paseo: a plain session again (the folder and history stay).' : result === 'already' ? undefined : 'The orchestrator session is busy, so it is still bound: run `agent-teams team unbind` when it is idle.';
+  } finally {
+    await paseo.close();
+  }
 }

@@ -59,3 +59,19 @@ export async function activate(options: ActivateOptions): Promise<'activated' | 
   }
   return 'activated';
 }
+
+/**
+ * `team end` for an adopted team: archives the orchestrator's agent so the session is plain again (the bridge unbinds). Archiving
+ * closes the session, so from the session's own turn this waits for idle first (a detached helper runs it).
+ */
+export async function unbind(options: Pick<ActivateOptions, 'store' | 'paseo' | 'teamId' | 'timeoutMs' | 'pollMs' | 'sleep' | 'log'>): Promise<'unbound' | 'already' | 'not-idle' | 'no-team'> {
+  const { store, paseo, teamId } = options;
+  const orchestrator = teamOf(store, teamId)?.orchestrator;
+  if (!orchestrator) return 'no-team';
+  const agent = await paseo.get(orchestrator.agentId);
+  if (!agent || agent.archived) return 'already';
+  if (!(await waitIdle(paseo, orchestrator.agentId, { timeoutMs: options.timeoutMs, pollMs: options.pollMs, sleep: options.sleep }))) return 'not-idle';
+  await paseo.archive(orchestrator.agentId);
+  options.log?.('archived the orchestrator agent');
+  return 'unbound';
+}
