@@ -2,7 +2,7 @@
 
 Copied from [`BenjixD/iterm-mcp` `docs/plans/paseo-migration.md`](https://github.com/BenjixD/iterm-mcp/blob/claude/gracious-feynman-aavuep/docs/plans/paseo-migration.md) at `2a02312` on 2026-12-14. This copy is the one to edit from now on. Paths such as `src/terminal/` refer to iterm-mcp.
 
-Status: proposal, no code changed; remote members added 2026-12-14 (section 6.5); all providers coordinate, iTerm for opencode only, 2026-12-14 (section 1); phase 0 spike results folded in 2026-12-14 (sections 3, 5.3, 6.1 to 6.3); charter spec added 2026-12-14 (section 6.6, D7). Facts about Paseo, opencode and Codex were read from their source on 2026-12-12 (Paseo `3167b62`, opencode `0530f79`, Codex `90404df`); each claim cites the file. Spike results go in [spikes.md](spikes.md).
+Status: built (phases 0 to 7 and the adoption of 6.7; what is left is in [status.md](status.md)). This file keeps the design as written, with the decisions it led to marked as built; remote members added 2026-12-14 (section 6.5); all providers coordinate, iTerm for opencode only, 2026-12-14 (section 1); phase 0 spike results folded in 2026-12-14 (sections 3, 5.3, 6.1 to 6.3); charter spec added 2026-12-14 (section 6.6, D7). Facts about Paseo, opencode and Codex were read from their source on 2026-12-12 (Paseo `3167b62`, opencode `0530f79`, Codex `90404df`); each claim cites the file. Spike results go in [spikes.md](spikes.md).
 
 ## 1. Goal
 
@@ -358,9 +358,21 @@ The charter is the team the user approved: a copy of a template's settings and m
 **One interactive writer.** The identity is the session, not the terminal. A second terminal that only views the session is fine; a second one that also sends messages races approvals and `approve_team`'s yes check. Use one. `adopt`, `attach` and `end` are serialized by team and idempotent.
 
 **Limits.**
-- *Dead daemon.* If the Paseo daemon is down while an adopted session is bound, the bridge's `context` hook throws on the session's turns (its compaction hook catches; the context hook does not). Recovering needs a change in Paseo's bridge (degrade to no Paseo tools plus a warning, and an unbind that works without the daemon). Not done here: `attach` and `end` degrade safely and say so, and the workaround is to start Paseo again.
+- *Dead daemon.* If the Paseo daemon is down while an adopted session is bound, the bridge's `context` hook throws on the session's turns (its compaction hook catches; the context hook does not). Recovering needs a change in Paseo's bridge (degrade to no Paseo tools plus a warning, and an unbind that works without the daemon). Not done here: `attach` and `end` degrade safely and say so, and the workaround is to start Paseo again. The CLI no longer hangs on a dead daemon: every command that connects is bounded (6.8).
 - *Claude Code and Codex* keep the hand-off (`--spawn`). Their providers also have import code, but whether Paseo's tools and system prompt can be attached to a live user session was not tried. Extending the principle needs, for each: importing the live session, a tool path into it, and notices that land in it.
 - *Reopen.* The adoption is tested with a second client on the session (the same server as the TUI), not an already open TUI with a typed draft. The supported contract is "tools arrive on the turn after the adoption, after a reopen if not".
+
+### 6.8 Running it: timeouts, secrets, autostart, recovery
+
+**Bounded calls.** The Paseo client's own `connect()` retries for ever when the daemon is down, so `adopt`, `attach`, `end` and `start --spawn` once hung. The CLI now connects without reconnecting and gives up after 8 seconds (`AGENT_TEAMS_CONNECT_TIMEOUT_MS`) with "cannot reach Paseo ... is the daemon running?"; each call afterwards has a limit of 20 seconds times 1 (a lookup), 6 (the import), 9 (starting a team) or 15 (ending one) (`AGENT_TEAMS_CALL_TIMEOUT_MS`), and a timeout names the call and says to check `paseo daemon status`. A client that stalls on close cannot delay the error. Code in `server/adopt/connect.ts`.
+
+**Secrets.** Errors from Paseo, opencode and the network reach the CLI's output and a model's context, so `redactSecrets` (`server/shared/redact.ts`) masks, by shape, credentials in URLs, `Authorization` and `Bearer` values, `key=value` pairs for token, password, secret and key words, well-known token shapes and the configured `PASEO_PASSWORD`. A net, not a guarantee: callers still never put a secret in a message.
+
+**Reporting.** The orchestrator reports outcomes only. The prompt says so (`REPORTING_RULES` in `server/team/prompt.ts`) and the plugin keeps what reaches it small: one-line completion notices, no retire notice unless a worktree was kept or tasks were canceled, `completed` results capped at 600 characters, and `task_wait` does not wake it when a worker moves to `working`.
+
+**Autostart.** `agent-teams autostart install|uninstall|status` (macOS launchd, `io.github.benjixd.agent-teams.paseo`) runs a job at each login that looks at the daemon and the opencode server, starts one only if it is explicitly stopped, and, if it started either, reopens each live team's orchestrator with `paseo agent reload` because the bridge loses its bindings on a restart. It never stops, restarts or moves a running one, and has no `KeepAlive` (Paseo has its own supervisor). Every step has a limit, and its log (`~/.agent-teams/logs/autostart.log`) is redacted.
+
+**Recovery after a restart.** A restart of Paseo or opencode drops the bridge's bindings, so the orchestrator's team tools disappear. In order: bring both up, `paseo agent reload <orchestrator>` (the autostart job does this), then `team attach` (rebinds and verifies; 6.7). Tests never run `opencode service` commands: restarting that server takes every session down.
 
 ## 7. Module mapping
 
@@ -411,7 +423,7 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 6. **Remote members, option a (built):** S7 and S8 run; `host:` and `cwd:` on charter members and `launch_member`; a timeline watcher that completes tasks and applies the approval policy for members whose hooks run on another host; retire, resume and team end across hosts; worktrees on a host refused; `npm run live:remote` (`docs/spikes.md`, "A second daemon"). Option b is not available through the SDK (S8); option c when a remote worker needs to send tasks.
 7. **iterm-mcp 2.0 and the skills.**
    - **7b, skills (built):** `team-start`, `team-status` and `team-end` replace the three iterm skills; `agent-teams skills install|remove`; a proposed `orchestrator.md` body (`docs/orchestrator-agent.md`) and the same routing rules in the team orchestrator's prompt (`ROUTING_RULES`); the plugin's `dryRun` setting; the routing eval ported (`npm run eval:routing`, `docs/evals.md` 1, results in `docs/results/`). The D8 `iterm-spawn` text for iterm-mcp 2.0 is in `packages/plugin/eval/routing/fixtures/iterm-spawn/SKILL.md`.
-   - **7a, iterm-mcp 2.0:** delete the moved and replaced code; slim the docs, skills and instructions. Not started here.
+   - **7a, iterm-mcp 2.0 (built):** the moved and replaced code is deleted and the docs, skills and instructions are slimmed (iterm-mcp #90, tagged `v2.0.0`). A later change (iterm-mcp #91, with agent-teams #15) makes `pane open` refuse a pane titled `orchestrator` unless `--spawn` is passed, which only `team start --spawn` does.
 
 ## 10. Decisions for the user
 
@@ -423,6 +435,6 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 | D4 | Does iterm-mcp know about Paseo? | No: it stays a generic iTerm shim with a CLI |
 | D5 | Claude and Codex members | Decided 2026-12-14: full members (orchestrator or worker) on Paseo from the start; no pane for now. Panes later per 5.1 (Claude: stream pane; Codex: `codex --remote`) |
 | D6 | Existing iterm-mcp users | Tag and freeze `1.x`; `2.0` is the shim |
-| D7 | Where templates live (6.6) | `~/.config/agent-teams/templates/` (`$XDG_CONFIG_HOME` honoured), with the folder overridable through `registerSettings`; on first run, offer to copy the user's `~/.config/iterm-mcp/templates/` |
+| D7 | Where templates live (6.6) | Built (changed from the first plan): the four built-in templates are files in the repo (`packages/plugin/templates/`), embedded in the plugin; `~/.config/agent-teams/templates/` (`$XDG_CONFIG_HOME` honoured; the plugin's `templatesFolder` setting overrides it) holds the user's own and overrides a built-in of the same name; `agent-teams templates list|show|copy` reads and copies them, and the plugin writes `INDEX.md` there for the orchestrator. Nothing is copied from `~/.config/iterm-mcp/templates/` automatically |
 | D8 | `iterm-spawn` after iterm-mcp 2.0 | Decided 2026-12-14: shell panes only (dev servers, logs). `launch_agents` leaves iterm-mcp, so any request for an agent worker goes to agent-teams; the skill's description says so |
 | D9 | A plain session (no team) asked to "start some sessions" | Decided 2026-12-15 (replaces 2026-12-14): the session becomes the orchestrator. It asks for the template and the task, runs `team adopt`, moves itself to the team's folder and continues there as the orchestrator (6.7); one extra message or reopen is acceptable. `team start --spawn` (a new orchestrator in its own pane, the user's session stays plain) is for unattended and eval runs, Claude Code and Codex, and sessions that cannot be adopted. A plain session does not fall back to subagents for work that needs workers |
