@@ -7,12 +7,15 @@
 // marker (PLUGIN_PROMPT) that is never taken for the user.
 import { truncate } from '../shared';
 import type { PaseoApi } from '@getpaseo/client';
-import { explicitRequest, type ExplicitSpec } from './explicit';
+import type { Explicit } from './explicit';
 import { PLUGIN_PROMPT } from './permissions';
 import { APPROVE_TOOL } from './prompt';
 
-/** `anchor`: set when the user's own request approved the team (no proposal): the id of that message, as the timeline holds it. */
-export type Confirmation = { ok: true; reply: string; anchor?: string } | { ok: false; reason: string };
+/**
+ * `anchor`: the id of the user's message that approved, as the timeline holds it (the charter keeps it, so a message approves once).
+ * `byRequest`: that message was the user's own explicit request, not a yes to a proposal.
+ */
+export type Confirmation = { ok: true; reply: string; anchor: string; byRequest?: boolean } | { ok: false; reason: string };
 
 const YES = /\b(yes|yep|yeah|yup|y|ok|okay|approve[ds]?|approval|go ahead|go for it|do it|sure|lgtm|looks good|sounds good|proceed|confirm(?:ed)?|ship it|let'?s go|start it)\b/i;
 const NO = /^\s*(?:no|nope|nah|don'?t|do not|stop|wait|hold on|cancel|not yet)\b/i;
@@ -43,8 +46,16 @@ export function afterAdoption(entry: Entry, boundary?: AdoptionBoundary): boolea
   return boundary.seq !== undefined && typeof entry.seqStart === 'number' && entry.seqStart > boundary.seq;
 }
 
-/** What `approve_team` knows about the team it is asked to record, so an explicit request can be checked against it. */
-export type ImpliedApproval = ExplicitSpec;
+/**
+ * How the user's own request can approve without a proposal: `check` decides whether a message is an explicit request for exactly
+ * what the tool was asked to record (`explicit.ts`). `lastOnly`: only the user's latest message counts (an amendment: the request
+ * that approved the team cannot approve a change to it). `after`: the id of the message that approved the last time; it and
+ * everything before it is spent.
+ */
+export interface ImpliedApproval {
+  check: (text: string) => Explicit;
+  lastOnly?: boolean;
+}
 
 /** The id an entry is anchored by: the message id when Paseo gave one, else its position in the timeline. */
 const anchorOf = (entry: Entry): string => entry.item.messageId ?? entry.item.clientMessageId ?? `seq:${entry.seqStart ?? '?'}`;
@@ -57,14 +68,14 @@ const anchorOf = (entry: Entry): string => entry.item.messageId ?? entry.item.cl
 function approvedByRequest(entries: Entry[], live: Entry[], boundary: AdoptionBoundary | undefined, implied: ImpliedApproval): { ok: true; reply: string; anchor: string } | { ok: false; reason: string } {
   const typed = (entry: Entry) => (entry.item.type === 'user_message' && typeof entry.item.text === 'string' && !PLUGIN_PROMPT.test(entry.item.text.trimStart()) ? entry.item.text : undefined);
   const lastLive = [...live].reverse().find(entry => typed(entry) !== undefined);
-  const first = boundary?.anchorMessageId ? entries.find(entry => typed(entry) !== undefined && [entry.item.messageId, entry.item.clientMessageId].includes(boundary.anchorMessageId)) : undefined;
+  const first = !implied.lastOnly && boundary?.anchorMessageId ? entries.find(entry => typed(entry) !== undefined && [entry.item.messageId, entry.item.clientMessageId].includes(boundary.anchorMessageId)) : undefined;
   const reasons: string[] = [];
   for (const candidate of [lastLive, first]) {
     if (!candidate) continue;
     const text = typed(candidate)!;
     const later = live.filter(entry => (entry.seqStart ?? 0) > (candidate.seqStart ?? 0) && typed(entry) !== undefined);
     if (later.some(entry => NO.test(typed(entry)!))) { reasons.push('the user wrote a "no" after it'); continue; }
-    const verdict = explicitRequest(text, implied);
+    const verdict = implied.check(text);
     if (verdict.ok) return { ok: true, reply: text, anchor: anchorOf(candidate) };
     reasons.push(verdict.reason);
   }
@@ -77,13 +88,15 @@ function approvedByRequest(entries: Entry[], live: Entry[], boundary: AdoptionBo
  * For an adopted session (`boundary`), only what was written after it was adopted counts: its imported history is ignored, so an
  * old mention of a template and an old "yes" can never approve a team.
  */
-export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: readonly string[], boundary?: AdoptionBoundary, implied?: ImpliedApproval): Promise<Confirmation> {
+export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: readonly string[], boundary?: AdoptionBoundary, implied?: ImpliedApproval, spent?: string): Promise<Confirmation> {
   if (boundary && boundary.seq === undefined) {
     return { ok: false, reason: `This team has no record of where the adopted session's earlier conversation ends, so nothing in it can count as the user's yes. Run \`agent-teams team attach\` to record it, then put the proposal to the user again.` };
   }
   const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 400 });
   const all = ([...(page.entries as unknown as Entry[])]).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
-  const entries = all.filter(entry => afterAdoption(entry, boundary));
+  // `spent`: a message that already approved something. It and what came before it cannot approve again, nor can a proposal made before it.
+  const spentAt = spent ? all.findIndex(entry => anchorOf(entry) === spent) : -1;
+  const entries = all.filter((entry, index) => afterAdoption(entry, boundary) && index > spentAt);
   const spoken = (entry: Entry, type: string) => (entry.item.type === type && typeof entry.item.text === 'string' ? entry.item.text : undefined);
 
   let reply = -1;
@@ -99,7 +112,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
 
   const unproposed = reply < 0 || !proposed;
   const impliedByRequest = implied && (unproposed || !isYes(spoken(entries[reply], 'user_message')!)) ? approvedByRequest(all, entries, boundary, implied) : undefined;
-  if (impliedByRequest?.ok) return impliedByRequest;
+  if (impliedByRequest?.ok) return { ...impliedByRequest, byRequest: true };
   const why = impliedByRequest?.reason ? ` ${impliedByRequest.reason} If the request is unclear, ask the one thing that is.` : '';
 
   if (unproposed) {
@@ -109,5 +122,5 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   if (!isYes(text)) {
     return { ok: false, reason: `The user's last message is not a yes: "${truncate(text, 160)}". Answer what they said, change the proposal if they asked, and ask again; call ${APPROVE_TOOL} only after a clear yes.${why}` };
   }
-  return { ok: true, reply: text };
+  return { ok: true, reply: text, anchor: anchorOf(entries[reply]) };
 }

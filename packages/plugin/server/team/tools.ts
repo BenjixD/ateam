@@ -2,13 +2,17 @@
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { ORCHESTRATOR_LABEL, truncate } from '../shared';
+import type { PaseoApi } from '@getpaseo/client';
+import type { Team } from '../projects';
 import { buildCharter, markCharterMember } from '../teams';
+import { amendCharter, type Change, OPS } from '../teams/amend';
 import { basename } from 'node:path';
 import { loadTemplate, templateNames } from '../teams/templates';
 import { confirmedByUser } from './confirm';
+import { explicitAmendment, explicitRequest } from './explicit';
 import { readTeamMeta } from './meta';
 import { failed, Identity, orchestratorCaller } from './identity';
-import { APPROVE_TOOL } from './prompt';
+import { AMEND_TOOL, APPROVE_TOOL } from './prompt';
 import type { TeamStore } from './store';
 
 /**
@@ -26,8 +30,9 @@ export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<st
       if (failed(caller)) return caller;
       const { team } = caller;
       const id = team.id;
-      if (team.charter) return { isError: true, text: `Team ${team.name} already has the charter "${team.charter.template}". Changing it needs the user's yes and is not supported yet.` };
+      if (team.charter) return { isError: true, text: `Team ${team.name} already has the charter "${team.charter.template}". To change it (add, remove or replace a member, or change a model) call amend_team.` };
       let byRequest: { anchor: string; reply: string } | undefined;
+      let approvedBy: string | undefined;
       try {
         const loaded = loadTemplate(template, await templatesDir());
         // Only a spawned orchestrator can be unattended; an adopted one is the user's own session, and the user is always there.
@@ -36,12 +41,15 @@ export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<st
           const { orchestrator } = team;
           const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
           const dir = await templatesDir();
-          const implied = (await impliedApproval()) ? { template: loaded.template, templateNames: templateNames(dir), byName: names.includes(template) && !/[\\/]/.test(template) && !/^[~.]/.test(template) } : undefined;
+          const spec = { template: loaded.template, templateNames: templateNames(dir), byName: names.includes(template) && !/[\\/]/.test(template) && !/^[~.]/.test(template) };
+          const implied = (await impliedApproval()) ? { check: (text: string) => explicitRequest(text, spec) } : undefined;
           const confirmation = await confirmedByUser(paseo, agent.id, names, boundary, implied);
           if (!confirmation.ok) return { isError: true, text: `Not approved: ${confirmation.reason}` };
-          if (confirmation.anchor) byRequest = { anchor: confirmation.anchor, reply: confirmation.reply };
+          approvedBy = confirmation.anchor;
+          if (confirmation.byRequest) byRequest = { anchor: confirmation.anchor, reply: confirmation.reply };
         }
         const charter = buildCharter(loaded.template, loaded.base, now().toISOString());
+        if (approvedBy) charter.approvedBy = approvedBy;
         if (byRequest) charter.changes = [...(charter.changes ?? []), `approved on the user's own request (message ${byRequest.anchor}): "${truncate(byRequest.reply.replace(/\s+/g, ' '), 120)}"`];
         // The yes was checked after an await: a second call that got here first has already approved a charter, and one yes approves one.
         let already: string | undefined;
@@ -58,6 +66,109 @@ export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<st
         if (already) return { isError: true, text: `Team ${team.name} already has the charter "${already}".` };
         const members = charter.members.map(member => `${member.id} (${member.state})`).join(', ');
         return { text: `Charter "${charter.template}" approved${byRequest ? ' on the user\'s own request' : ''} with ${charter.members.length} members: ${members}. TEAM.md: ${store.teamFilePath(id)}.${byRequest ? ' Launch the members now, then tell the user the team in one short table (member, role, model).' : ''}` };
+      } catch (error) {
+        return { isError: true, text: (error as Error).message };
+      }
+    },
+  });
+}
+
+export interface AmendDeps {
+  /** Swaps a running member for a fresh worker with the charter's settings (Health.replaceNow). */
+  replace: (paseo: PaseoApi, team: Team, label: string, why: string) => Promise<{ agentId: string; message: string }>;
+  impliedApproval?: () => Promise<boolean>;
+}
+
+const changeSchema = z.object({
+  op: z.enum(OPS).describe('add: a new member (planned; start it with launch_member). remove: drop a member that has no agent (retire it first). change: edit a member that has not started (its model, agent, worktree) or any member\'s role, checks, talks-to, start, retire, context. replace: swap a member that has an agent for a fresh worker with a new model or agent; its worktree and open tasks move over.'),
+  id: z.string().min(1).describe('The member id (reviewer-opus); for add, a new one that does not end in -<number>'),
+  role: z.string().optional().describe('One line (required for add)'),
+  kind: z.string().optional().describe('developer, research, reviewer, communicator or watcher (default: guessed from the id)'),
+  model: z.string().optional().describe('The model id; an empty string is the default worker model'),
+  agent: z.string().optional().describe('claude, opencode or codex (default: kept, or opencode for a model Claude cannot run)'),
+  worktree: z.boolean().optional(),
+  repo: z.string().optional(),
+  checks: z.array(z.string()).optional().describe('Member ids it reviews'),
+  talksTo: z.array(z.string()).optional().describe('Member ids it may task_send directly'),
+  start: z.enum(['now', 'on-demand']).optional(),
+  retire: z.enum(['close', 'keep']).optional(),
+  context: z.string().optional().describe('Text placed at the top of its brief'),
+});
+
+/**
+ * The user's yes to a change of the approved team, recorded: members added, removed, changed, or swapped for a fresh worker. One yes,
+ * one message: the user's own explicit request for exactly these changes (`explicitAmendment`) or their yes to the orchestrator's
+ * proposal of them, either one after the message that last approved the team or an amendment (`charter.approvedBy`). The team's approval
+ * mode, outside posting and destinations are not part of it. Only the orchestrator may call it.
+ */
+export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Identity = new Identity({ store }), now: () => Date = () => new Date()) {
+  return defineAgentTool({
+    name: AMEND_TOOL,
+    title: 'Amend the team',
+    description: 'Change the approved team: add a member (a communicator, another reviewer), remove one, change one that has not started, or replace one that has an agent with a fresh worker on a different model (a dead or silent member, or the user wants another model). Existing members, their tasks and worktrees are kept. All the changes of one request go in ONE call. If the user\'s own latest message already asks for exactly these changes (names the member or role and each model), call it at once: the plugin reads that message and approves it. Otherwise put the change to the user in the conversation (name the members), end your turn, and call this after their yes. It refuses when neither happened, and says why. Then launch_member each added member and give it work.',
+    input: z.object({
+      changes: z.array(changeSchema).min(1).describe('The changes, in order'),
+      why: z.string().optional().describe('Why, in a few words: recorded with the change'),
+    }),
+    execute: async ({ changes, why }, { agent, paseo }) => {
+      const caller = await orchestratorCaller(identity, AMEND_TOOL, { agent, paseo });
+      if (failed(caller)) return caller;
+      const { team } = caller;
+      const id = team.id;
+      if (!team.charter) return { isError: true, text: `Team ${team.name} has no approved charter yet: call approve_team.` };
+      const rosterOf = (current: Team) => new Set(current.members.map(m => m.label));
+      try {
+        // A dry run on a copy: nothing is asked of the user, or changed, for a change that cannot be made.
+        amendCharter(structuredClone(team.charter), rosterOf(team), changes as Change[]);
+        const known = new Map(team.charter.members.map(m => [m.id, m.kind] as [string, string | undefined]));
+        const unattended = team.orchestrator === undefined && readTeamMeta(agent.metadata)?.unattended;
+        let anchor: string | undefined;
+        let byRequest: { reply: string } | undefined;
+        if (!unattended) {
+          const { orchestrator } = team;
+          const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
+          const implied = (deps.impliedApproval ? await deps.impliedApproval() : true) ? { check: (text: string) => explicitAmendment(text, changes as Change[], known), lastOnly: true } : undefined;
+          const names = changes.map(change => change.id);
+          const confirmation = await confirmedByUser(paseo, agent.id, names, boundary, implied, team.charter.approvedBy);
+          if (!confirmation.ok) return { isError: true, text: `Not amended: ${confirmation.reason}` };
+          anchor = confirmation.anchor;
+          if (confirmation.byRequest) byRequest = { reply: confirmation.reply };
+        }
+
+        let result: ReturnType<typeof amendCharter> | undefined;
+        let stale: string | undefined;
+        store.update(id, current => {
+          if (!current.charter) return;
+          // The yes was checked after an await: apply the changes to the charter as it is now, or not at all.
+          if (anchor && current.charter.approvedBy === anchor) { stale = 'That message already approved a change.'; return; }
+          const copy = structuredClone(current.charter);
+          try {
+            result = amendCharter(copy, rosterOf(current), changes as Change[]);
+          } catch (error) {
+            stale = (error as Error).message;
+            return;
+          }
+          const record = `${result.summary.join('; ')}${byRequest ? ` on the user's own request (message ${anchor}): "${truncate(byRequest.reply.replace(/\s+/g, ' '), 120)}"` : anchor ? ` with the user's yes (message ${anchor})` : ''}${why ? ` (${truncate(why, 80)})` : ''}`;
+          copy.changes = [...(copy.changes ?? []), record];
+          if (anchor) copy.approvedBy = anchor;
+          current.charter = copy;
+        });
+        if (stale || !result) return { isError: true, text: stale ?? `Team ${team.name} has no charter.` };
+
+        const lines: string[] = [`Charter amended: ${result.summary.join('; ')}. TEAM.md: ${store.teamFilePath(id)}.`, ...result.notes];
+        const swapped: string[] = [];
+        for (const label of result.replace) {
+          try {
+            const outcome = await deps.replace(paseo, store.get(id)!, label, `swapped at the user's request (${why ?? 'amend_team'})`);
+            swapped.push(outcome.message);
+          } catch (error) {
+            swapped.push(`${label} could not be replaced: ${(error as Error).message}`);
+          }
+        }
+        lines.push(...swapped);
+        if (result.added.length) lines.push(`Launch ${result.added.join(', ')} now with launch_member, give each its work, and tell the user the change in one line.`);
+        else if (result.changed.length && !result.replace.length) lines.push('Nothing was restarted: a change to a member that is running applies to its next agent (replace swaps it now).');
+        return { text: lines.join(' ') };
       } catch (error) {
         return { isError: true, text: (error as Error).message };
       }

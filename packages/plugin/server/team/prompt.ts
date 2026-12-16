@@ -6,6 +6,7 @@ import { dirname } from 'node:path';
 import type { TeamMeta } from './meta';
 
 export const APPROVE_TOOL = 'approve_team';
+export const AMEND_TOOL = 'amend_team';
 export const LAUNCH_TOOL = 'launch_member';
 export const RETIRE_TOOL = 'retire_member';
 export const RESUME_TOOL = 'resume_member';
