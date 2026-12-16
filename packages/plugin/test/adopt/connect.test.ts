@@ -83,8 +83,8 @@ describe('a daemon that stops answering', () => {
     expect(error.message).not.toContain('tok_secret_123');
   });
 
-  test('every adopt call on a connected daemon that goes silent is bounded', async () => {
-    const handle = { setMetadata: never, reload: never, send: never, archive: never };
+  test('every adopt call (all eleven) on a connected daemon that goes silent is bounded', async () => {
+    const handle = { timeline: { refetch: never }, setMetadata: never, reload: never, send: never, archive: never };
     const silent = {
       hosts: { list: never },
       providers: { listAvailable: never },
@@ -101,6 +101,7 @@ describe('a daemon that stops answering', () => {
       ['findBySession', () => paseo.findBySession('ses_a')],
       ['get', () => paseo.get('ag')],
       ['importSession', () => paseo.importSession({ sessionId: 'ses_a', cwd: '/x', labels: {} })],
+      ['timelineSeq', () => paseo.timelineSeq('ag')],
       ['setMetadata', () => paseo.setMetadata('ag', {})],
       ['setWorkspaceMetadata', () => paseo.setWorkspaceMetadata('w', {})],
       ['reload', () => paseo.reload('ag')],

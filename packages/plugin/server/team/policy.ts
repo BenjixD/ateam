@@ -43,6 +43,8 @@ export type RequestClass =
   | { kind: 'gh-write' }
   /** A request the provider only raises because the plugin made it ask (opencode's reads): never the user's business. */
   | { kind: 'quiet' }
+  /** A read-only shell command (`git log --oneline --no-show-signature`, `gh pr view`) or a read tool of iterm-mcp: the orchestrator's safe list. */
+  | { kind: 'safe-read'; what: 'shell' | 'iterm' }
   /** Everything else the provider asked about: a shell command, an edit, a directory outside the workspace, another MCP tool. */
   | { kind: 'action'; what: 'shell' | 'edit' | 'external-directory' | 'mcp' | 'other' };
 
@@ -65,6 +67,118 @@ const QUIET: Record<PolicyProvider, ReadonlySet<string>> = {
   claude: new Set(['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', 'NotebookRead', 'BashOutput', 'KillShell', 'Task', 'Agent']),
   codex: new Set(),
 };
+
+/** iterm-mcp tools that only look at panes. */
+const ITERM_READ_TOOLS: ReadonlySet<string> = new Set(['list_sessions', 'read_terminal_output', 'wait_for_sessions']);
+
+/** A word of a safe command: letters, digits and the punctuation of paths, refs, URLs and `--flag=value`. No quote, glob, space, `$`, `~user` tricks beyond `~`, or shell syntax. */
+const SAFE_WORD = /^[\w@%+=:,./~^-]+$/;
+
+/** What one read-only command accepts: every word that starts with `-` must match `flags` (exactly; there is no other way in), the rest are operands. */
+interface Grammar {
+  flags: readonly RegExp[];
+  /** Operands (paths, refs, numbers, repositories): any word of the safe charset, or only when this holds for all the words. */
+  operands?: boolean | ((words: readonly string[]) => boolean);
+}
+
+const GIT_VALUE = '[\\w@%+:,./~^-]+';
+
+/**
+ * What `git log` may take. Each of these was run against a repository whose config names a program for everything that can
+ * name one (`core.fsmonitor`, `diff.<driver>.textconv`, `diff.external`, `gpg.program` with `log.showSignature`, `format.pretty`
+ * and `pretty.<name>` with `%G`, `core.pager`), and none of them ran one. Patches, `--stat`, `-S`/`-G` (textconv) and `--format`
+ * (`%G` runs gpg) are left out. The two flags every `git log` must carry are in `safeGitLog`.
+ */
+const LOG_FLAGS: readonly RegExp[] = [
+  /^--(?:graph|decorate|all|no-color|merges|no-merges|first-parent|reverse|follow|abbrev-commit|no-abbrev-commit|topo-order|date-order|tags|remotes|root|name-only|name-status)$/,
+  new RegExp(`^--(?:max-count|since|until|after|before|author|committer|grep|date|diff-filter|decorate|abbrev|skip)=${GIT_VALUE}$`),
+  /^-\d+$/,
+  /^--$/,
+];
+const LOG_FORMAT = /^(?:--oneline|--pretty=(?:oneline|short|medium|full|fuller|reference|raw|email))$/;
+
+const GIT: Record<string, Grammar> = {
+  describe: { flags: [/^--(?:tags|always|long|all|first-parent|contains)$/, /^--abbrev=\d+$/], operands: true },
+  shortlog: { flags: [/^--(?:summary|numbered|email)$/, /^-[sne]$/, /^--$/], operands: true },
+  'cat-file': { flags: [/^-[ptse]$/], operands: true },
+  'rev-parse': { flags: [/^--(?:show-toplevel|show-prefix|show-cdup|git-dir|git-common-dir|absolute-git-dir|is-inside-work-tree|is-bare-repository|is-shallow-repository|abbrev-ref|symbolic-full-name|symbolic|verify|quiet|all|branches|tags|remotes)$/, /^--short(?:=\d+)?$/], operands: true },
+};
+
+/**
+ * `git log` with the two flags that close the config paths to a program: `--no-show-signature` (`log.showSignature` would run
+ * `gpg.program` on a signed commit) and an explicit built-in format (the default comes from `format.pretty`, which can hold `%G`).
+ */
+function safeGitLog(args: string[]): boolean {
+  return args.includes('--no-show-signature') && args.some(a => LOG_FORMAT.test(a)) && matches({ flags: [...LOG_FLAGS, LOG_FORMAT, /^--no-show-signature$/], operands: true }, args);
+}
+
+const GIT_BRANCH_FLAGS = [/^(?:-a|-r|-v|-vv|--all|--remotes|--list|--show-current|--verbose)$/, /^--(?:contains|merged|no-merged|points-at)$/];
+
+function safeGit(words: string[]): boolean {
+  let rest = words.slice(1);
+  if (rest[0] === '-C') {
+    if (rest.length < 3) return false;
+    rest = rest.slice(2);
+  }
+  const [sub, ...args] = rest;
+  if (!sub) return false;
+  if (sub === 'worktree') return args[0] === 'list' && args.slice(1).every(a => a === '--porcelain');
+  if (sub === 'remote') return args.length === 0 || (args.length === 1 && args[0] === '-v');
+  if (sub === 'log') return safeGitLog(args);
+  if (sub === 'branch') {
+    const listing = args.some(a => /^--(?:list|contains|merged|no-merged|points-at)$/.test(a));
+    return args.every(a => (a.startsWith('-') ? GIT_BRANCH_FLAGS.some(f => f.test(a)) : listing));
+  }
+  const grammar = GIT[sub];
+  return Boolean(grammar) && matches(grammar, args);
+}
+
+const GH_READ_FLAGS: readonly RegExp[] = [
+  /^-(?:R|L|s|a|l|B|H|q|S)$/, /^-[ap]$/,
+  /^--(?:repo|limit|state|author|assignee|label|base|head|search|json|app|branch|status|workflow|user|event|commit|name-only|patch|comments|required|fail-fast|log|log-failed|exit-status|compare|verbose|color|draft)(?:=[\w@%+:,./~^-]+)?$/,
+];
+const GH: Record<string, Grammar> = {
+  'pr view': { flags: GH_READ_FLAGS, operands: true },
+  'pr diff': { flags: GH_READ_FLAGS, operands: true },
+  'pr list': { flags: GH_READ_FLAGS, operands: true },
+  'pr status': { flags: GH_READ_FLAGS, operands: true },
+  'pr checks': { flags: GH_READ_FLAGS, operands: true },
+  'run view': { flags: GH_READ_FLAGS, operands: true },
+  'run list': { flags: GH_READ_FLAGS, operands: true },
+  'repo view': { flags: GH_READ_FLAGS, operands: true },
+};
+
+function safeGh(words: string[]): boolean {
+  const grammar = GH[`${words[1]} ${words[2]}`];
+  return Boolean(grammar) && matches(grammar, words.slice(3));
+}
+
+function matches(grammar: Grammar, args: readonly string[]): boolean {
+  const operands = args.filter(a => !a.startsWith('-'));
+  if (args.some(a => a.startsWith('-') && !grammar.flags.some(f => f.test(a)))) return false;
+  if (operands.length === 0) return true;
+  return typeof grammar.operands === 'function' ? grammar.operands(operands) : Boolean(grammar.operands);
+}
+
+/**
+ * Whether a shell command only reads: one simple command, matched word by word against a grammar per allowed command (git status,
+ * log with a built-in format, describe, rev-parse and a few more; gh pr view/diff/list/status/checks, gh run view/list, gh repo view; pwd; ls). Every flag must be in
+ * that command's list, so a flag nobody listed (`--output`, `-c`, `--ext-diff`, `--exec`, `--web`, `--show-token`) is refused, and
+ * the words are plain: no quotes, globs, variables, chaining, pipes, redirection or substitution. Anything else is not safe.
+ */
+export function isReadOnlyShell(text: string): boolean {
+  const command = text.trim();
+  if (!command || command.length > 500) return false;
+  const words = command.split(/[ \t]+/);
+  if (!words.every(word => SAFE_WORD.test(word))) return false;
+  switch (words[0]) {
+    case 'git': return safeGit(words);
+    case 'gh': return safeGh(words);
+    case 'pwd': return words.length === 1;
+    case 'ls': return words.slice(1).every(word => (word.startsWith('-') ? /^-[laRth1dF]+$/.test(word) : true));
+    default: return false;
+  }
+}
 
 const CLAUDE_EDITS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 
@@ -147,6 +261,18 @@ export function isGhWrite(text: string): boolean {
   return false;
 }
 
+const isShellRequest = (name: string, provider: PolicyProvider) =>
+  (provider === 'opencode' && (name === 'shell' || name === 'bash')) || (provider === 'claude' && name === 'Bash') || (provider === 'codex' && name === 'CodexBash');
+
+/** The command a shell request runs, from a field that holds the command itself. A request without one is not trusted: its description or title may be any text. */
+function shellCommand(request: Pick<PolicyRequest, 'input' | 'detail'>): string {
+  const input = request.input as Record<string, unknown> | undefined;
+  const detail = request.detail as Record<string, unknown> | undefined;
+  const found = [input?.command, input?.cmd, detail?.command].find(value => typeof value === 'string' || Array.isArray(value));
+  if (found === undefined) return '';
+  return Array.isArray(found) ? found.filter(part => typeof part === 'string').join(' ') : (found as string);
+}
+
 export function classify(request: PolicyRequest, provider: PolicyProvider, rules: Pick<PolicyRules, 'externalTools' | 'externalRead'>): RequestClass {
   const team = teamToolOf(request);
   if (team) return { kind: 'team-tool', tool: team };
@@ -156,8 +282,10 @@ export function classify(request: PolicyRequest, provider: PolicyProvider, rules
     return { kind: 'external', ...identity, read: isExternalRead(rules.externalRead, request, identity), services: serverServices(identity.server) };
   }
   if (isGhWrite(commandText(request))) return { kind: 'gh-write' };
+  if (identity && /^iterm-mcp$/i.test(identity.server) && ITERM_READ_TOOLS.has(identity.tool)) return { kind: 'safe-read', what: 'iterm' };
   if (identity) return { kind: 'action', what: 'mcp' };
   if (QUIET[provider].has(request.name)) return { kind: 'quiet' };
+  if (isShellRequest(request.name, provider) && isReadOnlyShell(shellCommand(request))) return { kind: 'safe-read', what: 'shell' };
   if (provider === 'opencode') {
     if (request.name === 'edit') return { kind: 'action', what: 'edit' };
     if (request.name === 'external_directory') return { kind: 'action', what: 'external-directory' };
@@ -187,7 +315,9 @@ function communicatorPosts(rules: PolicyRules, services: readonly DestinationSer
 
 /** The table of design 6.3: what happens to one request. */
 export function decide(request: PolicyRequest, who: { provider: PolicyProvider; role: PolicyRole }, rules: PolicyRules): Verdict {
-  const cls = classify(request, who.provider, rules);
+  const found = classify(request, who.provider, rules);
+  // The safe list is the orchestrator's: it is the user's own session, whose own permission settings decide the rest. For a member a read-only command is an action like any other.
+  const cls: RequestClass = found.kind === 'safe-read' && who.role !== 'orchestrator' ? { kind: 'action', what: found.what === 'iterm' ? 'mcp' : 'shell' } : found;
   const allow = (reason: string): Verdict => ({ action: 'allow', class: cls, reason });
   const user = (reason: string): Verdict => ({ action: 'user', class: cls, reason });
   const deny = (reason: string, message: string): Verdict => ({ action: 'deny', class: cls, reason, message });
@@ -199,6 +329,8 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       return user('a plan, question or mode change is the user\'s to answer');
     case 'quiet':
       return allow('read-only: the provider does not ask about it');
+    case 'safe-read':
+      return allow('read-only: on the orchestrator\'s safe list');
     case 'external':
       if (cls.read) return allow('matches external-read');
       if (who.role === 'orchestrator') return user('the orchestrator\'s posts always go to the user');

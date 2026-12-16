@@ -9,7 +9,7 @@ import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from './paseo';
 import type { SessionReader } from './session';
 import { adoptLabels, adoptMetadata, type AdoptedTeam, readRequest, teamOf } from './state';
 import { verifyOrchestrator, type Check } from './verify';
-import { writeTeam } from './adopt';
+import { ensureBoundary, writeTeam } from './adopt';
 
 export interface AttachInput {
   /** The session: from $OPENCODE_SESSION_ID or `--session`. */
@@ -67,10 +67,11 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
         throw explainImportError(error as Error, sessionId);
       }
       action = team.orchestrator.agentId === agent.id ? 'restored' : 'imported';
-      current = writeTeam(deps, { teamId: team.id, request: requestOf(store, team, sessionId), agent, serverId, previous: team });
+      current = writeTeam(deps, { teamId: team.id, request: requestOf(store, team, sessionId), agent, serverId, boundarySeq: await paseo.timelineSeq(agent.id), previous: team });
       await paseo.setMetadata(agent.id, adoptMetadata(team.id));
       if (agent.workspaceId) await paseo.setWorkspaceMetadata(agent.workspaceId, { team: { project: team.id } });
     } else {
+      current = await ensureBoundary(store, paseo, team);
       // Already active: reopen it so the bridge is bound again and the open hook runs with the saved identity.
       if (agent.status === 'idle') {
         await paseo.reload(agent.id);

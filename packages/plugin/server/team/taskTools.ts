@@ -4,6 +4,7 @@ import { defineAgentTool } from '@getpaseo/plugin/server';
 import type { AgentToolContext, AgentToolDefinition } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { MAX_WAIT_SECONDS, UPDATE_STATES } from '../protocol';
+import { ORCHESTRATOR_LABEL } from '../shared';
 import type { TaskService } from '../tasks';
 import { listView } from '../tasks/views';
 import type { Caller } from '../tasks/types';
@@ -19,11 +20,22 @@ const taskId = z.string();
 
 const json = (value: unknown) => ({ text: JSON.stringify(value) });
 
-/** Runs `run` as the calling agent's member; errors become tool errors the model can read. */
+/**
+ * What waits for the orchestrator (the user's own session is never sent a prompt for it), added to the result of any task tool
+ * that returns an object: approvals members wait for, task news, members the user steered. task_wait puts it in `notes`.
+ */
+function withNotices(service: TaskService, caller: Caller, result: unknown): unknown {
+  if (caller.label !== ORCHESTRATOR_LABEL || typeof result !== 'object' || result === null || Array.isArray(result) || 'notes' in result) return result;
+  const notices = service.drainNotes(caller);
+  return notices.length ? { ...result, notices } : result;
+}
+
+/** Runs `run` as the calling agent's member, found from what the team recorded about the agent; errors become tool errors the model can read. */
 function guarded<Input>(service: TaskService, run: (caller: Caller, input: Input, context: AgentToolContext) => unknown | Promise<unknown>) {
   return async (input: Input, context: AgentToolContext) => {
     try {
-      return json(await run(service.caller(context.agent), input, context));
+      const caller = await service.caller(context.paseo, context.agent);
+      return json(withNotices(service, caller, await run(caller, input, context)));
     } catch (error) {
       return { isError: true as const, text: (error as Error).message };
     }
@@ -112,7 +124,7 @@ export function agentCardTool(service: TaskService): AgentToolDefinition {
     description: 'Orchestrator only. The A2A Agent Card of one member, or of every member (name, role, skills, where to reach it).',
     input: z.object({ label: z.string().optional().describe('A member label. Default: all.') }),
     execute: guarded(service, (caller, input) => {
-      if (caller.label !== 'orchestrator') throw new Error('Only the orchestrator can read Agent Cards.');
+      if (caller.label !== ORCHESTRATOR_LABEL) throw new Error('Only the orchestrator can read Agent Cards.');
       return service.agentCards(caller, input.label);
     }),
   });

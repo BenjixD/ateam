@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { createPaseoClient } from '@getpaseo/client';
 import { startTeam } from '../../server/team/start';
 import { TeamStore } from '../../server/team/store';
-import { slugify, stateDir } from '../../server/shared';
+import { slugify, teamsDir } from '../../server/shared';
 
 const BASE = join(tmpdir(), 'agent-teams-live-approvals');
 const provider = (process.argv[2] ?? 'opencode') as 'opencode' | 'claude' | 'codex';
@@ -36,7 +36,7 @@ console.log(execFileSync('paseo', ['logs', started.agentId, '--tail', '10'], { e
 execFileSync('paseo', ['delete', started.agentId], { stdio: 'ignore' });
 await sleep(1500);
 await client.workspaces.ref(started.workspaceId).archive().catch(() => undefined);
-rmSync(join(stateDir(), 'teams', teamId), { recursive: true, force: true });
+rmSync(join(teamsDir(), teamId), { recursive: true, force: true });
 rmSync(dir, { recursive: true, force: true });
 console.log('cleaned up');
 await client.close();

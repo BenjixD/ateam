@@ -101,7 +101,7 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
     const found = await paseo.findBySession(sessionId);
     if (found && !found.archived) {
       if (known?.orchestrator?.agentId === found.id && found.provider === ADOPT_PROVIDER) {
-        return await finish('already-adopted', found, known);
+        return await finish('already-adopted', found, await ensureBoundary(deps.store, paseo, known));
       }
       // An earlier attempt of this adoption imported the session and stopped before team.json: finish it, never refuse our own leftovers.
       if (!known?.orchestrator && ownsPartialImport(found, { sessionId, teamId, directory: session.directory, nonce: saved?.nonce })) return await complete(found);
@@ -137,7 +137,9 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
 
     async function complete(agent: AgentInfo): Promise<AdoptOutcome> {
       // team.json first, metadata last: the agent is only an orchestrator once both say so, so a half-done adoption has no orchestrator tools.
-      const team = writeTeam(deps, { teamId, request, agent, serverId, previous: known, title: session.title });
+      // The boundary is read before team.json says there is an orchestrator, so no yes can be counted from before it.
+      const boundarySeq = await paseo.timelineSeq(agent.id);
+      const team = writeTeam(deps, { teamId, request, agent, serverId, boundarySeq, previous: known, title: session.title });
       consumeNonce();
       try {
         await paseo.setMetadata(agent.id, adoptMetadata(teamId));
@@ -164,9 +166,10 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
 const pick = <K extends string>(value: string | undefined, key: K): Partial<Record<K, string>> => (value?.trim() ? ({ [key]: value } as Record<K, string>) : {});
 
 /** team.json for the adopted session: a new team, or the old record of the same session made current. */
-export function writeTeam(deps: Pick<AdoptDeps, 'store' | 'now'>, args: { teamId: string; request: AdoptRequest; agent: AgentInfo; serverId: string; previous?: AdoptedTeam; title?: string }): AdoptedTeam {
+export function writeTeam(deps: Pick<AdoptDeps, 'store' | 'now'>, args: { teamId: string; request: AdoptRequest; agent: AgentInfo; serverId: string; boundarySeq: number; previous?: AdoptedTeam; title?: string }): AdoptedTeam {
   const at = (deps.now?.() ?? new Date()).toISOString();
   const { teamId, request, agent, serverId, previous } = args;
+  const same = previous?.orchestrator?.sessionId === request.sessionId && previous.orchestrator.agentId === agent.id;
   const member: RosterMember = { label: ORCHESTRATOR_LABEL, serverId, agentId: agent.id, provider: 'opencode', addedAt: previous?.members.find(m => m.label === ORCHESTRATOR_LABEL)?.addedAt ?? at };
   const team: AdoptedTeam = {
     ...(previous ?? { createdAt: at, members: [] }),
@@ -176,9 +179,21 @@ export function writeTeam(deps: Pick<AdoptDeps, 'store' | 'now'>, args: { teamId
     directory: request.directory,
     serverId,
     members: [...(previous?.members ?? []).filter(m => m.label !== ORCHESTRATOR_LABEL), member],
-    orchestrator: { sessionId: request.sessionId, agentId: agent.id, serverId, adoptedAt: previous?.orchestrator?.sessionId === request.sessionId && previous.orchestrator.agentId === agent.id ? previous.orchestrator.adoptedAt : at },
+    // The same agent keeps its adoption time and boundary (its sequence numbers only grow); another agent for the session starts over.
+    orchestrator: { sessionId: request.sessionId, agentId: agent.id, serverId, adoptedAt: same ? previous.orchestrator!.adoptedAt : at, boundarySeq: same && previous.orchestrator!.boundarySeq !== undefined ? previous.orchestrator!.boundarySeq : args.boundarySeq },
   };
   delete team.endedAt;
   deps.store.save(team);
   return team;
+}
+
+/**
+ * A record from before `boundarySeq` existed gets it now, from the end of the agent's timeline today: everything up to here counts
+ * as the earlier conversation, so a yes to a team has to be given again. That is the safe side; there is no way to tell better.
+ */
+export async function ensureBoundary(store: TeamStore, paseo: Pick<AdoptPaseo, 'timelineSeq'>, team: AdoptedTeam): Promise<AdoptedTeam> {
+  const orchestrator = team.orchestrator;
+  if (!orchestrator || orchestrator.boundarySeq !== undefined) return team;
+  const boundarySeq = await paseo.timelineSeq(orchestrator.agentId);
+  return store.update(team.id, current => { if (current.orchestrator) current.orchestrator.boundarySeq = boundarySeq; }) ?? team;
 }

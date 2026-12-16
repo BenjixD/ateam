@@ -116,7 +116,32 @@ export interface RosterMember {
   addedAt: string;
 }
 
-/** What the plugin keeps for one team. The id is the project name, which also names the pane group. */
+/**
+ * The one orchestrator of a team: the user's own opencode session, adopted into Paseo. Nothing else is the orchestrator, whatever
+ * label or metadata it carries: every tool, task, hook, permission and notice is authorised and routed by this identity. Written
+ * when the session is adopted (or attached again); a team without it is an older one, whose orchestrator is its roster member
+ * labelled `orchestrator` (see `orchestratorOf`).
+ */
+export interface OrchestratorIdentity {
+  /** The provider (opencode) session id of the user's session. */
+  sessionId: string;
+  /** The Paseo agent the session was imported as. */
+  agentId: string;
+  /** The Paseo daemon that agent lives on. */
+  serverId: string;
+  /** When the session was adopted (ISO 8601). */
+  adoptedAt: string;
+  /**
+   * Where the imported history ends: the highest `seqEnd` in the Paseo agent's timeline right after `paseo import` (0 for an
+   * empty one). Sequence numbers are per agent and only grow, so an entry with `seqStart` above it was written after the adoption.
+   * `adopt` reads it from the agent's timeline and keeps it as long as the agent is the same; `attach` fills it in for a record
+   * that has none. The user's yes to a team only counts when it, and the proposal before it, are above it. Absent, approve_team
+   * refuses: there is no clock fallback.
+   */
+  boundarySeq?: number;
+}
+
+/** What the plugin keeps for one team. The id is the team's stable id (a UUID for an adopted team, else the slug of the project name), which also names the pane group; `name` is for display. */
 export interface Team {
   id: string;
   name: string;
@@ -124,6 +149,8 @@ export interface Team {
   workspaceId: string;
   directory: string;
   serverId: string;
+  /** The team's orchestrator. Absent on a team from before sessions were adopted: its orchestrator is the roster member labelled `orchestrator`. */
+  orchestrator?: OrchestratorIdentity;
   /** The approved team, once the user approved a template. */
   charter?: Charter;
   createdAt: string;

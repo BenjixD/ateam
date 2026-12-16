@@ -96,7 +96,7 @@ agent-teams team adopt [<template>] --task-file <file>   # turn 1: makes ~/.agen
 #   the session moves itself to that folder (opencode's session.move tool) and asks you to send a message
 agent-teams team adopt                                   # turn 2, in the new folder: imports the session into Paseo as the orchestrator and checks it
 agent-teams team attach [<id>]                           # later, after a Paseo or opencode restart: rebind and verify
-agent-teams team migrate                                 # copy teams from ~/.local/state/agent-teams to ~/.agent-teams/teams
+agent-teams team migrate <team id> | --all [--dry-run]    # copy teams from ~/.local/state/agent-teams to ~/.agent-teams/teams (the old ones are left as they are)
 #   --dir <folder> instead of the default folder; $HOME, the current folder and temp folders are refused unless --allow-dir
 ```
 

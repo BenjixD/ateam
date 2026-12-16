@@ -34,6 +34,8 @@ export interface AdoptPaseo {
   get(agentId: string): Promise<AgentInfo | undefined>;
   /** Imports (or, for an archived record, restores) the session. Throws Paseo's own error text when it is imported or bound already. */
   importSession(input: { sessionId: string; cwd: string; labels: Record<string, string> }): Promise<AgentInfo>;
+  /** The highest sequence number in the agent's timeline (`seqEnd` of its newest entry), 0 when it has none: where its history ends right now. */
+  timelineSeq(agentId: string): Promise<number>;
   setMetadata(agentId: string, patch: Record<string, unknown>): Promise<void>;
   setWorkspaceMetadata(workspaceId: string, patch: Record<string, unknown>): Promise<void>;
   /** Reopens the provider session: this interrupts a running turn, so never call it from the session's own turn. */
@@ -95,6 +97,10 @@ export function adoptPaseoOver(daemon: DaemonPieces, paseo: ReturnType<typeof cr
       return (await all()).find(a => a.id === agentId);
     },
     importSession: ({ sessionId, cwd, labels }) => within('the import', async () => toAgentInfo((await daemon.importAgent({ provider: ADOPT_PROVIDER, sessionId, cwd, labels } as never)) as PaseoAgent), 'import'),
+    timelineSeq: agentId => within('the timeline read', async () => {
+      const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 1 });
+      return (page.entries as unknown as Array<{ seqStart?: number; seqEnd?: number }>).reduce((top, entry) => Math.max(top, entry.seqEnd ?? entry.seqStart ?? 0), 0);
+    }),
     setMetadata: (agentId, patch) => within('the metadata update', async () => { await paseo.agents.ref(agentId).setMetadata(patch as never); }),
     setWorkspaceMetadata: (workspaceId, patch) => within('the metadata update', async () => { await paseo.workspaces.ref(workspaceId).setMetadata(patch as never); }),
     reload: agentId => within('the reload', async () => { await paseo.agents.ref(agentId).reload(); }, 'import'),

@@ -1,15 +1,17 @@
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
-import { describeLinks, isRemote, linksOf, type RosterMember, type Team } from '../projects';
+import { describeLinks, isAdopted, isRemote, linksOf, orchestratorMember, type RosterMember, type Team } from '../projects';
 import { type Args, ORCHESTRATOR_LABEL, str, textOrFile } from '../shared';
 import {
   isInterruptedState, isTerminalState, type MemberRef, messageText, type Part, type Task, TASK_STATE_NAMES, type TaskState, type TaskStateName,
   teamMeta, toTaskState, toTaskStateName, UPDATE_STATES,
 } from '../protocol';
+import { Identity } from '../team/identity';
 import { readTeamMeta } from '../team/meta';
 import type { TeamStore } from '../team/store';
 import { buildAgentCard, buildAgentCards } from './agentCard';
 import { MailBox, mailText } from './MailBox';
+import { NoticeBox } from './NoticeBox';
 import { noticePrompt } from './notices';
 import { Presence } from './Presence';
 import { type ArtifactInput, type MessageContent, TaskStore } from './TaskStore';
@@ -42,6 +44,10 @@ export const queueDelivery: Deliver = async (paseo, target, text, source) => {
 export interface TaskServiceDeps {
   store: TaskStore;
   teams: TeamStore;
+  /** Who a caller is (team/identity.ts). Default: one over `teams`. */
+  identity?: Identity;
+  /** What waits for an orchestrator that is the user's own session. Default: in memory. */
+  notices?: NoticeBox;
   deliver?: Deliver;
   mail?: MailBox;
   presence?: Presence;
@@ -120,6 +126,8 @@ export class TaskService {
   readonly mail: MailBox;
   readonly presence: Presence;
   private readonly teams: TeamStore;
+  private readonly identity: Identity;
+  private readonly notices: NoticeBox;
   private readonly deliver: Deliver;
   private readonly waiter: TaskWaiter;
   private readonly now: () => number;
@@ -127,14 +135,14 @@ export class TaskService {
   private readonly onCompleted?: TaskServiceDeps['onCompleted'];
   /** Open tasks already reminded about: id -> the status timestamp of the reminder. */
   private readonly reminded = new Map<string, string>();
-  /** Notes about the user steering a worker, kept for the orchestrator until it can read them. */
-  private readonly notes = new Map<string, string[]>();
   /** `<team>/<label>` of members being launched: their first turn is the plugin's, not the user's. */
   private readonly launching = new Set<string>();
 
   constructor(deps: TaskServiceDeps) {
     this.store = deps.store;
     this.teams = deps.teams;
+    this.identity = deps.identity ?? new Identity({ store: deps.teams, log: deps.log });
+    this.notices = deps.notices ?? new NoticeBox();
     this.deliver = deps.deliver ?? queueDelivery;
     this.mail = deps.mail ?? new MailBox();
     this.presence = deps.presence ?? new Presence();
@@ -150,17 +158,22 @@ export class TaskService {
     });
   }
 
-  /** The member a tool call comes from, found from the agent's team metadata. Throws if the agent is not on a recorded team. */
-  caller(agent: Pick<PluginHookAgent, 'id' | 'metadata'>): Caller {
+  /**
+   * The member a tool call comes from, found from what the team recorded about the calling agent (team/identity.ts): its metadata
+   * only says which team to look in. Throws if the agent is not on a recorded team, or is not who its metadata says.
+   */
+  async caller(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>): Promise<Caller> {
+    const principal = await this.identity.resolve(paseo, agent, { verifySession: true });
+    if (principal) return { team: principal.team, label: principal.label, agentId: agent.id };
     const meta = readTeamMeta(agent.metadata);
     if (!meta) throw new Error('You are not a member of a team, so you can not use the team tools.');
-    const team = this.teams.get(this.teams.idOf(meta.project));
-    if (!team) throw new Error(`Team ${meta.project} is not recorded yet; try again in a moment.`);
-    return { team, label: meta.label, agentId: agent.id };
+    if (!this.teams.get(this.teams.idOf(meta.project))) throw new Error(`Team ${meta.project} is not recorded yet; try again in a moment.`);
+    throw new Error(`You are not ${meta.label} on team ${meta.project}: the team has no agent with that label that is you, so you can not use the team tools.`);
   }
 
+  /** The roster entry of a member; the orchestrator is found from the team's recorded identity, not from its label. */
   private memberOf(team: Team, label: string): RosterMember | undefined {
-    return team.members.find(m => m.label === label);
+    return label === ORCHESTRATOR_LABEL ? orchestratorMember(team) : team.members.find(m => m.label === label);
   }
 
   private refOf(team: Team, label: string): MemberRef | undefined {
@@ -279,9 +292,15 @@ export class TaskService {
   private async tell(paseo: PaseoApi, team: Team, label: string, { immediate }: { immediate: boolean }): Promise<string | undefined> {
     const member = this.memberOf(team, label);
     if (!member) return `${label} is not running, so it was not told; the task is kept.`;
+    if (this.passive(team, label)) return undefined;
     if (this.presence.isWaiting(member.agentId)) return undefined;
     if (!immediate && this.presence.isRunning(member.agentId)) return undefined;
     return this.flush(paseo, team, label, member);
+  }
+
+  /** The user's own session is never sent a prompt: it reads what is waiting in its next task_wait or task tool result (NoticeBox). */
+  private passive(team: Team, label: string): boolean {
+    return label === ORCHESTRATOR_LABEL && isAdopted(team);
   }
 
   /** Queues one prompt with everything `label` has unread, and marks it read. */
@@ -449,7 +468,9 @@ export class TaskService {
   async wait(caller: Caller, args: Args, signal?: AbortSignal) {
     this.presence.waitStarted(caller.agentId);
     try {
-      const result = await this.waiter.wait(caller, args, signal);
+      // Notices already waiting for the orchestrator are news: it gets them now rather than after the whole wait.
+      const waiting = caller.label === ORCHESTRATOR_LABEL && this.notices.pending(caller.team.id).length > 0;
+      const result = await this.waiter.wait(caller, waiting ? { ...args, timeoutSeconds: 0 } : args, signal);
       this.markRead(caller, result.changed.map(task => task.id));
       const notes = this.drainNotes(caller);
       return notes.length ? { ...result, notes } : result;
@@ -491,7 +512,7 @@ export class TaskService {
     return open.map(task => task.id);
   }
 
-  /** Tells the orchestrator something happened: at once if it is idle, else in its task_wait result or after its turn. */
+  /** Tells the orchestrator something happened: at once if it is idle, else in its task_wait result or after its turn. The user's own session is not interrupted: it reads this in its next task_wait or task tool result. */
   async notifyOrchestrator(paseo: PaseoApi, team: Team, text: string): Promise<void> {
     this.addNote(team.id, text);
     await this.notifyNotes(paseo, team);
@@ -518,11 +539,10 @@ export class TaskService {
   /** `agent.turn.before`: the agent is running. A worker's turn that nobody asked for is the user steering it. */
   turnBefore(agent: Pick<PluginHookAgent, 'id' | 'metadata'>): void {
     const { plugin } = this.presence.turnStarted(agent.id, this.now());
-    const meta = readTeamMeta(agent.metadata);
-    if (!meta || meta.label === ORCHESTRATOR_LABEL) return;
-    const teamId = this.teams.idOf(meta.project);
-    if (plugin || this.launching.delete(`${teamId}/${meta.label}`)) return;
-    this.addNote(teamId, `[agent-teams] The user is steering ${meta.label} directly (a turn typed into its session). Expect its tasks to take longer or change.`);
+    const who = this.identity.lookup(agent);
+    if (who?.kind !== 'member') return;
+    if (plugin || this.launching.delete(`${who.team.id}/${who.label}`)) return;
+    this.addNote(who.team.id, `[agent-teams] The user is steering ${who.label} directly (a turn typed into its session). Expect its tasks to take longer or change.`);
   }
 
   /**
@@ -531,13 +551,13 @@ export class TaskService {
    */
   async turnAfter(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>, outcome: 'completed' | 'failed' | 'canceled'): Promise<void> {
     const { startedAt, plugin } = this.presence.turnEnded(agent.id);
-    const meta = readTeamMeta(agent.metadata);
-    if (!meta) return;
-    const team = this.teams.get(this.teams.idOf(meta.project));
-    const member = team && this.memberOf(team, meta.label);
-    if (!team || !member || member.agentId !== agent.id) return;
-    const label = meta.label;
+    const who = this.identity.lookup(agent);
+    if (!who) return;
+    const { team, label } = who;
+    const member = this.memberOf(team, label);
+    if (!member || member.agentId !== agent.id) return;
 
+    if (this.passive(team, label)) return;
     if (label === ORCHESTRATOR_LABEL) await this.flushNotes(paseo, team, member);
     else if (!plugin) await this.notifyNotes(paseo, team);
     if (this.mail.unread(team.id, label).length) {
@@ -563,29 +583,24 @@ export class TaskService {
   }
 
   private addNote(teamId: string, note: string): void {
-    const list = this.notes.get(teamId) ?? [];
-    list.push(note);
-    this.notes.set(teamId, list);
+    this.notices.add(teamId, note);
   }
 
-  private drainNotes(caller: Caller): string[] {
-    if (caller.label !== ORCHESTRATOR_LABEL) return [];
-    const notes = this.notes.get(caller.team.id) ?? [];
-    this.notes.delete(caller.team.id);
-    return notes;
+  /** What is waiting for the orchestrator, taken: it reads it now. Nothing for any other member. */
+  drainNotes(caller: Caller): string[] {
+    return caller.label === ORCHESTRATOR_LABEL ? this.notices.drain(caller.team.id) : [];
   }
 
   /** Queues the notes about user steering for the orchestrator, unless it is running or waiting (it reads them in its wait result, or after its turn). */
   async notifyNotes(paseo: PaseoApi, team: Team): Promise<void> {
     const orchestrator = this.memberOf(team, ORCHESTRATOR_LABEL);
-    if (!orchestrator || this.presence.isRunning(orchestrator.agentId) || this.presence.isWaiting(orchestrator.agentId)) return;
+    if (!orchestrator || this.passive(team, ORCHESTRATOR_LABEL) || this.presence.isRunning(orchestrator.agentId) || this.presence.isWaiting(orchestrator.agentId)) return;
     await this.flushNotes(paseo, team, orchestrator);
   }
 
   private async flushNotes(paseo: PaseoApi, team: Team, orchestrator: RosterMember): Promise<void> {
-    const notes = this.notes.get(team.id) ?? [];
+    const notes = this.notices.drain(team.id);
     if (notes.length === 0) return;
-    this.notes.delete(team.id);
     this.presence.expectTurn(orchestrator.agentId);
     try {
       await this.deliver(paseo, orchestrator, [...new Set(notes)].join('\n'));
