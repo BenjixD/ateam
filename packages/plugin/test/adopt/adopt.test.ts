@@ -1,0 +1,291 @@
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { activate, waitIdle } from '../../server/adopt/activate';
+import { adoptTeam, type AdoptDeps } from '../../server/adopt/adopt';
+import { attachTeam } from '../../server/adopt/attach';
+import { checkProjectDir } from '../../server/adopt/dirs';
+import { teamIdForSession, uuidv5 } from '../../server/adopt/ids';
+import { migrateTeams } from '../../server/adopt/migrate';
+import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from '../../server/adopt/paseo';
+import { parseSessionExport } from '../../server/adopt/session';
+import { readRequest, teamOf } from '../../server/adopt/state';
+import { TeamStore } from '../../server/team/store';
+
+const SES = 'ses_d842d08eaffeaYOKodiI8OaFPf';
+const ID = teamIdForSession(SES);
+
+let root: string;
+let store: TeamStore;
+let project: string;
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-adopt-')));
+  store = new TeamStore(join(root, 'teams'));
+  project = join(root, 'projects', ID);
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+class FakePaseo implements AdoptPaseo {
+  agents = new Map<string, AgentInfo>();
+  calls: string[] = [];
+  providerError?: string;
+  importError?: string;
+  next = 1;
+  async serverId() { return 'srv_1'; }
+  async ensureProvider() { if (this.providerError) throw new Error(this.providerError); }
+  async findBySession(sessionId: string) {
+    const hits = [...this.agents.values()].filter(a => a.sessionId === sessionId);
+    return hits.find(a => !a.archived) ?? hits[0];
+  }
+  closed = false;
+  async get(id: string) { await new Promise(r => setTimeout(r, 0)); if (this.closed) throw new Error('Daemon client closed'); return this.agents.get(id); }
+  async importSession(input: { sessionId: string; cwd: string; labels: Record<string, string> }) {
+    this.calls.push('import');
+    if (this.importError) throw new Error(this.importError);
+    const old = [...this.agents.values()].find(a => a.sessionId === input.sessionId);
+    const agent: AgentInfo = { ...(old ?? { id: `ag_${this.next++}`, metadata: {} }), provider: ADOPT_PROVIDER, cwd: input.cwd, workspaceId: 'ws_1', status: 'idle', archived: false, sessionId: input.sessionId, labels: input.labels };
+    this.agents.set(agent.id, agent);
+    return agent;
+  }
+  async setMetadata(id: string, patch: Record<string, unknown>) { this.calls.push('setMetadata'); const a = this.agents.get(id)!; a.metadata = { ...a.metadata, ...patch }; }
+  async setWorkspaceMetadata() { this.calls.push('setWorkspaceMetadata'); }
+  async reload(id: string) { this.calls.push(`reload ${id}`); }
+  async send(id: string, text: string) { this.calls.push(`send ${id}: ${text}`); }
+  async close() { this.calls.push('close'); this.closed = true; }
+}
+
+function deps(paseo: FakePaseo, session: { directory: string; parentId?: string }, scheduled: string[] = []): AdoptDeps {
+  return {
+    readSession: async id => ({ id, ...session }),
+    connect: async () => { paseo.closed = false; return paseo; },
+    store,
+    scheduleActivation: id => { scheduled.push(id); },
+    now: () => new Date('2026-12-15T00:00:00Z'),
+  };
+}
+
+describe('ids', () => {
+  test('uuidv5 matches the RFC 4122 test vector and the documented session id', () => {
+    expect(uuidv5('www.example.com', '6ba7b810-9dad-11d1-80b4-00c04fd430c8')).toBe('2ed6657d-e927-568b-95e1-2665a8aea6a2');
+    expect(uuidv5(SES, '6ba7b811-9dad-11d1-80b4-00c04fd430c8')).toBe('5d40ec89-ef4e-5d4f-a798-49cb0bdf013e');
+    expect(teamIdForSession(SES)).toBe(teamIdForSession(SES));
+    expect(teamIdForSession(SES)).not.toBe(teamIdForSession('ses_other'));
+  });
+});
+
+describe('checkProjectDir', () => {
+  const opts = { home: '/Users/x', cwd: '/Users/x/work', tmpRoots: ['/tmp'] };
+  test('refuses /, home, the cwd and temp folders; --allow-dir lifts it', () => {
+    for (const dir of ['/', '/Users/x', '/Users/x/work', '/tmp/a']) expect(() => checkProjectDir(dir, opts)).toThrow(/needs a folder of its own/);
+    expect(checkProjectDir('/Users/x/work', { ...opts, allowDir: true })).toContain('work');
+    expect(checkProjectDir('/Users/x/.agent-teams/projects/a', opts)).toContain('projects/a');
+  });
+});
+
+describe('parseSessionExport', () => {
+  test('reads the directory, the parent and the title', () => {
+    const text = JSON.stringify({ info: { id: SES, parentID: 'ses_p', title: 'T', location: { directory: '/d' } }, messages: [] });
+    expect(parseSessionExport(text, SES)).toEqual({ id: SES, directory: '/d', parentId: 'ses_p', title: 'T' });
+    expect(() => parseSessionExport('{"info":{}}', SES)).toThrow(/did not report a directory/);
+  });
+});
+
+describe('adopt', () => {
+  test('run 1: the session is elsewhere: prepares the folder and asks for the move, imports nothing', async () => {
+    const paseo = new FakePaseo();
+    const out = await adoptTeam(deps(paseo, { directory: root }), { sessionId: SES, dir: project, task: 'do it', allowDir: true });
+    expect(out).toMatchObject({ status: 'move-needed', teamId: ID, directory: project });
+    expect(existsSync(project)).toBe(true);
+    expect(readRequest(store, ID)).toMatchObject({ task: 'do it', directory: project });
+    expect(paseo.calls).not.toContain('import');
+    expect(teamOf(store, ID)).toBeUndefined();
+  });
+
+  test('run 2: imports into the session folder, records team.json, sets metadata, schedules the activation', async () => {
+    mkdirSync(project, { recursive: true });
+    const paseo = new FakePaseo();
+    const scheduled: string[] = [];
+    const first = await adoptTeam(deps(paseo, { directory: root }, scheduled), { sessionId: SES, dir: project, task: 'do it', allowDir: true });
+    expect(first.status).toBe('move-needed');
+    const out = await adoptTeam(deps(paseo, { directory: project }, scheduled), { sessionId: SES });
+    expect(out).toMatchObject({ status: 'adopted', teamId: ID, agentId: 'ag_1', activation: 'scheduled' });
+    if (out.status === 'move-needed') throw new Error('unreachable');
+    expect(out.checks.filter(c => !c.ok)).toEqual([]);
+    const team = teamOf(store, ID)!;
+    expect(team.orchestrator).toEqual({ sessionId: SES, agentId: 'ag_1', serverId: 'srv_1', adoptedAt: '2026-12-15T00:00:00.000Z' });
+    expect(team.directory).toBe(project);
+    expect(team.members.map(m => m.label)).toEqual(['orchestrator']);
+    expect(paseo.agents.get('ag_1')!.metadata).toEqual({ team: expect.objectContaining({ project: ID, label: 'orchestrator' }) });
+    expect(paseo.agents.get('ag_1')!.labels).toEqual({ 'agent-teams.team': ID, 'agent-teams.role': 'orchestrator' });
+    expect(paseo.calls.filter(c => c.startsWith('reload'))).toEqual([]);
+    expect(scheduled).toEqual([ID]);
+    expect(existsSync(store.teamFilePath(ID))).toBe(true);
+  });
+
+  test('a repeat is idempotent: no second import, same agent, no second activation once the prompt went out', async () => {
+    const paseo = new FakePaseo();
+    const scheduled: string[] = [];
+    const d = deps(paseo, { directory: project }, scheduled);
+    mkdirSync(project, { recursive: true });
+    await adoptTeam(d, { sessionId: SES, dir: project, allowDir: true });
+    expect(await adoptTeam(d, { sessionId: SES })).toMatchObject({ status: 'already-adopted', agentId: 'ag_1', activation: 'none' });
+    expect(paseo.calls.filter(c => c === 'import')).toHaveLength(1);
+    expect(scheduled).toHaveLength(1);
+  });
+
+  test('a subagent session is refused before anything is touched', async () => {
+    const paseo = new FakePaseo();
+    await expect(adoptTeam(deps(paseo, { directory: project, parentId: 'ses_parent' }), { sessionId: SES })).rejects.toThrow(/subagent/);
+    expect(paseo.calls).toEqual([]);
+    expect(teamOf(store, ID)).toBeUndefined();
+  });
+
+  test('a missing provider stops it with the reason', async () => {
+    const paseo = new FakePaseo();
+    paseo.providerError = 'opencode-team is not available';
+    await expect(adoptTeam(deps(paseo, { directory: project }), { sessionId: SES })).rejects.toThrow(/not available/);
+    expect(paseo.calls).not.toContain('import');
+    expect(paseo.calls).toContain('close');
+  });
+
+  test('another agent on the session is never taken over', async () => {
+    const paseo = new FakePaseo();
+    paseo.agents.set('ag_x', { id: 'ag_x', provider: 'opencode', cwd: project, workspaceId: 'w', status: 'idle', archived: false, sessionId: SES, labels: {}, metadata: {} });
+    mkdirSync(project, { recursive: true });
+    await expect(adoptTeam(deps(paseo, { directory: project }), { sessionId: SES })).rejects.toThrow(/left as it is/);
+    expect(paseo.calls).not.toContain('import');
+    expect(teamOf(store, ID)).toBeUndefined();
+  });
+
+  test('a session bound to another bridge: Paseo\'s refusal is explained and nothing is recorded', async () => {
+    const paseo = new FakePaseo();
+    paseo.importError = 'Provider session is already bound to a Paseo agent';
+    mkdirSync(project, { recursive: true });
+    await expect(adoptTeam(deps(paseo, { directory: project }), { sessionId: SES, env: { AGENT_TEAMS_HOME: root } })).rejects.toThrow(/another Paseo bridge or agent/);
+    expect(teamOf(store, ID)).toBeUndefined();
+  });
+
+  test('an archived agent of the session is restored by the import and keeps its id', async () => {
+    const paseo = new FakePaseo();
+    paseo.agents.set('ag_old', { id: 'ag_old', provider: ADOPT_PROVIDER, cwd: project, workspaceId: 'w', status: 'closed', archived: true, sessionId: SES, labels: {}, metadata: {} });
+    mkdirSync(project, { recursive: true });
+    const out = await adoptTeam(deps(paseo, { directory: project }), { sessionId: SES, env: { AGENT_TEAMS_HOME: root } });
+    expect(out).toMatchObject({ status: 'adopted', agentId: 'ag_old' });
+  });
+
+  test('--dir to a refused folder fails before Paseo is contacted', async () => {
+    const paseo = new FakePaseo();
+    await expect(adoptTeam(deps(paseo, { directory: root }), { sessionId: SES, dir: '/', cwd: root })).rejects.toThrow(/root folder/);
+    expect(paseo.calls).toEqual([]);
+  });
+});
+
+describe('attach', () => {
+  const adopted = async (paseo: FakePaseo) => {
+    mkdirSync(project, { recursive: true });
+    await adoptTeam(deps(paseo, { directory: project }), { sessionId: SES, dir: project, allowDir: true });
+    paseo.calls.length = 0;
+  };
+
+  test('an idle active agent is reloaded and verified', async () => {
+    const paseo = new FakePaseo();
+    await adopted(paseo);
+    const out = await attachTeam({ ...deps(paseo, { directory: project }), scheduleActivation: () => { throw new Error('no'); } }, { sessionId: SES });
+    expect(out).toMatchObject({ action: 'reloaded', ok: true });
+    expect(paseo.calls).toContain('reload ag_1');
+  });
+
+  test('a busy agent is not reloaded: a helper is scheduled instead', async () => {
+    const paseo = new FakePaseo();
+    await adopted(paseo);
+    paseo.agents.get('ag_1')!.status = 'running';
+    const scheduled: string[] = [];
+    const out = await attachTeam({ ...deps(paseo, { directory: project }), scheduleActivation: id => { scheduled.push(id); } }, { sessionId: SES });
+    expect(out.action).toBe('reload-scheduled');
+    expect(scheduled).toEqual([ID]);
+    expect(paseo.calls.some(c => c.startsWith('reload'))).toBe(false);
+  });
+
+  test('an archived agent is restored by importing it again, and the record is repaired', async () => {
+    const paseo = new FakePaseo();
+    await adopted(paseo);
+    paseo.agents.get('ag_1')!.archived = true;
+    const out = await attachTeam(deps(paseo, { directory: project }), { sessionId: SES });
+    expect(out).toMatchObject({ action: 'restored', agentId: 'ag_1', ok: true });
+  });
+
+  test('a different agent on the session is refused, not stolen', async () => {
+    const paseo = new FakePaseo();
+    await adopted(paseo);
+    paseo.agents.get('ag_1')!.archived = true;
+    paseo.agents.set('ag_2', { id: 'ag_2', provider: ADOPT_PROVIDER, cwd: project, workspaceId: 'w', status: 'idle', archived: false, sessionId: SES, labels: {}, metadata: {} });
+    await expect(attachTeam(deps(paseo, { directory: project }), { sessionId: SES })).rejects.toThrow(/team.json names ag_1/);
+  });
+
+  test('a session that adopted nothing says so', async () => {
+    await expect(attachTeam(deps(new FakePaseo(), { directory: project }), { sessionId: SES })).rejects.toThrow(/no adopted team|has no adopted team/);
+  });
+
+  test('a changed folder shows up as a failed check', async () => {
+    const paseo = new FakePaseo();
+    await adopted(paseo);
+    const out = await attachTeam(deps(paseo, { directory: root }), { sessionId: SES });
+    expect(out.ok).toBe(false);
+    expect(out.checks.find(c => !c.ok)?.name).toMatch(/folder/);
+  });
+});
+
+describe('activate', () => {
+  const fast = { sleep: async () => {}, pollMs: 1, timeoutMs: 20 };
+
+  test('waits for idle, reloads, sends the saved request once', async () => {
+    const paseo = new FakePaseo();
+    mkdirSync(project, { recursive: true });
+    await adoptTeam(deps(paseo, { directory: project }), { sessionId: SES, task: 'build it', env: { AGENT_TEAMS_HOME: root } });
+    paseo.calls.length = 0;
+    paseo.closed = false;
+    paseo.agents.get('ag_1')!.status = 'running';
+    let polls = 0;
+    const get = paseo.get.bind(paseo);
+    paseo.get = async id => { if (++polls > 3) paseo.agents.get('ag_1')!.status = 'idle'; return get(id); };
+    expect(await activate({ store, paseo, teamId: ID, ...fast, timeoutMs: 100 })).toBe('activated');
+    expect(paseo.calls.filter(c => c.startsWith('reload'))).toHaveLength(1);
+    expect(paseo.calls.filter(c => c.startsWith('send ag_1'))).toHaveLength(1);
+    expect(readRequest(store, ID)?.promptSentAt).toBeDefined();
+    await activate({ store, paseo, teamId: ID, ...fast, timeoutMs: 100 });
+    expect(paseo.calls.filter(c => c.startsWith('send ag_1'))).toHaveLength(1);
+  });
+
+  test('never reloads a session that stays busy', async () => {
+    const paseo = new FakePaseo();
+    mkdirSync(project, { recursive: true });
+    await adoptTeam(deps(paseo, { directory: project }), { sessionId: SES, task: 'x', env: { AGENT_TEAMS_HOME: root } });
+    paseo.agents.get('ag_1')!.status = 'running';
+    paseo.calls.length = 0;
+    paseo.closed = false;
+    expect(await activate({ store, paseo, teamId: ID, ...fast })).toBe('not-idle');
+    expect(paseo.calls).toEqual([]);
+  });
+
+  test('waitIdle gives up when the agent is gone', async () => {
+    expect(await waitIdle(new FakePaseo(), 'nope', fast)).toBe(false);
+  });
+});
+
+describe('migrate', () => {
+  test('copies a legacy team, leaves the source, skips existing, reports missing, dry-run copies nothing', () => {
+    const from = join(root, 'old');
+    const to = join(root, 'new');
+    mkdirSync(join(from, 'alpha'), { recursive: true });
+    writeFileSync(join(from, 'alpha', 'team.json'), '{"id":"alpha"}');
+    writeFileSync(join(from, 'alpha', 'TEAM.md'), 'x');
+    expect(migrateTeams({ from, to, dryRun: true })).toEqual([{ id: 'alpha', action: 'would-copy' }]);
+    expect(existsSync(to)).toBe(false);
+    expect(migrateTeams({ from, to })).toEqual([{ id: 'alpha', action: 'copied' }]);
+    expect(readFileSync(join(to, 'alpha', 'TEAM.md'), 'utf8')).toBe('x');
+    expect(existsSync(join(from, 'alpha', 'team.json'))).toBe(true);
+    expect(migrateTeams({ from, to })).toEqual([{ id: 'alpha', action: 'exists' }]);
+    expect(migrateTeams({ from, to, ids: ['nope', '../x'] })).toEqual([{ id: 'nope', action: 'missing' }, { id: '../x', action: 'missing' }]);
+  });
+});
