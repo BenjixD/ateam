@@ -1,5 +1,6 @@
 import { isInterruptedState, isTerminalState, MAX_WAIT_SECONDS, type Task, teamMeta } from '../protocol';
 import { type Args, ORCHESTRATOR_LABEL } from '../shared';
+import type { CursorStore } from './CursorStore';
 import { decodeCursor, encodeCursor, type LoggedEvent, type TaskEventData } from './EventLog';
 import type { TaskStore } from './TaskStore';
 import type { Caller } from './types';
@@ -17,6 +18,8 @@ export interface TaskWaiterDeps {
   sleep: (ms: number) => Promise<void>;
   /** How often the event log is looked at. */
   pollMs: number;
+  /** Where each caller's last wait ended: a wait without a cursor resumes there. */
+  cursors?: CursorStore;
 }
 
 /** What one task_wait call watches. */
@@ -37,6 +40,15 @@ export class TaskWaiter {
 
   /** task_wait for `caller`. A cancelled `signal` ends the wait with an error. */
   async wait(caller: Caller, args: Args, signal?: AbortSignal) {
+    const result = await this.waitFrom(caller, args, signal);
+    const position = typeof result.cursor === 'string' ? decodeCursor(result.cursor) : undefined;
+    // Only a wait on everything the caller watches moves its place: one on named tasks passes news about the others.
+    const named = Array.isArray(args.taskIds) && args.taskIds.length > 0;
+    if (position !== undefined && !named) this.deps.cursors?.set(caller.team.id, caller.label, position);
+    return result;
+  }
+
+  private async waitFrom(caller: Caller, args: Args, signal?: AbortSignal) {
     const { store, now, sleep, pollMs } = this.deps;
     const teamId = caller.team.id;
     const events = store.events(teamId);
@@ -51,7 +63,7 @@ export class TaskWaiter {
     }
 
     const given = hasCursor(args.cursor) ? positionOf(args.cursor) : undefined;
-    const { start, truncated } = events.resume(given ?? this.baseline(teamId, caller.label));
+    const { start, truncated } = events.resume(given ?? this.deps.cursors?.get(teamId, caller.label) ?? this.baseline(teamId, caller.label));
     let seen = start;
     const truncatedFlag = truncated ? { truncated: true } : {};
 

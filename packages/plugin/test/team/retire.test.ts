@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { Retirer } from '../../server/team/retire';
+import { TeamNotes } from '../../server/team/teamState';
 import { endTeamTool, resumeMemberTool, retireMemberTool } from '../../server/team/retireTools';
 import type { WindowManager } from '../../server/team/windows';
 import { createMemberWorktree, planWorktree, realPath } from '../../server/worktrees';
@@ -13,6 +14,7 @@ import { harness, member, type Harness } from '../helpers/tasks';
 let h: Harness;
 let r: TestRepo;
 let retirer: Retirer;
+let recorded: TeamNotes;
 let panes: { closed: Array<{ agentId: string; pane?: string }>; opened: Array<{ agentId: string; cwd: string }>; closeError?: Error };
 let timers: Array<{ fn: () => void; ms: number; canceled: boolean }>;
 let repoRoot: string;
@@ -34,6 +36,8 @@ interface Options {
   labels?: string[];
   retire?: 'close' | 'keep';
   provider?: string;
+  /** label -> the members it checks (a reviewer link). */
+  checks?: Record<string, string[]>;
 }
 
 /** A team with an orchestrator and members that each work in a real git worktree (made through the fake Paseo). */
@@ -44,13 +48,14 @@ async function setup(options: Options = {}): Promise<void> {
   panes = { closed: [], opened: [] };
   renamed.length = 0;
   timers = [];
-  h = harness([], labels.map(label => member(label, { kind: 'developer', worktree: true, agent: options.provider as never })), {
+  h = harness([], labels.map(label => member(label, { kind: 'developer', worktree: true, checks: options.checks?.[label] ?? [], agent: options.provider as never })), {
     service: { onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) },
   });
   h.paseo.worktreeRoot = r.worktrees;
   h.paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Guess', directory: r.repo, metadata: {} });
+  recorded = new TeamNotes();
   retirer = new Retirer({
-    store: h.store, tasks: h.service, windows: windows(), openPanes: async () => true,
+    store: h.store, tasks: h.service, windows: windows(), openPanes: async () => true, notes: recorded,
     namer: { rename: async (_paseo: unknown, target: unknown, name: string) => { renamed.push({ target, name }); } } as never,
     now: () => new Date('2026-12-14T10:00:00Z'),
     schedule: (fn, ms) => {
@@ -514,3 +519,62 @@ describe('end the team', () => {
   });
 });
 
+
+describe('a member that may still get work does not retire on its own', () => {
+  const until = async (done: () => boolean) => { for (let i = 0; i < 100 && !done(); i++) await new Promise(resolve => setTimeout(resolve, 50)); };
+  const finishClean = async (label: string, message = 'done') => {
+    commitFile(worktreeOf(label).path, `${label}.txt`, true);
+    await giveAndComplete(label, message);
+    await retirer.onTurnEnd(h.paseo.api, agentOf(label));
+  };
+
+  test('a member marked keep-open stays, quietly, whatever the charter says; clearing it lets it retire at its next turn end', async () => {
+    await setup();
+    recorded.apply('guess', { member: { label: 'coder', keepOpen: true } });
+    await finishClean('coder');
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(charterOf('coder').state).toBe('active');
+    expect(timers.filter(t => !t.canceled)).toEqual([]);
+    expect(toOrchestrator().join('\n')).not.toContain('stays open');
+    recorded.apply('guess', { member: { label: 'coder', keepOpen: false } });
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+    expect(charterOf('coder').state).toBe('retired');
+  });
+
+  test('a reviewer waits while the member it checks still has open tasks, then retires on its own', async () => {
+    await setup({ labels: ['coder', 'reviewer'], checks: { reviewer: ['coder'] } });
+    await h.call('orchestrator', 'task_send', { to: 'coder', message: 'build it' });
+    await finishClean('reviewer', 'review of PR 7 done');
+    expect(charterOf('reviewer').state).toBe('active');
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(toOrchestrator().join('\n')).not.toContain('stays open');
+    const armed = timers.filter(t => !t.canceled);
+    expect(armed).toHaveLength(1);
+    // the coder finishes its task: at the next look the reviewer is free to go
+    const coderTask = h.service.openTasksOf('guess', 'coder')[0].id;
+    await h.call('coder', 'task_update', { taskId: coderTask, state: 'completed', message: 'fixed' });
+    armed[0].fn();
+    await until(() => charterOf('reviewer').state === 'retired');
+    expect(charterOf('reviewer').state).toBe('retired');
+  });
+
+  test('a follow-up recorded for a member holds it until the follow-up is done', async () => {
+    await setup();
+    recorded.apply('guess', { followUps: { add: [{ text: 'rebase after #27 merges', for: 'coder' }] } });
+    await finishClean('coder');
+    expect(charterOf('coder').state).toBe('active');
+    expect(timers.filter(t => !t.canceled)).toHaveLength(1);
+    recorded.apply('guess', { followUps: { done: ['F1'] } });
+    timers.filter(t => !t.canceled)[0].fn();
+    await until(() => charterOf('coder').state === 'retired');
+    expect(charterOf('coder').state).toBe('retired');
+  });
+
+  test('retire_member still retires a keep-open member when the orchestrator asks', async () => {
+    await setup();
+    recorded.apply('guess', { member: { label: 'coder', keepOpen: true } });
+    commitFile(worktreeOf('coder').path, 'c.txt', true);
+    const outcome = await retirer.retire(h.paseo.api, 'guess', 'coder', { cause: 'requested' });
+    expect(outcome.retired).toBe(true);
+  });
+});

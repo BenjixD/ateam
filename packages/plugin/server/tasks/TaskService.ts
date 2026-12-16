@@ -1,5 +1,6 @@
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
+import type { CursorStore } from './CursorStore';
 import { describeLinks, isAdopted, isRemote, linksOf, orchestratorMember, type RosterMember, type Team } from '../projects';
 import { type Args, ORCHESTRATOR_LABEL, sleep, str, textOrFile, truncate } from '../shared';
 import {
@@ -75,6 +76,8 @@ export interface TaskServiceDeps {
   wake?: WakeOptions;
   /** What survives a restart of the daemon about the wake. Default: in memory. */
   wakeState?: WakeState;
+  /** Where each member's task_wait ended, so a wait without a cursor resumes there (default: in memory only). */
+  cursors?: CursorStore;
   /** A member's task became completed (`message` is its result): the retire policy listens (design 6.4). */
   onCompleted?: (event: { team: Team; label: string; taskId: string; message: string }) => void;
   /** A task was created: the names listen (what the assignee is doing now, and what the sender is). `text` is the brief. */
@@ -103,7 +106,7 @@ const UNREACHABLE = /could not be reached/;
 const LAST_WORDS_MAX = 300;
 
 /** Added to a wake prompt: whose it is, and that doing nothing is fine. */
-const WAKE_TRAILER = '(Sent by the plugin, not typed by the user. Act only if it needs you; do not acknowledge it.)';
+const WAKE_TRAILER = '(Sent by the plugin, not typed by the user. Act only if it needs you; do not acknowledge it. team_state has every member\'s task, branch, PR and the open decisions.)';
 
 /** The user steering a member is noted for the orchestrator at most this often per member. */
 const STEER_NOTE_EVERY_MS = 30 * 60_000;
@@ -172,6 +175,7 @@ export class TaskService {
       now: this.now,
       sleep: deps.sleep ?? sleep,
       pollMs: deps.pollMs ?? 250,
+      cursors: deps.cursors,
     });
   }
 
