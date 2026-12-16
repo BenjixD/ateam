@@ -3,6 +3,7 @@
 import type { PaseoApi } from '@getpaseo/client';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { teamMetaValue } from './meta';
+import { agentName, orchestratorSummary } from './names';
 
 export type OrchestratorProvider = 'opencode' | 'claude' | 'codex';
 
@@ -75,7 +76,7 @@ export async function startTeam(paseo: PaseoApi, input: StartTeamInput): Promise
   await workspace.setMetadata({ team: { project: input.project } });
   const agent = await workspace.agents.create({
     config,
-    title: ORCHESTRATOR_LABEL,
+    title: agentName(ORCHESTRATOR_LABEL, orchestratorSummary(input.project, input.task)),
     metadata: { team: teamMetaValue({ project: input.project, label: ORCHESTRATOR_LABEL, ...(input.unattended ? { unattended: true } : {}) }) },
     ...(prompt ? { prompt } : {}),
   });

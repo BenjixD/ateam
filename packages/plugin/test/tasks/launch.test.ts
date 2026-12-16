@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -87,11 +87,24 @@ describe('launch_member', () => {
     const result = await run('orchestrator', { member: 'p1', brief: 'Max is 100.' });
     expect(result.isError).toBeUndefined();
     const [call] = h.paseo.calls.agentCreate as any[];
-    expect(call).toMatchObject({ workspaceId: 'wks_1', title: 'p1', config: { provider: 'claude/claude-sonnet-5-5' }, metadata: { team: { project: 'guess', label: 'p1' } } });
+    expect(call).toMatchObject({ workspaceId: 'wks_1', title: 'p1: Max is 100', config: { provider: 'claude/claude-sonnet-5-5' }, metadata: { team: { project: 'guess', label: 'p1' } } });
     expect(call.prompt).toContain('You are p1 on Guess: plays the guess.');
     expect(call.prompt).toContain('Pick a number.');
     expect(call.prompt).toContain('Max is 100.');
     expect(call.prompt).not.toContain('{{');
+  });
+
+  test('its name says what its brief says: a briefFile (which wins over brief) is read, and an unreadable one is still an error', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-teams-brief-'));
+    try {
+      writeFileSync(join(dir, 'brief.md'), '# Rename the agents\nlong text follows\n');
+      h = harness([], [member('p1', { role: 'plays the guess', state: 'planned' }), member('p2', { role: 'watches', state: 'planned' })]);
+      expect((await run('orchestrator', { member: 'p1', briefFile: join(dir, 'brief.md'), brief: 'ignored' })).isError).toBeUndefined();
+      expect((h.paseo.calls.agentCreate as any[])[0].title).toBe('p1: Rename the agents');
+      expect((await run('orchestrator', { member: 'p2', briefFile: join(dir, 'missing.md') })).isError).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('only the orchestrator, only charter members, only once', async () => {

@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { messageText } from '../protocol';
+import { agentName, type Namer, summarize } from './names';
 import { charterMemberOf, isRemote, retireOf, type ResumeInfo, type RosterMember, type Team, type WorktreeInfo } from '../projects';
 import { ORCHESTRATOR_LABEL, oneSentence } from '../shared';
 import type { TaskService } from '../tasks';
@@ -61,6 +62,8 @@ export interface RetirerDeps {
   store: TeamStore;
   tasks: TaskService;
   windows: WindowManager;
+  /** Names the member again when it is resumed. */
+  namer?: Namer;
   /** Whether opencode members get a pane (the plugin's setting). */
   openPanes?: () => Promise<boolean>;
   git?: Git;
@@ -414,6 +417,7 @@ export class Retirer {
         throw new Error(`Could not bring ${label} back: ${(error as Error).message}`);
       }
       madeWorktree = undefined;
+      if (!remote) void this.deps.namer?.rename(paseo, { agentId: resume.agentId, provider }, agentName(label, summarize(planned.role)));
 
       await ref.refresh();
       const paneSessionId = remote ? undefined : await this.reopenPane(paseo, team, entry, worktree?.path ?? ref.cwd ?? team.directory);

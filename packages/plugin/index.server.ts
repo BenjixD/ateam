@@ -16,6 +16,7 @@ import { NoticeBox } from './server/tasks/NoticeBox';
 import { RemoteHosts, RemoteWatcher } from './server/team/remote';
 import { withDryRun } from './server/team/dryRun';
 import { WindowManager } from './server/team/windows';
+import { Namer, nameForTask } from './server/team/names';
 import { setUpTemplates, templatesDir } from './server/teams/templates';
 
 const log = (message: string) => console.log(`[agent-teams] ${message}`);
@@ -39,12 +40,13 @@ export default function contribute(server: PluginServerContext) {
   const hosts = new RemoteHosts();
   // A prompt for a member on a connected host goes through that host's client (design 6.5).
   const deliver: Deliver = async (paseo, target, text, source) => queueDelivery(await hosts.apiFor(paseo, target.serverId), target, text, source);
-  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, log, onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) });
+  const namer = new Namer({ log });
+  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, log, onSent: event => nameForTask(namer, event), onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) });
   const permissions = new PermissionPolicy({ store, identity, notices, log });
   const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
   const watcher = new RemoteWatcher({ store, tasks, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log });
   const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };
-  retirer = new Retirer({ store, tasks, windows, remote, openPanes: async () => (await read()).openPanes, log });
+  retirer = new Retirer({ store, tasks, windows, remote, namer, openPanes: async () => (await read()).openPanes, log });
   const dryRun = async () => (await read()).dryRun;
   const plugin = new TeamPlugin({
     store,
