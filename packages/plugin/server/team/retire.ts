@@ -95,6 +95,8 @@ export class Retirer {
   private readonly rechecks = new Map<string, () => void>();
   /** Members being retired or resumed right now. */
   private readonly busy = new Set<string>();
+  /** Members archived (by Paseo) while they were being resumed. */
+  private readonly archivedWhileBusy = new Set<string>();
 
   constructor(private readonly deps: RetirerDeps) {
     this.git = deps.git ?? runGit;
@@ -331,7 +333,12 @@ export class Retirer {
     const team = this.deps.store.get(teamId);
     const entry = team?.members.find(m => m.label === meta.label && m.agentId === agent.id);
     const key = this.key(teamId, meta.label);
-    if (!team || !entry || this.busy.has(key)) return;
+    if (!team || !entry) return;
+    if (this.busy.has(key)) {
+      // During a resume this is Paseo putting the agent back: it could not load it after the unarchive.
+      this.archivedWhileBusy.add(key);
+      return;
+    }
     this.busy.add(key);
     try {
       this.forget(key);
@@ -365,6 +372,7 @@ export class Retirer {
     if (planned.state !== 'retired' || !planned.resume) throw new Error(`${label} is ${planned.state}, not retired${planned.state === 'planned' ? ': start it with launch_member' : ''}.`);
     if (this.busy.has(key)) throw new Error(`${label} is being retired or resumed right now.`);
     this.busy.add(key);
+    this.archivedWhileBusy.delete(key);
     const { resume } = planned;
     let madeWorktree: WorktreeInfo | undefined;
     try {
@@ -409,6 +417,17 @@ export class Retirer {
 
       await ref.refresh();
       const paneSessionId = remote ? undefined : await this.reopenPane(paseo, team, entry, worktree?.path ?? ref.cwd ?? team.directory);
+      await ref.refresh();
+      if (this.archivedWhileBusy.delete(key) || ref.archivedAt) {
+        // The queued message unarchived it, then Paseo could not load it and archived it again: it is not back.
+        if (remote) this.deps.remote?.stop(entry.agentId);
+        this.deps.store.update(teamId, current => {
+          current.members = current.members.filter(m => m.label !== label);
+          if (current.charter) markCharterMember(current.charter, label, 'retired', resume);
+        });
+        if (paneSessionId) await this.deps.windows.close(entry.agentId, paneSessionId).catch(() => undefined);
+        throw new Error(`Could not bring ${label} back: Paseo archived agent ${resume.agentId} again because it could not load it (see ~/.paseo/daemon.log and the opencode log, for example a "Conflicting Paseo tool definition").`);
+      }
       const message = `${label} is back (agent ${resume.agentId}${paneSessionId ? `, pane ${paneSessionId}` : ''}${host ? `, on ${host}` : ''})${worktree ? `, working in ${worktree.path} on ${worktree.branch}` : ''}.${openTasks.length ? ` Its open tasks were handed back: ${openTasks.join(', ')}.` : ''}`;
       return { label, agentId: resume.agentId, ...(worktree ? { worktree, branch: worktree.branch } : {}), ...(paneSessionId ? { paneSessionId } : {}), openTasks, message };
     } catch (error) {
