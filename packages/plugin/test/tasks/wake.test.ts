@@ -98,6 +98,30 @@ describe('the wake', () => {
     expect(timers).toHaveLength(1);
   });
 
+  test('the wake persists: three completions in a row each wake the orchestrator with no user input between, and it stops when nothing is open', async () => {
+    const { clock, timers } = adoptedHarness(['p1', 'p2', 'p3']);
+    for (const label of ['p1', 'p2', 'p3']) await sendTask(label);
+    const woken: string[] = [];
+    for (const [i, label] of ['p1', 'p2', 'p3'].entries()) {
+      await finish(label, `T-${i + 1}`, `result ${i + 1}`);
+      expect(timers).toHaveLength(1);
+      clock.at += 90_000;
+      timers.shift()!.run();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      expect(toOrchestrator()).toHaveLength(i + 1);
+      woken.push(toOrchestrator()[i].text);
+      // the orchestrator handles the prompt (a plugin-asked turn, never the user's) and its turn ends; nobody types anything
+      h.service.turnBefore(agent('orchestrator'));
+      await h.service.turnAfter(h.paseo.api, agent('orchestrator'), 'completed');
+      expect(h.service.openTasksOf('guess', label)).toEqual([]);
+    }
+    expect(woken.map((text, i) => text.includes(`result ${i + 1}`) && !text.includes(`result ${i + 2}`))).toEqual([true, true, true]);
+    expect(await h.service.wakeNow('guess')).toBe('none');
+    expect(timers).toHaveLength(0);
+    expect(h.service.hasWakeTimer('guess')).toBe(false);
+    expect(toOrchestrator().some(m => m.text.includes('steering'))).toBe(false);
+  });
+
   test('a watcher in task_wait (a subagent looping it) gets the news first: no prompt while it waits, none after it read it', async () => {
     const { timers } = adoptedHarness(['p1']);
     await sendTask('p1');
