@@ -9,13 +9,14 @@ import { liveOrchestrators, runAutostart, type RunDeps } from '../../server/auto
 import { fail, fakeExec, ok, script, tmp, writeTeam } from './helpers';
 
 const RUNNING = JSON.stringify({ localDaemon: 'running', pid: 1, listen: '127.0.0.1:6767' });
+const STOPPED = JSON.stringify({ localDaemon: 'stopped', pid: null, listen: null });
 
 /** A world the fake exec answers from: what is up, and what starting it does. */
 function world(initial: { paseo: boolean; opencode: boolean; startFailsPaseo?: boolean; startFailsOpencode?: boolean }) {
   const state = { ...initial };
   const fake = fakeExec((file, args) => {
     const cmd = args.join(' ');
-    if (file === 'paseo' && cmd === 'daemon status --json') return state.paseo ? ok(RUNNING) : fail(1, 'not running');
+    if (file === 'paseo' && cmd === 'daemon status --json') return ok(state.paseo ? RUNNING : STOPPED);
     if (file === 'paseo' && cmd.startsWith('daemon start')) { if (state.startFailsPaseo) return fail(1, 'boom password=hunter2hunter2'); state.paseo = true; return ok('started'); }
     if (file === 'opencode' && cmd === 'service status') return state.opencode ? ok('http://127.0.0.1:49374\n') : fail(1, 'not running');
     if (file === 'opencode' && cmd === 'service start') { if (state.startFailsOpencode) return fail(1, 'no'); state.opencode = true; return ok(); }
@@ -25,13 +26,14 @@ function world(initial: { paseo: boolean; opencode: boolean; startFailsPaseo?: b
 }
 
 const lines: string[] = [];
+let clock = 0;
 const deps = (exec: RunDeps['exec'], orchestrators: RunDeps['orchestrators'] = () => [], extra: Partial<RunDeps> = {}): RunDeps => ({
-  exec, answers: async () => true, sleep: async () => {}, log: line => lines.push(line), orchestrators, ...extra,
+  exec, answers: async () => true, sleep: async ms => { clock += ms; }, now: () => clock, log: line => lines.push(line), orchestrators, ...extra,
 });
 const reloads = (calls: string[]) => calls.filter(c => c.startsWith('paseo agent reload'));
 const never = (calls: string[]) => calls.filter(c => /\b(stop|restart)\b|--port|--listen/.test(c));
 
-beforeEach(() => { lines.length = 0; });
+beforeEach(() => { lines.length = 0; clock = 0; });
 
 describe('the login job', () => {
   test('with Paseo and opencode both up it does nothing: no start, no reload, no stop or restart', async () => {
@@ -92,11 +94,76 @@ describe('the login job', () => {
     expect(lines.join('\n')).toMatch(/Paseo or opencode is not up: no orchestrator is reopened/);
   });
 
+  test('Paseo\'s status unknown (timeout, no binary, unreadable or odd answer) starts nothing and reopens nothing', async () => {
+    const answers: Array<() => ReturnType<RunDeps['exec']>> = [
+      async () => ({ code: null, stdout: '', stderr: '', timedOut: true }),
+      async () => fail(127, 'ENOENT'),
+      async () => ok('not json'),
+      async () => ok(JSON.stringify({ localDaemon: 'starting' })),
+      async () => ok('{}'),
+      async () => fail(1, 'boom'),
+    ];
+    for (const answer of answers) {
+      const calls: string[] = [];
+      const exec: RunDeps['exec'] = async (file, args) => {
+        calls.push(`${file} ${args.join(' ')}`);
+        return file === 'paseo' ? answer() : file === 'opencode' && args[1] === 'status' ? ok('http://127.0.0.1:1\n') : ok();
+      };
+      const outcome = await runAutostart(deps(exec, () => [{ team: 't', agentId: 'ag_1' }]));
+      expect(outcome).toMatchObject({ paseo: 'unknown', ok: false, reloaded: [] });
+      expect(calls.filter(c => /daemon start|service start|agent reload|stop|restart/.test(c))).toEqual([]);
+    }
+  });
+
+  test('only an explicit \"stopped\" starts the daemon', async () => {
+    const calls: string[] = [];
+    let up = false;
+    const exec: RunDeps['exec'] = async (file, args) => {
+      calls.push(`${file} ${args.join(' ')}`);
+      if (file === 'paseo' && args[0] === 'daemon' && args[1] === 'status') return ok(JSON.stringify({ localDaemon: up ? 'running' : 'stopped', pid: null }));
+      if (file === 'paseo' && args[1] === 'start') up = true;
+      return file === 'opencode' ? ok('http://127.0.0.1:1\n') : ok();
+    };
+    expect(await runAutostart(deps(exec))).toMatchObject({ paseo: 'started' });
+    expect(calls.filter(c => c.startsWith('paseo daemon start'))).toHaveLength(1);
+  });
+
+  test('the opencode wait is bounded on the clock even when every probe and answer is slow', async () => {
+    let oc = false;
+    const exec: RunDeps['exec'] = async (file, args) => {
+      if (file === 'paseo') return ok(RUNNING);
+      if (args[1] === 'start') { oc = true; return ok(); }
+      if (args[1] === 'status') {
+        if (!oc) return fail(1, 'not running');
+        clock += 15_000; // each status probe uses its whole limit
+        return ok('http://127.0.0.1:1\n');
+      }
+      return ok();
+    };
+    const outcome = await runAutostart(deps(exec, () => [], { limits: { opencodeUpWaitMs: 30_000 }, answers: async (_, ms) => { clock += ms; return false; } }));
+    expect(outcome.opencode).toBe('failed');
+    expect(clock).toBeLessThanOrEqual(30_000 + 15_000 + 3_000 + 1_000);
+  });
+
+  test('a status probe in the wait is given no more than the time that is left', async () => {
+    const limitsSeen: number[] = [];
+    let oc = false;
+    const exec: RunDeps['exec'] = async (file, args, o) => {
+      if (file === 'paseo') return ok(RUNNING);
+      if (args[1] === 'start') { oc = true; return ok(); }
+      if (args[1] === 'status' && oc) { limitsSeen.push(o.timeoutMs); clock += 12_000; return fail(1); }
+      return fail(1);
+    };
+    await runAutostart(deps(exec, () => [], { limits: { opencodeUpWaitMs: 20_000, pollMs: 1000 } }));
+    expect(limitsSeen[0]).toBe(15_000);
+    expect(limitsSeen[1]).toBeLessThanOrEqual(7_000);
+  });
+
   test('opencode that never comes up: polling ends at its limit', async () => {
     const w = world({ paseo: true, opencode: false, startFailsOpencode: true });
     const outcome = await runAutostart(deps(w.exec, () => [], { limits: { opencodeUpWaitMs: 3000, pollMs: 1000 } }));
     expect(outcome).toMatchObject({ ok: false, opencode: 'failed' });
-    expect(w.calls.filter(c => c === 'opencode service status')).toHaveLength(1 + 4);
+    expect(w.calls.filter(c => c === 'opencode service status')).toHaveLength(1 + 3);
   });
 
   test('one orchestrator that cannot be reopened does not stop the others', async () => {
@@ -141,7 +208,7 @@ describe('the job end to end, with stub paseo and opencode programs and no real 
     // paseo: `daemon status` reads state/paseo-up; `daemon start` creates it; every call is recorded; stderr carries a secret.
     script(join(root, 'bin', 'paseo'), `echo "paseo $*" >> "${root}/calls"
 case "$*" in
-  "daemon status --json") if [ -f "${root}/state/paseo-up" ]; then echo '${RUNNING}'; else echo "down, password=hunter2hunter2" >&2; exit 1; fi ;;
+  "daemon status --json") if [ -f "${root}/state/paseo-up" ]; then echo '${RUNNING}'; else echo '${STOPPED}'; echo "note, password=hunter2hunter2" >&2; fi ;;
   "daemon start"*) touch "${root}/state/paseo-up"; echo "token tok_secret_123 started" >&2 ;;
   "agent reload"*) exit 0 ;;
   *) echo "unexpected: $*" >&2; exit 9 ;;

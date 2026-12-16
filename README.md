@@ -137,9 +137,9 @@ agent-teams autostart uninstall [--dry-run]
 agent-teams autostart status [--json]
 ```
 
-`install` writes `~/Library/LaunchAgents/io.github.benjixd.agent-teams.paseo.plist` and loads it (`launchctl bootstrap gui/<uid>`), so a small job (`agent-teams autostart run`, from this checkout's `dist/agent-teams.mjs`; build first) runs at every login. It does this, once, with a limit on every step:
+`install` writes `~/Library/LaunchAgents/io.github.benjixd.agent-teams.paseo.plist` and loads it (`launchctl bootstrap gui/<uid>`), so a small job (`agent-teams autostart run`, from this checkout's `dist/agent-teams.mjs`; build first) runs at every login. It does this, once, with a limit on every step (the wait for opencode to come up is capped at 30 seconds on the clock):
 
-1. `paseo daemon status`: if the daemon is not running, `paseo daemon start`. A running daemon is left alone.
+1. `paseo daemon status --json`: only an explicit `stopped` starts it (`paseo daemon start`). A running daemon is left alone, and a status that times out, cannot be read or says anything else (`starting`, ...) starts nothing.
 2. `opencode service status`: if no server is running, `opencode service start`. A running server is left alone, even one that does not answer; a status that times out or a missing `opencode` starts nothing.
 3. Only if it started one of them: `paseo agent reload <orchestrator>` for each live (not ended) team in `~/.agent-teams/teams` and the old `~/.local/state/agent-teams/teams`, because the Paseo bridge loses its bindings on a restart.
 
