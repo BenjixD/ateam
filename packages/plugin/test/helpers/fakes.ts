@@ -13,7 +13,7 @@ interface FakeAgent {
   metadata: Record<string, JsonValue>;
   setMetadataCalls: Array<Record<string, JsonValue>>;
   /** What `timeline.refetch` returns, oldest first. */
-  timeline: Array<{ type: string; text?: string }>;
+  timeline: Array<{ type: string; text?: string; messageId?: string }>;
   archivedAt: string | null;
   provider: string;
   cwd: string | null;

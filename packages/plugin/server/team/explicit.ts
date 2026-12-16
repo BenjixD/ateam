@@ -4,6 +4,7 @@
 // "the user already agreed" is not evidence. The message is read from the Paseo timeline by the plugin (never passed in by the model);
 // the check fails closed, and any doubt falls back to the proposal and the user's yes. It stops an accidental or stale approval, not a
 // model that can write user messages through a second client; no variant of the old "yes" check does either.
+import { DEFAULT_EXTERNAL_TOOLS } from '../projects';
 import type { Template, TemplateMember } from '../teams/format';
 
 /** The longest message that can be an approval: a pasted tool result or document cannot carry one. */
@@ -92,9 +93,13 @@ function namedTemplate(text: string, spec: ExplicitSpec): Explicit {
 function namedMembers(text: string, template: Template): Explicit {
   if (template.members.length === 0 || template.members.length > 6) return fail('the draft has no members, or more than 6');
   if (template.approval === 'approve-all' && !/approve-all/i.test(text)) return fail('the draft sets approval to approve-all, which the message does not ask for');
-  if (template.external === 'auto' || template.externalTools.length || Object.keys(template.destinations).length) return fail('the draft lets members post outside the team, which a request cannot grant');
+  if (template.external === 'auto' || template.externalTools.some(tool => !DEFAULT_EXTERNAL_TOOLS.includes(tool)) || Object.keys(template.destinations).length) return fail('the draft lets members post outside the team, which a request cannot grant');
   const groups = new Map<string, TemplateMember[]>();
-  for (const member of template.members) groups.set(member.group, [...(groups.get(member.group) ?? []), member]);
+  // A section id's first word is its role (`reviewer-gpt` is a reviewer): that word, and how many of it, must be in the message.
+  for (const member of template.members) {
+    const role = member.group.split(/[-_]/)[0];
+    groups.set(role, [...(groups.get(role) ?? []), member]);
+  }
   for (const [group, members] of groups) {
     if (members.some(m => m.host)) return fail(`${group} runs on a connected host, which the message does not name`);
     if (!wordPattern(group).test(text)) return fail(`the message does not mention a ${group}`);
