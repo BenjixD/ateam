@@ -15,6 +15,7 @@ import { buildTeamPrompt, LAUNCH_TOOL } from './prompt';
 import { baseProvider, ensureTeamProviders, toTeamProvider } from './providers';
 import type { PolicyProvider } from './policy';
 import type { RemoteSupport } from './remote';
+import { markCharterMember } from '../teams/charter';
 import { recordMember } from './roster';
 import { approvalSetup, needsStrictSetup } from './setup';
 import type { TeamStore } from './store';
@@ -73,6 +74,18 @@ export interface LaunchDeps {
   now?: () => Date;
   /** Who the caller is (identity.ts). Default: one over `store`. */
   identity?: Identity;
+  /** How long to watch a new member for a start that fails (a model or provider that is refused). Default 10 s. */
+  startCheckMs?: number;
+  /** For a member that is on the roster but dead: brings it back instead of refusing (health.ts). */
+  health?: { revive(paseo: PaseoApi, team: Team, label: string): Promise<{ agentId: string; message: string } | undefined> };
+}
+
+/** What only the plugin itself passes (a replacement for a member that stopped), never the orchestrator. */
+export interface LaunchOptions {
+  /** The worktree of the member this one replaces: it is used as it is, with the earlier work in it. */
+  reuseWorktree?: WorktreeInfo;
+  /** Run on the provider's own default model: the charter's model was refused. */
+  defaultModel?: boolean;
 }
 
 /** What the member is called: its label and, in at most six words, what it is for (the brief it was launched with, else its role). */
@@ -112,28 +125,36 @@ export interface LaunchResult {
   label: string;
   provider: string;
   worktree?: WorktreeInfo;
+  /** Set when the member was already on the roster but dead, and was brought back or replaced: what was done. */
+  note?: string;
   /** A member on a connected host: its label, server id and directory there. */
   host?: string;
   serverId?: string;
   cwd?: string;
 }
 
-export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team, input: LaunchInput): Promise<LaunchResult> {
+export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team, input: LaunchInput, options: LaunchOptions = {}): Promise<LaunchResult> {
   const charter = team.charter;
   if (!charter) throw new Error('The team has no approved charter yet: call approve_team first.');
   const planned = charter.members.find(m => m.id === input.member);
   if (!planned) throw new Error(`Unknown team member "${input.member}". The charter ${charter.template} has: ${charter.members.map(m => m.id).join(', ')}.`);
   const running = team.members.find(m => m.label === planned.id);
-  if (running) throw new Error(`${planned.id} is already on the team (agent ${running.agentId}); give it work with task_send.`);
+  if (running) {
+    // A roster entry whose agent is closed or errored is not "on the team": it is brought back, or replaced.
+    const revived = await deps.health?.revive(paseo, team, planned.id);
+    if (revived) return { agentId: revived.agentId, label: planned.id, provider: running.provider, note: revived.message };
+    throw new Error(`${planned.id} is already on the team (agent ${running.agentId}); give it work with task_send.`);
+  }
   if (planned.state === 'retired') throw new Error(`${planned.id} retired earlier${planned.resume?.branch ? ` (branch ${planned.resume.branch})` : ''}: bring it back with resume_member, which keeps its session and branch.`);
 
   const orchestrator = orchestratorMember(team);
   const hostName = input.host ?? planned.host;
   if (hostName) return launchRemote(paseo, deps, team, planned, input, hostName, orchestrator?.provider);
-  const provider = await withModel(paseo, memberProvider(planned, orchestrator?.provider));
+  const wanted = memberProvider(planned, orchestrator?.provider);
+  const provider = await withModel(paseo, options.defaultModel ? baseProvider(wanted) : wanted);
 
-  let worktree: WorktreeInfo | undefined;
-  if (input.worktree ?? planned.worktree) {
+  let worktree: WorktreeInfo | undefined = options.reuseWorktree;
+  if (!worktree && (input.worktree ?? planned.worktree)) {
     // The repository is part of what the user approved (the charter's `repo`): the team's own folder is only one for a team started in a repo.
     const source = worktreeSource(planned, charter, team.directory);
     const plan = await planWorktree({ directory: source, label: planned.id, project: team.name }, deps.git ?? runGit).catch(error => { throw explainWorktreeError(error, source, team.directory, planned.id); });
@@ -152,7 +173,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
       prompt,
     });
   } catch (error) {
-    if (worktree?.workspaceId) await paseo.workspaces.archive(worktree.workspaceId).catch(() => undefined);
+    if (worktree?.workspaceId && !options.reuseWorktree) await paseo.workspaces.archive(worktree.workspaceId).catch(() => undefined);
     throw error;
   }
 
@@ -162,6 +183,16 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
     if (deps.store.get(team.id)?.members.some(m => m.agentId === agent.id)) break;
     if (Date.now() >= deadline) break;
     await sleep(100);
+  }
+  const refused = await startProblem(paseo, deps, agent.id);
+  if (refused) {
+    await paseo.agents.ref(agent.id).archive().catch(() => undefined);
+    deps.store.update(team.id, current => {
+      current.members = current.members.filter(m => m.agentId !== agent.id);
+      if (current.charter) markCharterMember(current.charter, planned.id, 'planned');
+    });
+    if (worktree?.workspaceId && !options.reuseWorktree) await paseo.workspaces.archive(worktree.workspaceId).catch(() => undefined);
+    throw new Error(await startError(paseo, planned.id, provider, refused));
   }
   return { agentId: agent.id, label: planned.id, provider, ...(worktree ? { worktree } : {}) };
 }
@@ -201,6 +232,11 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
     throw new Error(`${planned.id} could not be started on ${host.label}: ${(error as Error).message}`);
   }
   const member = roster(agent.id);
+  const refused = await startProblem(api, deps, agent.id);
+  if (refused) {
+    await api.agents.ref(agent.id).archive().catch(() => undefined);
+    throw new Error(await startError(api, planned.id, provider, refused, host.label));
+  }
   try {
     await remote.watch(paseo, team, member);
   } catch (error) {
@@ -245,6 +281,41 @@ async function remoteConfig(api: PaseoApi, host: string, provider: string, team:
   } catch (error) {
     throw new Error(`agent-teams did not start ${meta.label} on ${host}: ${(error as Error).message}`);
   }
+}
+
+/**
+ * Watches a new agent for a few seconds: a model or provider that Paseo or the provider refuses shows as an agent that is
+ * `closed` or in `error` (or with a last error) instead of one that starts its first turn. Returns why, or nothing when it runs.
+ */
+async function startProblem(api: PaseoApi, deps: LaunchDeps, agentId: string): Promise<string | undefined> {
+  const sleep = deps.sleep ?? defaultSleep;
+  const ref = api.agents.ref(agentId);
+  const deadline = Date.now() + (deps.startCheckMs ?? 10_000);
+  for (;;) {
+    try {
+      await ref.refresh();
+    } catch (error) {
+      return /not found|unknown agent|no such/i.test((error as Error).message) ? 'Paseo has no such agent after it was created' : undefined;
+    }
+    const status = ref.status;
+    if (status === 'error' || status === 'closed' || ref.lastError) return ref.lastError ? String(ref.lastError) : `its agent is ${status}`;
+    if (status === 'running' || status === 'idle' || Date.now() >= deadline) return undefined;
+    await sleep(500);
+  }
+}
+
+/** The message for a member that would not start: what Paseo said, which model, and which models that provider offers. */
+async function startError(api: PaseoApi, label: string, provider: string, reason: string, host?: string): Promise<string> {
+  const base = baseProvider(provider);
+  let offered = '';
+  try {
+    const { models } = await api.providers.listModels(base as never);
+    const ids = (models ?? []).filter(m => !m.legacy && m.isSelectable !== false).map(m => m.id).slice(0, 8);
+    if (ids.length) offered = ` ${base} offers: ${ids.join(', ')}.`;
+  } catch {
+    // The list only helps the message.
+  }
+  return `${label} could not start${host ? ` on ${host}` : ''} with ${provider}: ${reason}. Nothing was left running.${offered} Fix the provider or model (the member's \`model\` in the charter, or the orchestrator's provider) and launch_member again.`;
 }
 
 export function launchMemberTool(deps: LaunchDeps) {

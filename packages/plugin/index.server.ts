@@ -4,13 +4,14 @@ import { DEFAULT_ITERM_CLI, teamSettings, type TeamSettings } from './shared/set
 import { itermRunner } from './server/itermCli';
 import { TeamPlugin } from './server/team/plugin';
 import { TeamStore } from './server/team/store';
-import { launchMemberTool } from './server/team/launch';
+import { type LaunchDeps, launchMember, launchMemberTool } from './server/team/launch';
 import { PermissionPolicy } from './server/team/permissions';
 import { Identity } from './server/team/identity';
 import { agentCardTool, taskTools } from './server/team/taskTools';
 import { approveTeamTool } from './server/team/tools';
 import { endTeamRpc, endTeamTool, resumeMemberTool, retireMemberTool } from './server/team/retireTools';
 import { Retirer } from './server/team/retire';
+import { Health } from './server/team/health';
 import { type Deliver, queueDelivery, TaskService, TaskStore } from './server/tasks';
 import { NoticeBox } from './server/tasks/NoticeBox';
 import { WakeState } from './server/tasks/WakeState';
@@ -38,16 +39,19 @@ export default function contribute(server: PluginServerContext) {
   // What waits for an orchestrator that is the user's own session: nothing may start a turn in it while the user types.
   const notices = new NoticeBox(id => store.folder(id));
   let retirer: Retirer;
+  let health: Health;
   const hosts = new RemoteHosts();
   // A prompt for a member on a connected host goes through that host's client (design 6.5).
   const deliver: Deliver = async (paseo, target, text, source) => queueDelivery(await hosts.apiFor(paseo, target.serverId), target, text, source);
   const namer = new Namer({ log });
-  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, wake: { mode: async () => (await read()).wakeOrchestrator, notify: async ({ agentId, title, body, key }) => { await server.notifications.send({ title, body, key, open: { type: 'agent', agentId } }); } }, wakeState: new WakeState(id => store.folder(id)), log, onSent: event => nameForTask(namer, event), onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) });
+  const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, wake: { mode: async () => (await read()).wakeOrchestrator, notify: async ({ agentId, title, body, key }) => { await server.notifications.send({ title, body, key, open: { type: 'agent', agentId } }); } }, wakeState: new WakeState(id => store.folder(id)), log, onSent: event => { nameForTask(namer, event); health.watch(event.paseo, event.team.id); }, onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) });
   const permissions = new PermissionPolicy({ store, identity, notices, log });
   const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
   const watcher = new RemoteWatcher({ store, tasks, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log });
   const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };
-  retirer = new Retirer({ store, tasks, windows, remote, namer, openPanes: async () => (await read()).openPanes, log });
+  const launchDeps: LaunchDeps = { store, tasks, remote, templatesDir: folder, identity, health: { revive: (paseo, team, label) => health.revive(paseo, team, label) } };
+  health = new Health({ store, tasks, windows, remote, launch: (paseo, team, input, options) => launchMember(paseo, launchDeps, team, input, options), busy: (teamId, label) => retirer.isBusy(teamId, label), log });
+  retirer = new Retirer({ store, tasks, windows, remote, namer, openPanes: async () => (await read()).openPanes, health, log });
   const dryRun = async () => (await read()).dryRun;
   const plugin = new TeamPlugin({
     store,
@@ -57,7 +61,7 @@ export default function contribute(server: PluginServerContext) {
     settings: read,
     templatesDir: folder,
     memberTools: () => taskTools(tasks).map(tool => withDryRun(tool, dryRun)),
-    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity), launchMemberTool({ store, tasks, remote, templatesDir: folder, identity }), agentCardTool(tasks), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
+    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity), launchMemberTool(launchDeps), agentCardTool(tasks), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
     log,
   });
 
@@ -76,7 +80,8 @@ export default function contribute(server: PluginServerContext) {
   server.addHook('agent.create.after', async ({ agent }, { paseo, signal }) => {
     await safely('agent.create.after', () => plugin.onCreateAfter(agent, paseo, signal));
   });
-  server.addHook('agent.close.after', async ({ agent }) => {
+  server.addHook('agent.close.after', async ({ agent }, { paseo }) => {
+    await safely('agent.close.after', async () => health.onClosed(paseo, agent));
     await safely('agent.close.after', () => plugin.onClosed(agent));
   });
   server.addHook('agent.archive.after', async ({ agent }, { paseo }) => {

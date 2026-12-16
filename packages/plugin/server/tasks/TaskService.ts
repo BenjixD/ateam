@@ -614,6 +614,29 @@ export class TaskService {
   }
 
   /**
+   * The member holding these tasks stopped for good and could not be replaced: they become `input-required` with `message`, so the
+   * sender (the orchestrator) is told and decides. Returns the task ids.
+   */
+  async holdOpenTasks(paseo: PaseoApi, team: Team, label: string, message: string): Promise<string[]> {
+    const held: string[] = [];
+    for (const task of this.openTasksOf(team.id, label)) {
+      this.reminded.delete(task.id);
+      try {
+        this.store.update(team.id, task.id, { by: label, state: toTaskState('input-required'), message });
+      } catch (error) {
+        this.log(`could not hold ${task.id}: ${(error as Error).message}`);
+        continue;
+      }
+      held.push(task.id);
+      const sender = teamMeta(task).from;
+      this.mail.notify(team.id, sender, task.id);
+      const warning = await this.tell(paseo, team, sender, { immediate: false });
+      if (warning) this.log(warning);
+    }
+    return held;
+  }
+
+  /**
    * A member ended its turn twice with a task open and no task_update (the second time after the reminder). The task becomes
    * `input-required` with its last words, so the orchestrator is told and decides; it is never marked completed from them.
    */

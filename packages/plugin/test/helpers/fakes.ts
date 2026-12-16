@@ -19,13 +19,17 @@ interface FakeAgent {
   cwd: string | null;
   status: string;
   pendingPermissions: Array<Record<string, unknown>>;
+  lastError: string | null;
+  /** Runs when `ref(id).reload()` is called: a test makes the agent come back (or not). */
+  onReload?: () => void;
+  reloadError?: Error;
 }
 
 export interface FakePaseo {
   api: PaseoApi;
   agents: Map<string, FakeAgent>;
   workspaces: Map<string, { id: string; name: string; directory: string; metadata: Record<string, JsonValue> }>;
-  calls: { configPatch: unknown[]; workspaceCreate: unknown[]; agentCreate: unknown[]; workspaceMetadata: unknown[]; workspaceArchive: string[]; archive: string[]; unarchive: string[] };
+  calls: { configPatch: unknown[]; workspaceCreate: unknown[]; agentCreate: unknown[]; workspaceMetadata: unknown[]; workspaceArchive: string[]; archive: string[]; unarchive: string[]; reload: string[] };
   /** Where `workspaces.create` puts a worktree it is asked for (made with real git): `<root>/<slug>`. Without it such a create fails. */
   worktreeRoot?: string;
   /** Makes `agents.ref().archive()` fail with this error. */
@@ -57,7 +61,7 @@ export interface FakePaseo {
 export function fakePaseo(serverId = 'srv_test'): FakePaseo {
   const agents = new Map<string, FakeAgent>();
   const workspaces: FakePaseo['workspaces'] = new Map();
-  const calls: FakePaseo['calls'] = { configPatch: [], workspaceCreate: [], agentCreate: [], workspaceMetadata: [], workspaceArchive: [], archive: [], unarchive: [] };
+  const calls: FakePaseo['calls'] = { configPatch: [], workspaceCreate: [], agentCreate: [], workspaceMetadata: [], workspaceArchive: [], archive: [], unarchive: [], reload: [] };
   const config: FakePaseo['config'] = { providers: {} };
   const sends: FakePaseo['sends'] = [];
   const permissionResponses: FakePaseo['permissionResponses'] = [];
@@ -76,6 +80,13 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
       get archivedAt() { return agent.archivedAt; },
       get status() { return agent.status; },
       get pendingPermissions() { return agent.pendingPermissions; },
+      get lastError() { return agent.lastError; },
+      reload: async () => {
+        calls.reload.push(id);
+        if (agent.reloadError) throw agent.reloadError;
+        agent.onReload?.();
+        return null;
+      },
       current: () => ({ provider: agent.provider }),
       archive: async () => {
         if (fake.archiveError) throw fake.archiveError;
@@ -197,7 +208,7 @@ export function fakePaseo(serverId = 'srv_test'): FakePaseo {
     api, agents, workspaces, calls, config, sends, permissionResponses, peers, created: makes, subscriptions,
     emit(agentId, event) { for (const handler of [...(handlers.get(agentId) ?? [])]) handler({ event }); },
     addAgent(id, options = {}) {
-      const agent: FakeAgent = { id, sessionId: options.sessionId === undefined ? `ses_${id}` : options.sessionId, sessionAfter: options.sessionAfter ?? 0, refreshes: 0, metadata: {}, setMetadataCalls: [], timeline: [], archivedAt: null, provider: options.provider ?? 'opencode', cwd: null, status: 'idle', pendingPermissions: [] };
+      const agent: FakeAgent = { id, sessionId: options.sessionId === undefined ? `ses_${id}` : options.sessionId, sessionAfter: options.sessionAfter ?? 0, refreshes: 0, metadata: {}, setMetadataCalls: [], timeline: [], archivedAt: null, provider: options.provider ?? 'opencode', cwd: null, status: 'idle', pendingPermissions: [], lastError: null };
       agents.set(id, agent);
       return agent;
     },
