@@ -16,6 +16,7 @@ import { mkdirSync } from 'node:fs';
 import { projectDir, safeMessage, slugify } from '../server/shared';
 import { runTemplates } from '../server/teams/command';
 import { startTeam, type OrchestratorProvider } from '../server/team/start';
+import { ACTIONS, type AutostartAction, runAutostartCommand } from '../server/autostart/command';
 import { agentsDirOf, defaultBinDir, installAgent, onPath, removeAgent } from '../server/agent/install';
 import { describeResults, installSkills, removeSkills, SKILL_TARGETS, skillsDirOf, type SkillTarget } from '../server/skills/install';
 
@@ -26,6 +27,7 @@ const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the ses
        agent-teams team migrate <team id> | --all [--dry-run] [--json]
        agent-teams skills install|remove [--for claude,opencode,codex|all] [--dir <skills folder>] [--copy] [--force] [--replace-iterm] [--dry-run]
        agent-teams agent install|remove [--dir <agents folder>] [--bin <folder>] [--no-bin] [--copy] [--force] [--dry-run]
+       agent-teams autostart install|uninstall|status [--dry-run] [--json]
        agent-teams templates list|show <name>|copy <name> [--to <folder>] [--force] [--templates <folder>]
 
 adopt:  run from an opencode session ($OPENCODE_SESSION_ID): that session, not a new one, becomes the team's orchestrator. Two runs:
@@ -59,6 +61,12 @@ agent: install (or remove) the \`orchestrator\` opencode agent as a link to this
   --bin <folder>        Where the \`agent-teams\` command goes (default: ~/.local/bin)
   --no-bin              Leave the command out
   --copy, --force and --dry-run work as for skills
+
+autostart: macOS only. install writes ~/Library/LaunchAgents/io.github.benjixd.agent-teams.paseo.plist and loads it (launchctl bootstrap), so
+        at every login a small job makes sure the Paseo daemon and the opencode server are up, and, only if it had to start one of them,
+        reopens each live team's orchestrator (the bridge loses its bindings on a restart). It never stops, restarts or moves either one:
+        when both are up it does nothing. Log: ~/.agent-teams/logs/autostart.log. uninstall unloads it and removes the plist; status shows
+        whether it is installed and loaded, its last run, and the health of the daemon and the server. (\`autostart run\` is the job itself.)
 
 templates: the built-in templates and the ones in ~/.config/agent-teams/templates, which override a built-in of the same name.
   list                  Every template with its description and where it comes from
@@ -100,6 +108,12 @@ async function main(argv: string[]): Promise<number> {
   const [group, action, template, ...extra] = positionals;
   if (group === 'skills' && (action === 'install' || action === 'remove') && !template && !values.help) return skills(action, values);
   if (group === 'agent' && (action === 'install' || action === 'remove') && !template && !values.help) return agent(action, values);
+  if (group === 'autostart' && (ACTIONS as readonly string[]).includes(action) && !template && !values.help) {
+    const { code, out, err } = await runAutostartCommand(action as AutostartAction, { dryRun: values['dry-run'], json: values.json }, { env: process.env, bundle: fileURLToPath(import.meta.url) });
+    if (out) process.stdout.write(out);
+    if (err) process.stderr.write(err);
+    return code;
+  }
   if (group === 'templates' && action && !extra.length && !values.help) {
     const { code, out, err } = runTemplates(action, template, { to: values.to, force: values.force, templates: values.templates });
     if (out) process.stdout.write(out);

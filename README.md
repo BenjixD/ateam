@@ -129,6 +129,22 @@ agent-teams agent remove  [--dir ...] [--bin ...]
 
 Links `packages/plugin/agents/orchestrator.md` into `~/.config/opencode/agents/` (`$XDG_CONFIG_HOME` is honoured), so a `git pull` updates it, and writes an `agent-teams` command into `~/.local/bin` that runs this checkout's `dist/agent-teams.mjs` (it says so if that folder is not on your PATH). `team start --spawn` opens its separate opencode orchestrator in this agent's mode, so install it before spawning a team; adopting a session does not need it, but the agent is what walks a plain session through the adoption. It never overwrites an `orchestrator.md` or an `agent-teams` command it did not write (`--force` does); `--copy` copies the agent instead of linking it. In a plain session the agent asks you to set up a team and adopts the session with `team adopt`; a team's orchestrator gets the same routing rules from the plugin. Why it says what it says: `docs/orchestrator-agent.md`.
 
+### Autostart at login (macOS)
+
+```sh
+agent-teams autostart install [--dry-run]
+agent-teams autostart uninstall [--dry-run]
+agent-teams autostart status [--json]
+```
+
+`install` writes `~/Library/LaunchAgents/io.github.benjixd.agent-teams.paseo.plist` and loads it (`launchctl bootstrap gui/<uid>`), so a small job (`agent-teams autostart run`, from this checkout's `dist/agent-teams.mjs`; build first) runs at every login. It does this, once, with a limit on every step (the wait for opencode to come up is capped at 30 seconds on the clock):
+
+1. `paseo daemon status --json`: only an explicit `stopped` starts it (`paseo daemon start`). A running daemon is left alone, and a status that times out, cannot be read or says anything else (`starting`, ...) starts nothing.
+2. `opencode service status`: if no server is running, `opencode service start`. A running server is left alone, even one that does not answer; a status that times out or a missing `opencode` starts nothing.
+3. Only if it started one of them: `paseo agent reload <orchestrator>` for each live (not ended) team in `~/.agent-teams/teams` and the old `~/.local/state/agent-teams/teams`, because the Paseo bridge loses its bindings on a restart.
+
+When both are up the job only looks and does nothing else. It never stops, restarts or re-ports either one. There is no `KeepAlive`: `paseo daemon start` leaves Paseo's own supervisor running, and that supervisor restarts the worker when it crashes, so launchd supervising it as well would be two supervisors (`AbandonProcessGroup` keeps launchd from killing it when the job exits). The log is `~/.agent-teams/logs/autostart.log` (every line is redacted; launchd's own output is in `autostart.launchd.log` next to it). `install` is idempotent: when the plist is current and loaded it changes nothing and does not run the job again. `uninstall` unloads the job and removes the plist, and leaves Paseo and opencode as they are. `status` shows installed / loaded and the last exit code, the last run from the log, and the health of the daemon and the server. `AGENT_TEAMS_PASEO_BIN` and `AGENT_TEAMS_OPENCODE_BIN` point the job at other binaries (the tests use stubs).
+
 ### Evals
 
 ```sh
