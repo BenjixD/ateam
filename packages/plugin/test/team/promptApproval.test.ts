@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { AMEND_RULES, buildTeamPrompt, PEER_RULE, PROGRESS_RULE, RECOVERY_RULES, REPORTING_RULES, STATUS_RULES } from '../../server/team/prompt';
+import { AMEND_RULES, buildTeamPrompt, NOTE_TOOL, STATE_RULES, STATE_TOOL, PEER_RULE, PROGRESS_RULE, RECOVERY_RULES, REPORTING_RULES, STATUS_RULES } from '../../server/team/prompt';
 import { firstPrompt } from '../../server/team/start';
 import { BUILTIN_TEMPLATES } from '../../server/teams/builtin';
 import { buildCharter } from '../../server/teams';
@@ -120,7 +120,7 @@ describe('progress is visible without inspecting git', () => {
     for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(STATUS_RULES);
     expect(read('agents/orchestrator.md')).toContain(STATUS_RULES);
     expect(read('skills/team-status/SKILL.md')).toContain(STATUS_RULES);
-    expect(STATUS_RULES).toContain('do not run git or gh');
+    expect(STATUS_RULES).toContain('never from git, gh, a worktree or a subagent');
     expect(STATUS_RULES).toContain('working, not dead');
   });
 });
@@ -134,5 +134,32 @@ describe('the approved team can be changed', () => {
     expect(AMEND_RULES).toContain('`amend_team`');
     expect(AMEND_RULES).toContain('Never tell the user the charter cannot be changed');
     expect(RECOVERY_RULES).toContain('`amend_team`');
+  });
+});
+
+describe('the team state', () => {
+  test('the orchestrator reads it for status and next steps, never git or a subagent, records into it, and does not re-ask what it holds', () => {
+    for (const adopted of [false, true]) {
+      const text = buildTeamPrompt(input('orchestrator', { adopted }));
+      expect(text).toContain(STATUS_RULES);
+      expect(text).toContain(STATE_RULES);
+    }
+    expect(read('agents/orchestrator.md')).toContain(STATE_RULES);
+    expect(read('skills/team-status/SKILL.md')).toContain(STATE_RULES);
+    expect(read('agents/orchestrator.md')).toContain(STATUS_RULES);
+    expect(STATUS_RULES).toContain('`team_state`');
+    expect(STATUS_RULES).toContain('never from git, gh, a worktree or a subagent');
+    expect(STATE_RULES).toContain('`team_note`');
+    for (const word of ['decision', 'merge order', 'follow-up', 'keep-open']) expect(STATE_RULES).toContain(word);
+    expect(STATE_RULES).toContain('Never ask the user something the state already records');
+  });
+
+  test('members are not told about it', () => {
+    expect(buildTeamPrompt(input('coder-1'))).not.toContain('team_state');
+  });
+
+  test('the tool names are constants', () => {
+    expect(STATE_TOOL).toBe('team_state');
+    expect(NOTE_TOOL).toBe('team_note');
   });
 });

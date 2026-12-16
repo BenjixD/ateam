@@ -7,6 +7,8 @@ import type { TeamMeta } from './meta';
 
 export const APPROVE_TOOL = 'approve_team';
 export const AMEND_TOOL = 'amend_team';
+export const STATE_TOOL = 'team_state';
+export const NOTE_TOOL = 'team_note';
 export const LAUNCH_TOOL = 'launch_member';
 export const RETIRE_TOOL = 'retire_member';
 export const RESUME_TOOL = 'resume_member';
@@ -49,7 +51,10 @@ export const PEER_RULE = 'If a peer you may message cannot be reached (task_send
 export const PROGRESS_RULE = 'The very first thing you do on a task, before reading or planning anything, is task_update with state "working" and a message of a few words. As soon as your worktree and branch exist, task_update again with artifacts: [{ name: "worktree", text: <absolute path> }, { name: "branch", text: <branch> }]; use the worktree path your brief gives you, not another. When you open a pull request, task_update with artifacts: [{ name: "pr", text: <url> }]. At each milestone (tests green, pushed) update the message in a few words. The orchestrator reads only these updates; a task that stays "submitted" looks like a stall.';
 
 /** What the orchestrator answers to "where are we", and what it concludes from an agent that has not updated its task. */
-export const STATUS_RULES = 'Answer "where are we" from task state (`task_list`, `task_get`), the artifacts members attach (worktree, branch, PR url, report files) and agent status (`agent_card`); do not run git or gh, read their worktrees or ask a member for a status. An agent that is running but whose task is still "submitted" or has no new update is working, not dead: leave it alone (a member that has not set "working" yet is just slow to start). Treat it as stuck only on the signals in the recovery rules.';
+export const STATUS_RULES = 'Answer "where are we", "what is next" and "what is blocked" from the team state (`team_state`: per member its task and state, worktree, branch, PR url, last activity and agent status; for the team its open decisions, merge order and follow-ups), with `task_get` for one task\'s detail; never from git, gh, a worktree or a subagent, and do not ask a member for a status. An agent that is running but whose task is still "submitted" or has no new update is working, not dead: leave it alone (a member that has not set "working" yet is just slow to start). Treat it as stuck only on the signals in the recovery rules.';
+
+/** Team state (`team_state`, `team_note`): the plugin keeps it, the orchestrator reads it and records into it instead of rediscovering. */
+export const STATE_RULES = 'Keep the team state current and trust it. Call `team_state` first in every turn about the team\'s work, and again after a restart or a compacted conversation, before you answer, plan or ask anything. Record in it as it happens with `team_note`, in the same turn: each decision the user makes (what was decided, in a few words), the merge order when one is set or changes, each follow-up you or a member names (mark it done when it is), and a member that may get more work as keep-open so it is not closed. Never ask the user something the state already records (a decision, a merge order, which model or branch): act on it, and if it may be out of date say what you are going on in a clause instead of asking. If a field is missing (no PR yet), say so; do not go to git for it.';
 
 /** Changing the approved team: amend_team, never "it can't be changed". agents/orchestrator.md and the team-status skill say the same. */
 export const AMEND_RULES = "To change who is on the approved team or a member's model (add one, such as a communicator or another reviewer; remove one; swap one for a fresh worker on another model), call `amend_team` with all the changes of the request in one call: the plugin approves it when the user's own latest message asks for exactly that (it names the member or role and each model), and otherwise you put the change to the user, end your turn, and call it after their yes. Existing members, their tasks and worktrees stay. Never tell the user the charter cannot be changed; only its approval mode, outside-posting rules and destinations are fixed (a new team changes those).";
@@ -78,6 +83,7 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted }: Pro
     REPORTING_RULES,
     RECOVERY_RULES,
     STATUS_RULES,
+    STATE_RULES,
     ROUTING_RULES,
     'The user watches your session and may type to you at any time; their instructions come first.',
   ].join('\n\n');
