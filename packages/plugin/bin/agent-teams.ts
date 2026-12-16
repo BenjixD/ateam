@@ -8,7 +8,7 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
-import { runAdopt, runActivate, runAttach, runMigrate, runUnbind, unbindAfterEnd, type CliResult } from '../server/adopt/command';
+import { runAdopt, runActivate, runAttach, runMigrate, runProceed, runUnbind, unbindAfterEnd, type CliResult } from '../server/adopt/command';
 import { callTimeoutMs, closeQuietly, connectTimeoutMs, connectWithin, withDeadline } from '../server/adopt/connect';
 import { checkProjectDir } from '../server/adopt/dirs';
 import { randomUUID } from 'node:crypto';
@@ -34,6 +34,8 @@ adopt:  run from an opencode session ($OPENCODE_SESSION_ID): that session, not a
         the first creates ~/.agent-teams/projects/<id> (<id> is a UUID made from the session id) and says to move the session there
         with the opencode session.move tool (exit 3); the second, once the session is there, imports it into Paseo, records it in
         team.json and arranges for it to be reopened when idle. Repeating it is safe. Nothing is stolen from another Paseo agent.
+        Run 1 also starts a detached helper (\`team proceed <id>\`, log: <team folder>/activate.log) that waits for the move, does run 2
+        and sends the orchestrator its request, so the user need not write again; running \`adopt\` by hand stays the fallback.
 attach: after a restart of Paseo, opencode or the session: brings the orchestrator back (restores an archived record, or reopens an
         active one when idle) and checks agent, session, folder and team.json (exit 1 if a check fails). The team: --session, else
         $OPENCODE_SESSION_ID, else the team id given.
@@ -120,7 +122,7 @@ async function main(argv: string[]): Promise<number> {
     if (err) process.stderr.write(err);
     return code;
   }
-  const TEAM_ACTIONS = ['start', 'end', 'adopt', 'attach', 'activate', 'unbind', 'migrate'];
+  const TEAM_ACTIONS = ['start', 'end', 'adopt', 'attach', 'activate', 'unbind', 'migrate', 'proceed'];
   if (values.help || group !== 'team' || !TEAM_ACTIONS.includes(action) || extra.length) {
     process.stderr.write(USAGE);
     return values.help ? 0 : 2;
@@ -128,6 +130,7 @@ async function main(argv: string[]): Promise<number> {
   const url = values.url ?? process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws';
   const context = { env: process.env, cwd: process.cwd(), url, bundle: fileURLToPath(import.meta.url) };
   if (action === 'end') return endTeam(template ?? values.project ?? basename(resolve(values.dir ?? process.cwd())), url, values.json ?? false, context);
+  if (action === 'proceed') return (await runProceed({ team: template }, context)).code;
   if (action === 'unbind') return (await runUnbind({ team: template }, context)).code;
   if (action === 'migrate') return print(runMigrate({ team: template, all: values.all, dryRun: values['dry-run'] }, context), values.json);
   if (action === 'attach') return print(await runAttach({ team: template, session: values.session }, context), values.json);

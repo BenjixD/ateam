@@ -9,6 +9,8 @@ export interface SessionInfo {
   /** Set for a subagent's session. */
   parentId?: string;
   title?: string;
+  /** Whether no turn is running: from `info.time` (`busy` and `idle` are the times of its last changes). Absent when export does not say. */
+  idle?: boolean;
 }
 
 export type SessionReader = (sessionId: string) => Promise<SessionInfo>;
@@ -18,11 +20,14 @@ export function parseSessionExport(text: string, sessionId: string): SessionInfo
   const directory = info?.location?.directory ?? info?.directory;
   if (!info || typeof directory !== 'string' || !directory) throw new Error(`opencode did not report a directory for session ${sessionId}`);
   const parent = info.parentID ?? info.parentId ?? info.parent?.id;
+  const { busy, idle } = (info.time ?? {}) as { busy?: unknown; idle?: unknown };
+  const idleNow = typeof busy === 'number' || typeof idle === 'number' ? (typeof idle === 'number' && (typeof busy !== 'number' || idle >= busy)) : undefined;
   return {
     id: typeof info.id === 'string' ? info.id : sessionId,
     directory,
     ...(typeof parent === 'string' && parent ? { parentId: parent } : {}),
     ...(typeof info.title === 'string' && info.title ? { title: info.title } : {}),
+    ...(idleNow === undefined ? {} : { idle: idleNow }),
   };
 }
 
