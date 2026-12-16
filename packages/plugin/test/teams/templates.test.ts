@@ -99,9 +99,9 @@ describe('an invalid user template with CRLF line endings', () => {
     expect(() => loadTemplate('one', dir, builtin)).toThrow(/is not valid/);
   });
 
-  test('the index says to pass a name to team adopt', () => {
+  test('the index says to pass a name when starting or adopting a team', () => {
     writeIndex(dir, {});
-    expect(readFileSync(join(dir, 'INDEX.md'), 'utf8')).toContain('Pass a name to `team adopt` (or `team start --spawn`)');
+    expect(readFileSync(join(dir, 'INDEX.md'), 'utf8')).toContain('Pass a template name when you start or adopt a team');
   });
 });
 
