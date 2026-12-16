@@ -1,14 +1,14 @@
 # agent-teams
 
-Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchestrator, a team made from a template and approved by you (the charter), roles that check each other's work, approval modes, and tasks between members. Members can be Claude Code, opencode or Codex agents. Every opencode worker also gets an iTerm pane showing its real session, so you can follow it, review it and type into it; Claude and Codex workers are followed in Paseo for now.
+Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchestrator, a team made from a template and approved by you (the charter), roles that check each other's work, approval modes, and tasks between members. Members can be Claude Code, opencode or Codex agents. The session you are talking to becomes the orchestrator (an opencode session; `team adopt`). Every opencode worker gets an iTerm pane showing its real session, so you can follow it, review it and type into it; Claude and Codex workers are followed in Paseo for now. The orchestrator gets no pane (you are already in it) unless you spawn one (`team start --spawn`).
 
-**Status: phase 6 is in. The plugin in [`packages/plugin`](packages/plugin) starts a team, opens a pane for every opencode member, puts the charter in every member's prompt, starts charter members (`launch_member`, optionally in their own worktree) and gives members tasks to send, answer and wait for (`task_send`, `task_update`, `task_wait`, ...) across Claude, Codex and opencode. The approval policy (modes, external posting, the user's yes to `approve_team`) is applied for every provider. Members can work in their own git worktree (`worktree: true`), retire on their own when their work is clean and pushed, be resumed, and the whole team can be ended (`agent-teams team end`). A member can run on another Paseo daemon you have connected (`host:` and `cwd:` in the template, or on `launch_member`): it gets the charter as its first prompt, answers a task with its final message, and retires, resumes and ends with the team like any other member (no pane and no worktree). It was run with a second daemon on the same Mac; hosts over SSH or relay are untried. Three skills (`team-start`, `team-status`, `team-end`) tell an orchestrator how to run all this and replace iterm-mcp's fan-out, status and teardown skills; `agent-teams skills install` puts them where Claude Code, opencode and Codex read them.**
+**Status: the plugin in [`packages/plugin`](packages/plugin) is built and runs on this Mac. Your own opencode session adopts itself as the orchestrator (`team adopt`, `team attach`, `team end`), or `team start --spawn` makes a separate one. A team starts members from a template (`launch_member`, optionally each in its own git worktree), puts the charter in every member's prompt, and gives members tasks to send, answer and wait for (`task_send`, `task_update`, `task_wait`, ...) across Claude, Codex and opencode. The approval policy (modes, external posting, your yes to `approve_team`) is applied for every provider. Members retire on their own when their work is clean and pushed, can be resumed, and can run on another Paseo daemon you have connected. Three skills (`team-start`, `team-status`, `team-end`) and the `orchestrator` agent tell an orchestrator how to run all this, replacing iterm-mcp's fan-out, status and teardown skills. `agent-teams autostart` brings Paseo and opencode back after a login, and the CLI gives up with a message when the daemon is down. Hosts over SSH or relay are untried; what is left is in [`docs/status.md`](docs/status.md).**
 
 ## How it fits together
 
 - **[Paseo](https://github.com/getpaseo/paseo)** runs the agents (Claude Code, opencode and Codex), their worktrees and permissions.
-- **agent-teams** is a Paseo plugin. It adds the team layer for every provider: charter, roles, approvals, tasks and Agent Cards. It opens a pane per opencode worker.
-- **[iterm-mcp](https://github.com/BenjixD/iterm-mcp)** is the iTerm shim agent-teams calls to open and close panes and windows. Today it also contains the orchestration this repo replaces.
+- **agent-teams** is a Paseo plugin. It adds the team layer for every provider: charter, roles, approvals, tasks and Agent Cards. It opens a pane per opencode worker, and none for the orchestrator unless the team is spawned.
+- **[iterm-mcp](https://github.com/BenjixD/iterm-mcp)** (2.0 and later) is the thin iTerm shim agent-teams calls to open and close panes and windows. The orchestration it used to contain lives here now. It refuses a pane titled `orchestrator` unless the caller passes `--spawn`, so the orchestrator of an adopted team never gets one.
 
 ## Contents
 
@@ -16,10 +16,11 @@ Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchest
 | --- | --- |
 | [`docs/design.md`](docs/design.md) | The design: target shape, why a Paseo plugin, panes, tasks, approvals, remote members, what moves out of iterm-mcp, phases, open decisions |
 | [`docs/spikes.md`](docs/spikes.md) | The questions to answer on a Mac before building, with steps and a results table; how to set up a second daemon for the remote spikes and the live check |
-| [`packages/plugin/`](packages/plugin) | The Paseo plugin: charter and templates (ported from iterm-mcp), `team adopt`, `team attach`, `team start --spawn` and `team end`, pane hooks, charter in prompts, tasks (A2A data model) and the task tools, `launch_member`, worktrees, retire and resume, members on connected hosts |
+| [`packages/plugin/`](packages/plugin) | The Paseo plugin: charter and templates (ported from iterm-mcp), `team adopt`, `team attach`, `team migrate`, `team start --spawn` and `team end`, `autostart`, `templates`, pane hooks, charter in prompts, tasks (A2A data model) and the task tools, `launch_member`, worktrees, retire and resume, members on connected hosts |
 | [`packages/plugin/skills/`](packages/plugin/skills) | `team-start`, `team-status` and `team-end`, the skills `agent-teams skills install` installs |
 | [`packages/plugin/agents/orchestrator.md`](packages/plugin/agents/orchestrator.md) | The `orchestrator` opencode agent, installed by `agent-teams agent install` |
 | [`docs/orchestrator-agent.md`](docs/orchestrator-agent.md) | Why the orchestrator agent says what it says |
+| [`docs/status.md`](docs/status.md) | What is done, what this machine runs, known gaps |
 | [`packages/plugin/eval/`](packages/plugin/eval) | The guess-game eval (`npm run eval:guess-game`), the routing eval (`npm run eval:routing`), the retire and resume live check (`npm run live:retire`), the remote members live check (`npm run live:remote`) and the token measure (`npm run measure`); see `docs/evals.md`; results are in [`docs/results/`](docs/results) |
 | [`spikes/plugin/`](spikes/plugin) | Throwaway Paseo plugin for the spikes. Not the real plugin |
 
@@ -124,12 +125,15 @@ agent-teams team end [<project>]                       # retire the members and 
 | `~/.agent-teams/projects/<id>/` | The folder the adopted orchestrator session works in (`<id>` is a UUID made from the session id): its notes and history. Your repositories are not touched; members get their own worktrees |
 | `~/.agent-teams/teams/<id>/` | The plugin's state for a team: `team.json` (members, charter, `endedAt`) and `TEAM.md` (what members read) |
 | `~/.agent-teams/logs/` | `autostart.log` (one line per step, no secrets) and `autostart.launchd.log` |
+| `~/.agent-teams/requests/` | The task text an orchestrator writes for `--task-file` |
 | `~/.config/agent-teams/templates/` | Your templates (step 4) |
 | `~/.config/opencode/agents/orchestrator.md`, `~/.claude/skills/team-*` | The links `agent install` and `skills install` made |
 | `~/.local/bin/agent-teams` | The command, a script that runs this checkout's `dist/agent-teams.mjs` |
 | `~/Library/LaunchAgents/io.github.benjixd.agent-teams.paseo.plist` | The autostart job |
 | `~/.paseo/` | Paseo's own home (`config.json`, `daemon.log`) |
 | `~/.local/state/agent-teams/teams/<id>/` | Where earlier versions kept teams. They are still read (and a team there is written to the new folder with its next change) |
+
+`$AGENT_TEAMS_HOME` moves `~/.agent-teams` (the plugin runs in the Paseo daemon, so set it there and in your shell alike).
 
 Move the earlier state over with `team migrate`; it copies and leaves the old files as they are:
 
@@ -148,7 +152,7 @@ Paseo's bridge in opencode loses its bindings when Paseo or opencode restarts, a
 3. **Rebind and verify the team.** From the orchestrator session, `agent-teams team attach`; from anywhere, `agent-teams team attach <team id>` or `--session <ses_...>`. It restores an archived record or reopens an active one when idle, then checks the agent, the session, its folder and `team.json` (exit 1 if a check fails). If the tools are still missing on the next turn, reopen the session.
 4. **The plugin itself.** `paseo plugin ls` should show `agent-teams` as `running`. If it is not, `paseo plugin logs agent-teams`, then `paseo plugin reload agent-teams`.
 
-If Paseo is down while an adopted session talks, that session's turns can fail until the daemon is back (Paseo's bridge does not catch the error); start Paseo, then `team attach`.
+If Paseo is down, `agent-teams` commands that need it (`team adopt`, `attach`, `end`, `start --spawn`) stop after a few seconds with "cannot reach Paseo ... is the daemon running?" instead of waiting (see [Timeouts and secrets](#timeouts-and-secrets)). An adopted session's own turns can fail until the daemon is back, because Paseo's bridge in opencode does not catch that error; start Paseo (`paseo daemon start`, or `autostart` at the next login), then `team attach`.
 
 ### 8. Update to a new version
 
@@ -166,13 +170,15 @@ The agent and the skills are links into the checkout, so the `git pull` already 
 
 ### Spawning an orchestrator (`--spawn`)
 
-Paseo 0.20.3 has no way for a plugin to add a CLI command, so `team adopt`, `team start` and `team end` are a small separate command that talks to the running daemon. `team start --spawn` is the earlier way, and no longer the default: it makes a new orchestrator in its own pane (for unattended and eval runs, Claude Code and Codex orchestrators, and sessions that cannot be adopted):
+Paseo 0.20.3 has no way for a plugin to add a CLI command, so `agent-teams` is a small separate command that talks to the running daemon. `team start --spawn` is the earlier way to start a team, and no longer the default (from an opencode session, `team start` without `--spawn` is `team adopt`): it makes a new orchestrator in its own pane (for unattended and eval runs, Claude Code and Codex orchestrators, and sessions that cannot be adopted):
 
 ```sh
 cd ~/my-project
 node /path/to/agent-teams/packages/plugin/dist/agent-teams.mjs team start --spawn feature-team
 #   --provider claude|codex   pane-less orchestrator (default: opencode, Opus 5.5, medium, in a pane)
 #   --project <name> --dir <path> --model --mode --thinking --url
+#   --task <text> | --task-file <path>   what you asked for; it is in the orchestrator's first prompt
+#   --prompt-file <path>      your own first prompt instead of the template proposal (implies --spawn)
 #   --unattended              the eval only: approve_team does not wait for your yes
 ```
 
@@ -180,7 +186,7 @@ This makes a workspace and a new orchestrator with its pane, and the orchestrato
 
 ### Tasks
 
-Members work through tasks, not through Paseo's agent tools. The orchestrator starts a charter member with `launch_member` and gives it work with `task_send`; the member does it and answers with `task_update` (`completed` with the result, or `input-required` with a question); the orchestrator reads answers with `task_wait`. A member may send only to the orchestrator and its links in the charter (reviewer and checked members, `talks-to` pairs). Every prompt the plugin sends is queued (`activeTurnBehavior: "queue"`), so it never cancels a turn running in a pane. The plugin's own tools are allowed without a prompt for every provider; the rest of the approval policy is phase 4.
+Members work through tasks, not through Paseo's agent tools. The orchestrator starts a charter member with `launch_member` and gives it work with `task_send`; the member does it and answers with `task_update` (`completed` with the result, or `input-required` with a question); the orchestrator reads answers with `task_wait`. A member may send only to the orchestrator and its links in the charter (reviewer and checked members, `talks-to` pairs). Every prompt the plugin sends is queued (`activeTurnBehavior: "queue"`), so it never cancels a turn running in a pane. The plugin's own tools are allowed without a prompt for every provider; the rest of the approval policy is under Approvals.
 
 ### Approvals
 
@@ -235,6 +241,14 @@ In practice you tell the `orchestrator` session what you want, answer its questi
 - **If Paseo is down,** an adopted session's own turns can fail until the daemon is back, because Paseo's bridge in opencode does not catch that error. Start Paseo again, then `team attach`. This needs a fix in Paseo, and is not done here.
 - **Claude Code and Codex** keep the hand-off: `team start --spawn --provider claude|codex`. Making their live sessions the orchestrator would need an import path, a tool path and notices that land in the session; that is untried.
 - `team end` returns the session to a plain one.
+- **No pane.** The orchestrator never gets an iTerm pane unless the team is spawned: you are already in its session.
+- **Short reports.** The orchestrator tells you outcomes only (merged, decided, blocked, needs you), one sentence each, and nothing about a worker starting, finishing or retiring. Ask for more and it gives more.
+
+### Timeouts and secrets
+
+Every command that talks to the daemon (`team adopt`, `attach`, `end`, `start --spawn`) is bounded, so a daemon that is down or stuck is an error and not a hang. Connecting gives up after 8 seconds (`AGENT_TEAMS_CONNECT_TIMEOUT_MS`, in milliseconds). Each call after that has its own limit, a multiple of 20 seconds (`AGENT_TEAMS_CALL_TIMEOUT_MS`): once for a lookup, 6 times for the import, 9 for starting a team, 15 for ending one. The daemon is `--url`, else `$PASEO_URL`, else `ws://127.0.0.1:6767/ws`; `$PASEO_PASSWORD` is used when set.
+
+Messages from Paseo, opencode and the network are redacted before the CLI prints them or a model reads them: credentials in URLs, `Authorization` and `Bearer` values, `token=`, `password=` and similar pairs, token-shaped words and the daemon password itself show as `[redacted]`. It works by shape and is a net, not a guarantee; nothing puts a secret in a message on purpose.
 
 ### Skills
 

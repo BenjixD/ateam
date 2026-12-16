@@ -2,6 +2,8 @@
 
 What happens to each of iterm-mcp's evals when orchestration moves to agent-teams on Paseo (design.md sections 4, 7, 9). Written 2026-12-14 against iterm-mcp `64f4279` (`v1.2.6` is `eb31a7a`; `evals/`, `src/eval/` and `scripts/` are identical at both). Paths are iterm-mcp's unless they start with `agent-teams/`.
 
+Since 2026-12-15 `team start` adopts the user's own session by default, and the evals run unattended, so they start spawned orchestrators: `team start --spawn` (`--provider claude|codex`, `--prompt-file` and `--unattended` imply it). Where a row below says `team start`, read `team start --spawn`. The rows are a plan written before the build; the README and `status.md` say what exists.
+
 Outcomes:
 
 - **Keep**: stays in iterm-mcp, still meaningful for the shim.
