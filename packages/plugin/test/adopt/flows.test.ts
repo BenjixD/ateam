@@ -323,3 +323,13 @@ describe('two clients (CLI)', () => {
     expect(teamOf(store, ID)?.orchestrator?.agentId).toBe('ag_1');
   });
 });
+
+// The plugin half is written and green on top of PR #11 (branch coder-3/adopt-identity-tests, test/adopt/identity.test.ts); it moves
+// here once #11 is in main. Until then these are the contracts it checks.
+describe('needs PR #11 (identity, gating, notices, confirm boundary)', () => {
+  test.todo('spoofing: an agent with the real team metadata and import labels but another {agent, server} gets no tools and no prompt, and every orchestrator tool refuses it');
+  test.todo('spoofing: the real agent on another provider session is refused for tools that act; a roster entry labelled orchestrator is an ordinary member');
+  test.todo('notices: a member\'s task or a permission request for an adopted orchestrator is stored, starts no turn, and is delivered once by task_wait');
+  test.todo('confirm boundary: the imported history never approves a team; a proposal and a yes after adoption approve it');
+  test.todo('two clients: two overlapping approve_team calls approve one charter');
+});

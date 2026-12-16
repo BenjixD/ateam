@@ -44,7 +44,7 @@ No importer exists; start a new team with a handoff note:
 
 ## In progress: the session is the orchestrator
 
-`team adopt`, `team attach`, `team migrate` and `team start --spawn`; the UUID team id and the new `~/.agent-teams` folders; one identity record (`team.json.orchestrator`) for every tool, task, hook and route. Decisions and contracts are in `docs/design.md` 6.7. Not covered: recovery when the Paseo daemon is dead (needs a Paseo bridge change), Claude Code and Codex sessions as the orchestrator, an already open TUI with a typed draft.
+`team adopt`, `team attach`, `team migrate` and `team start --spawn`; the UUID team id and the new `~/.agent-teams` folders; one identity record (`team.json.orchestrator`) for every tool, task, hook and route. Decisions and contracts are in `docs/design.md` 6.7. Not covered: recovery when the Paseo daemon is dead (needs a Paseo bridge change; and `team adopt`, `attach` and `end` wait for ever on a daemon that is down, because `connectPaseo` has no connect timeout), Claude Code and Codex sessions as the orchestrator, an already open TUI with a typed draft.
 
 ## Known gaps
 
