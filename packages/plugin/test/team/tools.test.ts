@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { SHIPPED_TEMPLATES } from '../../server/teams/shipped';
 import { TeamStore } from '../../server/team/store';
 import { readTeamMeta } from '../../server/team/meta';
+import { afterAdoption } from '../../server/team/confirm';
 import { approveTeamTool } from '../../server/team/tools';
 import type { Team } from '../../server/projects';
 import { fakePaseo, hookAgent } from '../helpers/fakes';
@@ -146,5 +147,63 @@ describe('approve_team', () => {
       expect(readTeamMeta({ team: { project: 'p', label: 'x', unattended: 'yes' } })?.unattended).toBeUndefined();
       expect(readTeamMeta({ team: { project: 'p', label: 'x', unattended: true } })?.unattended).toBe(true);
     });
+  });
+});
+
+describe('approve_team on an adopted session: only what came after the adoption counts', () => {
+  const boundary = 4;
+  const adoptWith = (extra: object = {}) => store.update('big-change', t => { t.orchestrator = { sessionId: 'ses_o1', agentId: 'o1', serverId: 'srv_1', adoptedAt: '2026-12-14T09:00:00Z', boundarySeq: boundary, ...extra }; });
+  const old = [
+    { type: 'user_message', text: 'What templates are there?' },
+    { type: 'assistant_message', text: 'There is solo-review: a coder and a reviewer. Want it?' },
+    { type: 'user_message', text: 'Yes, go ahead.' },
+    { type: 'assistant_message', text: 'Not now.' },
+  ];
+  const fresh = [{ type: 'user_message', text: 'Start a team for this.' }, { type: 'assistant_message', text: 'I would use solo-review: a coder and a reviewer. Shall I go ahead?' }, { type: 'user_message', text: 'Yes, go ahead.' }];
+  const attempt = (conversation: Array<{ type: string; text: string }>) => call({ template: 'solo-review' }, 'orchestrator', { conversation });
+  const refused = async (conversation: Array<{ type: string; text: string }>) => {
+    expect(await attempt(conversation)).toMatchObject({ isError: true, text: expect.stringMatching(/has not been asked yet/) });
+    expect(store.get('big-change')!.charter).toBeUndefined();
+  };
+
+  beforeEach(() => { adoptWith(); });
+
+  test('an old mention of the template and an old yes do not approve', () => refused(old));
+
+  test('an old mention of the template and a new, unrelated yes do not approve', () =>
+    refused([...old, { type: 'user_message', text: 'Yes, please fix the typo in README' }]));
+
+  test('a proposal from before the adoption does not count, even with a yes after it', () =>
+    refused([...old.slice(0, 2), { type: 'assistant_message', text: 'x' }, { type: 'assistant_message', text: 'y' }, { type: 'user_message', text: 'ok' }]));
+
+  test('a proposal and a yes after the adoption approve, however much history came before', async () => {
+    expect((await attempt([...old, ...fresh])).isError).toBeUndefined();
+  });
+
+  test('also with a history longer than the page that is read', async () => {
+    const long = Array.from({ length: 300 }, (_, i) => ({ type: 'user_message', text: `old ${i}` }));
+    store.update('big-change', t => { t.orchestrator!.boundarySeq = 300; });
+    expect((await attempt([...long, ...fresh])).isError).toBeUndefined();
+  });
+
+  test('a revised proposal after the adoption: the last word counts', async () => {
+    const revised = [...old, ...fresh.slice(0, 2), { type: 'user_message', text: 'no, add a tester' }, { type: 'assistant_message', text: 'Updated solo-review with a tester.' }, { type: 'user_message', text: 'looks good' }];
+    expect((await attempt(revised)).isError).toBeUndefined();
+  });
+
+  test('the plugin\'s own queued text after the adoption is not a yes', () =>
+    refused([...old, ...fresh.slice(0, 2), { type: 'user_message', text: '[team approval] coder is waiting: yes' }]));
+
+  test('without a boundary sequence the entries\' timestamps are compared with the adoption time', async () => {
+    adoptWith({ boundarySeq: undefined });
+    expect(await attempt(fresh)).toMatchObject({ isError: true });
+    expect(afterAdoption({ item: { type: 'user_message' }, timestamp: '2026-12-14T10:00:00Z' }, { at: '2026-12-14T09:00:00Z' })).toBe(true);
+    expect(afterAdoption({ item: { type: 'user_message' }, timestamp: '2026-12-14T08:00:00Z' }, { at: '2026-12-14T09:00:00Z' })).toBe(false);
+    expect(afterAdoption({ item: { type: 'user_message' } }, { at: '2026-12-14T09:00:00Z' })).toBe(false);
+    expect(afterAdoption({ item: { type: 'user_message' } })).toBe(true);
+  });
+
+  test('an adopted team is never unattended, whatever the metadata says', async () => {
+    expect(await call({ template: 'solo-review' }, 'orchestrator', { conversation: [], unattended: true })).toMatchObject({ isError: true });
   });
 });

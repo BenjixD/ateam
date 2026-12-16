@@ -71,7 +71,7 @@ const QUIET: Record<PolicyProvider, ReadonlySet<string>> = {
 /** iterm-mcp tools that only look at panes. */
 const ITERM_READ_TOOLS: ReadonlySet<string> = new Set(['list_sessions', 'read_terminal_output', 'wait_for_sessions']);
 
-const SAFE_GIT = /^git(?:\s+-C\s+\S+)?\s+(?:status|log|diff|show|rev-parse|ls-files|ls-remote|blame|describe|shortlog|cat-file|worktree\s+list|remote(?:\s+-v)?|branch(?:\s+(?:-a|-r|-v|-vv|--list|--show-current))?|stash\s+list|config\s+--get\S*)(?:\s|$)/;
+const SAFE_GIT = /^git(?:\s+-C\s+\S+)?\s+(?:(?:status|log|diff|show|rev-parse|ls-files|ls-remote|blame|describe|shortlog|cat-file|stash\s+list|config\s+--get\S*)(?:\s|$)|worktree\s+list(?:\s+--porcelain)?$|remote(?:\s+-v)?$|branch(?:\s+(?:-a|-r|-v|-vv|--all|--remotes|--list|--show-current))*$)/;
 const SAFE_GH = /^gh\s+(?:pr\s+(?:view|diff|list|status|checks)|run\s+(?:view|list)|repo\s+view|auth\s+status)(?:\s|$)/;
 const SAFE_PLAIN = /^(?:pwd|ls|date|whoami)(?:\s|$)/;
 /** Flags that make an otherwise read-only git command write a file or run another program. */
@@ -172,12 +172,16 @@ export function isGhWrite(text: string): boolean {
 const isShellRequest = (name: string, provider: PolicyProvider) =>
   (provider === 'opencode' && (name === 'shell' || name === 'bash')) || (provider === 'claude' && name === 'Bash') || (provider === 'codex' && name === 'CodexBash');
 
-/** The command a shell request runs: the command alone, not its title or description. */
-function shellCommand(request: Pick<PolicyRequest, 'input' | 'detail'>): string {
+/**
+ * The command a shell request runs, from the field that holds the command itself. opencode raises the command as the request's
+ * description (the model's own description of what it does is never used for a request that has a command field).
+ */
+function shellCommand(request: Pick<PolicyRequest, 'input' | 'detail' | 'description'>, provider: PolicyProvider): string {
   const input = request.input as Record<string, unknown> | undefined;
   const detail = request.detail as Record<string, unknown> | undefined;
   const found = [input?.command, input?.cmd, detail?.command].find(value => typeof value === 'string' || Array.isArray(value));
-  return Array.isArray(found) ? found.filter(part => typeof part === 'string').join(' ') : typeof found === 'string' ? found : '';
+  if (found !== undefined) return Array.isArray(found) ? found.filter(part => typeof part === 'string').join(' ') : (found as string);
+  return provider === 'opencode' && typeof request.description === 'string' ? request.description : '';
 }
 
 export function classify(request: PolicyRequest, provider: PolicyProvider, rules: Pick<PolicyRules, 'externalTools' | 'externalRead'>): RequestClass {
@@ -192,7 +196,7 @@ export function classify(request: PolicyRequest, provider: PolicyProvider, rules
   if (identity && /^iterm-mcp$/i.test(identity.server) && ITERM_READ_TOOLS.has(identity.tool)) return { kind: 'safe-read', what: 'iterm' };
   if (identity) return { kind: 'action', what: 'mcp' };
   if (QUIET[provider].has(request.name)) return { kind: 'quiet' };
-  if (isShellRequest(request.name, provider) && isReadOnlyShell(shellCommand(request))) return { kind: 'safe-read', what: 'shell' };
+  if (isShellRequest(request.name, provider) && isReadOnlyShell(shellCommand(request, provider))) return { kind: 'safe-read', what: 'shell' };
   if (provider === 'opencode') {
     if (request.name === 'edit') return { kind: 'action', what: 'edit' };
     if (request.name === 'external_directory') return { kind: 'action', what: 'external-directory' };

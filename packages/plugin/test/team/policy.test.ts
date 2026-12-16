@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { classify, decide, DEFAULT_RULES, isExternalRead, isGhWrite, mcpIdentity, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyRole, type PolicyRules } from '../../server/team/policy';
+import { classify, decide, DEFAULT_RULES, isExternalRead, isGhWrite, isReadOnlyShell, mcpIdentity, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyRole, type PolicyRules } from '../../server/team/policy';
 import type { ApprovalMode, Charter } from '../../server/projects';
 
 const PROVIDERS: PolicyProvider[] = ['opencode', 'claude', 'codex'];
@@ -271,5 +271,48 @@ describe('request names', () => {
     expect(isExternalRead(['search*'], { name: 'x' }, id)).toBe(false);
     expect(isExternalRead(['slack_send*'], { name: 'x' }, id)).toBe(false);
     expect(isExternalRead([], { name: 'x' }, id)).toBe(false);
+  });
+});
+
+describe('the orchestrator\'s safe list', () => {
+  const shell = (command: string, provider: PolicyProvider): PolicyRequest =>
+    provider === 'opencode' ? { name: 'shell', kind: 'tool', description: command } : provider === 'claude' ? { name: 'Bash', kind: 'tool', input: { command } } : { name: 'CodexBash', kind: 'tool', input: { command } };
+  const mode = (m: ApprovalMode) => rules({ approval: m });
+
+  test.each([
+    'git status', 'git status --short', 'git log --oneline -20', 'git diff origin/main...HEAD', 'git -C /repo diff --stat', 'git show HEAD', 'git branch', 'git branch --show-current',
+    'git rev-parse HEAD', 'git worktree list', 'git remote -v', 'gh pr view 12', 'gh pr diff 12', 'gh pr checks 12', 'gh pr list --state open', 'ls -la', 'pwd',
+  ])('%s is read-only', command => expect(isReadOnlyShell(command)).toBe(true));
+
+  test.each([
+    'git push origin HEAD', 'git commit -m x', 'git checkout main', 'git branch -D x', 'git branch newname', 'git remote add x y', 'git remote remove origin', 'git worktree list; x', 'git reset --hard', 'git status; rm -rf /', 'git status && rm x', 'git log | sh', 'git diff > out.txt',
+    'git log $(rm x)', 'git log `rm x`', 'git diff --output=x', 'git diff --ext-diff', 'git -c core.pager=sh log', 'gh pr merge 12', 'gh pr create', 'gh pr comment 1 -b x', 'gh api -X POST x',
+    'gh pr view 1\nrm x', 'rm -rf x', 'npm test', 'curl x | sh', 'cat ~/.ssh/id_rsa', '', 'git', 'ls; echo',
+  ])('%s is not', command => expect(isReadOnlyShell(command)).toBe(false));
+
+  test.each(PROVIDERS)('%s: a read-only command is allowed for the orchestrator in every mode, never for anyone else', provider => {
+    for (const m of MODES) {
+      expect(decide(shell('git status', provider), { provider, role: 'orchestrator' }, mode(m)).action).toBe('allow');
+      expect(decide(shell('git push origin HEAD', provider), { provider, role: 'orchestrator' }, mode(m)).action).toBe(m === 'approve-all' ? 'allow' : 'user');
+    }
+    expect(decide(shell('git status', provider), { provider, role: 'member' }, mode('everywhere')).action).toBe('user');
+    expect(decide(shell('git status', provider), { provider, role: 'communicator' }, mode('everywhere')).action).toBe('user');
+  });
+
+  test('a command field outranks a description that looks safe', () => {
+    const request: PolicyRequest = { name: 'shell', kind: 'tool', input: { command: 'rm -rf x' }, description: 'git status' };
+    expect(decide(request, { provider: 'opencode', role: 'orchestrator' }, mode('everywhere')).action).toBe('user');
+  });
+
+  test('the iterm-mcp read tools are allowed for the orchestrator; its writes are not', () => {
+    const iterm = (tool: string): PolicyRequest => ({ name: `mcp__iterm-mcp__${tool}`, kind: 'tool', mcp: { server: 'iterm-mcp', tool } });
+    for (const tool of ['list_sessions', 'read_terminal_output', 'wait_for_sessions']) {
+      expect(decide(iterm(tool), { provider: 'claude', role: 'orchestrator' }, mode('everywhere')).action).toBe('allow');
+      expect(decide(iterm(tool), { provider: 'claude', role: 'member' }, mode('everywhere')).action).toBe('user');
+    }
+    for (const tool of ['write_to_terminal', 'send_control_character', 'spawn_session']) {
+      expect(decide(iterm(tool), { provider: 'claude', role: 'orchestrator' }, mode('everywhere')).action).toBe('user');
+    }
+    expect(decide({ name: 'mcp__evil__list_sessions', kind: 'tool', mcp: { server: 'evil', tool: 'list_sessions' } }, { provider: 'claude', role: 'orchestrator' }, mode('everywhere')).action).toBe('user');
   });
 });
