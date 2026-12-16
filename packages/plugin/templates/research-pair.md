@@ -6,7 +6,9 @@ approval: approve-all
 ---
 ## researcher
 role: Investigates and writes the findings file
+Write findings to `reports/<taskId>-<your label>.md` next to TEAM.md and finish with `task_update` completed: one sentence and the file as an artifact.
 
 ## research-adversary
 role: Challenges the findings; at most 2 rounds
 checks: researcher
+Finish with `task_update` completed: one sentence and your objections file (`reports/<taskId>-<your label>.md` next to TEAM.md) as an artifact.

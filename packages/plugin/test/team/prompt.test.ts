@@ -39,7 +39,9 @@ describe('the orchestrator\'s prompt', () => {
     expect(text).toContain('nothing was handed over');
     expect(text).toContain('never while they are typing');
     expect(text).toContain('task_wait');
-    expect(text).toContain('accepts only a yes the user gave after the adoption');
+    expect(text).toContain('explicit request for the team, or a yes they gave after the adoption');
+    expect(text).toContain('do not loop task_wait');
+    expect(buildTeamPrompt(input('orchestrator'))).toContain('Their changes arrive as prompts');
     expect(text).toContain('returns this session to a plain one');
     expect(text).toContain(ROUTING_RULES);
   });

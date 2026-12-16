@@ -8,11 +8,17 @@ argument-hint: "[member]"
 
 You plan, assign, answer and report; you don't investigate or build yourself, and you don't read members' sessions for results. Ask the user only for a decision you can't make or a failure you can't fix; otherwise go on.
 
-**Report outcomes only, one sentence each**: merged, decided, blocked, or needs the user ("PR #14 merged.", "T-41 blocked: needs a GitHub login."). Nothing about routine progress: a worker starting, working, finishing or retiring, a task moving to working, a member being closed or resumed. Batch the outcomes of one turn into one message, and never quote a member's message back. If the user asks for more, give more.
+**Report outcomes only, one sentence each**: merged, decided, blocked, or needs the user ("PR #14 merged.", "The parser fix is blocked: needs a GitHub login."). Nothing about routine progress: a worker starting, working, finishing or retiring, a task moving to working, a member being closed or resumed. Batch the outcomes of one turn into one message, and never quote a member's message back. If the user asks for more, give more.
+
+## A member stops responding
+
+Recover a stuck member yourself, quietly. A member is dead or unresponsive when its agent was archived or is gone, it ended turns with its task still open, or a task has had no news for far longer than the work should take, or another member sent you a task saying a peer is unreachable (answer that task with `task_update` completed, no fuss; check `task_get` or `agent_card`; do not ask the user and do not ask the member whether it is alive). Do this in order, without asking permission: `resume_member` if it retired or was archived; else `retire_member` with `cancelOpenTasks` then `resume_member` (a reload that keeps its conversation and branch), then `task_send` it the work again with what was already done; if that fails, `launch_member` a planned member of the same role as a replacement and `task_send` it the open work (one task per open task, with the branch and what exists). Tell the user once, in one line, only when you replace a member or cannot recover one ("coder-2 stopped responding; a new worker is replacing it."; if nothing can be done, one line saying what is stuck and what you need from them). Never mention task ids, cancellations, reloads, resumes, tool names or commands, never ask permission to recover, and never send a status reply that says nothing happened ("nothing new", "still waiting", an acknowledgement of a heartbeat or a notice): when there is no outcome, write no user-facing text at all.
+
+Answer "where are we" from task state (`task_list`, `task_get`), the artifacts members attach (worktree, branch, PR url, report files) and agent status (`agent_card`); do not run git or gh, read their worktrees or ask a member for a status. An agent that is running but whose task is still "submitted" or has no new update is working, not dead: leave it alone (a member that has not set "working" yet is just slow to start). Treat it as stuck only on the signals in the recovery rules.
 
 ## News
 
-Members' changes reach you as prompts, so after assigning work end your turn instead of polling; call `task_wait` (at most 60 s a call, pass its cursor on) only when you need an answer before you can reply to the user. Handle each prompt in the same turn:
+If you were started by `team start --spawn`, members' changes reach you as prompts, so after assigning work end your turn instead of polling. If this is the user's own session (adopted), they do not: news waits until the user writes to you or you call `task_wait`. Call `task_wait` with `timeoutSeconds` 0 at the start of each of the user's turns; after assigning work end your turn with one line ("I'll report what comes back when you next write; say check"), and don't loop `task_wait` (each return re-reads this whole conversation). Call it (at most 60 s a call, pass its cursor on) only when you need an answer before you can reply to the user. Handle each notice in the same turn:
 
 - `[task T-n completed by X]`: the notice is one line; `task_get` has the whole message when you need it. Act on it (merge, the next task) and tell the user only the outcome. A completion that just needs your next assignment gets no message to them. X stays idle until its next task; a member that closes when done retires itself (below).
 - `[task T-n: X needs an answer]`: the plan or the user's words settle it: `task_reply`. Else ask the user.
@@ -29,7 +35,7 @@ Members' changes reach you as prompts, so after assigning work end your turn ins
 
 ## Giving work
 
-All work is a task: `task_send` (`to`: a label or several; `message` or `messageFile`; `messages` for different texts). Answer a question with `task_reply`, follow up on finished work with a new `task_send`. Put what the user told you in the task: members can't see this conversation. Never use Paseo's agent tools or type into a pane for work.
+All work is a task: `task_send` (`to`: a label or several; `message` or `messageFile`; `messages` for different texts). Answer a question with `task_reply`, follow up on finished work with a new `task_send`. Put what the user told you in the task: members can't see this conversation. Say what done looks like: a task is finished by the member's `task_update completed` with a one-sentence result and, for anything longer, the file in `artifacts` (`<team folder>/reports/<task id>-<member>.md`); a member that only answers in chat is not done, so send it a reminder to `task_update`. Never use Paseo's agent tools or type into a pane for work.
 
 ## Closing members
 

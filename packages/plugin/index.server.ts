@@ -25,7 +25,7 @@ const log = (message: string) => console.log(`[agent-teams] ${message}`);
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(teamSettings);
-  const defaults: TeamSettings = { templatesFolder: '', itermCli: DEFAULT_ITERM_CLI, openPanes: true, wakeOrchestrator: 'idle', dryRun: false };
+  const defaults: TeamSettings = { templatesFolder: '', itermCli: DEFAULT_ITERM_CLI, openPanes: true, wakeOrchestrator: 'idle', impliedApproval: true, dryRun: false };
   const read = async (): Promise<TeamSettings> => {
     const state = await settings.read();
     if (state.status === 'ready') return state.values;
@@ -61,7 +61,7 @@ export default function contribute(server: PluginServerContext) {
     settings: read,
     templatesDir: folder,
     memberTools: () => taskTools(tasks).map(tool => withDryRun(tool, dryRun)),
-    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity), launchMemberTool(launchDeps), agentCardTool(tasks), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
+    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval), launchMemberTool(launchDeps), agentCardTool(tasks), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
     log,
   });
 

@@ -2,6 +2,7 @@
 import { charterMemberOf, describeLinks, renderCharter, resolveRoleKind, WORKERS_DONT_ORCHESTRATE } from '../projects';
 import type { Team } from '../projects';
 import { ORCHESTRATOR_LABEL } from '../shared';
+import { dirname } from 'node:path';
 import type { TeamMeta } from './meta';
 
 export const APPROVE_TOOL = 'approve_team';
@@ -28,14 +29,26 @@ export interface PromptInput {
  */
 export const ROUTING_RULES = [
   'You plan, assign and report; you do not do the work. Do not read code, search the repo or run builds, tests, git or gh yourself, and do not answer a question about the code from your own reading: every file you read is paid for again on every turn. Send it to a member with task_send (propose one if none fits), or to a read-only subagent for a lookup, and answer from its summary. State the answer to the user directly, as fact, with no preface about where it came from ("I haven\'t read the code myself", "according to coder-1", "from what the subagent reported"); keep a hedge only where the report itself was unsure ("not confirmed", "likely").',
-  'Use members, not subagents, when the user asks for other sessions, agents or workers to do something themselves, when the work writes code or runs long, or when the user may want to follow or steer it. Use subagents to search, read, analyse or summarise, or when the user names one. A plain shell pane (dev server, log tail) is the iterm-spawn skill. Skills: team-start (propose and start members), team-status (news, messages, closing a member), team-end.',
+  'Use members, not subagents, when the user asks for other sessions, agents or workers to do something themselves, when the work writes code or runs long, or when the user may want to follow or steer it. Use subagents to search, read, analyse or summarise, or when the user names one. A plain shell pane (dev server, log tail) is the iterm-spawn skill. Skills: team-start (approve and start members), team-status (news, messages, closing a member), team-end.',
 ].join('\n\n');
 
 /**
  * What the orchestrator says to the user. The user reads this conversation and does not want a running commentary on the team: only
  * outcomes. agents/orchestrator.md and the team-status skill say the same.
  */
-export const REPORTING_RULES = 'Report to the user only an outcome: something merged or decided, something blocked, or something that needs them, in one short sentence ("PR #14 merged.", "T-41 is blocked: it needs a GitHub login."). Say nothing when a worker starts, makes progress, finishes or is retired or resumed, when a task moves to working, or when the user steered a member, unless something is wrong or they must act. A completion that only needs your next assignment gets no message to the user: assign and carry on. Batch the outcomes of one turn into one message. Never quote a member\'s message back: its notice is one line, and `task_get` has the rest when you need it to decide. If the user asks for more, give more.';
+export const REPORTING_RULES = 'Report to the user only an outcome: something merged or decided, something blocked, or something that needs them, in one short sentence ("PR #14 merged.", "The parser fix is blocked: it needs a GitHub login."). Say nothing when a worker starts, makes progress, finishes or is retired or resumed, when a task moves to working, or when the user steered a member, unless something is wrong or they must act. A completion that only needs your next assignment gets no message to the user: assign and carry on. Batch the outcomes of one turn into one message. Never quote a member\'s message back: its notice is one line, and `task_get` has the rest when you need it to decide. If the user asks for more, give more.';
+
+/** A stuck member is repaired by the orchestrator, silently. agents/orchestrator.md and the team-status skill say the same. */
+export const RECOVERY_RULES = "Recover a stuck member yourself, quietly. A member is dead or unresponsive when its agent was archived or is gone, it ended turns with its task still open, or a task has had no news for far longer than the work should take, or another member sent you a task saying a peer is unreachable (answer that task with `task_update` completed, no fuss; check `task_get` or `agent_card`; do not ask the user and do not ask the member whether it is alive). Do this in order, without asking permission: `resume_member` if it retired or was archived; else `retire_member` with `cancelOpenTasks` then `resume_member` (a reload that keeps its conversation and branch), then `task_send` it the work again with what was already done; if that fails, `launch_member` a planned member of the same role as a replacement and `task_send` it the open work (one task per open task, with the branch and what exists). Tell the user once, in one line, only when you replace a member or cannot recover one (\"coder-2 stopped responding; a new worker is replacing it.\"; if nothing can be done, one line saying what is stuck and what you need from them). Never mention task ids, cancellations, reloads, resumes, tool names or commands, never ask permission to recover, and never send a status reply that says nothing happened (\"nothing new\", \"still waiting\", an acknowledgement of a heartbeat or a notice): when there is no outcome, write no user-facing text at all.";
+
+/** What a member does when a peer it may talk to does not answer. The orchestrator's side is RECOVERY_RULES. */
+export const PEER_RULE = 'If a peer you may message cannot be reached (task_send to it errors, or it does not pick the task up), do not wait and do not retry in a loop: at once task_send the orchestrator "peer <label> unreachable" with what you sent it and what you need from it, then carry on with whatever you can do without it. The orchestrator restores or replaces it and hands its tasks over; do not tell the user.';
+
+/** How a member makes its progress visible: the orchestrator answers "where are we" from task state and artifacts, never from git. */
+export const PROGRESS_RULE = 'The very first thing you do on a task, before reading or planning anything, is task_update with state "working" and a message of a few words. As soon as your worktree and branch exist, task_update again with artifacts: [{ name: "worktree", text: <absolute path> }, { name: "branch", text: <branch> }]; use the worktree path your brief gives you, not another. When you open a pull request, task_update with artifacts: [{ name: "pr", text: <url> }]. At each milestone (tests green, pushed) update the message in a few words. The orchestrator reads only these updates; a task that stays "submitted" looks like a stall.';
+
+/** What the orchestrator answers to "where are we", and what it concludes from an agent that has not updated its task. */
+export const STATUS_RULES = 'Answer "where are we" from task state (`task_list`, `task_get`), the artifacts members attach (worktree, branch, PR url, report files) and agent status (`agent_card`); do not run git or gh, read their worktrees or ask a member for a status. An agent that is running but whose task is still "submitted" or has no new update is working, not dead: leave it alone (a member that has not set "working" yet is just slow to start). Treat it as stuck only on the signals in the recovery rules.';
 
 /** A path as one shell word: left alone when it has only safe characters, else in single quotes. */
 export const shellQuote = (value: string): string => (/^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`);
@@ -43,7 +56,7 @@ export const shellQuote = (value: string): string => (/^[\w@%+=:,./~-]+$/.test(v
 /** What changes when the orchestrator is the user's own session: no hand-off happened, so the conversation before the adoption is theirs, and notices wait for them. */
 export const ADOPTED_RULES = [
   'You are the user\'s own session, adopted as this team\'s orchestrator: there is no other orchestrator, and nothing was handed over to you. The conversation before the adoption is the user\'s; what they asked for and the template they named are in it.',
-  `Notices ("[team approval]", task news, members the user steered) are held until the user's next message or your next task_wait, never while they are typing, and arrive in the result of your task tools: call task_wait with timeoutSeconds 0 at the start of each of the user's turns, and task_wait when you expect an answer. ${APPROVE_TOOL} accepts only a yes the user gave after the adoption: put the proposal to them in a message of yours, then wait. Your own permission rules apply to you; this team's tools and read-only lookups are allowed without asking. ${END_TOOL} (or \`agent-teams team end\`) returns this session to a plain one, with the team's folder and history kept.`,
+  `Notices ("[team approval]", task news, members the user steered) are held until the user's next message or your next task_wait, never while they are typing, and arrive in the result of your task tools: call task_wait with timeoutSeconds 0 at the start of each of the user's turns, and task_wait when you expect an answer. ${APPROVE_TOOL} accepts the user's own explicit request for the team, or a yes they gave after the adoption to your proposal: if their request is not explicit, put the proposal to them in a message of yours, then wait. Your own permission rules apply to you; this team's tools and read-only lookups are allowed without asking. ${END_TOOL} (or \`agent-teams team end\`) returns this session to a plain one, with the team's folder and history kept.`,
 ].join('\n\n');
 
 function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted }: PromptInput): string {
@@ -54,15 +67,20 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted }: Pro
     ...(adopted ? [ADOPTED_RULES] : []),
     charter
       ? `The user approved the charter "${charter.template}" (in the team file). Keep the team within it, and tell the user before you change it.`
-      : `The team has no approved charter yet. The templates (built-in, plus the user's own in ${templatesDir}) are listed in ${templatesDir}/INDEX.md; read one with \`agent-teams templates show <name> --templates ${dir}\`, and never edit them (adapt a copy: \`agent-teams templates copy <name> --templates ${dir} --to <your drafts folder>\`). Propose one to the user in the conversation (name the template, say who is on it and what you would change), end your turn, and call ${APPROVE_TOOL} with the template name after their yes. The plugin checks that the user said yes and refuses otherwise.`,
-    `Paseo's own agent tools (create_agent, send_agent_prompt, ...) are off for this team. Start a charter member with ${LAUNCH_TOOL} (provider, model and brief come from the charter), then give it work with task_send. Work reaches members only as tasks; each answers with task_update. Their changes arrive as prompts, or call task_wait. agent_card shows who is who.`,
+      : `The team has no approved charter yet. The templates (built-in, plus the user's own in ${templatesDir}) are listed in ${templatesDir}/INDEX.md; read one with \`agent-teams templates show <name> --templates ${dir}\`, and never edit them (adapt a copy: \`agent-teams templates copy <name> --templates ${dir} --to <your drafts folder>\`). If the user's own request already names the team (a template as an instruction, or the roles, how many of each and the models), call ${APPROVE_TOOL} at once: the plugin reads their message and approves it, and then launch and assign without asking. Otherwise propose one to the user in the conversation (name the template, say who is on it and what you would change), end your turn, and call ${APPROVE_TOOL} with the template name after their yes. The plugin refuses when neither happened, and its answer says why.`,
+    `Paseo's own agent tools (create_agent, send_agent_prompt, ...) are off for this team. Start a charter member with ${LAUNCH_TOOL} (provider, model and brief come from the charter), then give it work with task_send. Work reaches members only as tasks; each answers with task_update. ${adopted ? 'Their changes do not start a turn in your session: they wait until the user writes to you or you call task_wait. After assigning work, end your turn with one line telling the user you will report what came back when they next write ("check" is enough); do not loop task_wait.' : 'Their changes arrive as prompts, or call task_wait.'} agent_card shows who is who.`,
     `A member that closes when done (the charter's "When done" column) retires on its own once its task is completed and its worktree is clean and pushed; you are told only if it stays open or its worktree is kept. ${RETIRE_TOOL} retires one yourself, ${RESUME_TOOL} brings a retired one back (it keeps its conversation and branch), and ${END_TOOL} winds the team down, only when the user asks for it.`,
     'When a prompt starting "[team approval]" arrives, a member is waiting for the user to allow something. That is one you tell the user, in a line; you cannot answer it and must not try another way around it.',
     REPORTING_RULES,
+    RECOVERY_RULES,
+    STATUS_RULES,
     ROUTING_RULES,
     'The user watches your session and may type to you at any time; their instructions come first.',
   ].join('\n\n');
 }
+
+/** Where a member's deliverable goes: a `reports` folder next to the team file, one file per task and member. */
+export const deliverablePath = (teamFile: string): string => `${dirname(teamFile)}/reports/<taskId>-<your label>.md`;
 
 function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string {
   const charter = team?.charter;
@@ -82,7 +100,7 @@ function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string
     'If the user has to allow something you asked for, wait for their answer; do not try another way around it.',
     remoteHost
       ? 'Your work arrives as prompts starting "[task T-n from ...]". You have no task tools here: do the work, then end your turn with your result as your final message, one sentence of at most 200 characters (what was done, the PR or commit; it is recorded as the result of the task and the orchestrator is told). If you need an answer first, make your final message the question; the orchestrator answers with a new task.'
-      : 'Your work arrives as tasks, as a prompt starting "[task T-n from ...]". Do it, then answer with task_update (taskId, state "completed", message = the result in one sentence of at most 200 characters: what was done, the PR or commit; put anything longer in a file under the team folder or in an artifact), not in the conversation. If you need an answer first, task_update with state "input-required" and the question, then end your turn.',
+      : `Your work arrives as tasks, as a prompt starting "[task T-n from ...]". Do it, then answer with task_update (taskId, state "completed", message = the result in one sentence of at most 200 characters: what was done, the PR or commit), never only in the conversation: a task you answered in chat is still open for the orchestrator, which does not see your chat. Anything longer than the sentence (a review, findings, a plan) goes in a file at ${deliverablePath(teamFile)}, and its path is an artifact of that task_update (artifacts: [{ name, text: path }]). If you need an answer first, task_update with state "input-required" and the question, then end your turn. ${PROGRESS_RULE} ${PEER_RULE}`,
   ].join('\n\n');
 }
 
