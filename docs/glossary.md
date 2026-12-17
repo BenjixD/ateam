@@ -1,0 +1,134 @@
+# Glossary
+
+The words agent-teams uses, one meaning each. Docs, prompts, tool descriptions and code comments use these words this way. Agreed 2026-12-17.
+
+Some names in the code still use an older word: the **Today** column lists them. They are left as they are until each one is renamed (see "Renames still to do" at the end). Until then, read the older name with the meaning given here.
+
+## People and agents
+
+| Term | Meaning | Today | Not |
+| --- | --- | --- | --- |
+| **User** | The person who runs the team: approves it, answers permission prompts, steers members. | | |
+| **Orchestrator** | The agent that manages the team. It proposes the team, launches members, sends tasks and reports to the user. There is one per team. | | Not a member of the charter. |
+| **Adopted orchestrator** | The user's own opencode session, made into the orchestrator by `team adopt`. It gets no pane, because the user is already in it. | | |
+| **Spawned orchestrator** | A new orchestrator agent made by `team start --spawn`, for unattended and eval runs and for Claude or Codex orchestrators. | | |
+| **Member** | A seat in the charter, such as `coder-1`. Its state is `planned`, `active` or `retired`. A member stays the same member over the life of the team, even when the agent running it changes. | | |
+| **Worker** | Any member other than the orchestrator. Used only in that sense. | Also "a fresh worker" in `amend_team` (means a new agent), and the fallback kind title "Worker". | Not a new agent. |
+| **Agent** | A Paseo agent: one running instance of a provider. An agent runs a member, or is the orchestrator. One member can be run by several agents over time (after replace or resume). | | Not the provider, and not an opencode agent profile. |
+| **Agent ref** | The pair `{ serverId, agentId }` that identifies an agent. Always the pair, never the agent id alone. | `fromRef`, `toRef`, "the pair" | |
+| **Provider** | What runs an agent: `claude`, `opencode` or `codex`. | The charter field `agent:` and the type `AgentProvider` | |
+| **Team provider** | The provider profiles the plugin adds (`opencode-team`, `claude-team`, `codex-team`): the built-in provider with Paseo's own orchestration tools taken away. Every agent of a team runs on one. | | |
+| **Agent profile** | An opencode agent file that selects behaviour, such as `orchestrator.md` (installed by `agent-teams agent install`). | "the `orchestrator` agent" | Not an agent. |
+
+## Identifying a member
+
+| Term | Meaning | Today | Not |
+| --- | --- | --- | --- |
+| **Label** | A member's stable handle: `coder-1`, `reviewer`. Unique in the team. Used in tasks, links, branches and pane titles. | `CharterMember.id`, `id` in the charter | Not called an id. |
+| **Display name** | The name shown for an agent: `<Label>: <what it is doing, at most 6 words>`, or `Orchestrator: <team> · <current task>`. Set at launch, on resume and on every `task_send`. Cosmetic. | name, title | |
+| **Role** | The member's free-text sentence from the template: "Reviews coders' PRs against the task and the rules". | `role:` | Not the kind. |
+| **Kind** | The member's category, one of `developer`, `research`, `reviewer`, `communicator`, `watcher` (`orchestrator` is the orchestrator's kind and is refused for a member). Given in the template, or guessed from the label and role. Sets the retire default and who may post outside the team. | `kind:`, `RoleKind` | Not the role. |
+| **Communicator** | A member whose kind is `communicator`: the only member that may post outside the team. A label like `communicator` is not enough. | | |
+| **Policy class** | The group the permission policy puts an agent in: orchestrator, communicator, or other member. | "Roles" in design 6.3 | Not a role. |
+
+## The team
+
+| Term | Meaning | Today | Not |
+| --- | --- | --- | --- |
+| **Team** | The unit: an orchestrator, a charter, its members and its tasks. Identified by a UUID, the **team id**. | "project" (`metadata.team.project`, `projectId`, `--project`) | Not "project". |
+| **Team name** | A team's human-readable name. | `--project <name>`, `project` | |
+| **Team folder** | `~/.agent-teams/projects/<team id>`: where the adopted orchestrator works. | "the project folder", "the team's directory" | |
+| **State folder** | `~/.agent-teams/teams/<team id>/`: the team's durable record (`team.json`, `TEAM.md`, `HISTORY.md`, `tasks/`, `events.jsonl`, `reports/`). Teams from before adoption are still read from `~/.local/state/agent-teams/teams/<team>/`. | "the team folder" | |
+| **Team state** | What the state folder holds about the team: the charter, the roster, the orchestrator's record and the wait cursor. Read and recorded with the `team_state` tool. | | |
+| **Roster** | Which agent runs which member right now. | | Not the charter. |
+| **Goal** | What the user wants the team to do, as given at the start (`--task-file`). | "the task" | Not a task. |
+
+## The charter and its lifecycle
+
+**Template → Draft → Proposal → Team approval → Charter → Amendment.**
+
+| Term | Meaning | Today | Not |
+| --- | --- | --- | --- |
+| **Template** | A team recipe: settings, team rules and members. Owned by the user and never edited by the orchestrator. Built-ins are in `packages/plugin/templates/`; the user's own in `~/.config/agent-teams/templates/` override them. | | |
+| **Draft** | The orchestrator's copy of a template, adapted to the goal. | | |
+| **Proposal** | The draft shown to the user, with what it changed from the template. | | |
+| **Team approval** | The user's yes to a proposal, or the user's own explicit request for the team. Recorded by `approve_team`. | "approval", "approve" | Not a permission prompt. |
+| **Charter** | The approved team: the team settings and the members, with each member's state. Rendered as `TEAM.md`. | | Not the roster. |
+| **Amendment** | A change to an approved charter with `amend_team`: **add**, **remove** or **change** a member, or **replace** one. Needs the user's yes or explicit request, except a plugin-verified recovery. | | |
+| **Team rules** | The template's text before its first member. | `rules` | |
+| **Member context** | The template's text for one member. | `context` | |
+| **Brief** | A member's first prompt: its member context, the team rules, the charter and its first work. | | |
+
+## Links
+
+| Term | Meaning | Today |
+| --- | --- | --- |
+| **Link** | A pair of members that may send each other tasks. A member may send tasks only to the orchestrator and its links; the orchestrator may send to anyone. Links are the union of `checks` and `talksTo`, both directions. | `linksOf` |
+| **Checks** | The members this member reviews or challenges. | `checks:` |
+| **Talks to** | Peers this member may message directly. | `talksTo` |
+
+## Tasks and notices
+
+| Term | Meaning | Today | Not |
+| --- | --- | --- | --- |
+| **Task** | An A2A task between two agents of the team, with an id `T-n`, a state, messages and artifacts. Stored in `tasks/T-n.json`. | | Not the goal. |
+| **Task state** | The A2A states: `submitted`, `working`, `input-required`, `auth-required`, `completed`, `failed`, `rejected`, `canceled`. A task is **open** until it is completed, failed, rejected or canceled. | | |
+| **Artifact** | A file or result attached to a task, such as `reports/T-3-reviewer.md`. | | |
+| **Task update** | A change to a task: a new state or message. Written to `events.jsonl` and returned by `task_wait`. | "task news", "news", "mail", "unread" | |
+| **Wait cursor** | Where an agent is in `events.jsonl`, passed between `task_wait` calls. The orchestrator's is kept in the team state. | `cursor` | |
+| **Agent Card** | A member's A2A description, built from its charter member and roster entry (`agent_card`). | | |
+| **Notice** | A prompt the plugin sends an agent: a task update, a permission prompt waiting for the user, a member the user is steering, a retire. For an adopted orchestrator, held until the user's next message or its next `task_wait`. | "notes" (in `task_wait`'s result) | |
+| **Steering** | The user typing directly into a worker's pane. The orchestrator is told "The user is steering <label>". | | |
+
+## Permissions
+
+| Term | Meaning | Today | Not |
+| --- | --- | --- | --- |
+| **Permission policy** | How the plugin answers the permission requests of a team's agents: allow, deny, or leave to the user. Set by the approval mode and the external-posting settings. | "approval policy", "approvals" | Not team approval. |
+| **Approval mode** | The team setting that decides who must answer action requests (shell, edit, other MCP tools): `approve-all`, `orchestrator-only` (default) or `everywhere`. | `approval` | |
+| **Permission prompt** | A request the plugin leaves to the user. The orchestrator is told with a `[permission]` notice. | `[team approval]` | |
+| **External posting** | Anything that reaches outside the team: a tool of a server in `externalTools`, or a `gh` write. Only the communicator may, and where `destinations` allows. | `external`, `externalTools`, `externalRead`, `destinations` | |
+
+## Places
+
+| Term | Meaning | Not |
+| --- | --- | --- |
+| **Host** | A Paseo daemon: this machine's, or another one connected with `paseo host`. Identified by its `serverId`. | Not opencode's server. |
+| **Remote member** | A member whose agent runs on another host (`host:` and `cwd:`). | |
+| **Session** | A provider's conversation: an opencode, Claude or Codex session. | Not a pane. |
+| **Plain session** | A session that is not a team's orchestrator. | |
+| **Pane** | The iTerm view of an opencode session, opened by the plugin through iterm-mcp. Only a view: a member may have none. Stored as `paneSessionId` (iterm-mcp's id). | Not a session. |
+| **Worktree** | A member's own git checkout on a branch `feat/<label>`, made as a Paseo workspace. | |
+| **Checkout** | The record of where a member's worktree was (`{ path, branch, repo, workspaceId }`), kept after it retires so it can be resumed. | Not the worktree itself. |
+| **Workspace** | Only Paseo's object: a directory Paseo tracks, a worktree or not. | |
+
+## Lifecycle words
+
+| Term | Meaning | Today | Not |
+| --- | --- | --- | --- |
+| **Launch** | Start a planned member as a new agent (`launch_member`). The member becomes `active`. | | |
+| **Retire** | A member leaves: its pane closes, its agent is archived, its worktree is removed (the branch is kept) and it becomes `retired`. Happens by the retire policy or with `retire_member`. | | |
+| **Retire policy** | Whether a member retires on its own when its work is done: `auto` or `keep`. Defaults by kind: developer and research `auto`, the rest `keep`. A member retires on its own only with no open task and a clean, pushed worktree. | `close` for `auto` | |
+| **Archive** | Only the Paseo action on an agent. Retire archives; the user can also archive an agent by hand, which keeps its open tasks. | | Not retire. |
+| **Resume** | Bring a retired or archived member back with its conversation and branch (`resume_member`, Paseo's unarchive). | "reload" | |
+| **Replace** | An amendment that runs a member on a new agent, keeping its worktree and open tasks. | "a fresh worker" | |
+| **Recovery** | What the orchestrator does, without asking, about a member that is stuck: resume, retire then resume, launch a replacement, or amend. | | |
+| **Adopt** | Make the user's session the orchestrator (`team adopt`). | | |
+| **Attach** | Rebind an adopted orchestrator after a Paseo or opencode restart (`team attach`). | "reopen" | |
+| **End** | Finish a team (`team end`, `end_team`): members retire, open tasks are canceled, and an adopted session becomes a plain one again. The state folder and history are kept. | | |
+
+## Renames still to do
+
+These words are agreed; the code, prompts and formats still use the old ones. Each change to a prompt or to the charter format is followed by an eval run (`docs/evals.md`).
+
+| # | From | To | Where |
+| --- | --- | --- | --- |
+| 1 | `[team approval]` notice | `[permission]` | prompts, notices, `docs/design.md` 6.3 |
+| 2 | charter field `agent:`, type `AgentProvider` | `provider:` (`agent:` still read), `Provider` | template format, `server/teams/`, `server/projects/types.ts`, templates |
+| 3 | "project" for the team | team, team id, team name, team folder, state folder | `metadata.team.project`, `projectId`, `--project`, docs |
+| 4 | "news", "mail", "unread" | task update | `server/tasks/`, tool descriptions, prompts |
+| 5 | `CharterMember.id` | label | `server/projects/types.ts`, charter format |
+| 6 | `retire: close` | `retire: auto` (`close` still read) | template format, `server/projects/roleKind.ts` |
+| 7 | "approval policy", "approvals" for the permission policy | permission policy | README, `docs/design.md`, prompts |
+| 8 | "a fresh worker", "reload" | replace, resume | `server/teams/amend.ts`, `server/team/prompt.ts` |
+| 9 | "Roles" in the permission rules | policy class | `docs/design.md` 6.3, `server/team/policy.ts` |

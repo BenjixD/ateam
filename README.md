@@ -21,6 +21,7 @@ Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchest
 | [`packages/plugin/agents/orchestrator.md`](packages/plugin/agents/orchestrator.md) | The `orchestrator` opencode agent, installed by `agent-teams agent install` |
 | [`docs/orchestrator-agent.md`](docs/orchestrator-agent.md) | Why the orchestrator agent says what it says |
 | [`docs/status.md`](docs/status.md) | What is done, what this machine runs, known gaps |
+| [`docs/glossary.md`](docs/glossary.md) | The words agent-teams uses, one meaning each, and the renames still to do |
 | [`packages/plugin/eval/`](packages/plugin/eval) | The guess-game eval (`npm run eval:guess-game`), the routing eval (`npm run eval:routing`), the retire and resume live check (`npm run live:retire`), the remote members live check (`npm run live:remote`) and the token measure (`npm run measure`); see `docs/evals.md`; results are in [`docs/results/`](docs/results) |
 | [`spikes/plugin/`](spikes/plugin) | Throwaway Paseo plugin for the spikes. Not the real plugin |
 
