@@ -123,7 +123,8 @@ describe('counting (a parser, never a model)', () => {
   });
 
   test('proposed answers are counted among the tagged questions', () => {
-    expect(proposalShare('Q1 who? (proposed: staff) Q2 when? Q3 where? I\'m assuming mail')).toEqual({ tagged: 3, proposed: 2 });
+    expect(proposalShare('Q1 who? (proposed: staff) Q2 when? Q3 where? I\'m assuming mail')).toEqual({ tagged: 3, proposed: 1 });
+    expect(proposalShare('Q1 who? (proposed: staff)\n\nQ1 is closed on your answer. Q2 and Q3 are still open.')).toEqual({ tagged: 1, proposed: 1 });
   });
 
   test('a turn blocks on an answer when it asks and no work has been sent yet', () => {

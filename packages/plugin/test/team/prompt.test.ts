@@ -138,6 +138,24 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain('At most 4 questions over the life of a goal');
     expect(GOAL_RULES).toContain('never how to implement it');
     expect(GOAL_RULES).toContain('Only a costly irreversible fork');
+    expect(GOAL_RULES).toContain('every question you put to the user carries its "(proposed: <answer>)", with no exception');
+    expect(GOAL_RULES).toContain('never by its number');
+  });
+
+  test('work starts in the first turn: a missing target is assumed or found, never a reason to hold all work back', () => {
+    expect(GOAL_RULES).toContain('Nothing else holds work back, and work starts in your first turn');
+    expect(GOAL_RULES).toContain('send the task on the target you assume (say so) or tell the member to find it read-only, and ask in the same message');
+    expect(GOAL_RULES).toContain('never ask whether to do what they asked: send it');
+  });
+
+  test('the team-start skill states the same question cap and the same directive rule as the goal rules', () => {
+    const start = read('skills/team-start/SKILL.md');
+    expect(GOAL_RULES).toContain('at most 2 questions to the user in one message (3 only when a costly irreversible fork needs one of them)');
+    expect(start).toContain('at most 2 at a time, 3 only when a costly irreversible fork needs one');
+    expect(start).not.toMatch(/at most 3 questions/);
+    expect(start).toContain('(proposed: <answer>)');
+    expect(start).toContain('every task of the goal (coder\'s and reviewer\'s alike) opens with `Directive (verbatim): "');
+    expect(GOAL_RULES).toContain('Directive (verbatim)');
   });
 
   test('read the project before asking: answers and preferences live in the memory with note, a directive phrased as a wish is still work, a product wish too', () => {
