@@ -45,11 +45,11 @@ Some names in the code still use an older word: the **Today** column lists them.
 
 | Term | Meaning | Today | Not |
 | --- | --- | --- | --- |
-| **Project** | The full context behind the work to be done, and the core history of what has been done. It has goals and outcomes, and both can change over time. One project per team, keyed by the team id. The user and the orchestrator may change its goals and outcomes. | Not stored yet: `--task` / `--task-file` go into the orchestrator's first prompt only, and the conversation holds the rest. | Not the team, and not a repository. |
+| **Project** | The full context behind the work to be done, and the core history of what has been done. It has goals and outcomes, and both can change over time. One project per team, keyed by the team id. The user and the orchestrator may change its goals and outcomes. | Kept in `team.json` (`project`) and rendered as `PROJECT.md` in the state folder, beside `TEAM.md`. The orchestrator records and changes it with `project_update`, from the user's request (`--task`, `--task-file`, the conversation). | Not the team, and not a repository. |
 | **Project folder** | `~/.agent-teams/projects/<team id>`: the project's folder, one per team. The adopted orchestrator works here. | "the team folder", "the team's directory" | Not the state folder. |
 | **Goal** | Something the project is aiming for. What a goal is, exactly, is loose for now. A project has a set of them; the user or the orchestrator may change them. | "the task" (`--task-file`) | Not a task. |
 | **Outcome** | A result the project expects to achieve: what it would look like if the goals were met. A project has a set of them; the user or the orchestrator may change them as the work shows more. | | Not a task's result. |
-| **Project history** | The core record of what has been done for the project: the parts later work needs to know, not every event. | `HISTORY.md` holds part of it, per team | Not the task log (`events.jsonl`). |
+| **Project history** | The core record of what has been done for the project: the parts later work needs to know, not every event. | `HISTORY.md` in the state folder; `PROJECT.md`'s changes list what changed in the goals and outcomes | Not the task log (`events.jsonl`). |
 
 ## The charter and its lifecycle
 
@@ -65,7 +65,7 @@ Some names in the code still use an older word: the **Today** column lists them.
 | **Amendment** | A change to an approved charter with `amend_team`: **add**, **remove** or **change** a member, or **replace** one. Needs the user's yes or explicit request, except a plugin-verified recovery. | | |
 | **Team rules** | The template's text before its first member. | `rules` | |
 | **Member context** | The template's text for one member. | `context` | |
-| **Brief** | A member's first prompt, sent once by `launch_member`: who it is, its worktree and how to finish a task, its member context, the orchestrator's additions, and for the communicator where it may post. A brief must push the project forward in some way: it relates to the project or the team. The plugin checks this loosely, to catch a brief meant for something else (a prompt sent to the wrong session, say), not to judge its quality. Later work arrives as tasks. | Not checked yet. | Not the system prompt, which carries the team rules and the charter on every turn. |
+| **Brief** | A member's first prompt, sent once by `launch_member`: who it is, its worktree and how to finish a task, its member context, the orchestrator's additions, and for the communicator where it may post. A brief must push the project forward in some way: it relates to the project or the team. The plugin checks this loosely, to catch a brief meant for something else (a prompt sent to the wrong session, say), not to judge its quality. The user and the orchestrator may still take the team in another direction: the orchestrator asks the user, and after their yes launches it with `unrelated: true`. Later work arrives as tasks. | `launch_member` compares the orchestrator's added text with the project and the team: it needs one meaningful word in common, and `unrelated: true` needs the user's yes, which the plugin checks. | Not the system prompt, which carries the team rules and the charter on every turn. |
 
 ## Links
 

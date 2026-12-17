@@ -14,6 +14,7 @@ import { Retirer } from './server/team/retire';
 import { Health } from './server/team/health';
 import { TeamNotes, TeamState } from './server/team/teamState';
 import { teamStateTool } from './server/team/teamStateTool';
+import { projectUpdateTool } from './server/team/projectTool';
 import { readTeamMeta } from './server/team/meta';
 import { type Deliver, queueDelivery, TaskService, TaskStore } from './server/tasks';
 import { NoticeBox } from './server/tasks/NoticeBox';
@@ -69,7 +70,7 @@ export default function contribute(server: PluginServerContext) {
     settings: read,
     templatesDir: folder,
     memberTools: () => taskTools(tasks).map(tool => withDryRun(tool, dryRun)),
-    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval), amendTeamTool(store, { replace: (paseo, team, label, why, origin) => health.replaceNow(paseo, team, label, why, { strictModel: true, origin }), verify: async (paseo, team, label) => { const entry = team.members.find(m => m.label === label); return entry ? (await health.inspect(paseo, team.id, entry))?.reason : undefined; }, impliedApproval: async () => (await read()).impliedApproval }, identity), launchMemberTool(launchDeps), agentCardTool(tasks), teamStateTool(store, state, notes, identity), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
+    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval), amendTeamTool(store, { replace: (paseo, team, label, why, origin) => health.replaceNow(paseo, team, label, why, { strictModel: true, origin }), verify: async (paseo, team, label) => { const entry = team.members.find(m => m.label === label); return entry ? (await health.inspect(paseo, team.id, entry))?.reason : undefined; }, impliedApproval: async () => (await read()).impliedApproval }, identity), launchMemberTool(launchDeps), agentCardTool(tasks), teamStateTool(store, state, notes, identity), projectUpdateTool(store, identity), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
     log,
   });
 

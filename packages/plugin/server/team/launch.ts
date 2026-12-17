@@ -11,8 +11,11 @@ import { orchestratorMember, type Provider, type CharterMember, destinationsBrie
 import type { TaskService } from '../tasks';
 import { createMemberWorktree, explainWorktreeError, planWorktree, type Git, runGit, worktreeSource } from '../worktrees';
 import { failed, Identity, orchestratorCaller } from './identity';
-import { type TeamMeta, teamMetaValue } from './meta';
-import { buildTeamPrompt, LAUNCH_TOOL } from './prompt';
+import { readTeamMeta, type TeamMeta, teamMetaValue } from './meta';
+import { buildTeamPrompt, LAUNCH_TOOL, PROJECT_TOOL } from './prompt';
+import { checkBrief, teamText } from './briefCheck';
+import { confirmedByUser } from './confirm';
+import { readRequest } from '../adopt/state';
 import { baseProvider, ensureTeamProviders, toTeamProvider } from './providers';
 import type { PolicyProvider } from './policy';
 import type { RemoteSupport } from './remote';
@@ -324,12 +327,27 @@ async function startError(api: PaseoApi, label: string, provider: string, reason
   return `${label} could not start${host ? ` on ${host}` : ''} with ${provider}: ${reason}. Nothing was left running.${offered} Fix the provider or model (the member's \`model\` in the charter, or the orchestrator's provider) and launch_member again.`;
 }
 
+/**
+ * The user's yes to a brief the check found unrelated: after the orchestrator named the member to them, their latest message is a
+ * yes, and that message has not confirmed one before. An unattended (spawned, eval) orchestrator has no user to ask.
+ */
+async function unrelatedConfirmed(paseo: PaseoApi, agent: { id: string; metadata?: unknown }, team: Team, member: string): Promise<{ ok: true; anchor?: string } | { ok: false; reason: string }> {
+  if (team.orchestrator === undefined && readTeamMeta(agent.metadata as never)?.unattended) return { ok: true };
+  const { orchestrator } = team;
+  const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
+  const confirmation = await confirmedByUser(paseo, agent.id, [member], boundary, undefined, team.briefConfirmedBy, {
+    tool: `${LAUNCH_TOOL} with unrelated: true`,
+    ask: `Tell the user in one line that the brief for ${member} is outside the project, and ask them to confirm it; then end your turn.`,
+  });
+  return confirmation.ok ? { ok: true, anchor: confirmation.anchor } : confirmation;
+}
+
 export function launchMemberTool(deps: LaunchDeps) {
   const identity = deps.identity ?? new Identity({ store: deps.store });
   return defineAgentTool({
     name: LAUNCH_TOOL,
     title: 'Start a team member',
-    description: 'Orchestrator only. Starts a charter member as an agent in the team workspace: provider and model from the charter, its brief as the first prompt. A member with `worktree: yes` (or `worktree: true` here) works in its own git worktree on its own branch. With `host` (or the charter\'s `host:`) the member runs on a connected Paseo host instead, in `cwd` there: no worktree, no pane, and it answers a task with its final message. Then give it work with task_send. `brief` adds to the charter\'s brief.',
+    description: 'Orchestrator only. Starts a charter member as an agent in the team workspace: provider and model from the charter, its brief as the first prompt. A member with `worktree: yes` (or `worktree: true` here) works in its own git worktree on its own branch. With `host` (or the charter\'s `host:`) the member runs on a connected Paseo host instead, in `cwd` there: no worktree, no pane, and it answers a task with its final message. Then give it work with task_send. `brief` adds to the charter\'s brief, and must relate to the project or the team: a brief that shares no meaningful word with them is refused (ask the user; after their yes, unrelated: true launches it: the plugin checks the yes).',
     input: z.object({
       member: z.string().min(1).describe('A member id from the charter (coder-1)'),
       brief: z.string().optional().describe('What this member should know beyond the charter'),
@@ -337,13 +355,29 @@ export function launchMemberTool(deps: LaunchDeps) {
       worktree: z.boolean().optional().describe('Give the member its own git worktree and branch (default: what the charter says)'),
       host: z.string().optional().describe('A connected Paseo host to run the member on (its label or server id; default: the charter\'s host, else this machine). No pane, no worktree; see the charter'),
       cwd: z.string().optional().describe('With host: the directory on that host the member works in'),
+      unrelated: z.boolean().optional().describe('After the user confirmed in the conversation: launch with a brief the plugin finds unrelated to the project and the team. The plugin checks their yes'),
     }),
     execute: async (input, { agent, paseo }) => {
       const caller = await orchestratorCaller(identity, LAUNCH_TOOL, { agent, paseo });
       if (failed(caller)) return caller;
       const team = caller.team;
       try {
-        return { text: JSON.stringify(await launchMember(paseo, deps, team, input)) };
+        const { unrelated, ...launch } = input;
+        const given = launch.briefFile ? readTextFile(launch.briefFile, 'briefFile') : launch.brief;
+        const check = given?.trim() ? checkBrief(given, teamText(team, readRequest(deps.store, team.id)?.task)) : undefined;
+        let confirmedBy: string | undefined;
+        if (check && !check.related) {
+          if (!unrelated) {
+            return { isError: true, text: `Not launched: the brief for ${launch.member} does not look like it belongs to this team: ${check.reason}. If it was meant for another session, drop it. If the project's goals are missing, record them with ${PROJECT_TOOL} (${deps.store.projectFilePath(team.id)}) and try again. If the team really should go in this direction, tell the user in one line that the brief for ${launch.member} is outside the project and ask them to confirm, end your turn, and after their yes call ${LAUNCH_TOOL} again with unrelated: true.` };
+          }
+          const confirmation = await unrelatedConfirmed(paseo, agent, team, launch.member);
+          if (!confirmation.ok) return { isError: true, text: `Not launched: unrelated: true needs the user's yes. ${confirmation.reason}` };
+          confirmedBy = confirmation.anchor;
+        }
+        const launched = await launchMember(paseo, deps, team, launch);
+        // The yes is spent only once the member started: a launch that failed can be retried on the same yes.
+        if (confirmedBy) deps.store.update(team.id, current => { current.briefConfirmedBy = confirmedBy; });
+        return { text: JSON.stringify(launched) };
       } catch (error) {
         return { isError: true, text: (error as Error).message };
       }

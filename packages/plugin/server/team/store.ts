@@ -4,7 +4,7 @@
 // written to the new one with its next change; `agent-teams team migrate` moves the rest of its files.
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { renderTeamFile } from '../projects';
+import { renderProjectFile, renderTeamFile } from '../projects';
 import type { Team } from '../projects';
 import { legacyTeamsDir, slugify, teamsDir, writeFileAtomic } from '../shared';
 
@@ -50,6 +50,11 @@ export class TeamStore {
     return join(this.folder(id), 'TEAM.md');
   }
 
+  /** PROJECT.md: the project's context, goals and outcomes, beside TEAM.md. */
+  projectFilePath(id: string): string {
+    return join(this.folder(id), 'PROJECT.md');
+  }
+
   private read(dir: string, id: string): Team | undefined {
     try {
       return withProviders(JSON.parse(readFileSync(join(dir, id, 'team.json'), 'utf8')) as Team);
@@ -87,6 +92,7 @@ export class TeamStore {
     mkdirSync(this.folder(team.id), { recursive: true });
     writeFileAtomic(join(this.folder(team.id), 'team.json'), JSON.stringify(team, null, 2) + '\n');
     writeFileAtomic(this.teamFilePath(team.id), renderTeamFile(team, this.teamFilePath(team.id)));
+    writeFileAtomic(this.projectFilePath(team.id), renderProjectFile(team));
   }
 
   /** Changes a team in place and saves it; does nothing for an unknown team. */

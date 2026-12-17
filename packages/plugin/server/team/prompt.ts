@@ -1,5 +1,5 @@
 // The text the plugin adds to a team member's system prompt: its place on the team, the charter's rules and its brief.
-import { charterMemberOf, describeLinks, renderCharter, resolveRoleKind, WORKERS_DONT_ORCHESTRATE } from '../projects';
+import { charterMemberOf, describeLinks, projectSummary, renderCharter, resolveRoleKind, WORKERS_DONT_ORCHESTRATE } from '../projects';
 import type { Team } from '../projects';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { dirname } from 'node:path';
@@ -10,6 +10,7 @@ export const APPROVE_TOOL = 'approve_team';
 export const AMEND_TOOL = 'amend_team';
 export const STATE_TOOL = TEAM_STATE_TOOL;
 export const LAUNCH_TOOL = 'launch_member';
+export const PROJECT_TOOL = 'project_update';
 export const RETIRE_TOOL = 'retire_member';
 export const RESUME_TOOL = 'resume_member';
 export const END_TOOL = 'end_team';
@@ -59,6 +60,12 @@ export const STATE_RULES = 'Keep the team state current and trust it. Call `team
 /** Changing the approved team: amend_team, never "it can't be changed". agents/orchestrator.md and the team-status skill say the same. */
 export const AMEND_RULES = "To change who is on the approved team or a member's model (add one, such as a communicator or another reviewer; remove one; swap one for a fresh worker on another model), call `amend_team` with all the changes of the request in one call. Bringing back a member that is down needs no yes: call it at once to replace a member whose agent the plugin finds dead or silent, or to change the model of a member that failed to start, with only a new model or provider; the plugin checks that and refuses otherwise. Everything else is scope (adding or removing a member, replacing a healthy or retired one, changing a role, checks, who it talks to, worktree or lifecycle): the plugin approves it when the user's own latest message asks for exactly that (it names the member or role and each model), and otherwise you put the change to the user, end your turn, and call it after their yes. Existing members, their tasks and worktrees stay. Never tell the user the charter cannot be changed; only its approval mode, outside-posting rules and destinations are fixed (a new team changes those).";
 
+/** PROJECT.md: beside the team file. */
+export const projectFileOf = (teamFile: string): string => `${dirname(teamFile)}/PROJECT.md`;
+
+/** The project (context, goals, outcomes) and how briefs relate to it. The team-start skill says the same. */
+export const PROJECT_RULES = (projectFile: string) => `The project behind the team's work is in ${projectFile}: its context, goals and outcomes. Record them with \`${PROJECT_TOOL}\` from the user's request before you launch members, and keep them current: change them when the user does, or when the work shows they should change (then tell the user in one line). Every brief and task must push the project forward. ${LAUNCH_TOOL} refuses a brief that shares nothing with the project or the team; if it was meant for something else, drop it; if the team should really go that way, ask the user to confirm in one line, end your turn, and after their yes call it again with unrelated: true (the plugin checks the yes).`;
+
 /** What needs no approval from the user: operations. agents/orchestrator.md and the team-status skill say the same. */
 export const OPERATIONS_RULES = "Operations are yours, scope is the user's. Never ask the user to approve, and never wait for their yes, for: replacing a member that is dead, silent or never started (the plugin verifies it; a healthy or retired member is not replaced without the user), choosing a valid model ID (when the one the user named does not exist, run `opencode models` and take the closest match to what they named, for example `openrouter/openai/gpt-5.6-sol` for \"GPT 5.6 Sol\"), reloading the plugin or a member, and re-sending work. Do it, then report only the outcome in one line (\"reviewer-gpt now runs openrouter/openai/gpt-5.6-sol.\"): no options, no \"shall I\", no \"want me to\". Ask the user only about scope (what to build, who to add to or take off the team, what comes first), product decisions, and anything posted outside the team (Slack, Jira, Confluence, GitHub comments).";
 
@@ -80,6 +87,7 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted }: Pro
     charter
       ? `The user approved the charter "${charter.template}" (in the team file). Keep the team within it. ${AMEND_RULES}`
       : `The team has no approved charter yet. The templates (built-in, plus the user's own in ${templatesDir}) are listed in ${templatesDir}/INDEX.md; read one with \`agent-teams templates show <name> --templates ${dir}\`, and never edit them (adapt a copy: \`agent-teams templates copy <name> --templates ${dir} --to <your drafts folder>\`). If the user's own request already names the team (a template as an instruction, or the roles, how many of each and the models), call ${APPROVE_TOOL} at once: the plugin reads their message and approves it, and then launch and assign without asking. Otherwise propose one to the user in the conversation (name the template, say who is on it and what you would change), end your turn, and call ${APPROVE_TOOL} with the template name after their yes. The plugin refuses when neither happened, and its answer says why.`,
+    PROJECT_RULES(projectFileOf(teamFile)),
     `Paseo's own agent tools (create_agent, send_agent_prompt, ...) are off for this team. Start a charter member with ${LAUNCH_TOOL} (provider, model and brief come from the charter), then give it work with task_send. Work reaches members only as tasks; each answers with task_update. ${adopted ? 'Their changes do not start a turn in your session: they wait until the user writes to you or you call task_wait. After assigning work, end your turn with one line telling the user you will report what came back when they next write ("check" is enough); do not loop task_wait.' : 'Their changes arrive as prompts, or call task_wait.'} agent_card shows who is who.`,
     `A member that closes when done (the charter's "When done" column) retires on its own once its task is completed and its worktree is clean and pushed; you are told only if it stays open or its worktree is kept. ${RETIRE_TOOL} retires one yourself, ${RESUME_TOOL} brings a retired one back (it keeps its conversation and branch), and ${END_TOOL} winds the team down, only when the user asks for it.`,
     'When a prompt starting "[permission]" arrives, a member is waiting for the user to allow something. That is one you tell the user, in a line; you cannot answer it and must not try another way around it.',
@@ -104,8 +112,9 @@ function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string
   return [
     remoteHost
       ? `You are ${meta.label} on the team "${meta.project}"${role ? `: ${role}` : ''}. You run on ${remoteHost}, not on the machine of the orchestrator and the rest of the team, so the team file is not available to you; what matters from it is below.`
-      : `You are ${meta.label} on the team "${meta.project}"${role ? `: ${role}` : ''}. Read ${teamFile} first.`,
+      : `You are ${meta.label} on the team "${meta.project}"${role ? `: ${role}` : ''}. Read ${teamFile} first, and ${projectFileOf(teamFile)} for the project your work moves forward.`,
     ...(charter ? [renderCharter(charter).join('\n'), ...(remoteHost ? [] : [`You may message directly: ${describeLinks(charter, meta.label)}.`])] : []),
+    ...(remoteHost && projectSummary(team?.project) ? [`The project your work moves forward:\n${projectSummary(team?.project)}`] : []),
     ...(planned?.context ? [`Your brief:\n${planned.context}`] : []),
     WORKERS_DONT_ORCHESTRATE,
     ...(communicator

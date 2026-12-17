@@ -82,13 +82,19 @@ function approvedByRequest(entries: Entry[], live: Entry[], boundary: AdoptionBo
   return { ok: false, reason: reasons.length ? `The user's request is not explicit enough to approve this team without a proposal (${[...new Set(reasons)].join('; ')}).` : '' };
 }
 
+/** What the refusals say: the tool to call again, and what to put to the user (default: the team, for approve_team). */
+export interface ConfirmWording {
+  tool: string;
+  ask?: string;
+}
+
 /**
  * Whether the user said yes to this team: the last thing the user wrote to the orchestrator is a yes, and before it the
  * orchestrator wrote something that names the team (one of `names`). Stateless, so a retry after the user's yes just passes.
  * For an adopted session (`boundary`), only what was written after it was adopted counts: its imported history is ignored, so an
  * old mention of a template and an old "yes" can never approve a team.
  */
-export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: readonly string[], boundary?: AdoptionBoundary, implied?: ImpliedApproval, spent?: string): Promise<Confirmation> {
+export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: readonly string[], boundary?: AdoptionBoundary, implied?: ImpliedApproval, spent?: string, wording: ConfirmWording = { tool: APPROVE_TOOL }): Promise<Confirmation> {
   if (boundary && boundary.seq === undefined) {
     return { ok: false, reason: `This team has no record of where the adopted session's earlier conversation ends, so nothing in it can count as the user's yes. Run \`agent-teams team attach\` to record it, then put the proposal to the user again.` };
   }
@@ -116,11 +122,11 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   const why = impliedByRequest?.reason ? ` ${impliedByRequest.reason} If the request is unclear, ask the one thing that is.` : '';
 
   if (unproposed) {
-    return { ok: false, reason: `The user has not been asked yet. Tell the user in the conversation who is on ${names[0] ?? 'the team'} and what you would change, ask whether to go ahead, then end your turn. Call ${APPROVE_TOOL} again after they answer.${why}` };
+    return { ok: false, reason: `The user has not been asked yet. ${wording.ask ?? `Tell the user in the conversation who is on ${names[0] ?? 'the team'} and what you would change, ask whether to go ahead, then end your turn.`} Call ${wording.tool} again after they answer.${why}` };
   }
   const text = spoken(entries[reply], 'user_message')!;
   if (!isYes(text)) {
-    return { ok: false, reason: `The user's last message is not a yes: "${truncate(text, 160)}". Answer what they said, change the proposal if they asked, and ask again; call ${APPROVE_TOOL} only after a clear yes.${why}` };
+    return { ok: false, reason: `The user's last message is not a yes: "${truncate(text, 160)}". Answer what they said, change the proposal if they asked, and ask again; call ${wording.tool} only after a clear yes.${why}` };
   }
   return { ok: true, reply: text, anchor: anchorOf(entries[reply]) };
 }
