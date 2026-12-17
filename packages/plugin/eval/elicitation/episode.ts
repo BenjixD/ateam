@@ -5,10 +5,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { applyProjectUpdate, emptyProject, renderProjectFile } from '../../server/model';
-import type { Project, Team } from '../../server/model/types';
+import { applyProjectUpdate, emptyProject } from '../../server/model';
+import type { Team } from '../../server/model/types';
 import { GOAL_RULES, PROJECT_TOOL, buildTeamPrompt } from '../../server/team/prompt';
+import { projectFiles, renderProject } from '../../server/team/projectFiles';
 import { projectUpdateTool } from '../../server/team/projectTool';
+import type { Identity } from '../../server/team/identity';
 import type { TeamStore } from '../../server/team/store';
 import { chat, Meter, parseJson, type Message, type ToolDef } from './llm';
 import { pluginRoot } from './root';
@@ -54,24 +56,27 @@ export function drafterTools(): ToolDef[] {
 }
 
 interface State {
-  project: Project;
+  team: Team;
   tasks: number;
   taskMessages: string[];
 }
 
-const view = (project: Project): string => renderProjectFile({ name: 'eval', project } as unknown as Team);
+/** The real `project_update` tool (its schema, gates, rendering and turn clock), on a team held in memory. */
+function realTool(team: Team) {
+  const store = { update: (_id: string, change: (copy: Team) => void) => { change(team); return team; }, projectFilePath: () => '/eval/PROJECT.md' } as unknown as TeamStore;
+  const identity = { resolve: async () => ({ kind: 'orchestrator', team }) } as unknown as Identity;
+  return projectUpdateTool(store, identity);
+}
 
-function runTool(call: { name: string; input: Record<string, unknown> }, state: State): string {
+/** The project as the files beside it would show it at the end: PROJECT.md, the goal files, the memory. What the grader reads. */
+export const projectTextOf = (team: Team): string => [renderProject(team), ...projectFiles(team).map(file => `--- ${file.path}\n${file.content}`)].join('\n\n');
+
+async function runTool(call: { name: string; input: Record<string, unknown> }, state: State, tool: ReturnType<typeof realTool>): Promise<string> {
   if (call.name === PROJECT_TOOL) {
-    if (Object.keys(call.input).length === 0) return view(state.project);
-    const copy = structuredClone(state.project);
-    try {
-      const did = applyProjectUpdate(copy, call.input, new Date().toISOString());
-      if (did.length) state.project = copy;
-      return `${did.length ? `Project updated: ${did.join(', ')}. ` : ''}/eval/PROJECT.md:\n\n${view(state.project)}`;
-    } catch (thrown) {
-      return `Not changed: ${(thrown as Error).message}`;
-    }
+    const parsed = tool.input.safeParse(call.input);
+    if (!parsed.success) return `Not changed: ${parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`;
+    const result = await tool.execute(parsed.data, { agent: { id: 'eval' }, paseo: {} } as never);
+    return result.text ?? '';
   }
   if (call.name === 'task_send') {
     state.tasks += 1;
@@ -81,9 +86,17 @@ function runTool(call: { name: string; input: Record<string, unknown> }, state: 
   return `Unknown tool ${call.name}`;
 }
 
+/** The project before the first turn: a seed (project_update calls) when the scenario has one, else its context text. */
+export function startingTeam(scenario: Scenario): Team {
+  const project = emptyProject();
+  if (scenario.priorSeed) for (const [index, op] of scenario.priorSeed.entries()) applyProjectUpdate(project, op as never, new Date(Date.UTC(2026, 11, 1, 9, index)).toISOString());
+  else if (scenario.priorContext) project.context = scenario.priorContext;
+  return { id: 'eval', name: 'eval', project } as unknown as Team;
+}
+
 /** What the drafter is sent before the first user turn: the directive, and the project as a person in it would have it. Never the hidden intent. */
 export function drafterInput(scenario: Scenario, arm: Arm = 'current'): Message[] {
-  const known = scenario.priorContext ? '\n\nThis project already exists: the team worked on it before this message, and PROJECT.md has its background.' : '';
+  const known = scenario.priorContext || scenario.priorSeed ? '\n\nThis project already exists: the team worked on it before this message, and PROJECT.md has its background.' : '';
   return [{ role: 'system', content: drafterSystem(arm) + known }, { role: 'user', content: scenario.directive }];
 }
 
@@ -150,7 +163,8 @@ export async function simulateUser(scenario: Scenario, turns: Turn[], models: Mo
 export async function runEpisode(scenario: Scenario, models: Models, meter: Meter, options: { arm?: Arm; persona?: Persona; repeat?: number; canary: string }): Promise<Episode> {
   const arm = options.arm ?? 'current';
   const persona = options.persona ?? 'scenario';
-  const state: State = { project: scenario.priorContext ? { ...emptyProject(), context: scenario.priorContext } : emptyProject(), tasks: 0, taskMessages: [] };
+  const state: State = { team: startingTeam(scenario), tasks: 0, taskMessages: [] };
+  const tool = realTool(state.team);
   const tools = drafterTools();
   const messages = drafterInput(scenario, arm);
   const turns: Turn[] = [];
@@ -166,7 +180,7 @@ export async function runEpisode(scenario: Scenario, models: Models, meter: Mete
       if (!reply.toolCalls.length) break;
       for (const call of reply.toolCalls) {
         toolCalls.push({ name: call.name, input: call.input });
-        messages.push({ role: 'tool', toolCallId: call.id, content: runTool(call, state) });
+        messages.push({ role: 'tool', toolCallId: call.id, content: await runTool(call, state, tool) });
       }
     }
     const turn: Turn = { text: texts.join('\n\n'), toolCalls };
@@ -185,7 +199,7 @@ export async function runEpisode(scenario: Scenario, models: Models, meter: Mete
   }
   if (JSON.stringify(messages).includes(options.canary)) throw new Error(`The hidden intent's canary reached the drafter in ${scenario.id}: the eval leaks.`);
   const after = meter.roles.drafter ?? { inputTokens: 0, outputTokens: 0 };
-  return { scenario: scenario.id, turns, projectText: view(state.project), taskMessages: state.taskMessages, drafterTokens: after.inputTokens + after.outputTokens - before.inputTokens - before.outputTokens };
+  return { scenario: scenario.id, turns, projectText: projectTextOf(state.team), taskMessages: state.taskMessages, drafterTokens: after.inputTokens + after.outputTokens - before.inputTokens - before.outputTokens };
 }
 
 /**

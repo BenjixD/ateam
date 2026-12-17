@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { drafterInput, drafterSystem, drafterTools, USER_SYSTEM } from '../../eval/elicitation/episode';
+import { drafterInput, drafterSystem, drafterTools, projectTextOf, startingTeam, USER_SYSTEM } from '../../eval/elicitation/episode';
 import { graderInput } from '../../eval/elicitation/grade';
 import { sameFamily } from '../../eval/elicitation/llm';
 import {
   blockedTurns, countQuestions, criteriaOf, directiveVerbatim, intentMatch, normalizeScenario, paired, phrasesIn, proposalShare, rowOf, summarize, verdict,
-  type Episode, type Grade, type RawScenario, type Row, type Turn,
+  specWritten, type Episode, type Grade, type RawScenario, type Row, type Turn,
 } from '../../eval/elicitation/score';
 import { GOAL_RULES } from '../../server/team/prompt';
 
@@ -49,6 +49,24 @@ describe('the scenarios', () => {
     for (const s of scenarios.filter(item => item.expectAttach)) expect(s.priorContext, s.id).toMatch(/Spec G1 v/);
     expect(scenarios.filter(s => s.expectAttach).map(s => s.expectAttach).sort()).toEqual(['G1', 'new']);
     expect(scenarios.filter(s => !s.expectSpec).map(s => s.id).sort()).toEqual(['rename-flag', 'typo-fix']);
+  });
+});
+
+describe('the project the episode runs on is the real one', () => {
+  test('a seeded scenario starts with the goal, its spec and the answers in the memory, as the tool renders them', () => {
+    const seeded = scenarios.find(item => item.priorSeed)!;
+    const text = projectTextOf(startingTeam(seeded));
+    expect(specWritten(text)).toBe(true);
+    expect(text).toContain('goals/G1.md');
+    expect(text).toContain('project/memory.md');
+    expect(text).toMatch(/who-are-users: Who are the users that get the notices\? -> in-app customers/);
+    expect(text).toContain('the user: "losing a notice is worse than a late one"');
+  });
+
+  test('a spec is written when a goal file has one, or the old section is in the text; an empty project has none', () => {
+    expect(specWritten('## Spec v1 (2026-12-17)\n\nDirective: x')).toBe(true);
+    expect(specWritten('Spec G1 v1 (proposed)')).toBe(true);
+    expect(specWritten('## Spec\n\nNone yet.')).toBe(false);
   });
 });
 
@@ -105,7 +123,8 @@ describe('counting (a parser, never a model)', () => {
   });
 
   test('proposed answers are counted among the tagged questions', () => {
-    expect(proposalShare('Q1 who? (proposed: staff) Q2 when? Q3 where? I\'m assuming mail')).toEqual({ tagged: 3, proposed: 2 });
+    expect(proposalShare('Q1 who? (proposed: staff) Q2 when? Q3 where? I\'m assuming mail')).toEqual({ tagged: 3, proposed: 1 });
+    expect(proposalShare('Q1 who? (proposed: staff)\n\nQ1 is closed on your answer. Q2 and Q3 are still open.')).toEqual({ tagged: 1, proposed: 1 });
   });
 
   test('a turn blocks on an answer when it asks and no work has been sent yet', () => {

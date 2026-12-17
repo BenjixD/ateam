@@ -94,7 +94,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
   test('when a spec is written, and when not', () => {
     expect(GOAL_RULES).toContain('two or more members');
     expect(GOAL_RULES).toContain('non-functional side');
-    expect(GOAL_RULES).toContain('A small single-member ask (a typo, a one-file fix with a failing test, a lookup) gets no spec');
+    expect(GOAL_RULES).toContain('A small single-member ask (a one-line fix, a one-file fix with a failing test, a lookup) gets no spec, no goal and no question');
   });
 
   test('the climb: so that, stop at an observable signal judged at a glance, no invented metric', () => {
@@ -115,8 +115,9 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain('make a musing, not a requirement');
   });
 
-  test('the spec lives in the project context as Spec G<n> vN, work starts on the draft, only a reply approves', () => {
+  test('the spec is a goal record written with project_update, work starts on the draft, only a reply approves', () => {
     expect(GOAL_RULES).toContain('`project_update`');
+    expect(GOAL_RULES).toContain('`goal` {id: "new" (or G<n> to amend), spec, version}');
     expect(GOAL_RULES).toContain('Spec G<n> v1 (proposed)');
     expect(GOAL_RULES).toContain("Do not wait for the user's yes");
     expect(GOAL_RULES).toContain('their reply is approval, silence never is');
@@ -124,19 +125,70 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain('notes that never block');
   });
 
-  test('1 to 3 questions with proposed answers; an unanswered one is an assumption, dropped after one message', () => {
-    expect(GOAL_RULES).toContain('1 to 3 questions, each with a proposed answer');
-    expect(GOAL_RULES).toContain('An unanswered question is an assumption');
-    expect(GOAL_RULES).toContain('by the first outcome message after the hand-over is dropped and never re-asked (send no message just to drop it)');
-    expect(GOAL_RULES).not.toContain('by your next message');
+  test('questions are queued with ask, at most 2 per message (3 for a costly fork), marked asked, closed with the user\'s words; an unanswered one is an assumption', () => {
+    expect(GOAL_RULES).toContain('Questions are queued in the project, not written in the spec');
+    expect(GOAL_RULES).toContain('`ask` {goal, key, text, proposed, cost}');
+    expect(GOAL_RULES).toContain('at most 2 questions to the user in one message (3 only when a costly irreversible fork needs one of them)');
+    expect(GOAL_RULES).toContain('Q<n> <question> (proposed: <answer>)');
+    expect(GOAL_RULES).toContain('on a message the user is reading anyway');
+    expect(GOAL_RULES).toContain('mark them `asked` in the same turn');
+    expect(GOAL_RULES).toContain('`close` it: status answered, their answer, their own words in `quote`');
+    expect(GOAL_RULES).toContain('A question is asked once');
+    expect(GOAL_RULES).toContain('becomes assumed on its own and is never asked again');
+    expect(GOAL_RULES).toContain('At most 4 questions over the life of a goal');
     expect(GOAL_RULES).toContain('never how to implement it');
-    expect(GOAL_RULES).toContain('only a costly irreversible fork'.replace('only', 'Only'));
+    expect(GOAL_RULES).toContain('Only a costly irreversible fork');
+    expect(GOAL_RULES).toContain('every question you put to the user carries its "(proposed: <answer>)" in exactly that form (not "I\'m assuming..."), with no exception');
+    expect(GOAL_RULES).toContain('never by its number');
+  });
+
+  test('a directive that adds a case, channel or part to an existing goal for the same users attaches to it', () => {
+    expect(GOAL_RULES).toContain('adds a case, a channel or a part to what an existing goal already builds, for the same users');
+  });
+
+  test('an acknowledgement alone is never the answer to a directive; a mixed one is split clause by clause; the first task carries the directive', () => {
+    expect(GOAL_RULES).toContain('a reply that only acknowledges ("Noted", "I\'ll do that") with no task sent is never the answer to a directive');
+    expect(GOAL_RULES).toContain('Take a mixed directive clause by clause');
+    expect(GOAL_RULES).toContain('that change is the task: send it to a member');
+    expect(GOAL_RULES).toContain('the first task for a directive carries it');
+  });
+
+  test('work starts in the first turn: a missing target is assumed or found, never a reason to hold all work back', () => {
+    expect(GOAL_RULES).toContain('Nothing else holds work back, and work starts in your first turn');
+    expect(GOAL_RULES).toContain('send the task on the target you assume (say so) or tell the member to find it read-only, and ask in the same message');
+    expect(GOAL_RULES).toContain('Never ask whether to do what they asked: send it');
+    expect(GOAL_RULES).toContain('The first turn always starts work: the directive itself is the task');
+    expect(GOAL_RULES).toContain('questions, which ride along and never hold work back');
+  });
+
+  test('the team-start skill states the same question cap and the same directive rule as the goal rules', () => {
+    const start = read('skills/team-start/SKILL.md');
+    expect(GOAL_RULES).toContain('at most 2 questions to the user in one message (3 only when a costly irreversible fork needs one of them)');
+    expect(start).toContain('at most 2 at a time, 3 only when a costly irreversible fork needs one');
+    expect(start).not.toMatch(/at most 3 questions/);
+    expect(start).toContain('(proposed: <answer>)');
+    expect(start).toContain('every task of the goal (coder\'s and reviewer\'s alike) opens with `Directive (verbatim): "');
+    expect(GOAL_RULES).toContain('Directive (verbatim)');
+  });
+
+  test('read the project before asking: answers and preferences live in the memory with note, a directive phrased as a wish is still work, a product wish too', () => {
+    expect(GOAL_RULES).toContain('Read before you ask.');
+    expect(GOAL_RULES).toContain('read the project (`project_update` with no input)');
+    expect(GOAL_RULES).toContain('`note` {section: answers|preferences|lessons|glossary, text, quote, scope: goal|project}');
+    expect(GOAL_RULES).toContain('a fact is only what they said, never your assumption');
+    expect(GOAL_RULES).toContain('A question the project already answers is refused with the answer: use it');
+    expect(GOAL_RULES).toContain('only where the situation matches');
+    expect(GOAL_RULES).toContain('a standing preference');
+    expect(GOAL_RULES).toContain('even when phrased as a wish');
+    expect(GOAL_RULES).toContain('A wish about what the product does or shows');
+    expect(GOAL_RULES).toContain('never promise in chat what only a change to the product can do');
+    expect(GOAL_RULES).toContain('Directive (verbatim)');
   });
 
   test('the hand-over shows the spec; auto-off after two ignored specs', () => {
     expect(GOAL_RULES).toContain('at most 10 lines');
     expect(GOAL_RULES).toContain("I'm already working on the directive and the proposed answers");
-    expect(GOAL_RULES).toContain('a plain yes, and only that first message, sets the section to approved');
+    expect(GOAL_RULES).toContain('a plain yes, and only that first message, sets the spec to approved');
     expect(GOAL_RULES).toContain('After two specs in a row get no reaction, stop asking questions and write specs as one line');
     const start = read('skills/team-start/SKILL.md');
     expect(start).toContain('Spec G<n> v1 (proposed)');
@@ -163,7 +215,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
   });
 
   test('amend updates the spec version; a one-off fix is a task', () => {
-    expect(GOAL_RULES).toContain('rewrite the section and increment its version on every amend (vN to vN+1)');
+    expect(GOAL_RULES).toContain('rewrite the spec with \`goal\` at one version more (a rejected call says the current one: read and retry)');
     expect(GOAL_RULES).not.toContain('(v2)');
     expect(GOAL_RULES).toContain('quote their words');
     expect(GOAL_RULES).toContain('make a criterion "user" only if its text is their quote');
@@ -179,7 +231,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(block).not.toMatch(/or a signal check a reviewer ran/);
     expect(block).toContain('count per criterion and per PR or report only unmet verdicts on criteria that can block (user, or approved signal)');
     expect(block).toContain('If the reviewers differ on a criterion that can block, it counts as unmet; on any other it is a one-time note');
-    expect(GOAL_RULES).toContain('a yes to the section makes its other criteria "approved"; until then they are drafts, notes that never block, a drafted signal included');
+    expect(GOAL_RULES).toContain('a yes to the spec makes its other criteria "approved"; until then they are drafts, notes that never block, a drafted signal included');
     expect(GOAL_RULES).toContain('[signal|grader|human; user "<verbatim quote>" | approved | draft]');
     expect(GOAL_RULES).toContain('graded against my proposed spec; nothing in it blocked a review');
   });
