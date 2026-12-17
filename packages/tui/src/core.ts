@@ -194,9 +194,15 @@ export class Core {
     if (text === entry.text && entry.statKey !== undefined) return;
     entry.text = text;
     entry.statKey = this.statKey(entry);
-    entry.snapshot = text === undefined ? { ok: false, reason: 'missing' } : parseSnapshot(text);
+    entry.snapshot = text === undefined ? { ok: false, reason: 'missing' } : this.ownTeam(entry, parseSnapshot(text));
     this.notify();
     this.maybePoll(entry);
+  }
+
+  /** A session shows only its own team: a file whose `team.id` is another team's is refused, whatever folder it was found in. */
+  private ownTeam(entry: Entry, read: SnapshotRead): SnapshotRead {
+    if (!read.ok || read.snapshot.team.id === entry.team.id) return read;
+    return { ok: false, reason: 'invalid', detail: `the file is for team ${read.snapshot.team.id || '(none)'}, not ${entry.team.id}` };
   }
 
   private statKey(entry: Entry): string {
