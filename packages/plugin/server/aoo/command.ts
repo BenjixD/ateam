@@ -1,6 +1,5 @@
 // `agent-teams aoo list|status|pause|resume|enable|disable|attach` (G7): always-on orchestrators from a terminal. Everything but the
 // state of the orchestrator's agent comes from the team records on disk; nothing here posts outside, stops an agent or deletes anything.
-import { spawn } from 'node:child_process';
 import { runCommand, type Exec } from '../autostart/exec';
 import type { Team } from '../model/types';
 import { teamsDir } from '../shared';
@@ -8,6 +7,7 @@ import { dailyBudgetOf, isAlwaysOn, isPaused, listAlwaysOnTeams, markAlwaysOn, p
 import { TeamStore } from '../team/store';
 import { clearTerminalAttached, Inbox, markTerminalAttached, type InboxEntry } from '../inbox';
 import { inboxFile } from './inbox';
+import { openOpencode } from './opencode';
 
 export const AOO_ACTIONS = ['list', 'status', 'pause', 'resume', 'enable', 'disable', 'attach'] as const;
 export type AooAction = (typeof AOO_ACTIONS)[number];
@@ -24,8 +24,8 @@ export interface AooContext {
   store?: TeamStore;
   exec?: Exec;
   now?: () => Date;
-  /** Runs `opencode attach --session <id>` in this terminal and returns its exit code. */
-  openSession?: (sessionId: string, env: NodeJS.ProcessEnv) => Promise<number>;
+  /** Opens the session in the opencode TUI on this terminal (in the team's directory) and returns its exit code. */
+  openSession?: (sessionId: string, env: NodeJS.ProcessEnv, directory?: string) => Promise<number>;
   /** The user's inbox. Default: `~/.agent-teams/inbox.jsonl` (`$AGENT_TEAMS_HOME`). */
   inbox?: Inbox;
   /** Prints before the session opens (the inbox). Default: stdout. */
@@ -38,16 +38,6 @@ export interface AooArgs {
   /** enable: the daily budget in dollars. */
   budget?: number;
 }
-
-/** The default `openSession`: the opencode TUI on this terminal; quitting it ends only the TUI, the session keeps running server-side. */
-const openOpencode = (sessionId: string, env: NodeJS.ProcessEnv): Promise<number> => new Promise(resolve => {
-  const child = spawn('opencode', ['attach', '--session', sessionId], { stdio: 'inherit', env });
-  child.on('error', error => {
-    process.stderr.write(`agent-teams: could not run opencode (${error.message}).\n`);
-    resolve(127);
-  });
-  child.on('exit', (code, signal) => resolve(code ?? (signal ? 1 : 0)));
-});
 
 /**
  * While the TUI runs in this terminal: Ctrl-C belongs to it, and a terminal closed or a kill removes the marker before this process
@@ -146,7 +136,9 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
   }
   if (action === 'resume') {
     resumeAlwaysOn(store, team.id);
-    return { code: 0, out: `${team.name} is resumed.\n`, json: { id: team.id, paused: false } };
+    // The budget stop that paused it is answered by this: its inbox entry is read, the team's other entries are left as they are.
+    const cleared = await inbox.markRead({ team: team.id, kind: 'budget', upTo: now() });
+    return { code: 0, out: `${team.name} is resumed.${cleared ? ` (${cleared} budget ${cleared === 1 ? 'entry' : 'entries'} in the inbox marked read.)` : ''}\n`, json: { id: team.id, paused: false, budgetEntriesRead: cleared } };
   }
 
   if (action === 'status') {
@@ -186,8 +178,8 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
     // Shown, so read: a terminal that dies in the TUI must not show them twice.
     if (entries.length) await inbox.markRead({ team: team.id, upTo: entries[entries.length - 1]!.at });
     if (isPaused(team)) print(`(${team.name} is paused: it will not wake by itself until \`agent-teams aoo resume ${shellArg(team.name)}\`.)\n\n`);
-    const code = await (ctx.openSession ?? openOpencode)(sessionId, ctx.env);
-    return { code, ...(code === 0 ? {} : { err: `opencode attach exited with ${code}. ${team.name} keeps running.\n` }) };
+    const code = await (ctx.openSession ?? openOpencode)(sessionId, ctx.env, team.directory);
+    return { code, ...(code === 0 ? {} : { err: `opencode exited with ${code}. ${team.name} keeps running.\n` }) };
   } finally {
     release();
     clearTerminalAttached(folder);

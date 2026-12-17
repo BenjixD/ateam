@@ -94,6 +94,18 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
     expect(store.get('pr')!.alwaysOn!.pausedAt).toBeDefined();
   });
 
+  test('resume marks the team\'s budget entries read (the stale "Daily budget reached") and leaves its other entries and other teams alone', async () => {
+    await tell('pr', 'Daily budget reached: $20.82 of $5.00', { kind: 'budget' });
+    await tell('pr', 'PR 12 needs your review', { kind: 'pr' });
+    await tell('slack', 'Daily budget reached', { kind: 'budget' });
+    await runAoo('pause', { name: 'pr' }, ctx());
+    const result = await runAoo('resume', { name: 'pr', json: true }, ctx({ now: () => new Date('2026-12-18T00:00:00.000Z') }));
+    expect(result.json).toMatchObject({ paused: false, budgetEntriesRead: 1 });
+    expect(inbox.list({ team: 'pr', unread: true }).map(e => e.title)).toEqual(['PR 12 needs your review']);
+    expect(inbox.unreadCount('slack')).toBe(1);
+    expect((await runAoo('resume', { name: 'pr' }, ctx())).out).toBe('PR watcher is resumed.\n');
+  });
+
   test('enable marks an existing team, with a budget; disable takes the mark off', async () => {
     const enabled = await runAoo('enable', { name: 'Normal', budget: 3 }, ctx());
     expect(enabled.out).toContain('$3/day');
@@ -155,6 +167,12 @@ describe('aoo attach (C2, C3)', () => {
     expect(isTerminalAttached(store.folder('pr'))).toBe(false);
     await expect(runAoo('attach', { name: 'pr' }, ctx({ openSession: async () => { throw new Error('boom'); } }))).rejects.toThrow('boom');
     expect(isTerminalAttached(store.folder('pr'))).toBe(false);
+  });
+
+  test('the session is opened in the team\'s folder', async () => {
+    const dirs: Array<string | undefined> = [];
+    await runAoo('attach', { name: 'pr' }, ctx({ openSession: async (_id, _env, directory) => { dirs.push(directory); return 0; } }));
+    expect(dirs).toEqual(['/tmp/pr']);
   });
 
   test('quitting leaves the orchestrator as it was: attach changes nothing in the team record and stops nothing', async () => {

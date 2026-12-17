@@ -75,7 +75,7 @@ aoo:   always-on orchestrators: teams that run like daemons on this machine (G7)
         the user's yes and nothing is deleted.
   list                  The always-on teams with their state, daily budget and id
   status [<team>]       One team: state, budget, session, and what the inbox (~/.agent-teams/inbox.jsonl) holds since you last attached
-  attach [<team>]       Prints the inbox since you last attached, then runs \`opencode attach --session <its session>\` in this terminal;
+  attach [<team>]       Prints the inbox since you last attached, then opens its session in opencode (--session <id>) in this terminal;
                         quitting the TUI leaves the orchestrator running
   pause|resume [<team>] Pauses: not brought back by the watchdog, schedules stay off. resume undoes it
   enable <team>         Marks an existing team with an approved charter always-on ($5/day unless --budget; the charter gets retire keep and external ask)
