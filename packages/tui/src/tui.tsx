@@ -4,8 +4,9 @@ import { Plugin } from '@opencode/plugin/tui';
 import { createSignal } from 'solid-js';
 import { DEFAULT_ITERM_CLI, focusPane, openPr, type Actions } from './actions';
 import { needsYou, prViews } from './derive';
-import { goalsGroups, needsGroups, notesGroups, toggled, toggledAll } from './groups';
+import { needsGroups, notesGroups, toggled, toggledAll } from './groups';
 import { Core, DEFAULT_GH_INTERVAL_MS, type PollCache } from './core';
+import { GoalDialog } from './goalDialog';
 import { SidebarContent, SidebarFooter, type Sections } from './view';
 
 const sectionsOf = (options: Readonly<Record<string, any>>): Sections => {
@@ -13,7 +14,7 @@ const sectionsOf = (options: Readonly<Record<string, any>>): Sections => {
   return { needs: !off.has('needs'), members: !off.has('members'), prs: !off.has('prs'), spend: !off.has('spend'), notes: !off.has('notes'), goals: !off.has('goals'), footer: !off.has('footer') };
 };
 
-const SECTION_TITLE = { needs: 'Needs you', goals: 'Goals', notes: 'Team notes' } as const;
+const SECTION_TITLE = { needs: 'Needs you', notes: 'Team notes' } as const;
 
 const minutes = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value * 60_000 : DEFAULT_GH_INTERVAL_MS);
 
@@ -57,10 +58,17 @@ export default Plugin.define({
       return view && view.snapshot.ok ? { view, snapshot: view.snapshot.snapshot } : undefined;
     };
 
+    const openGoal = (sessionID: string, goalID: string) => {
+      const goal = snapshotOf(sessionID)?.snapshot.goals.find(entry => entry.id === goalID);
+      if (!goal) return toast('That goal is no longer in the snapshot', 'info');
+      context.ui.dialog.show(() => <GoalDialog context={context} goal={goal} />);
+      context.ui.dialog.set({ size: 'xlarge' });
+    };
+
     const groupsOf = (sessionID: string) => {
       const found = snapshotOf(sessionID);
       if (!found) return [];
-      return [...needsGroups(needsYou(found.snapshot, prViews(found.snapshot, found.view.prs).open)), ...goalsGroups(found.snapshot), ...notesGroups(found.snapshot)];
+      return [...needsGroups(needsYou(found.snapshot, prViews(found.snapshot, found.view.prs).open)), ...notesGroups(found.snapshot)];
     };
 
     context.keymap.layer(() => ({
@@ -107,6 +115,20 @@ export default Plugin.define({
           },
         },
         {
+          id: 'agent-teams.show-goal',
+          title: 'Team: show a goal',
+          group: 'Team',
+          palette: true,
+          enabled: () => !!session(),
+          run: async () => {
+            const id = session();
+            const goals = (id && snapshotOf(id)?.snapshot.goals.filter(goal => goal.status === 'active')) || [];
+            if (!id || goals.length === 0) return toast('No active goals', 'info');
+            const goalID = goals.length === 1 ? goals[0].id : await context.ui.dialog.select({ title: 'Show a goal', options: goals.map(goal => ({ title: goal.id, description: goal.title, value: goal.id })) });
+            if (goalID) openGoal(id, goalID);
+          },
+        },
+        {
           id: 'agent-teams.toggle-list',
           title: 'Team: expand or collapse a list',
           group: 'Team',
@@ -148,7 +170,7 @@ export default Plugin.define({
       ],
     }));
 
-    const shared = { context, core, version, actions, sections, expanded, toggleGroup };
+    const shared = { context, core, version, actions, sections, expanded, toggleGroup, openGoal };
     const releases = [
       context.ui.slot({ append: 'sidebar.content', render: ({ sessionID }) => <SidebarContent {...shared} sessionID={sessionID} /> }),
       ...(sections.footer ? [context.ui.slot({ append: 'sidebar.footer', render: ({ sessionID }) => <SidebarFooter {...shared} sessionID={sessionID} /> })] : []),

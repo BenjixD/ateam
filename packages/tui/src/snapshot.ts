@@ -33,6 +33,38 @@ export interface TeamRecord {
 export interface GoalCriterion {
   id: string;
   text: string;
+  kind?: string;
+  by?: string;
+  /** The spec's own mark on it (met, unmet, partial), when it has one. */
+  status?: 'met' | 'unmet' | 'partial';
+  /** The test to run or what to look at. */
+  how?: string;
+  /** The user's own words that make it a user criterion. */
+  quote?: string;
+}
+
+export interface GoalQuestion {
+  id: string;
+  key: string;
+  text: string;
+  proposed: string;
+  status: 'open' | 'asked' | 'answered' | 'assumed' | 'dropped';
+  answer?: string;
+}
+
+/** The spec's text under each of its labels, whole. */
+export interface GoalSpecText {
+  directive?: string;
+  /** The reasoning chain as written. */
+  why?: string;
+  outcome?: string;
+  signal?: string;
+  /** What the goal does not cover, as written. */
+  not?: string;
+  assumed?: string;
+  horizon?: string;
+  review?: string;
+  alternatives?: string;
 }
 
 export interface Goal {
@@ -40,8 +72,9 @@ export interface Goal {
   title: string;
   status: 'active' | 'done';
   /** The version of the goal's spec and whether it is approved or proposed; absent when it has no spec. */
-  spec?: { version: number; state?: 'approved' | 'proposed' };
+  spec?: { version: number; state?: 'approved' | 'proposed' } & GoalSpecText;
   criteria: GoalCriterion[];
+  questions: GoalQuestion[];
 }
 
 export interface TrackedPR {
@@ -97,13 +130,15 @@ function adaptMember(member: SnapshotFile['members'][number]): SnapshotMember {
   };
 }
 
-function adaptGoal(goal: SnapshotGoal): Goal {
+/** The goal as the file has it; a spec, criteria or questions an older file lacks read as empty. */
+export function adaptGoal(goal: SnapshotGoal): Goal {
   return {
     id: goal.id,
     title: goal.title || goal.text,
     status: goal.status === 'done' ? 'done' : 'active',
-    spec: goal.specVersion === undefined ? undefined : { version: goal.specVersion, state: goal.specState },
-    criteria: (goal.criteria ?? []).map(criterion => ({ id: criterion.id, text: criterion.text })),
+    spec: goal.specVersion === undefined ? undefined : { version: goal.specVersion, state: goal.specState, ...goal.spec },
+    criteria: (goal.criteria ?? []).map(criterion => ({ id: criterion.id, text: criterion.text, kind: criterion.kind, by: criterion.by, status: criterion.status, how: criterion.how, quote: criterion.quote })),
+    questions: (goal.questions ?? []).map(question => ({ id: question.id, key: question.key, text: question.text, proposed: question.proposed, status: question.status, answer: question.answer })),
   };
 }
 

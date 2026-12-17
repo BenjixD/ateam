@@ -1,0 +1,46 @@
+// The whole goal as text for the dialog a click on a goal row opens: pure, so the dialog's contents are testable as lines.
+import type { Goal } from './snapshot';
+
+export interface DetailLine {
+  kind: 'heading' | 'text' | 'muted';
+  text: string;
+}
+
+type SpecKey = keyof NonNullable<Goal['spec']>;
+const BEFORE_CRITERIA: Array<[SpecKey, string]> = [['directive', 'Directive'], ['why', 'Why'], ['outcome', 'Outcome'], ['signal', 'Signal']];
+const AFTER_CRITERIA: Array<[SpecKey, string]> = [['not', 'Not'], ['assumed', 'Assumed'], ['horizon', 'Horizon'], ['review', 'Review'], ['alternatives', 'Alternatives']];
+
+export function goalDialogTitle(goal: Goal): string {
+  return `${goal.id}${goal.spec ? ` · spec v${goal.spec.version}${goal.spec.state ? ` ${goal.spec.state}` : ''}` : ''} · ${goal.status}`;
+}
+
+const criterionLines = (criterion: Goal['criteria'][number]): DetailLine[] => {
+  const tags = [criterion.kind, criterion.by, criterion.status].filter(Boolean).join(', ');
+  return [
+    { kind: 'text', text: `${criterion.id}${tags ? ` [${tags}]` : ''} ${criterion.text}` },
+    ...(criterion.how ? [{ kind: 'muted', text: `   how: ${criterion.how}` } as DetailLine] : []),
+    ...(criterion.quote ? [{ kind: 'muted', text: `   user: ${criterion.quote}` } as DetailLine] : []),
+  ];
+};
+
+const questionLine = (question: Goal['questions'][number]): string =>
+  `${question.id} ${question.status === 'asked' ? '(asked) ' : ''}${question.text}${question.proposed ? ` Proposed: ${question.proposed}` : ''}`;
+
+/** A heading and its text per part of the goal the file has; a part it does not have is left out. */
+export function goalDetail(goal: Goal): DetailLine[] {
+  const section = (heading: string, body: DetailLine[]): DetailLine[] => (body.length ? [{ kind: 'heading', text: heading }, ...body] : []);
+  const text = (lines: string[]): DetailLine[] => lines.map<DetailLine>(line => ({ kind: 'text', text: line }));
+  const field = (key: SpecKey): DetailLine[] => {
+    const value = goal.spec?.[key];
+    return typeof value === 'string' && value ? text([value]) : [];
+  };
+  const open = goal.questions.filter(question => question.status === 'open' || question.status === 'asked');
+  const lines = [
+    { kind: 'text', text: goal.title } as DetailLine,
+    ...BEFORE_CRITERIA.flatMap(([key, heading]) => section(heading, field(key))),
+    ...section(`Criteria (${goal.criteria.length})`, goal.criteria.flatMap(criterionLines)),
+    ...AFTER_CRITERIA.flatMap(([key, heading]) => section(heading, field(key))),
+    ...section(`Open questions (${open.length})`, text(open.map(questionLine))),
+  ];
+  return goal.spec ? lines : [...lines, { kind: 'muted', text: 'No spec text is recorded for this goal yet.' }];
+}
