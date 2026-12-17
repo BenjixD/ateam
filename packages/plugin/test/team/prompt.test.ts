@@ -124,13 +124,29 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain('notes that never block');
   });
 
-  test('1 to 3 questions with proposed answers; an unanswered one is an assumption, dropped after one message', () => {
-    expect(GOAL_RULES).toContain('1 to 3 questions, each with a proposed answer');
+  test('at most 2 questions per message (3 for a costly fork), each with a proposed answer, queued rather than piled up; an unanswered one is an assumption', () => {
+    expect(GOAL_RULES).toContain('at most 2 questions in one message (3 only when a costly irreversible fork needs one of them)');
+    expect(GOAL_RULES).toContain('Q<n> <question> (proposed: <answer>)');
+    expect(GOAL_RULES).toContain('Questions ride on a message the user is reading anyway');
+    expect(GOAL_RULES).toContain('"Next: Q4');
+    expect(GOAL_RULES).toContain('a question is asked once');
+    expect(GOAL_RULES).toContain('becomes a line "Assumed: <it> (not answered)"');
+    expect(GOAL_RULES).toContain('At most 4 questions over the life of a goal');
     expect(GOAL_RULES).toContain('An unanswered question is an assumption');
-    expect(GOAL_RULES).toContain('by the first outcome message after the hand-over is dropped and never re-asked (send no message just to drop it)');
-    expect(GOAL_RULES).not.toContain('by your next message');
     expect(GOAL_RULES).toContain('never how to implement it');
-    expect(GOAL_RULES).toContain('only a costly irreversible fork'.replace('only', 'Only'));
+    expect(GOAL_RULES).toContain('Only a costly irreversible fork');
+  });
+
+  test('read the project before asking: Known lines carry answers and preferences, and a directive phrased as a wish is still work', () => {
+    expect(GOAL_RULES).toContain('Read before you ask.');
+    expect(GOAL_RULES).toContain('read the project (`project_update` with no input)');
+    expect(GOAL_RULES).toContain('Known: answer|preference|term');
+    expect(GOAL_RULES).toContain('A fact is only what they said, never your assumption');
+    expect(GOAL_RULES).toContain('is not asked again');
+    expect(GOAL_RULES).toContain('Carry a fact only where the situation matches');
+    expect(GOAL_RULES).toContain('A standing preference');
+    expect(GOAL_RULES).toContain('even when phrased as a wish');
+    expect(GOAL_RULES).toContain('Directive (verbatim)');
   });
 
   test('the hand-over shows the spec; auto-off after two ignored specs', () => {
