@@ -138,8 +138,12 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain('At most 4 questions over the life of a goal');
     expect(GOAL_RULES).toContain('never how to implement it');
     expect(GOAL_RULES).toContain('Only a costly irreversible fork');
-    expect(GOAL_RULES).toContain('every question you put to the user carries its "(proposed: <answer>)", with no exception');
+    expect(GOAL_RULES).toContain('every question you put to the user carries its "(proposed: <answer>)" in exactly that form (not "I\'m assuming..."), with no exception');
     expect(GOAL_RULES).toContain('never by its number');
+  });
+
+  test('a directive that adds a case, channel or part to an existing goal for the same users attaches to it', () => {
+    expect(GOAL_RULES).toContain('adds a case, a channel or a part to what an existing goal already builds, for the same users');
   });
 
   test('work starts in the first turn: a missing target is assumed or found, never a reason to hold all work back', () => {
