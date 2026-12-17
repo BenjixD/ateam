@@ -13,6 +13,8 @@ export interface ParsedCriterion {
   by: By;
   /** The user's words as the spec quotes them. */
   quote?: string;
+  /** The spec's own mark on the criterion, when its last `;` clause starts with one ("...; met."). */
+  mark?: 'met' | 'unmet' | 'partial';
   guardrail: boolean;
 }
 
@@ -37,6 +39,10 @@ export interface ParsedSpec {
   horizon?: string;
   review?: string;
   assumed?: string;
+  /** The text of the `Why`, `Not` and `Alternatives` labels, whole. */
+  whyText?: string;
+  notText?: string;
+  alternativesText?: string;
   alternatives: string[];
   questions: ParsedQuestion[];
   /** Only the directive and the signal, no criteria: the one-line form used after two specs got no reaction. */
@@ -195,6 +201,14 @@ function parseQuestions(text: string): ParsedQuestion[] {
   });
 }
 
+/** The mark a spec puts on a criterion: its last `;` clause starts with `met`, `unmet`, `not met` or `partial` ("...; met.", "...; partial: no click yet"). */
+export function markOf(text: string): 'met' | 'unmet' | 'partial' | undefined {
+  const last = text.split(';').pop()!.trim().toLowerCase();
+  if (text.indexOf(';') < 0) return undefined;
+  const word = last.match(/^(met|unmet|not met|partial(?:ly)?)\b/)?.[1];
+  return word === 'met' ? 'met' : word === 'unmet' || word === 'not met' ? 'unmet' : word ? 'partial' : undefined;
+}
+
 export function parseSpec(section: { header: RegExpMatchArray; body: string }): ParsedSpec {
   const { header, body } = section;
   const f = fields(body);
@@ -215,11 +229,14 @@ export function parseSpec(section: { header: RegExpMatchArray; body: string }): 
     why: split(f.get('why') ?? '', /\s*(?:->|\u2192)\s*/),
     ...(get('outcome') ? { outcome: get('outcome')! } : {}),
     ...(signal ? { signal } : {}),
-    criteria,
+    criteria: criteria.map(c => { const mark = markOf(c.text); return mark ? { ...c, mark } : c; }),
     nonGoals: split(f.get('not') ?? '', /;/),
     ...(get('horizon') ? { horizon: get('horizon')! } : {}),
     ...(get('review') ? { review: get('review')! } : {}),
     ...(get('assumed') ? { assumed: get('assumed')! } : {}),
+    ...(get('why') ? { whyText: get('why')! } : {}),
+    ...(get('not') ? { notText: get('not')! } : {}),
+    ...(get('alternatives') ? { alternativesText: get('alternatives')! } : {}),
     alternatives: split(f.get('alternatives') ?? '', /;/),
     questions: parseQuestions(f.get('questions') ?? ''),
     oneLine: criteria.length === 0 && directiveText !== '' && signal !== undefined,

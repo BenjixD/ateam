@@ -87,14 +87,14 @@ export const goalTitle = (text: string): string => cut(text.replace(/^\s*G\d+\s*
 
 const specOf = (s: ParsedSpec): SnapshotGoalSpec => ({
   ...(s.directive ? { directive: s.directive } : {}),
-  ...(s.why.length ? { why: s.why } : {}),
+  ...(s.whyText ? { why: s.whyText } : {}),
   ...(s.outcome ? { outcome: s.outcome } : {}),
   ...(s.signal ? { signal: s.signal } : {}),
-  ...(s.nonGoals.length ? { not: s.nonGoals } : {}),
+  ...(s.notText ? { not: s.notText } : {}),
   ...(s.assumed ? { assumed: s.assumed } : {}),
   ...(s.horizon ? { horizon: s.horizon } : {}),
   ...(s.review ? { review: s.review } : {}),
-  ...(s.alternatives.length ? { alternatives: s.alternatives } : {}),
+  ...(s.alternativesText ? { alternatives: s.alternativesText } : {}),
 });
 
 const goalOf = (team: Team, goal: ProjectItem): SnapshotGoal => {
@@ -110,7 +110,7 @@ const goalOf = (team: Team, goal: ProjectItem): SnapshotGoal => {
     ...(goal.status === 'done' && goal.doneAt ? { doneAt: goal.doneAt } : {}),
     ...(spec ? { specVersion: spec.version } : {}),
     ...(state === 'proposed' || state === 'approved' ? { specState: state } : {}),
-    criteria: (parsed?.criteria ?? []).map(c => ({ id: c.id, ...(c.check ? { kind: c.check } : {}), by: c.by, text: c.text, ...(c.how ? { how: c.how } : {}), ...(c.quote ? { quote: c.quote } : {}) })),
+    criteria: (parsed?.criteria ?? []).map(c => ({ id: c.id, ...(c.check ? { kind: c.check } : {}), by: c.by, text: c.text, ...(c.how ? { how: c.how } : {}), ...(c.quote ? { quote: c.quote } : {}), ...(c.mark ? { status: c.mark } : {}) })),
     ...(parsed ? { spec: specOf(parsed) } : {}),
     questions: (goalFileOf(project, goal.id)?.questions ?? []).map(q => ({
       id: q.id, key: q.key, text: q.text, proposed: q.proposed, status: q.status,

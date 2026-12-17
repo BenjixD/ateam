@@ -5,7 +5,7 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 - **Derived.** Nothing reads it back; delete it and it is written again at the next change. It is written atomically (a temporary file, then a rename), so a reader never sees half a file, and only when what it says changed: `generatedAt` alone does not make a rewrite.
 - **Versioned.** `schema` is `1`. A change that removes or re-types a field, or one that makes a reader of the old schema misread it, bumps it. Adding a field does not (a strict reader's schema is the one in this repo); neither does narrowing a list to what it should hold. Schema 1 got `teamRecords`, and `needsYou.decisions` and `needsYou.followUps` narrowed to what waits on the user: a reader of the first version shows less, and what it shows is right. A reader that finds another `schema` shows "unsupported team data" and reads nothing else (`readSnapshotFile` in `server/team/snapshotFile.ts` does that).
 - **Read it for the right team.** A reader follows one team: it takes the file in that team's folder and refuses one whose `team.id` is not that team's. A file without `teamRecords` was written before the split: the sidebar takes only its permissions and questions as waiting on the user, since its `needsYou.decisions` and `needsYou.followUps` are all the open ones.
-- **Goals.** Every goal of the project record, active and done, in record order; a reader lists the active ones and shows the done ones apart. The questions of a done goal and its budget cap are not read. There is **no verdict** on a criterion: the grades are in reviewers' reports and the spec's own words ("; met"), not in anything the plugin keeps, so a reader that shows a verdict must not guess one. A file written before `title`, `status`, `criteria`, `spec` and `questions` were added lacks them: a reader treats a goal without `status` as active, without `criteria` or `questions` as having none, and without `spec` as having no spec.
+- **Goals.** Every goal of the project record, active and done, in record order; a reader lists the active ones and shows the done ones apart. The questions of a done goal and its budget cap are not read. There is **no recorded verdict** on a criterion: grades are in reviewers' reports, not in anything the plugin keeps. `criteria[].status` is only the mark the orchestrator wrote at the end of the criterion's own text: show it as the spec's word, not as a grade. A file written before `title`, `status`, `criteria`, `spec` and `questions` were added lacks them: a reader treats a goal without `status` as active, without `criteria` or `questions` as having none, and without `spec` as having no spec.
 - **Absent, never null.** A field that is unknown or has nothing to say is left out. Times are ISO 8601 UTC.
 - **Types and checks.** The types are `server/team/snapshotFile.ts` (no imports: a package that runs elsewhere may copy or bundle it). `server/team/snapshotSchema.ts` is the same schema as a strict `zod` object. `test/team/snapshotFile.test.ts` fails when the writer's output, the types, the schema and the field table below disagree.
 - **Only the team's own records.** `trackedPRs` holds only URLs found in the team's records, never a search of the repository; see below.
@@ -52,19 +52,19 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
       "specVersion": 2,
       "specState": "approved",
       "criteria": [
-        { "id": "C1", "kind": "signal", "by": "approved", "text": "the snapshot lists the goals with a status", "how": "the drift test" },
+        { "id": "C1", "kind": "signal", "by": "approved", "text": "the snapshot lists the goals with a status; met", "how": "the drift test", "status": "met" },
         { "id": "C2", "kind": "human", "by": "user", "text": "a Goals section lists them", "quote": "a list of goals" }
       ],
       "spec": {
         "directive": "\"a list of goals as well in the sidebar\"",
-        "why": ["see the team without asking", "know what it aims at"],
+        "why": "see the team without asking -> know what it aims at",
         "outcome": "a Goals section",
         "signal": "open the sidebar",
-        "not": ["no goal editing"],
+        "not": "no goal editing; no PROJECT.md parsing",
         "assumed": "a goal stays on record when done",
         "horizon": "ongoing",
         "review": "PRs",
-        "alternatives": ["a dropdown"]
+        "alternatives": "(a) a dropdown; (b) a tab"
       },
       "questions": [{ "id": "Q1", "key": "scale", "text": "How many goals?", "proposed": "about ten", "status": "answered", "answer": "about ten" }]
     },
@@ -158,16 +158,17 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 | `goals[].criteria[].text` | string | Its whole sentence, as the spec says it. A row shortens it; the goal's dialog shows it whole. |
 | `goals[].criteria[].how` | string, optional | The test to run or what to look at (the spec's `how:`). |
 | `goals[].criteria[].quote` | string, optional | The user's own words that make it a `user` criterion. |
+| `goals[].criteria[].status` | `met` \| `unmet` \| `partial`, optional | The spec's own mark on the criterion, when the last `;` clause of its text starts with `met`, `unmet`, `not met` or `partial` (`...; met.`). The text is left whole, mark included. Not a grade the plugin records; absent when the spec has no mark. |
 | `goals[].spec` | object, optional | The sections of the goal's spec, for the goal's dialog; absent when it has no spec. Every part is optional: a spec may leave one out. |
 | `goals[].spec.directive` | string, optional | The user's words, whole (every message of it, quotes and all). Not cut: the spec itself is at most 4,000 characters, so the directive is bounded. |
-| `goals[].spec.why` | array of string, optional | The reasoning chain, one step each (`a -> b -> c`). |
+| `goals[].spec.why` | string, optional | The reasoning chain as written (`a -> b -> c`). |
 | `goals[].spec.outcome` | string, optional | The outcome. |
 | `goals[].spec.signal` | string, optional | What a human reads at a glance. |
-| `goals[].spec.not` | array of string, optional | What the goal does not cover, one item each. |
+| `goals[].spec.not` | string, optional | What the goal does not cover, as written. |
 | `goals[].spec.assumed` | string, optional | What is assumed. |
 | `goals[].spec.horizon` | string, optional | `one-off` or `ongoing`, as written. |
 | `goals[].spec.review` | string, optional | How the work is reviewed. |
-| `goals[].spec.alternatives` | array of string, optional | The other ways that would also reach the outcome. |
+| `goals[].spec.alternatives` | string, optional | The other ways that would also reach the outcome, as written. |
 | `goals[].questions` | array | The goal's whole question queue in order, whatever each one's status; empty when it has none. |
 | `goals[].questions[].id` | string | `Q<n>` within the goal. |
 | `goals[].questions[].key` | string | The question's key (`scale`, `other`, ...). |

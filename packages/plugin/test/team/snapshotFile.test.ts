@@ -29,7 +29,7 @@ const SPEC = [
   'Why: see the team without asking -> know what it aims at.',
   'Outcome: a Goals section. Signal: open the sidebar.',
   'Criteria:',
-  'C1 [signal; approved] the snapshot lists the goals with a status; how: the drift test.',
+  'C1 [signal; approved] the snapshot lists the goals with a status; met; how: the drift test.',
   'C2 [human; user "a list of goals"] a Goals section lists them, and a click expands one to its criteria with a very long sentence that goes on and on past the cap of one hundred and twenty characters.',
   'C3 [grader | draft] only this team.',
   'C4 the sidebar reads goals from snapshot.json only.',
@@ -199,7 +199,7 @@ describe('snapshot.json: what it holds', () => {
     expect(goals[0]).toMatchObject({ id: 'G1', title: 'Ship the sidebar.', specVersion: 2, specState: 'approved' });
     expect(goals[0].doneAt).toBeUndefined();
     expect(goals[0].criteria.map(c => [c.id, c.kind, c.by])).toEqual([['C1', 'signal', 'approved'], ['C2', 'human', 'user'], ['C3', 'grader', 'draft']]);
-    expect(goals[0].criteria[0]).toEqual({ id: 'C1', kind: 'signal', by: 'approved', text: 'the snapshot lists the goals with a status', how: 'the drift test' });
+    expect(goals[0].criteria[0]).toEqual({ id: 'C1', kind: 'signal', by: 'approved', text: 'the snapshot lists the goals with a status; met', how: 'the drift test', status: 'met' });
     expect(goals[0].criteria[1].text).toMatch(/^a Goals section lists them, .* one hundred and twenty characters$/);
     expect(goals[0].criteria[1].quote).toBe('a list of goals');
     expect(goals[1]).toEqual({ id: 'G2', text: 'Later', title: 'Later', status: 'active', criteria: [], questions: [] });
@@ -211,13 +211,13 @@ describe('snapshot.json: what it holds', () => {
     const [g1] = (await build()).goals;
     expect(g1!.spec).toEqual({
       directive: '"Show me goals\n\nand a popup for each" then: "in the dialog"',
-      why: ['see the team without asking', 'know what it aims at'],
+      why: 'see the team without asking -> know what it aims at',
       outcome: 'a Goals section',
       signal: 'open the sidebar',
-      not: ['no goal editing', 'no PROJECT.md parsing'],
+      not: 'no goal editing; no PROJECT.md parsing',
       horizon: 'ongoing',
       review: 'PRs',
-      alternatives: ['(a) a dropdown', '(b) a tab'],
+      alternatives: '(a) a dropdown; (b) a tab',
       assumed: 'a goal stays on record when done',
     });
     expect(g1!.questions.map(q => `${q.id} ${q.status}${q.answer ? ` ${q.answer}` : ''}`)).toEqual(['Q1 asked', 'Q2 open', 'Q3 answered x it is']);
@@ -240,8 +240,9 @@ describe('snapshot.json: what it holds', () => {
     expect(directive).toContain('instead of a dropdown for goals, can I click on each goal and it opens like a popup window in opencode that fully describes the goal?');
     expect(directive.length).toBeLessThan(4000);
     expect(g6.spec).toMatchObject({ horizon: 'ongoing', review: expect.stringMatching(/^PRs, approved by both reviewers/), assumed: expect.stringMatching(/^the OpenCode TUI plugin API offers a dialog/) });
-    expect(g6.spec!.why).toHaveLength(3);
-    expect(g6.spec!.not![0]).toBe('no posting outside the team');
+    expect(g6.spec!.why).toMatch(/ -> .* -> /);
+    expect(g6.spec!.not).toMatch(/^no posting outside the team; no live pane output; /);
+    expect(g6.criteria.map(c => c.status)).toEqual(['met', 'met', 'met', 'met', undefined, undefined, undefined]);
     expect(g6.criteria[5]).toMatchObject({ quote: expect.stringMatching(/^click on each goal and it opens like a popup window/), how: 'render test of the dialog, then the user\'s look' });
     expect(g6.questions).toEqual([{ id: 'Q1', key: 'scale', text: 'How big?', proposed: 'small', status: 'answered', answer: 'small' }]);
     expect(JSON.stringify(g6).length).toBeLessThan(9000);

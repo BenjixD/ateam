@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { parseSpecs, specSections } from '../../server/model/specParse';
+import { markOf, parseSpecs, specSections } from '../../server/model/specParse';
 
 const text = (name: string) => readFileSync(join(__dirname, '../fixtures/specs', name), 'utf8');
 const only = (name: string) => {
@@ -59,5 +59,22 @@ describe('the other spec forms still read', () => {
   test('a one-line spec (directive and signal) has no criteria and a blank line ends it', () => {
     const [spec] = parseSpecs('Spec G2 v1 (proposed)\nDirective: "Do it". Signal: it is done.\n\nUnrelated paragraph with Criteria: nothing');
     expect(spec).toMatchObject({ oneLine: true, criteria: [] });
+  });
+});
+
+describe('the mark a spec puts on a criterion', () => {
+  test('is the last ; clause when it starts with met, unmet, not met or partial; any other text has none', () => {
+    expect(markOf('member rows with state; met')).toBe('met');
+    expect(markOf('a click opens it; Met so far, must hold')).toBe('met');
+    expect(markOf('x; unmet')).toBe('unmet');
+    expect(markOf('x; not met: no test')).toBe('unmet');
+    expect(markOf('x; partially, the click is missing')).toBe('partial');
+    expect(markOf('tests met, live click pending')).toBeUndefined();
+    expect(markOf('must hold for the goal popup')).toBeUndefined();
+    expect(markOf('x; metrics are shown')).toBeUndefined();
+  });
+
+  test('G6 v7 of this team: C1 to C4 are met, the rest carry no mark', () => {
+    expect(only('G6-sidebar-v7.txt').criteria.map(c => c.mark)).toEqual(['met', 'met', 'met', 'met', undefined, undefined, undefined]);
   });
 });

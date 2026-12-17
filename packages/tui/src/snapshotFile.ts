@@ -68,23 +68,25 @@ export interface SnapshotCriterion {
   how?: string;
   /** The user's own words that make it a `user` criterion. */
   quote?: string;
+  /** The spec's own mark on it (`met`, `unmet`, `partial`) when its text ends with one ("...; met."); absent otherwise. Not a grade the plugin records. */
+  status?: 'met' | 'unmet' | 'partial';
 }
 
 /** What the goal's spec says, section by section, as the spec writes it. Every part is optional: a spec may leave one out. */
 export interface SnapshotGoalSpec {
   /** The user's words, whole (every message of it), quotes and all: no cap, the spec itself is at most 4,000 characters. */
   directive?: string;
-  /** The reasoning chain, one step each (`a -> b -> c`). */
-  why?: string[];
+  /** The reasoning chain as written (`a -> b -> c`). */
+  why?: string;
   outcome?: string;
   signal?: string;
-  /** What the goal does not cover, one item each. */
-  not?: string[];
+  /** What the goal does not cover, as written. */
+  not?: string;
   assumed?: string;
   horizon?: string;
   review?: string;
-  /** The other ways that would also reach the outcome, one each. */
-  alternatives?: string[];
+  /** The other ways that would also reach the outcome, as written. */
+  alternatives?: string;
 }
 
 /** One question of the goal's queue, whatever its status. */
