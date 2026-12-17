@@ -1,7 +1,7 @@
 // The team's `snapshot.json` as the sidebar uses it. The file's types and reader are the Paseo plugin's own (`snapshotFile.ts`, a
 // byte copy that a drift test keeps equal to `packages/plugin/server/team/snapshotFile.ts`); this module turns a file of schema 1
 // into the smaller shape the sections work from. The sidebar never parses STATE.md.
-import { readSnapshotFile, type SnapshotFile } from './snapshotFile';
+import { readSnapshotFile, type SnapshotFile, type SnapshotGoal } from './snapshotFile';
 
 export type MemberState = 'running' | 'idle' | 'blocked' | 'closed' | 'error' | 'unknown';
 
@@ -30,6 +30,20 @@ export interface TeamRecord {
   text: string;
 }
 
+export interface GoalCriterion {
+  id: string;
+  text: string;
+}
+
+export interface Goal {
+  id: string;
+  title: string;
+  status: 'active' | 'done';
+  /** The version of the goal's spec and whether it is approved or proposed; absent when it has no spec. */
+  spec?: { version: number; state?: 'approved' | 'proposed' };
+  criteria: GoalCriterion[];
+}
+
 export interface TrackedPR {
   url: string;
   repo: string;
@@ -51,6 +65,7 @@ export interface Snapshot {
   needsYou: NeedItem[];
   /** The team's own records: never part of `needsYou`. */
   records: { decisions: TeamRecord[]; followUps: TeamRecord[] };
+  goals: Goal[];
   trackedPRs: TrackedPR[];
   spend?: Spend;
 }
@@ -82,6 +97,16 @@ function adaptMember(member: SnapshotFile['members'][number]): SnapshotMember {
   };
 }
 
+function adaptGoal(goal: SnapshotGoal): Goal {
+  return {
+    id: goal.id,
+    title: goal.title || goal.text,
+    status: goal.status === 'done' ? 'done' : 'active',
+    spec: goal.specVersion === undefined ? undefined : { version: goal.specVersion, state: goal.specState },
+    criteria: (goal.criteria ?? []).map(criterion => ({ id: criterion.id, text: criterion.text })),
+  };
+}
+
 export function adaptSnapshot(file: SnapshotFile): Snapshot {
   const needs = file.needsYou;
   const cost = file.cost;
@@ -101,6 +126,7 @@ export function adaptSnapshot(file: SnapshotFile): Snapshot {
       decisions: (file.teamRecords?.decisions ?? []).map(item => ({ id: item.id, text: item.text })),
       followUps: (file.teamRecords?.followUps ?? []).map(item => ({ id: item.id, text: item.text })),
     },
+    goals: (file.goals ?? []).map(adaptGoal),
     trackedPRs: (file.trackedPRs ?? []).map(pr => ({ url: pr.url, repo: pr.repo, number: pr.number, member: pr.member })),
     spend: cost?.totalUsd === undefined ? undefined : { total: cost.totalUsd, cap: cost.budget?.usd },
   };
