@@ -181,9 +181,13 @@ export async function watchAlwaysOn(deps: WatchDeps, teams: AlwaysOnTeam[], opti
   for (const team of teams) {
     const state = await agentState(deps.exec, deps.paseo, team.agentId, limits.inspectMs);
     if (state === 'unknown') {
-      deps.log(`always-on ${team.team}: Paseo's answer about ${team.agentId} could not be read; left alone`);
-      outcome.failed.push(team.team);
-      continue;
+      // Not knowing is no reason to repair, unless every binding was lost anyway: then the known agent id is reopened.
+      if (!force) {
+        deps.log(`always-on ${team.team}: Paseo's answer about ${team.agentId} could not be read; left alone`);
+        outcome.failed.push(team.team);
+        continue;
+      }
+      deps.log(`always-on ${team.team}: Paseo's answer about ${team.agentId} could not be read, but the bindings were lost: reopening it anyway`);
     }
     const down = state === 'closed' || state === 'error' || state === 'archived' || state === 'missing';
     const toolless = !down && !hasTools(team);

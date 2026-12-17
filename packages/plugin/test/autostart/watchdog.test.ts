@@ -128,6 +128,20 @@ describe('the watchdog: always-on teams', () => {
     expect(m.calls.filter(c => /reload|attach/.test(c))).toEqual([]);
   });
 
+  test('an unreadable Paseo answer is reopened anyway when a server was started (every binding was lost), never otherwise', async () => {
+    const silent = (m: ReturnType<typeof machine>): RunDeps['exec'] => async (file, args, o) => (args[0] === 'agent' && args[1] === 'inspect' ? { code: null, stdout: '', stderr: '', timedOut: true } : m.exec(file, args, o));
+    const team = teamAt(root, 'watch', 'ag_w');
+    const down = machine({ opencode: false, agents: { ag_w: 'idle' } });
+    const outcome = await runAutostart(base(down, [team], { exec: silent(down), attach: async t => { down.calls.push(`team attach ${t}`); giveTools(team, down.tick.now + 1); return { ok: true, detail: 'ok' }; } }));
+    expect(down.calls.filter(c => /agent reload|attach/.test(c))).toEqual(['paseo agent reload ag_w', 'team attach watch']);
+    expect(outcome.alwaysOn).toMatchObject({ repaired: ['watch'], failed: [] });
+
+    const up = machine({ opencode: true, agents: { ag_w: 'idle' } });
+    const quiet = await runAutostart(base(up, [team], { exec: silent(up) }));
+    expect(up.calls.filter(c => /agent reload|attach/.test(c))).toEqual([]);
+    expect(quiet.alwaysOn.failed).toEqual(['watch']);
+  });
+
   test('normal teams are unchanged: reopened only when a server was started, never by the watchdog', async () => {
     const up = machine({ opencode: true, agents: { ag_n: 'closed' } });
     const normal = [{ team: 'n', agentId: 'ag_n' }];
