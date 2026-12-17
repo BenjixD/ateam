@@ -24,7 +24,8 @@ import { gradeGoalSpec, passed, renderChecks } from '../scenarios/goal-spec/grad
 
 const run = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
-const root = resolve(here, '..', '..');
+/** The plugin folder: two levels up from eval/live/, one from the bundle in eval-dist/. */
+const root = [resolve(here, '..', '..'), resolve(here, '..')].find(dir => existsSync(join(dir, 'eval', 'scenarios', 'goal-spec'))) ?? process.cwd();
 const scenario = join(root, 'eval', 'scenarios', 'goal-spec');
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 const render = (text: string, values: Record<string, string>) => text.replace(/@@([A-Z_]+)@@/g, (whole, key: string) => values[key] ?? whole);
