@@ -61,7 +61,14 @@ const started = await startTeam(client, { directory: repo, name: project, templa
 
 const answered = new Set<string>();
 let stopped = false;
-const agentsOfTeam = async () => ((await client.agents.list({ filter: { includeArchived: false } } as never)) as any).entries.map((e: any) => e.agent).filter((a: any) => a.workspaceId === started.workspaceId);
+/** The daemon may drop the socket for a moment (the client reconnects): try again instead of ending the run. */
+const agentsOfTeam = async (): Promise<any[]> => {
+  for (let attempt = 0; ; attempt++) {
+    try { return ((await client.agents.list({ filter: { includeArchived: false } } as never)) as any).entries.map((e: any) => e.agent).filter((a: any) => a.workspaceId === started.workspaceId); }
+    catch (error) { if (attempt >= 20) throw error; await sleep(3000); }
+  }
+};
+process.on('unhandledRejection', error => console.log(`   (ignored while the connection was down: ${(error as Error)?.message ?? error})`));
 /** The "user" allows every permission request and is otherwise silent. */
 const allower = (async () => {
   while (!stopped) {
