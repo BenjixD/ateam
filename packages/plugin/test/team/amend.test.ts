@@ -267,7 +267,7 @@ describe('amend_team', () => {
 
     test('a retired member is not replaced without the user: retired is not a failure', async () => {
       store.update('big-change', t => { t.members = t.members.filter(m => m.label !== 'reviewer'); t.charter!.members.find(m => m.id === 'reviewer')!.state = 'retired'; });
-      rejected(await call([swap], approved, { verify: 'its agent is closed' }));
+      refused(await call([swap], approved, { verify: 'its agent is closed' }));
       expect(replaced).toEqual([]);
     });
 
