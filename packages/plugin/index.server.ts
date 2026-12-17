@@ -62,7 +62,7 @@ export default function contribute(server: PluginServerContext) {
   const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, wake: { mode: async () => (await read()).wakeOrchestrator, notify: async ({ agentId, title, body, key }) => { await server.notifications.send({ title, body, key, open: { type: 'agent', agentId } }); } }, wakeState: new WakeState(id => store.folder(id)), cursors: new CursorStore(id => store.folder(id)), log, onSent: event => { nameForTask(namer, event); health.taskSent(event.paseo, event.team.id); state.touch(event.paseo, event.team.id); }, onUnreachable: ({ paseo, team, from, to, taskId, reason }) => { void health.unreachable(paseo, team.id, to, { from, taskId, reason }); }, onCompleted: ({ team, label, message }) => { retirer.noteCompleted(team, label, message); state.touch(undefined, team.id); } });
   const metrics = new Metrics({ store, tasks, identity, tokens: opencodeTokens(), log });
   state = new TeamState({ store, tasks, notes, metrics, notices, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
-  const touched = (paseo: Parameters<TeamState['touch']>[0], agent: { metadata?: unknown }) => { const meta = readTeamMeta(agent.metadata as never); if (meta) state.touch(paseo, store.idOf(meta.teamId)); };
+  const touched = (paseo: Parameters<TeamState['touch']>[0], agent: { id?: string; metadata?: unknown }) => { const meta = readTeamMeta(agent.metadata as never); if (meta) state.touch(paseo, store.idOf(meta.teamId)); if (agent.id) plugin.onTeamHook({ id: agent.id, metadata: agent.metadata }); };
   const permissions = new PermissionPolicy({ store, identity, notices, log });
   const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
   const watcher = new RemoteWatcher({ store, tasks, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log });
@@ -83,6 +83,9 @@ export default function contribute(server: PluginServerContext) {
     orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval), amendTeamTool(store, { replace: (paseo, team, label, why, origin) => health.replaceNow(paseo, team, label, why, { strictModel: true, origin }), verify: async (paseo, team, label) => { const entry = team.members.find(m => m.label === label); return entry ? (await health.inspect(paseo, team.id, entry))?.reason : undefined; }, impliedApproval: async () => (await read()).impliedApproval }, identity), launchMemberTool(launchDeps), agentCardTool(tasks), teamStateTool(store, state, notes, identity), projectUpdateTool(store, identity), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
     log,
   });
+
+  // A session that opened before the tools record existed has none: it is written now, and again on any hook.
+  plugin.refreshAllToolsRecords();
 
   const install = async () => {
     const dir = await folder();
@@ -117,6 +120,7 @@ export default function contribute(server: PluginServerContext) {
 
   server.addHook('agent.turn.before', async ({ agent }, { paseo }) => {
     // First, and waited for (the baseline of the agent's tokens is read once): tokens a fast turn makes are not taken for the baseline.
+    plugin.onTeamHook(agent);
     await safely('metrics', () => metrics.turnStarted(paseo, agent));
     await safely('agent.turn.before', async () => tasks.turnBefore(agent));
     // After a restart of this daemon, an orchestrator with unread task updates is woken again, once any hook gives the plugin a client.

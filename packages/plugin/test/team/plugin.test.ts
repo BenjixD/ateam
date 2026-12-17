@@ -10,6 +10,7 @@ import { TeamPlugin, type PluginSettingsValues } from '../../server/team/plugin'
 import { TeamStore } from '../../server/team/store';
 import { approveTeamTool } from '../../server/team/tools';
 import { WindowManager, type CliRunner } from '../../server/team/windows';
+import { readToolsRecord, TOOLS_FILE } from '../../server/autostart/watchdog';
 import { fakePaseo, hookAgent, type FakePaseo } from '../helpers/fakes';
 
 let root: string;
@@ -442,5 +443,39 @@ describe('the team a first agent makes (ensureTeam)', () => {
     plugin = new TeamPlugin({ ...(plugin as unknown as { deps: ConstructorParameters<typeof TeamPlugin>[0] }).deps, store: new TeamStore(join(root, 'teams'), undefined, { lockWaitMs: 20, sleep: () => undefined }) });
     await expect(ensure()).rejects.toThrow('is being changed by something else');
     expect(store.get(id)).toBeUndefined();
+  });
+});
+
+describe('the orchestrator tools record outside a session open (a session that opened before the record existed)', () => {
+  const orchestratorMeta = { team: { id: 'Big change', label: 'orchestrator' } };
+  const folder = () => store.folder('big-change');
+  beforeEach(async () => {
+    await plugin.onCreateAfter(member('o1', 'opencode', 'orchestrator'), paseo.api);
+  });
+
+  test('plugin load writes the record for a live team that has none', () => {
+    expect(readToolsRecord(folder())).toBeUndefined();
+    plugin.refreshAllToolsRecords();
+    expect(readToolsRecord(folder())).toMatchObject({ agentId: 'o1', tools: ['task_send', 'approve_team'] });
+  });
+
+  test('a hook of the orchestrator writes it, a hook of another member or an ended team does not', () => {
+    plugin.onTeamHook({ id: 'w9', metadata: { team: { id: 'Big change', label: 'coder-1' } } });
+    expect(readToolsRecord(folder())).toBeUndefined();
+    plugin.onTeamHook({ id: 'o1', metadata: orchestratorMeta });
+    expect(readToolsRecord(folder())?.agentId).toBe('o1');
+    rmSync(join(folder(), TOOLS_FILE));
+    store.update('big-change', team => { team.endedAt = '2026-12-14T10:00:00.000Z'; });
+    plugin.refreshAllToolsRecords();
+    expect(readToolsRecord(folder())).toBeUndefined();
+  });
+
+  test('an equal record is left alone (its time stays the last open); a record with other tools is corrected', () => {
+    writeFileSync(join(folder(), TOOLS_FILE), JSON.stringify({ agentId: 'o1', at: '2026-01-01T00:00:00.000Z', tools: ['approve_team', 'task_send'] }));
+    plugin.onTeamHook({ id: 'o1', metadata: orchestratorMeta });
+    expect(readToolsRecord(folder())?.at).toBe('2026-01-01T00:00:00.000Z');
+    writeFileSync(join(folder(), TOOLS_FILE), JSON.stringify({ agentId: 'o1', at: '2026-01-01T00:00:00.000Z', tools: ['read'] }));
+    plugin.onTeamHook({ id: 'o1', metadata: orchestratorMeta });
+    expect(readToolsRecord(folder())).toMatchObject({ at: '2026-12-14T10:00:00.000Z', tools: ['task_send', 'approve_team'] });
   });
 });

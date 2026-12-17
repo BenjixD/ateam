@@ -15,7 +15,7 @@ import type { PolicyProvider } from './policy';
 import { baseProvider, ensureTeamProviders, isOpencode, toTeamProvider } from './providers';
 import { approvalSetup, needsStrictSetup } from './setup';
 import type { Retirer } from './retire';
-import { writeToolsRecord } from '../autostart/watchdog';
+import { readToolsRecord, writeToolsRecord } from '../autostart/watchdog';
 import type { WindowManager } from './windows';
 
 export interface PluginSettingsValues {
@@ -281,10 +281,7 @@ export class TeamPlugin {
       adopted: isOrchestrator && Boolean(team?.orchestrator),
       templatesDir: await this.deps.templatesDir(),
     });
-    const tools = [
-      ...(this.deps.memberTools?.() ?? []),
-      ...(isOrchestrator ? this.deps.orchestratorTools({ templatesDir: this.deps.templatesDir }) : []),
-    ];
+    const tools = this.toolsFor(isOrchestrator);
     // The autostart watchdog reads this to know an always-on orchestrator has its team tools after a reopen.
     if (isOrchestrator && team) writeToolsRecord(this.deps.store.folder(team.id), request.agentId, tools.map(t => t.name));
     return {
@@ -292,6 +289,47 @@ export class TeamPlugin {
       appendSystemPrompt: [...(request.appendSystemPrompt ?? []), prompt],
       tools: [...request.tools.filter(t => !tools.some(own => own.name === t.name)), ...tools],
     };
+  }
+
+  private toolsFor(orchestrator: boolean) {
+    return [
+      ...(this.deps.memberTools?.() ?? []),
+      ...(orchestrator ? this.deps.orchestratorTools({ templatesDir: this.deps.templatesDir }) : []),
+    ];
+  }
+
+  /**
+   * Makes sure the orchestrator of `team` has a tools record, for a session that opened before the record existed (or whose record was
+   * lost): written on plugin load and on any team hook, but only when it is missing or names other tools or another agent. An equal
+   * record is left as it is, so its `at` stays the time of the last open, which is what the watchdog checks after a reopen.
+   */
+  refreshToolsRecord(team: Team | undefined, agentId?: string): void {
+    const orchestrator = team ? orchestratorOf(team)?.agentId : undefined;
+    if (!team || !orchestrator || team.endedAt || (agentId !== undefined && agentId !== orchestrator)) return;
+    const folder = this.deps.store.folder(team.id);
+    const names = this.toolsFor(true).map(t => t.name);
+    const record = readToolsRecord(folder);
+    if (record && record.agentId === orchestrator && names.length === record.tools.length && names.every(name => record.tools.includes(name))) return;
+    writeToolsRecord(folder, orchestrator, names, this.deps.now?.());
+  }
+
+  /** On plugin load: every live team's orchestrator gets its record, whenever its session opened. */
+  refreshAllToolsRecords(): void {
+    try {
+      for (const team of this.deps.store.list()) this.refreshToolsRecord(team);
+    } catch (error) {
+      this.log(`tools record refresh failed: ${(error as Error).message}`);
+    }
+  }
+
+  /** On any hook of a team's agent: the record of the team's orchestrator, when that is the agent. */
+  onTeamHook(agent: { id: string; metadata?: unknown }): void {
+    try {
+      const meta = readTeamMeta(agent.metadata as Record<string, JsonValue> | undefined);
+      if (meta) this.refreshToolsRecord(this.deps.store.get(this.deps.store.idOf(meta.teamId)), agent.id);
+    } catch (error) {
+      this.log(`tools record refresh failed: ${(error as Error).message}`);
+    }
   }
 
   /** The first open of a spawned orchestrator: the team has no orchestrator yet, so this agent is recorded as it. */
