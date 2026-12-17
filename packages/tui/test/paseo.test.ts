@@ -29,8 +29,8 @@ describe('the Paseo dot: judge', () => {
   it('green: the agent is idle or running and the tools record lists task_send', () => {
     for (const status of ['idle', 'running']) expect(judge(inspect(status), AGENT, record)).toMatchObject({ ok: true, label: 'connected' });
   });
-  it('green without a tools record (a plugin from before it was written)', () => {
-    expect(judge(inspect('idle'), AGENT, undefined).ok).toBe(true);
+  it('red without a tools record: the team tools are not shown present', () => {
+    expect(judge(inspect('idle'), AGENT, undefined)).toMatchObject({ ok: false, label: 'no record' });
   });
   it('red: closed, error, archived, unreachable, not found', () => {
     expect(judge(inspect('closed'), AGENT, record)).toMatchObject({ ok: false, label: 'closed' });
@@ -55,7 +55,7 @@ describe('the Paseo dot: probe reads the agent and the team folder, not snapshot
   });
   it('a broken record file reads as none; a team without an agent id is red without a call', async () => {
     const run: Run = async () => inspect('idle');
-    expect((await probe(teamAt(folder('{broken')), run, 'paseo')).ok).toBe(true);
+    expect(await probe(teamAt(folder('{broken')), run, 'paseo')).toMatchObject({ ok: false, label: 'no record' });
     const never: Run = async () => { throw new Error('no call expected'); };
     expect(await probe(teamAt(folder(), null), never, 'paseo')).toMatchObject({ ok: false, label: 'not bound' });
   });
@@ -63,6 +63,7 @@ describe('the Paseo dot: probe reads the agent and the team folder, not snapshot
 
 describe('the Paseo row: text capture of both dots, within 36 columns', () => {
   const green = judge(inspect('idle'), AGENT, record);
+  const norecord = judge(inspect('idle'), AGENT, undefined);
   const red = judge(inspect('closed'), AGENT, record);
   it('green', () => {
     const row = paseoRow(green);
@@ -73,6 +74,10 @@ describe('the Paseo row: text capture of both dots, within 36 columns', () => {
     expect(paseoRow(red)).toMatchObject({ glyph: '●', tone: 'bad', right: 'closed' });
     expect(capture(red)).toEqual(['● Paseo                       closed', `  the orchestrator ${AGENT} is closed`, '  click to reconnect']);
   });
+  it('red: no tools record', () => {
+    expect(paseoRow(norecord)).toMatchObject({ tone: 'bad', right: 'no record' });
+    expect(capture(norecord)[2]).toBe('  click to reconnect');
+  });
   it('checking, reconnecting, and the last outcome', () => {
     expect(capture(undefined)).toEqual(['◌ Paseo                    checking…']);
     expect(capture(red, 'reconnecting…')).toEqual(['◌ Paseo                reconnecting…']);
@@ -80,7 +85,7 @@ describe('the Paseo row: text capture of both dots, within 36 columns', () => {
     expect(paseoNotes(red, undefined, { ok: false, text: 'still closed', recovered: false })[0]).toEqual({ text: 'still closed', tone: 'bad' });
   });
   it('every row fits 36 columns', () => {
-    for (const state of [green, red, undefined]) expect(capture(state)[0].length).toBeLessThanOrEqual(ROW_WIDTH);
+    for (const state of [green, red, norecord, undefined]) expect(capture(state)[0].length).toBeLessThanOrEqual(ROW_WIDTH);
   });
 });
 
@@ -145,13 +150,27 @@ describe('the monitor', () => {
     const stop = monitor.watch(SESSION, teamAt(folder(record)));
     await monitor.check(SESSION);
     expect(monitor.get(SESSION).state).toMatchObject({ ok: false, label: 'closed' });
-    const result = await monitor.reconnect(SESSION, async () => true);
+    const result = await monitor.reconnect(SESSION, async () => true, async () => true);
     expect(result?.ok).toBe(true);
     expect(monitor.get(SESSION).state).toMatchObject({ ok: true, label: 'connected' });
     expect(monitor.get(SESSION).busy).toBeUndefined();
     expect(seen).toContain('reconnecting…');
     expect(calls).toContain('agent-teams team attach');
     stop();
+  });
+  it('the first confirm declined: no attach command runs, and nothing changes', async () => {
+    const calls: string[] = [];
+    const run: Run = async (file, args) => { calls.push(`${file} ${args.join(' ')}`); return inspect('closed'); };
+    const monitor = new PaseoMonitor({ run, background: false });
+    monitor.watch(SESSION, teamAt(folder(record)));
+    await monitor.check(SESSION);
+    calls.length = 0;
+    const asked: string[] = [];
+    expect(await monitor.reconnect(SESSION, async () => { asked.push('start'); return false; }, async () => { asked.push('recover'); return true; })).toBeUndefined();
+    expect(asked).toEqual(['start']);
+    expect(calls).toEqual([]);
+    expect(monitor.get(SESSION).busy).toBeUndefined();
+    expect(monitor.get(SESSION).last).toBeUndefined();
   });
   it('a session that is not watched is not probed', async () => {
     const monitor = new PaseoMonitor({ run: async () => { throw new Error('no call'); }, background: false });

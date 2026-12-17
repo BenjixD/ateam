@@ -3,9 +3,10 @@
 // The signal is read directly, not from snapshot.json (which is written by the plugin's server side, the very thing that may be down):
 //   1. `paseo agent inspect <orchestrator agent> --json`: the agent must exist, not be archived, and be idle or running.
 //      A closed, errored, archived or unknown agent, a daemon that is down or a `paseo` that does not run, is red.
-//   2. `orchestrator-tools.json` in the team folder, which the plugin writes whenever the session opens (agent id, tool names): if it
-//      is there it must name this agent and list `task_send`. A missing file is accepted (a plugin from before it was written).
-// Green needs both. What it cannot see is a binding lost after the last open (an opencode server restart); the watchdog reopens those.
+//   2. `orchestrator-tools.json` in the team folder, which the plugin writes whenever the session opens (agent id, tool names): it
+//      must be there, name this agent and list `task_send`. A missing or unreadable file is red ("no record"): the team tools are not shown present.
+// Green needs both. A record can still be stale: a binding lost after the last open (an opencode server restart) leaves the old record
+// in place, so the dot can be green until the watchdog's repair reopens the session and writes a new one. Not visible from here.
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -69,10 +70,11 @@ export function judge(inspected: Ran, agentId: string, record: { agentId?: strin
   if (info.Archived === true) return { ok: false, label: 'archived', detail: `the orchestrator ${agentId} is archived` };
   const status = String(info.Status ?? 'unknown');
   if (status !== 'idle' && status !== 'running') return { ok: false, label: status, detail: `the orchestrator ${agentId} is ${status}` };
-  if (record && (record.agentId !== agentId || !Array.isArray(record.tools) || !record.tools.includes(TEAM_TOOL))) {
+  if (!record) return { ok: false, label: 'no record', detail: `${TOOLS_FILE} is missing or unreadable: the team tools are not shown present (the plugin writes it when the session opens)` };
+  if (record.agentId !== agentId || !Array.isArray(record.tools) || !record.tools.includes(TEAM_TOOL)) {
     return { ok: false, label: 'no tools', detail: `the session opened without the team tools (${TOOLS_FILE} lacks ${TEAM_TOOL})` };
   }
-  return { ok: true, label: 'connected', detail: `bound to ${agentId}${record ? ', team tools present' : ''}` };
+  return { ok: true, label: 'connected', detail: `bound to ${agentId}, team tools present` };
 }
 
 export async function probe(team: TeamRef, runIt: Run, paseo: string): Promise<PaseoState> {
@@ -196,9 +198,10 @@ export class PaseoMonitor {
     return state;
   }
 
-  /** The reconnect, with the user's yes asked by the caller: `confirmRecover` only when `team attach` asks for `--recover`. */
-  async reconnect(sessionID: string, confirmRecover: (why: string) => Promise<boolean>): Promise<Reconnect | undefined> {
+  /** The reconnect: nothing runs unless `confirmStart` says yes; `confirmRecover` is asked only when `team attach` asks for `--recover`. */
+  async reconnect(sessionID: string, confirmStart: () => Promise<boolean>, confirmRecover: (why: string) => Promise<boolean>): Promise<Reconnect | undefined> {
     if (this.get(sessionID).busy) return undefined;
+    if (!(await confirmStart())) return undefined;
     const set = (patch: { busy?: string; last?: Reconnect }) => { this.states.set(sessionID, { ...this.get(sessionID), busy: undefined, ...patch }); this.emit(); };
     set({ busy: 'reconnecting…', last: undefined });
     let result: Reconnect;

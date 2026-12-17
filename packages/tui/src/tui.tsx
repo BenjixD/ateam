@@ -71,19 +71,21 @@ export default Plugin.define({
     const reconnect = async (sessionID: string) => {
       const link = paseo.get(sessionID);
       if (link.busy) return toast('Already reconnecting', 'info');
-      const yes = await context.ui.dialog.confirm({
-        title: 'Reconnect to Paseo',
-        message: link.state?.ok
-          ? 'Paseo looks connected. Run `agent-teams team attach` for this session anyway?'
-          : `${link.state?.detail ?? 'Paseo state unknown'}\n\nRun \`agent-teams team attach --session ${sessionID}\`?`,
-        label: { confirm: 'Reconnect', cancel: 'Cancel' },
-      });
-      if (!yes) return;
-      const result = await paseo.reconnect(sessionID, why => context.ui.dialog.confirm({
-        title: 'Recover the orchestrator?',
-        message: `${why}\n\n--recover archives this orchestrator's Paseo record and imports the session again. Do it?`,
-        label: { confirm: 'Recover', cancel: 'Leave it' },
-      }).then(answer => !!answer));
+      const result = await paseo.reconnect(
+        sessionID,
+        () => context.ui.dialog.confirm({
+          title: 'Reconnect to Paseo',
+          message: link.state?.ok
+            ? 'Paseo looks connected. Run `agent-teams team attach` for this session anyway?'
+            : `${link.state?.detail ?? 'Paseo state unknown'}\n\nRun \`agent-teams team attach --session ${sessionID}\`?`,
+          label: { confirm: 'Reconnect', cancel: 'Cancel' },
+        }).then(answer => !!answer),
+        why => context.ui.dialog.confirm({
+          title: 'Recover the orchestrator?',
+          message: `${why}\n\n--recover archives this orchestrator's Paseo record and imports the session again. Do it?`,
+          label: { confirm: 'Recover', cancel: 'Leave it' },
+        }).then(answer => !!answer),
+      );
       if (result) toast(result.ok ? 'Reconnected to Paseo' : `Reconnect failed: ${result.text}`, result.ok ? 'success' : 'error');
     };
     const copyId = (sessionID: string) => {
