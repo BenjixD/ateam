@@ -12,10 +12,10 @@ export function teamStateTool(store: TeamStore, state: TeamState, notes: TeamNot
     title: 'Team state',
     description: 'Orchestrator only. The team\'s state kept by the plugin: per member its agent status, task and state, worktree, branch, PR and last activity; the open decisions, the merge order and the follow-ups. Read it instead of git or your memory, at the start of a turn and after a compaction or restart. With no input it only reads. To record what only you know pass any of: decisions {add, resolve}, mergeOrder, followUps {add: [{text, for?}], done}, member {label, pr, keepOpen, note}. keepOpen stops a member that retires when done from retiring (retire_member still retires it).',
     input: z.object({
-      decisions: z.object({ add: z.array(z.string()).optional(), resolve: z.array(z.string()).optional().describe('Ids (D1) or texts') }).optional(),
+      decisions: z.object({ add: z.array(z.union([z.string(), z.object({ text: z.string(), needsUser: z.boolean().optional().describe('true only for a decision that waits on the user\'s answer: it is then in their "Needs you"') })])).optional(), resolve: z.array(z.string()).optional().describe('Ids (D1) or texts') }).optional(),
       mergeOrder: z.array(z.string()).optional().describe('PRs or branches, first to merge first; replaces the list'),
       followUps: z.object({
-        add: z.array(z.object({ text: z.string(), for: z.string().optional().describe('A member that is likely to get it: it will not retire until it is done') })).optional(),
+        add: z.array(z.object({ text: z.string(), for: z.string().optional().describe('A member that is likely to get it: it will not retire until it is done. "user": it waits on the user\'s answer or action, and is then in their "Needs you"; without it a follow-up is the team\'s own record') })).optional(),
         done: z.array(z.string()).optional().describe('Ids (F2) or texts'),
       }).optional(),
       member: z.object({

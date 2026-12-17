@@ -3,7 +3,7 @@
 The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/<team id>/`), beside `STATE.md`, every time it regenerates `STATE.md` (a moment after something in the team changed; never polled). It is for a reader that is not an agent: the orchestrator's sidebar. The sidebar reads this one file and does not parse `STATE.md` or `team.json`.
 
 - **Derived.** Nothing reads it back; delete it and it is written again at the next change. It is written atomically (a temporary file, then a rename), so a reader never sees half a file, and only when what it says changed: `generatedAt` alone does not make a rewrite.
-- **Versioned.** `schema` is `1`. A change that removes or re-types a field, or changes what one means, bumps it. Adding an optional field does not. A reader that finds another `schema` shows "unsupported team data" and reads nothing else (`readSnapshotFile` in `server/team/snapshotFile.ts` does that).
+- **Versioned.** `schema` is `1`. A change that removes or re-types a field, or one that makes a reader of the old schema misread it, bumps it. Adding a field does not (a strict reader's schema is the one in this repo); neither does narrowing a list to what it should hold. Schema 1 got `teamRecords`, and `needsYou.decisions` and `needsYou.followUps` narrowed to what waits on the user: a reader of the first version shows less, and what it shows is right. A reader that finds another `schema` shows "unsupported team data" and reads nothing else (`readSnapshotFile` in `server/team/snapshotFile.ts` does that).
 - **Absent, never null.** A field that is unknown or has nothing to say is left out. Times are ISO 8601 UTC.
 - **Types and checks.** The types are `server/team/snapshotFile.ts` (no imports: a package that runs elsewhere may copy or bundle it). `server/team/snapshotSchema.ts` is the same schema as a strict `zod` object. `test/team/snapshotFile.test.ts` fails when the writer's output, the types, the schema and the field table below disagree.
 - **Only the team's own records.** `trackedPRs` holds only URLs found in the team's records, never a search of the repository; see below.
@@ -33,8 +33,12 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
   "trackedPRs": [{ "url": "https://github.com/o/r/pull/50", "repo": "o/r", "number": 50, "member": "coder-1", "source": "artifact", "taskId": "T-178" }],
   "needsYou": {
     "permissions": [{ "member": "coder-2", "text": "coder-2: bash: git push --force" }],
-    "decisions": [{ "id": "D1", "text": "Which model for the reviewer?", "at": "2026-12-17T09:00:00.000Z" }],
+    "decisions": [{ "id": "D3", "text": "Merge #50 before #51?", "at": "2026-12-17T09:10:00.000Z" }],
     "questions": [{ "goal": "G1", "id": "Q1", "text": "Can a failed run lose work?", "proposed": "No", "cost": "high", "needAt": "T-12", "status": "asked" }],
+    "followUps": [{ "id": "F4", "text": "Tell me when the sidebar looks right", "for": "user", "at": "2026-12-17T09:40:00.000Z" }]
+  },
+  "teamRecords": {
+    "decisions": [{ "id": "D1", "text": "Which model for the reviewer?", "at": "2026-12-17T09:00:00.000Z" }],
     "followUps": [{ "id": "F2", "text": "Rebase #46", "for": "coder-2", "at": "2026-12-17T09:30:00.000Z" }]
   },
   "goals": [{ "id": "G1", "text": "Ship the sidebar. Budget: $40" }],
@@ -80,11 +84,11 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 | `trackedPRs[].member` | string | The member it belongs to: the one the orchestrator recorded it for, else the one whose task artifact carries it, else the one whose task text names it first. |
 | `trackedPRs[].source` | `recorded` \| `artifact` \| `message` | Which of those it was found in. |
 | `trackedPRs[].taskId` | string, optional | The task that carries it (not for `recorded`). |
-| `needsYou` | object | What waits for the user. |
+| `needsYou` | object | Only what waits on the user's answer or action. Nothing in it is the team's own business: those records are in `teamRecords`. |
 | `needsYou.permissions` | array | Permission requests a member waits on, that the orchestrator has not yet been told about: the notice is kept until the orchestrator reads it, then it is gone from here. |
 | `needsYou.permissions[].member` | string, optional | The member that waits. |
 | `needsYou.permissions[].text` | string | What it asked for, one line. |
-| `needsYou.decisions` | array | The decisions the orchestrator recorded and has not closed. |
+| `needsYou.decisions` | array | The open decisions the orchestrator marked as waiting on the user (`decisions.add` with `needsUser: true` in `team_state`). |
 | `needsYou.decisions[].id` | string | `D<n>`. |
 | `needsYou.decisions[].text` | string | The decision. |
 | `needsYou.decisions[].at` | string | When it was recorded. |
@@ -96,11 +100,21 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 | `needsYou.questions[].cost` | `high` \| `med` \| `low` | What a wrong answer costs. |
 | `needsYou.questions[].needAt` | string, optional | The task or step that depends on the answer. |
 | `needsYou.questions[].status` | `open` \| `asked` | `open`: queued. `asked`: put to the user, no answer yet. |
-| `needsYou.followUps` | array | The follow-ups the orchestrator recorded and has not closed. |
+| `needsYou.followUps` | array | The open follow-ups the orchestrator marked `for: "user"` in `team_state`. |
 | `needsYou.followUps[].id` | string | `F<n>`. |
 | `needsYou.followUps[].text` | string | The follow-up. |
-| `needsYou.followUps[].for` | string, optional | The member it is for. |
+| `needsYou.followUps[].for` | string, optional | Always `user` here. |
 | `needsYou.followUps[].at` | string | When it was recorded. |
+| `teamRecords` | object | The team's own open records: standing rules, choices made, follow-ups for members. They do not wait on the user; the sidebar shows them apart and collapsed. |
+| `teamRecords.decisions` | array | The open decisions not marked `needsUser`. |
+| `teamRecords.decisions[].id` | string | `D<n>`. |
+| `teamRecords.decisions[].text` | string | The decision. |
+| `teamRecords.decisions[].at` | string | When it was recorded. |
+| `teamRecords.followUps` | array | The open follow-ups not marked `for: "user"`: those for a member, and those for no one. |
+| `teamRecords.followUps[].id` | string | `F<n>`. |
+| `teamRecords.followUps[].text` | string | The follow-up. |
+| `teamRecords.followUps[].for` | string, optional | The member it is for. |
+| `teamRecords.followUps[].at` | string | When it was recorded. |
 | `goals` | array | The project's goals. |
 | `goals[].id` | string | `G<n>`. |
 | `goals[].text` | string | The goal. |
@@ -141,7 +155,8 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 
 - **Members.** The roster and the charter, the task store (the current task, its open count), Paseo (the agent status), the pane the plugin opened.
 - **trackedPRs.** For each member, the PR the orchestrator recorded (`team_state`, `member.pr`), the PR URLs in the artifacts of its tasks, and those in the text of its tasks. A URL several members name is listed once, under the member with the strongest claim: a reviewer whose task text names the coder's PR does not get it. Nothing else is consulted: no `gh`, no repository listing, no follow-up or decision text.
-- **needsYou.** The notices waiting for the orchestrator (`[permission]` ones), the decisions and follow-ups of `state.json`, the queued and asked questions of each goal in `team.json`.
+- **needsYou.** The notices waiting for the orchestrator (`[permission]` ones), the decisions and follow-ups of `state.json` that the orchestrator marked for the user, the queued and asked questions of each goal in `team.json`. Nothing is listed because it is open: a decision or follow-up waits on the user only when the orchestrator says so (`decisions.add: [{ text, needsUser: true }]`, `followUps.add: [{ text, for: "user" }]`).
+- **teamRecords.** The other open decisions and follow-ups of `state.json`.
 - **cost.** `metrics.jsonl`, folded as `team_state` shows it. No estimate is made: a member without a measured turn is absent.
 - **cost.budget.** A goal records a cap by saying it in its text or spec, in a line such as `Budget: $40` (or `spend cap`, `cost cap`). The first goal that does is the one; no goal, no `budget`.
 - **Known limit.** `needsYou.permissions` lists a request until the orchestrator reads its notice, because that is the only record the plugin keeps of it; a request the user has not answered by then is no longer listed. A durable record of open requests would be a later change.

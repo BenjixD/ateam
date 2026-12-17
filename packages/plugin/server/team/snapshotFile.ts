@@ -46,13 +46,25 @@ export interface SnapshotPr {
   taskId?: string;
 }
 
+export type SnapshotDecision = { id: string; text: string; at: string };
+export type SnapshotFollowUp = { id: string; text: string; for?: string; at: string };
+
+/** Only what waits on the user's answer or action: nothing here is the team's own business. */
 export interface SnapshotNeedsYou {
   /** Permission requests a member waits on, that the orchestrator has not yet been told about (the notice is kept until it reads it). */
   permissions: Array<{ member?: string; text: string }>;
-  decisions: Array<{ id: string; text: string; at: string }>;
+  /** Open decisions the orchestrator marked as waiting on the user (`needsUser`). */
+  decisions: SnapshotDecision[];
   /** Questions of the goals' queues that wait for the user: queued (`open`) or asked and not yet answered. */
   questions: Array<{ goal: string; id: string; text: string; proposed: string; cost: SnapshotCost; needAt?: string; status: SnapshotQuestionStatus }>;
-  followUps: Array<{ id: string; text: string; for?: string; at: string }>;
+  /** Open follow-ups the orchestrator marked `for: "user"`. */
+  followUps: SnapshotFollowUp[];
+}
+
+/** The team's own open records (standing rules, choices made, follow-ups for members): not waiting on the user, shown apart and collapsed. */
+export interface SnapshotTeamRecords {
+  decisions: SnapshotDecision[];
+  followUps: SnapshotFollowUp[];
 }
 
 /** What a label has used, from the metrics. Only what was measured: `usd` is absent when no turn of it had a priced reading. */
@@ -80,6 +92,7 @@ export interface SnapshotFile {
   members: SnapshotMember[];
   trackedPRs: SnapshotPr[];
   needsYou: SnapshotNeedsYou;
+  teamRecords: SnapshotTeamRecords;
   goals: Array<{ id: string; text: string }>;
   mergeOrder: string[];
   cost: {

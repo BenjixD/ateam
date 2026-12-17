@@ -16,6 +16,9 @@ const usage = z.strictObject({
   partial: z.literal(true).optional(),
 });
 
+const decision = z.strictObject({ id: z.string(), text: z.string(), at: z.string() });
+const followUp = z.strictObject({ id: z.string(), text: z.string(), for: z.string().optional(), at: z.string() });
+
 export const snapshotSchema = z.strictObject({
   schema: z.literal(SNAPSHOT_SCHEMA),
   generatedAt: iso,
@@ -43,13 +46,14 @@ export const snapshotSchema = z.strictObject({
   })),
   needsYou: z.strictObject({
     permissions: z.array(z.strictObject({ member: z.string().optional(), text: z.string() })),
-    decisions: z.array(z.strictObject({ id: z.string(), text: z.string(), at: z.string() })),
+    decisions: z.array(decision),
     questions: z.array(z.strictObject({
       goal: z.string(), id: z.string(), text: z.string(), proposed: z.string(),
       cost: z.enum(['high', 'med', 'low']), needAt: z.string().optional(), status: z.enum(['open', 'asked']),
     })),
-    followUps: z.array(z.strictObject({ id: z.string(), text: z.string(), for: z.string().optional(), at: z.string() })),
+    followUps: z.array(followUp),
   }),
+  teamRecords: z.strictObject({ decisions: z.array(decision), followUps: z.array(followUp) }),
   goals: z.array(z.strictObject({ id: z.string(), text: z.string() })),
   mergeOrder: z.array(z.string()),
   cost: z.strictObject({

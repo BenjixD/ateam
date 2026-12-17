@@ -88,7 +88,7 @@ describe('snapshot.json: schema and writer cannot drift', () => {
   beforeEach(async () => {
     const [{ taskId }] = (await h.call('orchestrator', 'task_send', { to: 'coder', message: 'Build the snapshot\nmore' })).json;
     await h.call('coder', 'task_update', { taskId, state: 'working', message: 'on it', artifacts: [{ name: 'pr', url: PR }] });
-    notes.apply('guess', { decisions: { add: ['which model?'] }, followUps: { add: [{ text: 'rebase', for: 'coder' }] }, mergeOrder: ['#28'] });
+    notes.apply('guess', { decisions: { add: ['which model?', { text: 'merge first?', needsUser: true }] }, followUps: { add: [{ text: 'rebase', for: 'coder' }, { text: 'look at it', for: 'user' }] }, mergeOrder: ['#28'] });
     waiting = [permissionNotice('reviewer', { id: 'r1', provider: 'opencode', name: 'bash', kind: 'tool', title: 'bash', input: { command: 'git push --force' } } as never, { reason: 'a force push' } as never)];
     h.paseo.agents.get('a-coder')!.status = 'running';
   });
@@ -136,15 +136,26 @@ describe('snapshot.json: schema and writer cannot drift', () => {
 });
 
 describe('snapshot.json: what it holds', () => {
-  test('needsYou holds the waiting permission, the open decision and follow-up, and the queued and asked questions, not the answered one', async () => {
-    notes.apply('guess', { decisions: { add: ['d1', 'd2'] }, followUps: { add: [{ text: 'f' }] } });
-    notes.apply('guess', { decisions: { resolve: ['D1'] } });
+  test('needsYou holds only what waits on the user: a permission, a decision or follow-up marked for the user, a queued or asked question; the team\'s own records are in teamRecords (C7)', async () => {
+    notes.apply('guess', { decisions: { add: ['standing rule: no force pushes', { text: 'Merge #50 first?', needsUser: true }, { text: 'a choice made', needsUser: false }] }, followUps: { add: [{ text: 'rebase', for: 'coder' }, { text: 'internal, for no one' }, { text: 'tell me when it looks right', for: 'user' }] } });
+    notes.apply('guess', { decisions: { resolve: ['D3'] } });
     waiting = [permissionNotice('reviewer', { id: 'r1', provider: 'opencode', name: 'bash', kind: 'tool', title: 'bash', input: { command: 'rm -rf x' } } as never, { reason: 'destructive' } as never), '[team coder] did not retire cleanly'];
-    const { needsYou } = await build();
+    const { needsYou, teamRecords } = await build();
     expect(needsYou.permissions).toEqual([{ member: 'reviewer', text: expect.stringMatching(/^reviewer: bash: rm -rf x$/) }]);
-    expect(needsYou.decisions.map(d => d.id)).toEqual(['D2']);
-    expect(needsYou.followUps.map(f => f.id)).toEqual(['F3']);
+    expect(needsYou.decisions).toEqual([{ id: 'D2', text: 'Merge #50 first?', at: expect.any(String) }]);
+    expect(needsYou.followUps).toEqual([{ id: 'F6', text: 'tell me when it looks right', for: 'user', at: expect.any(String) }]);
     expect(needsYou.questions.map(q => `${q.goal}/${q.id} ${q.status}`)).toEqual(['G1/Q1 asked', 'G1/Q2 open']);
+    expect(teamRecords.decisions.map(d => d.id)).toEqual(['D1']);
+    expect(teamRecords.followUps.map(f => `${f.id}${f.for ? ` for ${f.for}` : ''}`)).toEqual(['F4 for coder', 'F5']);
+    const everyone = [...needsYou.decisions, ...teamRecords.decisions, ...needsYou.followUps, ...teamRecords.followUps].map(r => r.id).sort();
+    expect(everyone).toEqual(['D1', 'D2', 'F4', 'F5', 'F6']);
+  });
+
+  test('a team with only its own records has an empty needsYou', async () => {
+    notes.apply('guess', { decisions: { add: ['a rule'] }, followUps: { add: [{ text: 'a task for coder', for: 'coder' }] } });
+    const snapshot = await build();
+    expect(snapshot.needsYou).toMatchObject({ permissions: [], decisions: [], followUps: [] });
+    expect(snapshot.teamRecords).toMatchObject({ decisions: [{ id: 'D1' }], followUps: [{ id: 'F2', for: 'coder' }] });
   });
 
   test('cost is measured only: a member without a reading is absent, a lower bound says so, and no goal cap means no budget', async () => {
