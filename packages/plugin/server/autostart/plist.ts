@@ -20,8 +20,11 @@ export interface PlistOptions {
   logsDir: string;
 }
 
+/** How often the job runs after login: it is the watchdog for always-on teams, and does nothing when everything is up. */
+export const START_INTERVAL_SECONDS = 120;
+
 /**
- * RunAtLoad only. There is no KeepAlive: `paseo daemon start` leaves Paseo's own supervisor running, and that supervisor restarts
+ * RunAtLoad and StartInterval (launchd skips a start while the last run is still going). There is no KeepAlive: `paseo daemon start` leaves Paseo's own supervisor running, and that supervisor restarts
  * the worker when it crashes, so launchd supervising it too would be two supervisors. AbandonProcessGroup keeps launchd from
  * killing that supervisor when this short job exits.
  */
@@ -40,6 +43,8 @@ ${args.map(a => `    <string>${escapeXml(a)}</string>`).join('\n')}
   </array>
   <key>RunAtLoad</key>
   <true/>
+  <key>StartInterval</key>
+  <integer>${START_INTERVAL_SECONDS}</integer>
   <key>AbandonProcessGroup</key>
   <true/>
   <key>ProcessType</key>

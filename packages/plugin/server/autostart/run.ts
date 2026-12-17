@@ -1,12 +1,15 @@
-// What the login job does, once: make sure Paseo and the opencode server are up, and when it had to start either, reopen each live
-// team's orchestrator (the Paseo bridge loses its bindings when Paseo or opencode restarts). Nothing is ever stopped, restarted or
-// moved to another port: a daemon or server that is up is left alone, and then the job does nothing at all.
+// What the job does, at login and every few minutes after (the plist's StartInterval): make sure Paseo and the opencode server are up,
+// and when it had to start either, reopen each live team's orchestrator (the Paseo bridge loses its bindings when Paseo or opencode
+// restarts). Nothing is ever stopped or moved to another port. A daemon or server that is up is left alone and the job does nothing at
+// all, with one exception for always-on teams (watchdog.ts): a server that is listed but does not answer is restarted, and an
+// always-on orchestrator that is closed or has lost its team tools is reopened and checked.
 import { legacyTeamsDir, teamsDir } from '../shared';
 import { TeamStore } from '../team/store';
 import type { Exec, ExecResult } from './exec';
+import { type AlwaysOnTeam, type AttachResult, type Memory, type WatchLimits, watchAlwaysOn } from './watchdog';
 
 /** How long each step may take (the job as a whole is bounded by their sum). */
-const LIMITS = { probeMs: 30_000, paseoStartMs: 150_000, opencodeStartMs: 60_000, opencodeUpWaitMs: 30_000, reloadMs: 60_000, settleMs: 3_000, pollMs: 1_000 };
+const LIMITS = { probeMs: 30_000, paseoStartMs: 150_000, opencodeStartMs: 60_000, opencodeUpWaitMs: 30_000, reloadMs: 60_000, settleMs: 3_000, pollMs: 1_000, restartRecheckMs: 5_000 };
 
 export interface LiveOrchestrator {
   team: string;
@@ -22,6 +25,12 @@ export interface RunDeps {
   now?: () => number;
   log: (line: string) => void;
   orchestrators: () => LiveOrchestrator[];
+  /** The always-on teams (default none). Their orchestrators are the watchdog's, and are left out of `orchestrators`' reopening. */
+  alwaysOn?: () => AlwaysOnTeam[];
+  /** `team attach` for an always-on team (default: reports it could not run). */
+  attach?: (team: string) => Promise<AttachResult>;
+  memory?: Memory;
+  watchLimits?: Partial<WatchLimits>;
   paseo?: string;
   opencode?: string;
   limits?: Partial<typeof LIMITS>;
@@ -34,6 +43,8 @@ export interface RunOutcome {
   /** The orchestrators reopened, and the ones that could not be. */
   reloaded: string[];
   reloadFailed: string[];
+  /** The always-on teams: healthy, reopened with their tools checked, and not repaired. */
+  alwaysOn: { healthy: string[]; repaired: string[]; failed: string[] };
   summary: string;
 }
 
@@ -100,10 +111,45 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
     return { url: result.code === 0 ? URL_IN.exec(result.stdout)?.[0] : undefined, result };
   };
   let opencodeState: RunOutcome['opencode'];
+  const alwaysOn = (deps.alwaysOn?.() ?? []);
+  // The bounded wait for the server to be up and answering after a start or restart: on the clock, not by counting polls.
+  const waitUntilUp = async (): Promise<boolean> => {
+    const deadline = now() + limits.opencodeUpWaitMs;
+    for (;;) {
+      const left = deadline - now();
+      if (left <= 0) return false;
+      const current = await opencodeUrl(Math.min(limits.probeMs, left));
+      const remaining = deadline - now();
+      if (current.url && remaining > 0 && (await deps.answers(current.url, Math.min(3000, remaining)))) return true;
+      if (deadline - now() <= 0) return false;
+      await sleep(Math.min(limits.pollMs, Math.max(0, deadline - now())));
+    }
+  };
   const first = await opencodeUrl();
   if (first.url) {
     opencodeState = 'running';
-    log(`opencode server: already running at ${first.url}${(await deps.answers(first.url, 3000)) ? '' : ' (it does not answer; left alone, never restarted)'}`);
+    if (await deps.answers(first.url, 3000)) {
+      log(`opencode server: already running at ${first.url}`);
+    } else if (!alwaysOn.length) {
+      log(`opencode server: already running at ${first.url} (it does not answer; left alone, never restarted)`);
+    } else {
+      // Only with an always-on team to keep up, and only after it failed to answer three times in a row: a slow server is not a dead one.
+      let answering = false;
+      for (let attempt = 1; attempt < 3 && !answering; attempt++) {
+        await sleep(limits.restartRecheckMs);
+        answering = await deps.answers(first.url, 3000);
+      }
+      if (answering) {
+        log(`opencode server: at ${first.url}, slow to answer but up; left alone`);
+      } else {
+        log(`opencode server: listed at ${first.url} but not answering (3 tries), and ${alwaysOn.length} always-on team(s) need it: restarting it (opencode service restart)`);
+        const restarted = await exec(opencode, ['service', 'restart'], { timeoutMs: limits.opencodeStartMs });
+        if (restarted.timedOut) log(`opencode server: restart did not finish within ${Math.round(limits.opencodeStartMs / 1000)}s`);
+        else if (restarted.code !== 0) log(`opencode server: restart failed (exit ${restarted.code}): ${firstOutputLine(restarted.stderr || restarted.stdout)}`);
+        opencodeState = (await waitUntilUp()) ? 'started' : 'failed';
+        log(opencodeState === 'started' ? 'opencode server: restarted' : 'opencode server: still not up');
+      }
+    }
   } else if (first.result.timedOut || first.result.code === 127) {
     opencodeState = 'unknown';
     log(`opencode server: could not be checked (${first.result.timedOut ? 'status timed out' : 'opencode not found'}); not started`);
@@ -112,18 +158,7 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
     const started = await exec(opencode, ['service', 'start'], { timeoutMs: limits.opencodeStartMs });
     if (started.timedOut) log(`opencode server: start did not finish within ${Math.round(limits.opencodeStartMs / 1000)}s`);
     else if (started.code !== 0) log(`opencode server: start failed (exit ${started.code}): ${firstOutputLine(started.stderr || started.stdout)}`);
-    opencodeState = 'failed';
-    // The wait is bounded on the clock, not by counting polls: each probe and answer check is itself limited to what is left.
-    const deadline = now() + limits.opencodeUpWaitMs;
-    for (;;) {
-      const left = deadline - now();
-      if (left <= 0) break;
-      const current = await opencodeUrl(Math.min(limits.probeMs, left));
-      const remaining = deadline - now();
-      if (current.url && remaining > 0 && (await deps.answers(current.url, Math.min(3000, remaining)))) { opencodeState = 'started'; break; }
-      if (deadline - now() <= 0) break;
-      await sleep(Math.min(limits.pollMs, Math.max(0, deadline - now())));
-    }
+    opencodeState = (await waitUntilUp()) ? 'started' : 'failed';
     log(opencodeState === 'started' ? 'opencode server: started' : 'opencode server: still not up');
   }
 
@@ -132,13 +167,14 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
   const reloadFailed: string[] = [];
   const started = paseoState === 'started' || opencodeState === 'started';
   const up = paseoState !== 'failed' && paseoState !== 'unknown' && opencodeState !== 'failed' && opencodeState !== 'unknown';
+  const watched = new Set(alwaysOn.map(t => t.team));
   if (!started) {
     log('nothing was started: no orchestrator is reopened');
   } else if (!up) {
     log('Paseo or opencode is not up: no orchestrator is reopened');
   } else {
     await sleep(limits.settleMs);
-    for (const { team, agentId } of deps.orchestrators()) {
+    for (const { team, agentId } of deps.orchestrators().filter(o => !watched.has(o.team))) {
       const result = await exec(paseo, ['agent', 'reload', agentId], { timeoutMs: limits.reloadMs });
       if (result.code === 0) {
         reloaded.push(agentId);
@@ -148,13 +184,30 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
         log(`team ${team}: orchestrator ${agentId} not reopened (${result.timedOut ? 'timed out' : `exit ${result.code}`}): ${firstOutputLine(result.stderr || result.stdout)}`);
       }
     }
-    if (!reloaded.length && !reloadFailed.length) log('no live team to reopen');
+    if (!reloaded.length && !reloadFailed.length && !alwaysOn.length) log('no live team to reopen');
   }
 
-  const ok = paseoState !== 'failed' && paseoState !== 'unknown' && opencodeState !== 'failed' && opencodeState !== 'unknown';
-  const summary = `paseo ${paseoState}, opencode ${opencodeState}${started ? `, ${reloaded.length} orchestrator(s) reopened${reloadFailed.length ? `, ${reloadFailed.length} failed` : ''}` : ', nothing started'}`;
+  /* ---- the always-on teams (the watchdog) ---- */
+  const watch: RunOutcome['alwaysOn'] = { healthy: [], repaired: [], failed: [] };
+  if (alwaysOn.length) {
+    if (!up) {
+      log(`Paseo or opencode is not up: ${alwaysOn.length} always-on team(s) cannot be checked`);
+      watch.failed.push(...alwaysOn.map(t => t.team));
+    } else {
+      if (started) await sleep(limits.settleMs);
+      Object.assign(watch, await watchAlwaysOn({
+        exec, sleep, now, log, paseo,
+        attach: deps.attach ?? (async () => ({ ok: false, detail: 'team attach is not available to this job' })),
+        memory: deps.memory, limits: deps.watchLimits,
+      }, alwaysOn, { force: started }));
+    }
+  }
+
+  const ok = up && !watch.failed.length;
+  const watchSummary = alwaysOn.length ? `, always-on: ${watch.healthy.length} healthy, ${watch.repaired.length} reopened${watch.failed.length ? `, ${watch.failed.length} failed` : ''}` : '';
+  const summary = `paseo ${paseoState}, opencode ${opencodeState}${started ? `, ${reloaded.length} orchestrator(s) reopened${reloadFailed.length ? `, ${reloadFailed.length} failed` : ''}` : ', nothing started'}${watchSummary}`;
   log(`run done ${ok ? 'ok' : 'failed'}: ${summary}`);
-  return { ok, paseo: paseoState, opencode: opencodeState, reloaded, reloadFailed, summary };
+  return { ok, paseo: paseoState, opencode: opencodeState, reloaded, reloadFailed, alwaysOn: watch, summary };
 }
 
 /** Whether `url` answers over HTTP (any status below 500) within `ms`. */
