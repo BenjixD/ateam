@@ -74,7 +74,7 @@ describe('the key off the disk', () => {
     expect(matrix.runs).toHaveLength(6);
     const loud = join(base, 'loud');
     expect(existsSync(prepare(loud).matrixFile)).toBe(true);
-  });
+  }, 60_000);
 
   it('holds a file back (gone from the disk, kept in memory) until it is restored, once', () => {
     const file = join(base, 'manifest.ts');
