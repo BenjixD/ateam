@@ -54,6 +54,16 @@ describe('focus pane', () => {
     await expect(focusPane('AB-12', '/cli/index.js', run)).rejects.toThrow('not found');
     expect(calls).toHaveLength(1);
   });
+  it('accepts a real-format id (w0t0p0:UUID) and asks the CLI for the bare uuid', async () => {
+    const { run, calls } = recorder();
+    await focusPane('w0t0p0:00000001-0002-0003-0004-000000000005', '/cli/index.js', run);
+    expect(calls).toEqual([['node', ['/cli/index.js', 'pane', 'focus', '00000001-0002-0003-0004-000000000005', '--json']]]);
+  });
+  it('keeps an id with a colon intact in the osascript fallback', async () => {
+    const { run, calls } = recorder(file => (file === 'osascript' ? undefined : new Error('Usage')));
+    await focusPane('AB:12', '/cli/index.js', run);
+    expect(calls[2][1][1]).toContain('"AB:12"');
+  });
   it('refuses an id that is not an iTerm session id', async () => {
     const { run, calls } = recorder();
     await expect(focusPane('x" & do shell script "y', '/cli/index.js', run)).rejects.toThrow('not an iTerm session id');
