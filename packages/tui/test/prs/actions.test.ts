@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { focusMemberPane, focusPaneCommand, openPr, openUrlCommand } from '../../src/prs/actions';
+import { DEFAULT_ITERM_MCP_CLI, focusMemberPane, focusPaneCommand, openPr, openUrlCommand, resolveItermMcp } from '../../src/prs/actions';
 import { DEFAULT_POLL_MINUTES, resolvePrOptions } from '../../src/prs/options';
 
 describe('open a PR', () => {
@@ -25,8 +25,8 @@ describe('open a PR', () => {
 
 describe('focus a pane', () => {
   test('runs `iterm-mcp pane focus <id>`; the command may carry arguments', () => {
-    expect(focusPaneCommand('iterm-mcp', 'ABC-123')).toEqual({ command: 'iterm-mcp', args: ['pane', 'focus', 'ABC-123'] });
-    expect(focusPaneCommand('node /x/build/index.js', 'ABC')).toEqual({ command: 'node', args: ['/x/build/index.js', 'pane', 'focus', 'ABC'] });
+    expect(focusPaneCommand('iterm-mcp', 'ABC-123')).toEqual({ command: 'iterm-mcp', args: ['pane', 'focus', 'ABC-123', '--json'] });
+    expect(focusPaneCommand('node /x/build/index.js', 'ABC')).toEqual({ command: 'node', args: ['/x/build/index.js', 'pane', 'focus', 'ABC', '--json'] });
   });
 
   test('refuses an id that is not a plain session id', () => {
@@ -38,9 +38,15 @@ describe('focus a pane', () => {
   test('focuses the pane of the PR\'s member, with the exit status as the result', async () => {
     const run = vi.fn(async () => ({ code: 0, stderr: '' }));
     expect(await focusMemberPane('coder-1', members, 'iterm-mcp', run)).toEqual({ ok: true, message: 'Focused coder-1' });
-    expect(run).toHaveBeenCalledWith('iterm-mcp', ['pane', 'focus', 'PANE-1']);
+    expect(run).toHaveBeenCalledWith('iterm-mcp', ['pane', 'focus', 'PANE-1', '--json']);
     expect(await focusMemberPane('coder-1', members, 'iterm-mcp', async () => ({ code: 1, stderr: 'iterm-mcp: iTerm session not found: PANE-1' })))
-      .toEqual({ ok: false, message: 'Focus coder-1: iterm-mcp: iTerm session not found: PANE-1' });
+      .toEqual({ ok: false, message: 'Focus coder-1: its pane is closed' });
+  });
+
+  test('exit 1 for another reason shows the message; no message shows the exit code', async () => {
+    expect(await focusMemberPane('coder-1', members, 'iterm-mcp', async () => ({ code: 1, stderr: 'iterm-mcp: Invalid session id: x' })))
+      .toEqual({ ok: false, message: 'Focus coder-1: Invalid session id: x' });
+    expect((await focusMemberPane('coder-1', members, 'iterm-mcp', async () => ({ code: 3, stderr: '' }))).message).toBe('Focus coder-1: exit 3');
   });
 
   test('a member without a pane, or not in the snapshot, is a message, and nothing runs', async () => {
@@ -48,6 +54,15 @@ describe('focus a pane', () => {
     expect(await focusMemberPane('coder-2', members, 'iterm-mcp', run)).toEqual({ ok: false, message: 'Focus pane: coder-2 has no pane' });
     expect((await focusMemberPane('ghost', members, 'iterm-mcp', run)).ok).toBe(false);
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolveItermMcp', () => {
+  test('the option wins; else the built CLI at its path when it exists, run with node; else iterm-mcp on PATH', () => {
+    expect(resolveItermMcp(' /opt/iterm-mcp ', () => true)).toBe('/opt/iterm-mcp');
+    expect(resolveItermMcp(undefined, p => p === DEFAULT_ITERM_MCP_CLI)).toBe(`node ${DEFAULT_ITERM_MCP_CLI}`);
+    expect(resolveItermMcp(undefined, () => false)).toBe('iterm-mcp');
+    expect(resolveItermMcp('', () => false)).toBe('iterm-mcp');
   });
 });
 
@@ -60,8 +75,8 @@ describe('resolvePrOptions', () => {
     expect(resolvePrOptions({ prPollMinutes: NaN }).pollMs).toBe(1_800_000);
   });
 
-  test('iterm-mcp command defaults to iterm-mcp', () => {
-    expect(resolvePrOptions({}).itermMcp).toBe('iterm-mcp');
+  test('the iterm-mcp command is as given, or undefined', () => {
+    expect(resolvePrOptions({}).itermMcp).toBeUndefined();
     expect(resolvePrOptions({ itermMcp: ' node /x/index.js ' }).itermMcp).toBe('node /x/index.js');
   });
 });

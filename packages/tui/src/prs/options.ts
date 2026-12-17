@@ -4,14 +4,14 @@ export const MIN_POLL_MINUTES = 5;
 
 export interface PrOptions {
   pollMs: number;
-  /** The iterm-mcp command that focuses a pane: `<itermMcp> pane focus <id>`. */
-  itermMcp: string;
+  /** The `itermMcp` option as given (undefined: actions.ts's resolveItermMcp finds it). */
+  itermMcp: string | undefined;
 }
 
-/** Reads the PR section's options from the plugin's `cli.json` options: `prPollMinutes` (default 30, at least 5) and `itermMcp` (default `iterm-mcp`). */
+/** Reads the PR section's options from the plugin's `cli.json` options: `prPollMinutes` (default 30, at least 5) and `itermMcp` (the command that runs iterm-mcp). */
 export function resolvePrOptions(options: Record<string, unknown> | undefined): PrOptions {
   const raw = options?.prPollMinutes;
   const minutes = typeof raw === 'number' && Number.isFinite(raw) ? Math.max(MIN_POLL_MINUTES, raw) : DEFAULT_POLL_MINUTES;
-  const itermMcp = typeof options?.itermMcp === 'string' && options.itermMcp.trim() ? options.itermMcp.trim() : 'iterm-mcp';
+  const itermMcp = typeof options?.itermMcp === 'string' && options.itermMcp.trim() ? options.itermMcp.trim() : undefined;
   return { pollMs: minutes * 60_000, itermMcp };
 }

@@ -15,18 +15,31 @@ export function openUrlCommand(url: string, platform: string = process.platform)
   return { command: 'xdg-open', args: [url] };
 }
 
-/** `<itermMcp> pane focus <id>`. `itermMcp` may carry arguments, e.g. `node /path/to/build/index.js`. */
+export const DEFAULT_ITERM_MCP_CLI = '/Users/benjaminzhao/projects/iterm-mcp/build/index.js';
+
+/**
+ * The command that runs iterm-mcp: the `itermMcp` option if set, else the built CLI at its default path if that file exists
+ * (a `.js` file is run with node), else `iterm-mcp` on PATH.
+ */
+export function resolveItermMcp(option: string | undefined, exists: (path: string) => boolean): string {
+  if (option?.trim()) return option.trim();
+  return exists(DEFAULT_ITERM_MCP_CLI) ? `node ${DEFAULT_ITERM_MCP_CLI}` : 'iterm-mcp';
+}
+
+/** `<itermMcp> pane focus <id> --json`. `itermMcp` may carry arguments, e.g. `node /path/to/build/index.js`. */
 export function focusPaneCommand(itermMcp: string, sessionId: string): { command: string; args: string[] } {
   if (!SESSION_ID.test(sessionId)) throw new Error(`not an iTerm session id: ${sessionId}`);
   const [command, ...lead] = itermMcp.split(/\s+/).filter(Boolean);
   if (!command) throw new Error('no iterm-mcp command');
-  return { command, args: [...lead, 'pane', 'focus', sessionId] };
+  return { command, args: [...lead, 'pane', 'focus', sessionId, '--json'] };
 }
 
 async function run(runCommand: RunCommand, { command, args }: { command: string; args: string[] }, done: string, failed: string): Promise<ActionResult> {
   try {
     const { code, stderr } = await runCommand(command, args);
-    return code === 0 ? { ok: true, message: done } : { ok: false, message: `${failed}: ${stderr.split('\n')[0] || `exit ${code}`}` };
+    if (code === 0) return { ok: true, message: done };
+    const line = stderr.split('\n')[0].replace(/^iterm-mcp: /, '');
+    return { ok: false, message: `${failed}: ${/not found/i.test(line) ? 'its pane is closed' : line || `exit ${code}`}` };
   } catch (error) {
     return { ok: false, message: `${failed}: ${error instanceof Error ? error.message : String(error)}` };
   }
