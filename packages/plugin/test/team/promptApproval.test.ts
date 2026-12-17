@@ -167,6 +167,8 @@ describe('the team state', () => {
     expect(STATE_RULES).toContain('`team_state` with what changed');
     for (const word of ['decision', 'merge order', 'follow-up', 'keep-open']) expect(STATE_RULES).toContain(word);
     expect(STATE_RULES).toContain('Never ask the user something the state already records');
+    expect(STATE_RULES).toContain('is a commitment: record it in the state in that turn and carry it out as soon as nothing blocks it, without asking again');
+    expect(STATE_RULES).toContain('never carried out is carried out now');
   });
 
   test('members are not told about it', () => {
