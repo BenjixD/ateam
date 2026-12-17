@@ -6,43 +6,42 @@ export interface DetailLine {
   text: string;
 }
 
-const SPEC_SECTIONS: Array<[keyof NonNullable<Goal['spec']>, string]> = [
-  ['directive', 'Directive'],
-  ['why', 'Why'],
-  ['outcome', 'Outcome'],
-  ['signal', 'Signal'],
-];
-const AFTER_CRITERIA: Array<[keyof NonNullable<Goal['spec']>, string]> = [
-  ['not', 'Not'],
-  ['assumed', 'Assumed'],
-  ['horizon', 'Horizon'],
-  ['review', 'Review'],
-];
+type SpecKey = keyof NonNullable<Goal['spec']>;
+const BEFORE_CRITERIA: Array<[SpecKey, string]> = [['directive', 'Directive'], ['why', 'Why'], ['outcome', 'Outcome'], ['signal', 'Signal']];
+const AFTER_CRITERIA: Array<[SpecKey, string]> = [['not', 'Not'], ['assumed', 'Assumed'], ['horizon', 'Horizon'], ['review', 'Review'], ['alternatives', 'Alternatives']];
 
 export function goalDialogTitle(goal: Goal): string {
   return `${goal.id}${goal.spec ? ` · spec v${goal.spec.version}${goal.spec.state ? ` ${goal.spec.state}` : ''}` : ''} · ${goal.status}`;
 }
 
-const criterionLine = (criterion: Goal['criteria'][number]): string => {
+const criterionLines = (criterion: Goal['criteria'][number]): DetailLine[] => {
   const tags = [criterion.kind, criterion.by].filter(Boolean).join(', ');
-  return `${criterion.id}${tags ? ` [${tags}]` : ''} ${criterion.text}${criterion.status ? ` (${criterion.status})` : ''}`;
+  return [
+    { kind: 'text', text: `${criterion.id}${tags ? ` [${tags}]` : ''} ${criterion.text}` },
+    ...(criterion.how ? [{ kind: 'muted', text: `   how: ${criterion.how}` } as DetailLine] : []),
+    ...(criterion.quote ? [{ kind: 'muted', text: `   user: ${criterion.quote}` } as DetailLine] : []),
+  ];
 };
+
+const questionLine = (question: Goal['questions'][number]): string =>
+  `${question.id} ${question.status === 'asked' ? '(asked) ' : ''}${question.text}${question.proposed ? ` Proposed: ${question.proposed}` : ''}`;
 
 /** A heading and its text per part of the goal the file has; a part it does not have is left out. */
 export function goalDetail(goal: Goal): DetailLine[] {
-  const section = (heading: string, body: string[]): DetailLine[] => (body.length ? [{ kind: 'heading', text: heading }, ...body.map<DetailLine>(text => ({ kind: 'text', text }))] : []);
-  const spec = goal.spec as Record<string, unknown> | undefined;
-  const field = (key: string): string[] => (typeof spec?.[key] === 'string' ? [spec[key] as string] : []);
-  const open = goal.questions.filter(question => question.status === undefined || question.status === 'open');
+  const section = (heading: string, body: DetailLine[]): DetailLine[] => (body.length ? [{ kind: 'heading', text: heading }, ...body] : []);
+  const text = (lines: string[]): DetailLine[] => lines.map<DetailLine>(line => ({ kind: 'text', text: line }));
+  const field = (key: SpecKey): DetailLine[] => {
+    const value = goal.spec?.[key];
+    if (Array.isArray(value)) return text(value.map(item => (key === 'why' ? item : `- ${item}`)));
+    return typeof value === 'string' && value ? text([value]) : [];
+  };
+  const open = goal.questions.filter(question => question.status === 'open' || question.status === 'asked');
   const lines = [
     { kind: 'text', text: goal.title } as DetailLine,
-    ...SPEC_SECTIONS.flatMap(([key, heading]) => section(heading, field(key))),
-    ...section(`Criteria (${goal.criteria.length})`, goal.criteria.map(criterionLine)),
+    ...BEFORE_CRITERIA.flatMap(([key, heading]) => section(heading, field(key))),
+    ...section(`Criteria (${goal.criteria.length})`, goal.criteria.flatMap(criterionLines)),
     ...AFTER_CRITERIA.flatMap(([key, heading]) => section(heading, field(key))),
-    ...section(
-      `Open questions (${open.length})`,
-      open.map(question => `${question.key ? `${question.key} ` : ''}${question.text}${question.proposed ? ` Proposed: ${question.proposed}` : ''}`),
-    ),
+    ...section(`Open questions (${open.length})`, text(open.map(questionLine))),
   ];
   return goal.spec ? lines : [...lines, { kind: 'muted', text: 'No spec text is recorded for this goal yet.' }];
 }

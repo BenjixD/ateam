@@ -35,27 +35,34 @@ export interface GoalCriterion {
   text: string;
   kind?: string;
   by?: string;
-  /** The spec's own mark for it ("met", "unmet", ...), when it has one. */
-  status?: string;
+  /** The test to run or what to look at. */
+  how?: string;
+  /** The user's own words that make it a user criterion. */
+  quote?: string;
 }
 
 export interface GoalQuestion {
+  id: string;
   key: string;
   text: string;
-  proposed?: string;
-  status?: string;
+  proposed: string;
+  status: 'open' | 'asked' | 'answered' | 'assumed' | 'dropped';
+  answer?: string;
 }
 
 /** The spec's text under each of its labels, whole. */
 export interface GoalSpecText {
   directive?: string;
-  why?: string;
+  /** The reasoning chain, a step each. */
+  why?: string[];
   outcome?: string;
   signal?: string;
-  not?: string;
+  /** What the goal does not cover, an item each. */
+  not?: string[];
   assumed?: string;
   horizon?: string;
   review?: string;
+  alternatives?: string[];
 }
 
 export interface Goal {
@@ -121,20 +128,15 @@ function adaptMember(member: SnapshotFile['members'][number]): SnapshotMember {
   };
 }
 
-const str = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value : undefined);
-const SPEC_LABELS = ['directive', 'why', 'outcome', 'signal', 'not', 'assumed', 'horizon', 'review'] as const;
-
-/** The goal as the file has it: the fields beyond the summary (spec text, whole criteria, questions) are read when present and never required. */
+/** The goal as the file has it; a spec, criteria or questions an older file lacks read as empty. */
 export function adaptGoal(goal: SnapshotGoal): Goal {
-  const raw: any = goal;
-  const text: GoalSpecText = Object.fromEntries(SPEC_LABELS.flatMap(label => (str(raw.spec?.[label]) ? [[label, str(raw.spec[label])]] : [])));
   return {
     id: goal.id,
     title: goal.title || goal.text,
     status: goal.status === 'done' ? 'done' : 'active',
-    spec: goal.specVersion === undefined ? undefined : { version: goal.specVersion, state: goal.specState, ...text },
-    criteria: (goal.criteria ?? []).map((criterion: any) => ({ id: criterion.id, text: criterion.text, kind: str(criterion.kind), by: str(criterion.by), status: str(criterion.status) })),
-    questions: (Array.isArray(raw.questions) ? raw.questions : []).flatMap((question: any) => (str(question?.text) ? [{ key: String(question.key ?? ''), text: question.text, proposed: str(question.proposed), status: str(question.status) }] : [])),
+    spec: goal.specVersion === undefined ? undefined : { version: goal.specVersion, state: goal.specState, ...goal.spec },
+    criteria: (goal.criteria ?? []).map(criterion => ({ id: criterion.id, text: criterion.text, kind: criterion.kind, by: criterion.by, how: criterion.how, quote: criterion.quote })),
+    questions: (goal.questions ?? []).map(question => ({ id: question.id, key: question.key, text: question.text, proposed: question.proposed, status: question.status, answer: question.answer })),
   };
 }
 
