@@ -24,7 +24,8 @@
 //     reads what is in it NOW, appends whatever the published snapshot and the live files do not have to the newest segment, and only
 //     then deletes it. An append that landed before the rename is in what it reads. An append that lands after it (a writer that had the
 //     file open) is in a file nobody reads, so that writer's read-back fails and it appends again. A compactor that died between the
-//     rename and the delete leaves `*.dead`, which the next compaction takes up the same way once it is a minute old.
+//     rename and the delete leaves `*.dead`. Those are read like any other file by `get` (so no crash point hides a number from a reader),
+//     but not by a writer's read-back (so a number written into one never counts), and a compaction takes one up once it is a minute old.
 import { appendFileSync, closeSync, constants, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -45,7 +46,7 @@ export interface CursorStoreOptions {
   /** The clock (default Date.now), for the age of files a compactor left behind. */
   now?: () => number;
   /** Test seams: called at the named points of a write or a compaction (a throw is a crash there). */
-  hooks?: Partial<Record<'afterAppend' | 'afterRotate' | 'beforeSnapshot' | 'afterSnapshot' | 'afterRename' | 'beforeDelete', (folder: string) => void>> & {
+  hooks?: Partial<Record<'afterAppend' | 'afterRotate' | 'beforeSnapshot' | 'afterTemporary' | 'afterSnapshot' | 'afterRename' | 'beforeDelete', (folder: string) => void>> & {
     /** A writer that picked its epoch some time ago: given the epoch it found, returns the one it appends to (first try only). */
     epoch?: (found: number) => number;
   };
@@ -81,7 +82,8 @@ export class CursorStore {
   /** `folder`: a team's folder. Absent: in memory only. */
   constructor(private readonly folder?: (teamId: string) => string, private readonly options: CursorStoreOptions = {}) {}
 
-  private load(dir: string): { cursors: Cursors; epoch: number } {
+  /** `live`: leave out the files a compactor renamed away, which a writer must not count on. */
+  private load(dir: string, live = false): { cursors: Cursors; epoch: number } {
     for (let tries = 1; ; tries++) {
       const cursors: Cursors = {};
       let epoch = 0;
@@ -102,6 +104,12 @@ export class CursorStore {
         const snapshot = SNAPSHOT.exec(name);
         if (segment) { epoch = Math.max(epoch, Number(segment[1])); foldJournal(read(name), raise); }
         else if (snapshot) { epoch = Math.max(epoch, Number(snapshot[1])); foldMap(read(name), raise); }
+      }
+      if (!live) {
+        for (const name of names) {
+          const original = DEAD.exec(name)?.[1];
+          if (original) (isJournal(original) ? foldJournal : foldMap)(read(name), raise);
+        }
       }
       if (names.includes('cursors.json')) foldMap(read('cursors.json'), raise);
       if (names.includes('cursors.log')) foldJournal(read('cursors.log'), raise);
@@ -136,7 +144,7 @@ export class CursorStore {
 
   /** Appends the advance and returns the epoch it was confirmed in (the newest one it knew when it gave up, if it never could be). */
   private advance(dir: string, label: string, seq: number): number {
-    let loaded = this.load(dir);
+    let loaded = this.load(dir, true);
     if ((loaded.cursors[label] ?? -1) >= seq) return loaded.epoch;
     mkdirSync(dir, { recursive: true });
     const record = '\n' + JSON.stringify({ l: label, s: seq });
@@ -144,11 +152,11 @@ export class CursorStore {
       const epoch = tries === 0 && this.options.hooks?.epoch ? this.options.hooks.epoch(loaded.epoch) : loaded.epoch;
       if (this.append(dir, epoch, record)) {
         this.options.hooks?.afterAppend?.(dir);
-        const confirmed = this.load(dir);
+        const confirmed = this.load(dir, true);
         loaded = confirmed;
         if ((confirmed.cursors[label] ?? -1) >= seq) return epoch;
       } else {
-        loaded = this.load(dir);
+        loaded = this.load(dir, true);
       }
     }
     return loaded.epoch;
@@ -162,7 +170,7 @@ export class CursorStore {
       fd = openSync(file, constants.O_WRONLY | constants.O_APPEND);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      if (this.load(dir).epoch > epoch) return false;
+      if (this.load(dir, true).epoch > epoch) return false;
       fd = openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT);
     }
     try {
@@ -184,6 +192,7 @@ export class CursorStore {
     hooks?.beforeSnapshot?.(dir);
     const temporary = join(dir, `cursors.${next}.snap.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
     writeFileSync(temporary, JSON.stringify(cursors) + '\n');
+    hooks?.afterTemporary?.(dir);
     renameSync(temporary, join(dir, `cursors.${next}.snap`));
     hooks?.afterSnapshot?.(dir);
     const now = (this.options.now ?? Date.now)();
@@ -215,7 +224,7 @@ export class CursorStore {
     const found: Cursors = {};
     const raise = (label: string, seq: unknown) => { if (valid(seq) && !(found[label] >= seq)) found[label] = seq; };
     if (isJournal(original)) foldJournal(text, raise); else foldMap(text, raise);
-    const kept = this.load(dir).cursors;
+    const kept = this.load(dir, true).cursors;
     for (const [label, seq] of Object.entries(found)) if (seq > (kept[label] ?? -1)) this.advance(dir, label, seq);
     this.options.hooks?.beforeDelete?.(dir);
     rmSync(join(dir, file), { force: true });

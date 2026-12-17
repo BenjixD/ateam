@@ -413,24 +413,69 @@ describe('the wait cursor', () => {
           expect(files().length).toBeLessThanOrEqual(7);
         });
 
-        test('an append that lands in the segment after it was renamed away is read by the compactor, and one after that is never confirmed', () => {
+        test('an append that lands in the segment after it was renamed away is read by the compactor; a raw write after that is gone with the file (a writer\'s own read-back never counts it)', () => {
           const { cursors, dir } = advanceTo(1);
           const held = openSync(join(dir, 'cursors.0.log'), 'a');
-          let confirmedAfterRead: number | undefined;
           const compactor = new CursorStore(id => h.store.folder(id), { hooks: {
             afterRename: () => { writeSync(held, '\n' + JSON.stringify({ l: 'between', s: 41 })); },
             beforeDelete: () => {
               writeSync(held, '\n' + JSON.stringify({ l: 'after', s: 42 }));
-              confirmedAfterRead = read().get('guess', 'after');
             },
           } });
           compactor.compact(dir);
           closeSync(held);
           expect(read().get('guess', 'between')).toBe(41);
-          expect(confirmedAfterRead).toBeUndefined();
           expect(read().get('guess', 'after')).toBeUndefined();
           cursors.compact(dir);
           expect(read().get('guess', 'between')).toBe(41);
+        });
+
+        const POINTS = ['afterRotate', 'beforeSnapshot', 'afterTemporary', 'afterSnapshot', 'afterRename', 'beforeDelete'] as const;
+
+        test.each(POINTS)('a compactor that dies at %s: a number confirmed before, or between the snapshot and the rename, is visible at once to a fresh store, and recovered for good', point => {
+          rmSync(folder(), { recursive: true, force: true });
+          const { cursors, dir } = advanceTo(1);
+          stale().set('guess', 'early', 700);
+          let crashed = false;
+          let confirmed: number | undefined;
+          const crash = (at: (typeof POINTS)[number]) => () => {
+            if (at === 'afterSnapshot') { stale().set('guess', 'late', 999); confirmed = read().get('guess', 'late'); }
+            if (at === point && !crashed) { crashed = true; throw new Error('crash'); }
+          };
+          const hooks = Object.fromEntries(POINTS.map(at => [at, crash(at)]));
+          expect(() => new CursorStore(id => h.store.folder(id), { hooks }).compact(dir)).toThrow('crash');
+          const wrote = point === 'afterSnapshot' || point === 'afterRename' || point === 'beforeDelete';
+          if (wrote) expect(confirmed).toBe(999);
+          // a fresh store, at once: no compact(), no clock
+          const fresh = read();
+          expect(fresh.get('guess', 'early')).toBe(700);
+          expect(fresh.get('guess', 'orchestrator')).toBe(1);
+          if (wrote) expect(fresh.get('guess', 'late')).toBe(999);
+          // and for good: the clock passes, compactions run, the leftovers are reclaimed
+          let clock = Date.now() + 120_000;
+          const later = new CursorStore(id => h.store.folder(id), { now: () => clock });
+          later.compact(dir);
+          clock += 120_000;
+          later.compact(dir);
+          cursors.compact(dir);
+          cursors.compact(dir);
+          expect(files().some(name => name.endsWith('.dead') || name.endsWith('.tmp'))).toBe(false);
+          expect(read().get('guess', 'early')).toBe(700);
+          expect(read().get('guess', 'orchestrator')).toBe(1);
+          if (wrote) expect(read().get('guess', 'late')).toBe(999);
+        });
+
+        test('a number written into a renamed-away file never counts for the writer, though readers see it until the file is gone', () => {
+          const { dir } = advanceTo(1);
+          const compactor = new CursorStore(id => h.store.folder(id), { hooks: { afterRename: () => {
+            const held = readdirSync(dir).find(name => name.endsWith('.dead'))!;
+            appendFileSync(join(dir, held), '\n' + JSON.stringify({ l: 'raw', s: 5 }));
+            expect(read().get('guess', 'raw')).toBe(5);
+            // a writer wanting 5 for 'raw' does not take that as written: it appends on the live segment
+            store().set('guess', 'raw', 5);
+          } } });
+          compactor.compact(dir);
+          expect(read().get('guess', 'raw')).toBe(5);
         });
 
         test('a compactor that dies between the rename and the delete: what the file holds comes back when its leftover is a minute old', () => {
