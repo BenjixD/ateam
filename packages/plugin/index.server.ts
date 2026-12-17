@@ -19,7 +19,7 @@ import { teamStateTool } from './server/team/teamStateTool';
 import { projectUpdateTool } from './server/team/projectTool';
 import { readTeamMeta } from './server/team/meta';
 import { type Deliver, queueDelivery, TaskService, TaskStore } from './server/tasks';
-import { NoticeBox } from './server/tasks/NoticeBox';
+import { BudgetGuard, RoutedNoticeBox, Teller, tellUserTool } from './server/inbox';
 import { WakeState } from './server/tasks/WakeState';
 import { CursorStore } from './server/tasks/CursorStore';
 import { RemoteHosts, RemoteWatcher } from './server/team/remote';
@@ -28,6 +28,9 @@ import { Panes } from './server/team/panes';
 import { WindowManager } from './server/team/windows';
 import { Namer, nameForTask } from './server/team/names';
 import { setUpTemplates, templatesDir } from './server/teams/templates';
+
+const BUDGET_FIRST_CHECK_MS = 60_000;
+const BUDGET_CHECK_MS = 5 * 60_000;
 
 const log = (message: string) => console.log(`[agent-teams] ${message}`);
 
@@ -45,7 +48,9 @@ export default function contribute(server: PluginServerContext) {
   const store = new TeamStore();
   const identity = new Identity({ store, log });
   // What waits for an orchestrator that is the user's own session: nothing may start a turn in it while the user types.
-  const notices = new NoticeBox(id => store.folder(id));
+  // For an always-on team the ones meant for the user also go to the inbox, with a notification, while no terminal is attached.
+  const teller = new Teller({ log });
+  const notices = new RoutedNoticeBox(id => store.folder(id), { teller, team: id => store.get(id), folder: id => store.folder(id), log });
   let retirer: Retirer;
   let health: Health;
   let state: TeamState;
@@ -74,7 +79,7 @@ export default function contribute(server: PluginServerContext) {
     retirer,
     settings: read,
     templatesDir: folder,
-    memberTools: () => taskTools(tasks).map(tool => withDryRun(tool, dryRun)),
+    memberTools: () => [...taskTools(tasks), tellUserTool(identity, teller, { folder: id => store.folder(id) })].map(tool => withDryRun(tool, dryRun)),
     orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval), amendTeamTool(store, { replace: (paseo, team, label, why, origin) => health.replaceNow(paseo, team, label, why, { strictModel: true, origin }), verify: async (paseo, team, label) => { const entry = team.members.find(m => m.label === label); return entry ? (await health.inspect(paseo, team.id, entry))?.reason : undefined; }, impliedApproval: async () => (await read()).impliedApproval }, identity), launchMemberTool(launchDeps), agentCardTool(tasks), teamStateTool(store, state, notes, identity), projectUpdateTool(store, identity), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
     log,
   });
@@ -131,5 +136,17 @@ export default function contribute(server: PluginServerContext) {
     touched(paseo, agent);
   });
 
-  return () => stopWatching();
+  // The daily budget of the always-on teams: checked while this daemon runs, so a day's pause ends by itself.
+  const budget = new BudgetGuard({ teller, store, log });
+  const checkBudgets = () => safely('budget guard', () => budget.run());
+  const first = setTimeout(checkBudgets, BUDGET_FIRST_CHECK_MS);
+  const every = setInterval(checkBudgets, BUDGET_CHECK_MS);
+  first.unref();
+  every.unref();
+
+  return () => {
+    clearTimeout(first);
+    clearInterval(every);
+    stopWatching();
+  };
 }
