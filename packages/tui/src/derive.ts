@@ -83,7 +83,7 @@ export function memberRows(snapshot: Snapshot, now: number): MemberRow[] {
 export function memberSummary(rows: MemberRow[]): string {
   const counts = new Map<string, number>();
   for (const row of rows) counts.set(row.member.state, (counts.get(row.member.state) ?? 0) + 1);
-  const text = [...counts].map(([state, count]) => `${count} ${state}`).join(', ');
+  const text = [...counts].sort((a, b) => ORDER[a[0]] - ORDER[b[0]]).map(([state, count]) => `${count} ${state}`).join(', ');
   const stuck = rows.filter(row => row.stuck).length;
   return stuck ? `${text}, ${stuck} stuck` : text;
 }

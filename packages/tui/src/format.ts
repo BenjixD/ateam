@@ -2,9 +2,10 @@
 
 export const ROW_WIDTH = 36;
 
-/** `12s`, `4m`, `1h05`, `2d3h`: how long, for a row's right edge. */
+/** `now`, `12s`, `4m`, `1h05`, `2d3h`: how long, for a row's right edge. */
 export function ago(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 10) return 'now';
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m`;

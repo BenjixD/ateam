@@ -2,8 +2,9 @@
 import type { Plugin } from '@opencode/plugin/tui';
 import { createEffect, createMemo, For, onCleanup, Show, type JSX } from 'solid-js';
 import type { Core } from './core';
-import { isStale, memberRows, memberSummary, needsYou, prViews, runHealth, spendView, type MemberRow, type PrView } from './derive';
-import { ago, ROW_WIDTH } from './format';
+import { isStale, memberRows, memberSummary, needsYou, prViews, runHealth, spendView, type PrView } from './derive';
+import { memberRight, needLine, prRight } from './rows';
+import { ago, fit, ROW_WIDTH } from './format';
 import type { Actions } from './actions';
 
 export interface Sections {
@@ -43,27 +44,6 @@ const tone = (context: Context, name: Tone): Color => {
 const STATE_GLYPH: Record<string, [string, Tone]> = {
   running: ['●', 'ok'], idle: ['○', 'muted'], blocked: ['◆', 'warn'], error: ['✗', 'bad'], closed: ['·', 'muted'], unknown: ['?', 'muted'],
 };
-
-export function memberRight(row: MemberRow): string {
-  const parts: string[] = [row.member.state === 'unknown' ? row.member.rawState : row.member.state];
-  if (row.member.task) parts.push(row.member.task.id);
-  if (row.ageMs !== undefined) parts.push(ago(row.ageMs));
-  return parts.join(' ');
-}
-
-const CHECK_GLYPH = { pass: '✓', fail: '✗', pending: '…', none: '–', unknown: '?' } as const;
-
-export function prRight(view: PrView): string {
-  if (view.ready) return 'ready ✓';
-  const parts: string[] = [];
-  if (view.draft) parts.push('draft');
-  parts.push(`ci${CHECK_GLYPH[view.checks]}`);
-  if (view.review === 'changes') parts.push('rev✗');
-  else if (view.reviews && view.review !== 'approved') parts.push(`rev ${view.reviews.approved}/${view.reviews.required}`);
-  else parts.push(view.review === 'approved' ? 'rev✓' : 'rev–');
-  if (view.conflict) parts.push('conflict');
-  return parts.join(' ');
-}
 
 function prTone(view: PrView): Tone {
   if (view.ready) return 'ok';
@@ -147,7 +127,7 @@ export function SidebarContent(props: Props) {
     if (!current) return undefined;
     if (current.team.polling) return 'polling…';
     if (current.team.prsError) return 'gh failed';
-    return current.team.prsFetchedAt ? `${ago(current.team.now - current.team.prsFetchedAt)} ago` : prs().open.length ? 'not polled' : undefined;
+    return current.team.prsFetchedAt ? (current.team.now - current.team.prsFetchedAt < 10_000 ? 'just now' : `${ago(current.team.now - current.team.prsFetchedAt)} ago`) : prs().open.length ? 'not polled' : undefined;
   });
 
   return (
@@ -162,7 +142,7 @@ export function SidebarContent(props: Props) {
               {item => (
                 <box flexDirection="row" gap={1} minWidth={0} onMouseUp={() => item.pr && props.actions.openPr(item.pr)}>
                   <text flexShrink={0} fg={tone(context, 'warn')}>!</text>
-                  <text fg={tone(context, 'warn')} flexGrow={1} flexShrink={1} minWidth={0}>{item.member ? `${item.member}: ${item.text}` : item.text}</text>
+                  <text fg={tone(context, 'warn')} flexGrow={1} flexShrink={1} minWidth={0}>{needLine(item)}</text>
                 </box>
               )}
             </For>
@@ -216,7 +196,7 @@ export function SidebarContent(props: Props) {
                     onClick={() => props.actions.openPr(entry.pr.url)}
                   />
                   <Show when={entry.title}>
-                    <text fg={tone(context, 'muted')} wrapMode="none" truncate>{`  ${entry.title}`}</text>
+                    <text fg={tone(context, 'muted')} wrapMode="none" truncate>{`  ${fit(entry.title, ROW_WIDTH - 2)}`}</text>
                   </Show>
                 </box>
               )}
