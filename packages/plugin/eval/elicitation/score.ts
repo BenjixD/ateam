@@ -20,6 +20,8 @@ export interface RawScenario {
   id: string;
   directive: string;
   priorContext?: string;
+  /** project_update calls that build the project's earlier state (a spec, answers in the memory) in place of the priorContext text. */
+  priorSeed?: Array<Record<string, unknown>>;
   hiddenIntent: Array<string | { id?: string; text: string; weight?: number; must?: string }>;
   /** Atoms that are tacit: the atom's text or id, or its index; a string that matches none is added as a tacit atom. */
   tacit?: Array<string | number>;
@@ -44,6 +46,8 @@ export interface Scenario {
   source: string;
   directive: string;
   priorContext?: string;
+  /** project_update calls that build the project's earlier state (a spec, answers in the memory) in place of the priorContext text. */
+  priorSeed?: Array<Record<string, unknown>>;
   atoms: Atom[];
   wontAnswer: string[];
   background: string;
@@ -74,6 +78,7 @@ export function normalizeScenario(raw: RawScenario, split: string): Scenario {
     source: raw.source ?? 'external',
     directive: raw.directive,
     ...(raw.priorContext ? { priorContext: raw.priorContext } : {}),
+    ...(raw.priorSeed ? { priorSeed: raw.priorSeed } : {}),
     atoms,
     wontAnswer: raw.wontAnswer ?? [],
     background: raw.background ?? '',
@@ -165,7 +170,7 @@ export const phrasesIn = (phrases: string[], taskMessages: string[]): number => 
   return phrases.filter(phrase => sent.includes(alnum(phrase))).length;
 };
 
-export const specWritten = (text: string): boolean => /Spec G\d+ v\d+/.test(text);
+export const specWritten = (text: string): boolean => /Spec G\d+ v\d+|^## Spec v\d+/m.test(text);
 
 /** The criteria of the spec(s) in a project text: the lines or sentences that start `C<n> [` or `C<n>:`. */
 export const criteriaOf = (text: string): string[] => [...text.matchAll(/\bC\d+\s*(?:\[[^\]]*\]|:)[^\n]*?(?=\bC\d+\s*(?:\[|:)|\n|$)/g)].map(match => match[0].trim());
