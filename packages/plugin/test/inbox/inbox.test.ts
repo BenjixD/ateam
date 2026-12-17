@@ -14,10 +14,10 @@ const make = () => {
 describe('Inbox', () => {
   test('appends entries as lines, unread, and lists them oldest first', async () => {
     const { inbox, tick } = make();
-    const a = await inbox.append({ team: 't1', name: 'PR watch', kind: 'pr', title: 'PR 12 needs changes', summary: 'two checks failed', url: 'https://github.com/o/r/pull/12' });
+    const a = await inbox.append({ team: 't1', kind: 'pr', title: 'PR 12 needs changes', text: 'two checks failed', url: 'https://github.com/o/r/pull/12' });
     tick(1000);
     const b = await inbox.append({ team: 't2', kind: 'budget', title: 'Budget' });
-    expect(a).toMatchObject({ team: 't1', name: 'PR watch', kind: 'pr', title: 'PR 12 needs changes', summary: 'two checks failed', url: 'https://github.com/o/r/pull/12', read: false, ts: new Date(NOW).toISOString() });
+    expect(a).toMatchObject({ team: 't1', kind: 'pr', title: 'PR 12 needs changes', text: 'two checks failed', url: 'https://github.com/o/r/pull/12', read: false, at: new Date(NOW).toISOString() });
     expect(a.id).toMatch(/^inb_/);
     expect(inbox.list().map(e => e.id)).toEqual([a.id, b.id]);
     expect(readFileSync(inbox.file, 'utf8').trim().split('\n')).toHaveLength(2);
@@ -50,7 +50,7 @@ describe('Inbox', () => {
     expect(await inbox.markRead({ ids: [] })).toBe(0);
     expect(await inbox.markRead({ ids: [b.id] })).toBe(1);
     expect(await inbox.markRead({ ids: [b.id] })).toBe(0);
-    expect(await inbox.markRead({ team: 't1', upTo: a.ts })).toBe(1);
+    expect(await inbox.markRead({ team: 't1', upTo: a.at })).toBe(1);
     expect(inbox.list({ unread: true }).map(e => e.id)).toEqual([c.id]);
     expect(await inbox.markRead({ team: 't1' })).toBe(1);
     expect(inbox.unreadCount()).toBe(0);
@@ -68,10 +68,10 @@ describe('Inbox', () => {
 
   test('cleans what it is given: secrets masked, newlines and control characters dropped, lengths capped, a link only if it is a web address', async () => {
     const { inbox } = make();
-    const entry = await inbox.append({ team: 't1', kind: 'PR Review!', title: 'line one\nline two\u0007 token=abcdef123456', summary: 'x'.repeat(2000), url: 'javascript:alert(1)' });
+    const entry = await inbox.append({ team: 't1', kind: 'PR Review!', title: 'line one\nline two\u0007 token=abcdef123456', text: 'x'.repeat(2000), url: 'javascript:alert(1)' });
     expect(entry.kind).toBe('pr-review-');
     expect(entry.title).toBe('line one line two token=[redacted]');
-    expect(entry.summary.length).toBeLessThanOrEqual(600);
+    expect(entry.text.length).toBeLessThanOrEqual(600);
     expect(entry.url).toBeUndefined();
     expect(readFileSync(inbox.file, 'utf8')).not.toContain('abcdef123456');
   });

@@ -23,7 +23,7 @@ export interface TellerDeps {
   inbox?: Inbox;
   notify?: NotifyDeps;
   now?: () => number;
-  /** The same entry (team, kind, title, summary, link) unread this recently is not written again (default 10 minutes). */
+  /** The same entry (team, kind, title, text, link) unread this recently is not written again (default 10 minutes). */
   dedupeMs?: number;
   log?: (message: string) => void;
 }
@@ -36,19 +36,19 @@ export class Teller {
   }
 
   /** Writes the entry and shows the notification. Never throws: a failed notification still leaves the entry in the inbox. */
-  async tell(input: InboxInput): Promise<TellResult> {
-    if (isNoReply(input.title) || isNoReply(input.summary)) return { written: false, skipped: 'no-reply' };
-    if (!input.title.trim() && !input.summary?.trim()) return { written: false, skipped: 'empty' };
-    const entryInput = input.title.trim() ? input : { ...input, title: input.summary ?? '' };
+  async tell(input: InboxInput & { name?: string }): Promise<TellResult> {
+    if (isNoReply(input.title) || isNoReply(input.text)) return { written: false, skipped: 'no-reply' };
+    if (!input.title.trim() && !input.text?.trim()) return { written: false, skipped: 'empty' };
+    const entryInput = input.title.trim() ? input : { ...input, title: input.text ?? '' };
     const now = (this.deps.now ?? Date.now)();
     const since = now - (this.deps.dedupeMs ?? 10 * 60_000);
     const same = this.inbox.list({ team: input.team, unread: true, since }).find(e => e.kind === input.kind.toLowerCase()
-      && e.title === entryInput.title.replace(/\s+/g, ' ').trim() && e.summary === (input.summary ?? '').replace(/\s+/g, ' ').trim() && (e.url ?? '') === (input.url ?? ''));
+      && e.title === entryInput.title.replace(/\s+/g, ' ').trim() && e.text === (input.text ?? '').replace(/\s+/g, ' ').trim() && (e.url ?? '') === (input.url ?? ''));
     if (same) return { written: false, skipped: 'duplicate', entry: same };
     const entry = await this.inbox.append(entryInput);
     let notified: NotifyResult | undefined;
     try {
-      notified = await notify({ title: entry.name ? `${entry.name}: ${entry.title}` : entry.title, message: entry.summary || entry.title, url: entry.url }, this.deps.notify);
+      notified = await notify({ title: input.name ? `${input.name}: ${entry.title}` : entry.title, message: entry.text || entry.title, url: entry.url }, this.deps.notify);
     } catch (error) {
       this.deps.log?.(`notification failed: ${(error as Error).message}`);
     }

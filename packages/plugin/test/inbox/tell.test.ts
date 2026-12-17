@@ -20,7 +20,7 @@ describe('isNoReply', () => {
 describe('Teller', () => {
   test('writes one entry and shows one notification', async () => {
     const { teller, inbox, calls } = make();
-    const result = await teller.tell({ team: 't1', name: 'PR watch', kind: 'pr', title: 'PR 12 has a failing check', summary: 'lint', url: 'https://github.com/o/r/pull/12' });
+    const result = await teller.tell({ team: 't1', name: 'PR watch', kind: 'pr', title: 'PR 12 has a failing check', text: 'lint', url: 'https://github.com/o/r/pull/12' });
     expect(result).toMatchObject({ written: true, notified: 'osascript' });
     expect(inbox.list()).toHaveLength(1);
     expect(calls).toHaveLength(1);
@@ -30,15 +30,15 @@ describe('Teller', () => {
   test('NO_REPLY writes nothing and shows nothing', async () => {
     const { teller, inbox, calls } = make();
     expect(await teller.tell({ team: 't1', kind: 'pr', title: 'NO_REPLY' })).toEqual({ written: false, skipped: 'no-reply' });
-    expect(await teller.tell({ team: 't1', kind: 'pr', title: 'Checked', summary: ' NO_REPLY ' })).toEqual({ written: false, skipped: 'no-reply' });
-    expect(await teller.tell({ team: 't1', kind: 'pr', title: ' ', summary: '' })).toEqual({ written: false, skipped: 'empty' });
+    expect(await teller.tell({ team: 't1', kind: 'pr', title: 'Checked', text: ' NO_REPLY ' })).toEqual({ written: false, skipped: 'no-reply' });
+    expect(await teller.tell({ team: 't1', kind: 'pr', title: ' ', text: '' })).toEqual({ written: false, skipped: 'empty' });
     expect(inbox.list()).toEqual([]);
     expect(calls).toEqual([]);
   });
 
   test('the same entry, still unread, is written once; after it is read or ten minutes later it is written again', async () => {
     const { teller, inbox, calls, tick } = make();
-    const entry = { team: 't1', kind: 'pr', title: 'PR 12 merged', summary: 'done' };
+    const entry = { team: 't1', kind: 'pr', title: 'PR 12 merged', text: 'done' };
     expect((await teller.tell(entry)).written).toBe(true);
     tick(60_000);
     expect(await teller.tell(entry)).toMatchObject({ written: false, skipped: 'duplicate' });

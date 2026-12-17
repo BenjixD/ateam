@@ -1,28 +1,35 @@
-// The daily budget guard of an always-on team. It sums the cost the team's journal (metrics.jsonl) records for today (the local
-// calendar day), and at `dailyBudget` pauses the team's Paseo schedules and heartbeats, writes an inbox entry and notes in the team's
-// folder (budget.json) which ones it paused. On a later day it resumes exactly those, and tells the inbox. It only pauses and
-// resumes: a schedule is never deleted or edited, and one the user paused is never resumed.
+// The always-on teams' schedules and their daily budget. This guard is what turns a team's pause into Paseo schedules that are off:
+//   - a team paused (`aoo pause`, or by this guard) gets its active schedules and heartbeats paused; the ones it paused are noted
+//     in the team's folder (budget.json), and a resume of the team resumes exactly those;
+//   - a team that spent its `dailyBudget` today (the local day; the cost is summed from its metrics.jsonl) is paused by the guard
+//     (`pauseAlwaysOn(by: 'budget')`), told to the inbox, and resumed on a later day. A pause by the user is never lifted by the day.
+// It only runs `paseo schedule ls --all --json`, `pause` and `resume`: a schedule is never deleted or edited, and one the user
+// paused is never resumed.
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Exec, runCommand } from '../autostart/exec';
 import type { Team } from '../model/types';
 import { slugify, writeFileAtomic } from '../shared';
-import { alwaysOnOf } from './alwaysOn';
-import { findProgram } from './which';
+import { dailyBudgetOf, isPaused, listAlwaysOnTeams, pauseAlwaysOn, resumeAlwaysOn } from '../team/alwaysOn';
+import type { TeamStore } from '../team/store';
 import type { Teller } from './tell';
+import { findProgram } from './which';
 
 const BUDGET_FILE = 'budget.json';
 const METRICS_FILE = 'metrics.jsonl';
 const EXEC_MS = 30_000;
 
 export interface BudgetState {
-  /** The local day the schedules were paused on (YYYY-MM-DD). */
+  /** The local day the team was paused on (YYYY-MM-DD). */
   day: string;
   pausedAt: string;
+  by: 'user' | 'budget';
   spentUsd: number;
   capUsd: number;
   /** The schedules this guard paused: the ones it resumes. */
   scheduleIds: string[];
+  /** The user resumed the team on this day after the budget paused it: the budget does not pause it again that day. */
+  overriddenDay?: string;
 }
 
 /** `YYYY-MM-DD` in the local time zone. */
@@ -67,9 +74,9 @@ export function belongsTo(team: Team, schedule: ScheduleRow): boolean {
 
 export interface BudgetDeps {
   teller: Pick<Teller, 'tell'>;
-  teams: { list(): Team[]; folder(id: string): string };
+  store: TeamStore;
   exec?: Exec;
-  /** The `paseo` program (default: `paseo` on the PATH). */
+  /** The `paseo` program (default: `paseo` on the PATH, or in the usual install folders). */
   paseo?: string;
   now?: () => number;
   log?: (message: string) => void;
@@ -79,10 +86,11 @@ export type BudgetOutcome =
   | { team: string; action: 'ok'; spentUsd: number; capUsd: number }
   | { team: string; action: 'paused'; spentUsd: number; capUsd: number; paused: string[] }
   | { team: string; action: 'still-paused'; spentUsd: number; capUsd: number; paused: string[] }
-  | { team: string; action: 'resumed'; resumed: string[]; spentUsd: number; capUsd: number }
+  | { team: string; action: 'resumed'; spentUsd: number; capUsd: number; resumed: string[] }
   | { team: string; action: 'error'; error: string };
 
 const usd = (value: number) => `$${value.toFixed(2)}`;
+const plural = (n: number) => `${n} schedule${n === 1 ? '' : 's'}`;
 
 export class BudgetGuard {
   constructor(private readonly deps: BudgetDeps) {}
@@ -97,16 +105,21 @@ export class BudgetGuard {
   }
 
   private statePath(team: Team): string {
-    return join(this.deps.teams.folder(team.id), BUDGET_FILE);
+    return join(this.deps.store.folder(team.id), BUDGET_FILE);
   }
 
   readState(team: Team): BudgetState | undefined {
     try {
-      const state = JSON.parse(readFileSync(this.statePath(team), 'utf8')) as Partial<BudgetState>;
-      return typeof state.day === 'string' && Array.isArray(state.scheduleIds) ? { day: state.day, pausedAt: state.pausedAt ?? '', spentUsd: state.spentUsd ?? 0, capUsd: state.capUsd ?? 0, scheduleIds: state.scheduleIds.filter((id): id is string => typeof id === 'string') } : undefined;
+      const s = JSON.parse(readFileSync(this.statePath(team), 'utf8')) as Partial<BudgetState>;
+      if (typeof s.day !== 'string' || !Array.isArray(s.scheduleIds)) return undefined;
+      return { day: s.day, pausedAt: s.pausedAt ?? '', by: s.by === 'user' ? 'user' : 'budget', spentUsd: s.spentUsd ?? 0, capUsd: s.capUsd ?? 0, scheduleIds: s.scheduleIds.filter((id): id is string => typeof id === 'string'), ...(typeof s.overriddenDay === 'string' ? { overriddenDay: s.overriddenDay } : {}) };
     } catch {
       return undefined;
     }
+  }
+
+  private writeState(team: Team, state: BudgetState): void {
+    writeFileAtomic(this.statePath(team), JSON.stringify(state, null, 2) + '\n');
   }
 
   private async schedules(): Promise<ScheduleRow[]> {
@@ -117,11 +130,10 @@ export class BudgetGuard {
     return rows.filter((row): row is ScheduleRow => typeof (row as ScheduleRow)?.id === 'string');
   }
 
-  /** One pass over every always-on team. A failure in one team is its own outcome and stops no other. */
+  /** One pass over every always-on team, ended ones excluded. A failure in one team is its own outcome and stops no other. */
   async run(): Promise<BudgetOutcome[]> {
     const outcomes: BudgetOutcome[] = [];
-    for (const team of this.deps.teams.list()) {
-      if (team.endedAt || !alwaysOnOf(team).alwaysOn) continue;
+    for (const team of listAlwaysOnTeams(this.deps.store)) {
       try {
         outcomes.push(await this.check(team));
       } catch (error) {
@@ -133,71 +145,98 @@ export class BudgetGuard {
   }
 
   async check(team: Team): Promise<BudgetOutcome> {
-    const capUsd = alwaysOnOf(team).dailyBudget;
+    const capUsd = dailyBudgetOf(team);
     const day = localDay(this.now());
     let metrics = '';
-    try { metrics = readFileSync(join(this.deps.teams.folder(team.id), METRICS_FILE), 'utf8'); } catch { /* no journal yet: nothing spent */ }
+    try { metrics = readFileSync(join(this.deps.store.folder(team.id), METRICS_FILE), 'utf8'); } catch { /* no journal yet: nothing spent */ }
     const spentUsd = spentOn(metrics, day);
-    let state = this.readState(team);
+    const state = this.readState(team);
+    const base = { team: team.id, spentUsd, capUsd };
 
-    let resumed: string[] = [];
-    if (state && state.day !== day) {
-      resumed = await this.resume(team, state);
-      state = this.readState(team);
+    if (isPaused(team)) {
+      const by = team.alwaysOn?.pausedBy === 'budget' ? 'budget' : 'user';
+      // A day after the budget paused it, the budget pause is over: resume the schedules and the team, then judge today afresh.
+      if (by === 'budget' && state && state.day !== day) {
+        const resumed = await this.resumeSchedules(team, state);
+        if (state.scheduleIds.length > resumed.length) return { ...base, action: 'still-paused', paused: state.scheduleIds.filter(id => !resumed.includes(id)) };
+        resumeAlwaysOn(this.deps.store, team.id);
+        rmSync(this.statePath(team), { force: true });
+        if (resumed.length) {
+          await this.deps.teller.tell({ team: team.id, name: team.name, kind: 'budget', title: 'New day: resumed after the daily budget', text: `${plural(resumed.length)} paused by the daily budget on ${state.day} (${usd(state.spentUsd)} of ${usd(state.capUsd)}) resumed.` });
+        }
+        const fresh = this.deps.store.get(team.id);
+        if (fresh && spentUsd >= capUsd) return this.pauseForBudget(fresh, base, day);
+        return { ...base, action: 'resumed', resumed };
+      }
+      const paused = await this.pauseSchedules(team, state, by, day, base);
+      return { ...base, action: 'still-paused', paused };
     }
 
-    if (spentUsd < capUsd) return resumed.length ? { team: team.id, action: 'resumed', resumed, spentUsd, capUsd } : { team: team.id, action: 'ok', spentUsd, capUsd };
-
-    const rows = (await this.schedules()).filter(row => belongsTo(team, row));
-    const already = new Set(state?.scheduleIds ?? []);
-    const toPause = rows.filter(row => row.status === 'active' && !already.has(row.id));
-    const paused: string[] = [];
-    for (const row of toPause) {
-      const result = await this.paseo(['schedule', 'pause', row.id]);
-      if (result.ok) paused.push(row.id);
-      else this.deps.log?.(`budget guard: could not pause schedule ${row.id}: ${result.stderr.trim().slice(0, 200)}`);
+    // Not paused. Schedules the guard paused for an earlier pause are resumed: the user resumed the team.
+    if (state && (state.scheduleIds.length || state.overriddenDay)) {
+      if (state.scheduleIds.length) {
+        const resumed = await this.resumeSchedules(team, state);
+        const kept = state.scheduleIds.filter(id => !resumed.includes(id));
+        const overridden = state.by === 'budget' && state.day === day ? day : state.overriddenDay;
+        if (kept.length || overridden === day) this.writeState(team, { ...state, scheduleIds: kept, ...(overridden ? { overriddenDay: overridden } : {}) });
+        else rmSync(this.statePath(team), { force: true });
+        if (spentUsd < capUsd || overridden === day) return resumed.length ? { ...base, action: 'resumed', resumed } : { ...base, action: 'ok' };
+      } else if (state.overriddenDay !== day) {
+        rmSync(this.statePath(team), { force: true });
+      }
     }
-    const scheduleIds = [...already, ...paused];
-    if (state && paused.length === 0) return { team: team.id, action: 'still-paused', spentUsd, capUsd, paused: scheduleIds };
 
-    const next: BudgetState = { day, pausedAt: state?.pausedAt || new Date(this.now()).toISOString(), spentUsd, capUsd, scheduleIds };
-    writeFileAtomic(this.statePath(team), JSON.stringify(next, null, 2) + '\n');
+    if (spentUsd < capUsd) return { ...base, action: 'ok' };
+    if (this.readState(team)?.overriddenDay === day) return { ...base, action: 'ok' };
+    return this.pauseForBudget(team, base, day);
+  }
+
+  /** Over the budget: pause the team, its schedules, and tell the inbox. The team is paused first: a crash after that is finished by the next pass. */
+  private async pauseForBudget(team: Team, base: { team: string; spentUsd: number; capUsd: number }, day: string): Promise<BudgetOutcome> {
+    const reason = `daily budget: ${usd(base.spentUsd)} of ${usd(base.capUsd)}`;
+    const paused = pauseAlwaysOn(this.deps.store, team.id, { by: 'budget', reason, now: new Date(this.now()) });
+    const ids = await this.pauseSchedules(paused, undefined, 'budget', day, base);
     await this.deps.teller.tell({
       team: team.id,
       name: team.name,
       kind: 'budget',
-      title: `Daily budget reached: ${usd(spentUsd)} of ${usd(capUsd)}`,
-      summary: paused.length
-        ? `${paused.length} schedule${paused.length === 1 ? '' : 's'} paused (${paused.join(', ')}). They resume tomorrow; resume sooner with paseo schedule resume <id>.`
-        : `No active schedule of this team to pause. Events from PR subscriptions still wake it.`,
+      title: `Daily budget reached: ${usd(base.spentUsd)} of ${usd(base.capUsd)}`,
+      text: ids.length
+        ? `Paused ${team.name} and ${plural(ids.length)} (${ids.join(', ')}). It resumes tomorrow; resume sooner with agent-teams aoo resume ${team.name}.`
+        : `Paused ${team.name}. It has no active schedule to pause; events from PR subscriptions still wake it. It resumes tomorrow, or sooner with agent-teams aoo resume ${team.name}.`,
     });
-    return { team: team.id, action: 'paused', spentUsd, capUsd, paused };
+    return { ...base, action: 'paused', paused: ids };
   }
 
-  /** Resumes what the guard paused on an earlier day, and forgets it. A schedule that cannot be resumed stays on the list for the next pass. */
-  private async resume(team: Team, state: BudgetState): Promise<string[]> {
-    const resumed: string[] = [];
-    const kept: string[] = [];
-    let known: Set<string> | undefined;
-    try { known = new Set((await this.schedules()).filter(row => row.status === 'paused').map(row => row.id)); } catch { known = undefined; }
+  /** Pauses the team's active schedules that are not paused yet, and keeps the list in budget.json. Returns all the ids the guard holds paused. */
+  private async pauseSchedules(team: Team, state: BudgetState | undefined, by: 'user' | 'budget', day: string, base: { spentUsd: number; capUsd: number }): Promise<string[]> {
+    const held = new Set(state?.scheduleIds ?? []);
+    const rows = (await this.schedules()).filter(row => belongsTo(team, row) && row.status === 'active' && !held.has(row.id));
+    const added: string[] = [];
+    for (const row of rows) {
+      const result = await this.paseo(['schedule', 'pause', row.id]);
+      if (result.ok) added.push(row.id);
+      else this.deps.log?.(`budget guard: could not pause schedule ${row.id}: ${result.stderr.trim().slice(0, 200)}`);
+    }
+    const ids = [...held, ...added];
+    if (!state || added.length) {
+      const pausedAt = state?.pausedAt || team.alwaysOn?.pausedAt || new Date(this.now()).toISOString();
+      this.writeState(team, { day: state?.day ?? (team.alwaysOn?.pausedAt ? localDay(Date.parse(team.alwaysOn.pausedAt)) : day), pausedAt, by: state?.by ?? by, spentUsd: state?.spentUsd ?? base.spentUsd, capUsd: state?.capUsd ?? base.capUsd, scheduleIds: ids, ...(state?.overriddenDay ? { overriddenDay: state.overriddenDay } : {}) });
+    }
+    return ids;
+  }
+
+  /** Resumes what the guard paused. A schedule that is gone or no longer paused counts as done; one that cannot be resumed is left for the next pass. Returns the ids that are done. */
+  private async resumeSchedules(team: Team, state: BudgetState): Promise<string[]> {
+    const done: string[] = [];
+    let paused: Set<string> | undefined;
+    try { paused = new Set((await this.schedules()).filter(row => row.status === 'paused').map(row => row.id)); } catch { paused = undefined; }
     for (const id of state.scheduleIds) {
-      // Gone (deleted by the user) or no longer paused (the user resumed it): nothing to do.
-      if (known && !known.has(id)) continue;
+      if (paused && !paused.has(id)) { done.push(id); continue; }
       const result = await this.paseo(['schedule', 'resume', id]);
-      if (result.ok) resumed.push(id);
-      else kept.push(id);
+      if (result.ok) done.push(id);
+      else this.deps.log?.(`budget guard: could not resume schedule ${id} of ${team.name}: ${result.stderr.trim().slice(0, 200)}`);
     }
-    if (kept.length) writeFileAtomic(this.statePath(team), JSON.stringify({ ...state, scheduleIds: kept }, null, 2) + '\n');
-    else rmSync(this.statePath(team), { force: true });
-    if (resumed.length) {
-      await this.deps.teller.tell({
-        team: team.id,
-        name: team.name,
-        kind: 'budget',
-        title: 'New day: schedules resumed',
-        summary: `${resumed.length} schedule${resumed.length === 1 ? '' : 's'} paused by the daily budget on ${state.day} (${usd(state.spentUsd)} of ${usd(state.capUsd)}) ${kept.length ? 'resumed; ' + kept.length + ' could not be, retried at the next check' : 'resumed'}.`,
-      });
-    }
-    return resumed;
+    return done;
   }
 }

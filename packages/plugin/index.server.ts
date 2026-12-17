@@ -137,7 +137,7 @@ export default function contribute(server: PluginServerContext) {
   });
 
   // The daily budget of the always-on teams: checked while this daemon runs, so a day's pause ends by itself.
-  const budget = new BudgetGuard({ teller, teams: { list: () => store.list(), folder: id => store.folder(id) }, log });
+  const budget = new BudgetGuard({ teller, store, log });
   const checkBudgets = () => safely('budget guard', () => budget.run());
   const first = setTimeout(checkBudgets, BUDGET_FIRST_CHECK_MS);
   const every = setInterval(checkBudgets, BUDGET_CHECK_MS);

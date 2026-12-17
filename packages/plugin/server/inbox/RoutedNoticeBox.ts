@@ -4,7 +4,8 @@
 import type { Team } from '../model/types';
 import { NoticeBox } from '../tasks/NoticeBox';
 import { firstLine } from '../shared/text';
-import { alwaysOnOf, isAttached } from './alwaysOn';
+import { isAlwaysOn } from '../team/alwaysOn';
+import { isTerminalAttached } from './attached';
 import type { Teller } from './tell';
 
 export interface NoticeRouting {
@@ -28,15 +29,15 @@ export class RoutedNoticeBox extends NoticeBox {
     super.add(teamId, text);
     if (waiting || !isUserNotice(text)) return;
     const team = this.routing.team(teamId);
-    if (!team || !alwaysOnOf(team).alwaysOn) return;
-    if ((this.routing.attached ?? isAttached)(this.routing.folder(teamId))) return;
+    if (!team || !isAlwaysOn(team)) return;
+    if ((this.routing.attached ?? isTerminalAttached)(this.routing.folder(teamId))) return;
     const permission = text.startsWith('[permission]');
     void this.routing.teller.tell({
       team: team.id,
       name: team.name,
       kind: permission ? 'permission' : 'team',
       title: permission ? 'A member is waiting for your yes or no' : 'A member needs a look',
-      summary: firstLine(text.replace(/^\[[^\]]*\]\s*/, ''), 500).text,
+      text: firstLine(text.replace(/^\[[^\]]*\]\s*/, ''), 500).text,
     }).catch(error => this.routing.log?.(`could not tell the user: ${(error as Error).message}`));
   }
 }

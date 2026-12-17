@@ -4,26 +4,26 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { acquireLock } from '../adopt/lock';
-import { agentTeamsHome, sleep, truncate, writeFileAtomic } from '../shared';
+import { inboxFile } from '../aoo/inbox';
+import { sleep, truncate, writeFileAtomic } from '../shared';
 import { redactSecrets } from '../shared/redact';
 
+/** One line of the file, with the names `aoo attach` reads: `at`, `team`, `kind`, `title`, `text`, `url`, `read`. `id` is for `markRead`. */
 export interface InboxEntry {
   id: string;
   /** When it was written (ISO 8601). */
-  ts: string;
+  at: string;
   /** The team's id. */
   team: string;
-  /** The team's name, for a reader that shows it. */
-  name?: string;
   /** What it is about, one lowercase word: `pr`, `budget`, `permission`, `watch`, `notice`. */
   kind: string;
   title: string;
-  summary: string;
+  text: string;
   url?: string;
   read: boolean;
 }
 
-export type InboxInput = Pick<InboxEntry, 'team' | 'kind' | 'title'> & Partial<Pick<InboxEntry, 'name' | 'summary' | 'url'>>;
+export type InboxInput = Pick<InboxEntry, 'team' | 'kind' | 'title'> & Partial<Pick<InboxEntry, 'text' | 'url'>>;
 
 export interface InboxQuery {
   /** Only entries written after this time. */
@@ -42,13 +42,9 @@ export interface MarkRead {
 }
 
 const TITLE_MAX = 120;
-const SUMMARY_MAX = 600;
+const TEXT_MAX = 600;
 const URL_MAX = 500;
 const LOCK_WAIT_MS = 2_000;
-
-export function inboxFile(env: NodeJS.ProcessEnv = process.env): string {
-  return join(agentTeamsHome(env), 'inbox.jsonl');
-}
 
 const clean = (text: string, max: number) => truncate(redactSecrets(text).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim(), max);
 
@@ -64,8 +60,8 @@ const millis = (when: Date | string | number): number => (when instanceof Date ?
 function parse(line: string): InboxEntry | undefined {
   try {
     const value = JSON.parse(line) as Partial<InboxEntry>;
-    if (typeof value?.id !== 'string' || typeof value.ts !== 'string' || typeof value.team !== 'string' || typeof value.title !== 'string') return undefined;
-    return { ...value, kind: value.kind ?? 'notice', summary: value.summary ?? '', read: value.read === true } as InboxEntry;
+    if (typeof value?.id !== 'string' || typeof value.at !== 'string' || typeof value.team !== 'string' || typeof value.title !== 'string') return undefined;
+    return { ...value, kind: value.kind ?? 'notice', text: value.text ?? '', read: value.read === true } as InboxEntry;
   } catch {
     return undefined;
   }
@@ -103,12 +99,11 @@ export class Inbox {
     const url = cleanUrl(input.url);
     const entry: InboxEntry = {
       id: `inb_${randomUUID().slice(0, 12)}`,
-      ts: new Date(this.now()).toISOString(),
+      at: new Date(this.now()).toISOString(),
       team: input.team,
-      ...(input.name ? { name: clean(input.name, 80) } : {}),
       kind: input.kind.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').slice(0, 30) || 'notice',
       title: clean(input.title, TITLE_MAX),
-      summary: clean(input.summary ?? '', SUMMARY_MAX),
+      text: clean(input.text ?? '', TEXT_MAX),
       ...(url ? { url } : {}),
       read: false,
     };
@@ -132,7 +127,7 @@ export class Inbox {
   list(query: InboxQuery = {}): InboxEntry[] {
     const since = query.since === undefined ? undefined : millis(query.since);
     const found = this.readAll().filter(entry => (
-      (since === undefined || Date.parse(entry.ts) > since)
+      (since === undefined || Date.parse(entry.at) > since)
       && (query.team === undefined || entry.team === query.team)
       && (!query.unread || !entry.read)
     ));
@@ -155,7 +150,7 @@ export class Inbox {
         const picked = !entry.read
           && (!which.ids?.length || ids.has(entry.id))
           && (which.team === undefined || entry.team === which.team)
-          && (upTo === undefined || Date.parse(entry.ts) <= upTo);
+          && (upTo === undefined || Date.parse(entry.at) <= upTo);
         if (!picked) return entry;
         changed++;
         return { ...entry, read: true };

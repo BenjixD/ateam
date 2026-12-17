@@ -1,13 +1,13 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { alwaysOnOf, clearAttached, Inbox, isAttached, markAttached, RoutedNoticeBox, Teller, tellUserTool } from '../../server/inbox';
+import { clearTerminalAttached, Inbox, isTerminalAttached, markTerminalAttached, RoutedNoticeBox, Teller, tellUserTool } from '../../server/inbox';
 import type { Identity } from '../../server/team/identity';
 import { fakeExec, makeTeam, NOW, tmp } from './helpers';
 
-function world(charter: Record<string, unknown> | null = { alwaysOn: true, dailyBudget: 5 }) {
+function world(alwaysOn: Record<string, unknown> | null = {}) {
   const root = tmp('routing');
-  const team = makeTeam('t1t1t1t1-0000-0000-0000-000000000000', {}, charter);
+  const team = makeTeam('t1t1t1t1-0000-0000-0000-000000000000', {}, alwaysOn);
   const folder = join(root, team.id);
   mkdirSync(folder, { recursive: true });
   const inbox = new Inbox({ file: join(root, 'inbox.jsonl'), now: () => NOW });
@@ -20,28 +20,18 @@ function world(charter: Record<string, unknown> | null = { alwaysOn: true, daily
 const permission = '[permission] reviewer is waiting for your yes or no: bash `git push origin main`';
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
 
-describe('alwaysOnOf', () => {
-  test('reads alwaysOn and dailyBudget from the charter; a team without them is a normal team with the default budget', () => {
-    expect(alwaysOnOf(makeTeam('a', {}, { alwaysOn: true, dailyBudget: 2.5 }))).toEqual({ alwaysOn: true, dailyBudget: 2.5 });
-    expect(alwaysOnOf(makeTeam('a', {}, { alwaysOn: true }))).toEqual({ alwaysOn: true, dailyBudget: 5 });
-    expect(alwaysOnOf(makeTeam('a', {}, { alwaysOn: 'yes', dailyBudget: -1 }))).toEqual({ alwaysOn: false, dailyBudget: 5 });
-    expect(alwaysOnOf(makeTeam('a', {}, null))).toEqual({ alwaysOn: false, dailyBudget: 5 });
-    expect(alwaysOnOf(undefined)).toEqual({ alwaysOn: false, dailyBudget: 5 });
-  });
-});
-
 describe('the attached marker', () => {
   test('a terminal is attached while the marker\'s process is alive', () => {
     const { folder } = world();
-    expect(isAttached(folder)).toBe(false);
-    markAttached(folder, 4242);
-    expect(isAttached(folder, pid => pid === 4242)).toBe(true);
-    expect(isAttached(folder, () => false)).toBe(false);
-    clearAttached(folder);
+    expect(isTerminalAttached(folder)).toBe(false);
+    markTerminalAttached(folder, 4242);
+    expect(isTerminalAttached(folder, pid => pid === 4242)).toBe(true);
+    expect(isTerminalAttached(folder, () => false)).toBe(false);
+    clearTerminalAttached(folder);
     expect(existsSync(join(folder, 'attached.json'))).toBe(false);
-    expect(isAttached(folder, () => true)).toBe(false);
-    markAttached(folder);
-    expect(isAttached(folder)).toBe(true);
+    expect(isTerminalAttached(folder, () => true)).toBe(false);
+    markTerminalAttached(folder);
+    expect(isTerminalAttached(folder)).toBe(true);
   });
 });
 
@@ -52,8 +42,8 @@ describe('RoutedNoticeBox (C3)', () => {
     await settle();
     expect(w.notices.pending(w.team.id)).toEqual([permission]);
     const [entry] = w.inbox.list();
-    expect(entry).toMatchObject({ team: w.team.id, name: w.team.name, kind: 'permission', title: 'A member is waiting for your yes or no', read: false });
-    expect(entry!.summary).toContain('reviewer is waiting for your yes or no');
+    expect(entry).toMatchObject({ team: w.team.id, kind: 'permission', title: 'A member is waiting for your yes or no', read: false });
+    expect(entry!.text).toContain('reviewer is waiting for your yes or no');
     expect(w.notifications.calls).toHaveLength(1);
   });
 
@@ -67,7 +57,7 @@ describe('RoutedNoticeBox (C3)', () => {
 
   test('with a terminal attached, nothing goes to the inbox and nothing is shown', async () => {
     const w = world();
-    markAttached(w.folder);
+    markTerminalAttached(w.folder);
     w.notices.add(w.team.id, permission);
     await settle();
     expect(w.inbox.list()).toEqual([]);
@@ -104,10 +94,10 @@ describe('tell_user', () => {
 
   test('a PR event turned into a tell: one inbox entry and one notification, no terminal needed', async () => {
     const w = world();
-    const result = await call(w, { title: 'PR 12: a check failed', summary: 'lint is red on 3f2a', url: 'https://github.com/o/r/pull/12', kind: 'pr' });
+    const result = await call(w, { title: 'PR 12: a check failed', text: 'lint is red on 3f2a', url: 'https://github.com/o/r/pull/12', kind: 'pr' });
     expect(result.isError).toBeUndefined();
     expect(result.text).toMatch(/^Told the user/);
-    expect(w.inbox.list()).toMatchObject([{ team: w.team.id, name: w.team.name, kind: 'pr', title: 'PR 12: a check failed', url: 'https://github.com/o/r/pull/12' }]);
+    expect(w.inbox.list()).toMatchObject([{ team: w.team.id, kind: 'pr', title: 'PR 12: a check failed', url: 'https://github.com/o/r/pull/12' }]);
     expect(w.notifications.calls).toHaveLength(1);
   });
 

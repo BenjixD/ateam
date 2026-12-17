@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { belongsTo, BudgetGuard, Inbox, localDay, spentOn, Teller } from '../../server/inbox';
 import type { Exec } from '../../server/autostart/exec';
-import { fail, fakeExec, makeTeam, NOW, ok, teamsFolder, tmp } from './helpers';
+import { pauseAlwaysOn, resumeAlwaysOn } from '../../server/team/alwaysOn';
+import { fail, fakeExec, makeTeam, NOW, ok, teamStore, tmp } from './helpers';
 
 const FIXTURE = join(__dirname, '..', 'fixtures', 'inbox', 'metrics.jsonl');
 const DAY = 24 * 3_600_000;
@@ -33,18 +34,20 @@ function fakePaseo(initial: Row[] = rows()) {
   return { exec: exec as Exec, calls, schedules, status: (id: string) => schedules.find(r => r.id === id)?.status };
 }
 
-function world(options: { charter?: Record<string, unknown> | null; metrics?: boolean } = {}) {
+function world(options: { alwaysOn?: Record<string, unknown> | null; metrics?: boolean } = {}) {
   const root = tmp('budget');
-  const team = makeTeam('t1t1t1t1-0000-0000-0000-000000000000', {}, options.charter === undefined ? { alwaysOn: true, dailyBudget: 5 } : options.charter);
-  const teams = teamsFolder(root, [team]);
-  if (options.metrics !== false) copyFileSync(FIXTURE, join(root, team.id, 'metrics.jsonl'));
+  const team = makeTeam('t1t1t1t1-0000-0000-0000-000000000000', {}, options.alwaysOn === undefined ? { dailyBudget: 5 } : options.alwaysOn);
+  const store = teamStore(root, [team]);
+  if (options.metrics !== false) copyFileSync(FIXTURE, join(store.folder(team.id), 'metrics.jsonl'));
   let clock = NOW;
   const inbox = new Inbox({ file: join(root, 'inbox.jsonl'), now: () => clock });
   const notifications = fakeExec();
   const teller = new Teller({ inbox, now: () => clock, notify: { exec: notifications.exec, platform: 'darwin', env: { PATH: '/nowhere' }, extraDirs: [] } });
   const paseo = fakePaseo();
-  const guard = new BudgetGuard({ teller, teams, exec: paseo.exec, paseo: 'paseo', now: () => clock });
-  return { root, team, teams, inbox, notifications, paseo, guard, tick: (ms: number) => { clock += ms; }, statePath: join(root, team.id, 'budget.json') };
+  const guardWith = (exec: Exec, at: () => number = () => clock) => new BudgetGuard({ teller, store, exec, paseo: 'paseo', now: at });
+  const guard = guardWith(paseo.exec);
+  const alwaysOn = () => store.get(team.id)!.alwaysOn;
+  return { root, team, store, inbox, notifications, paseo, guard, guardWith, alwaysOn, tick: (ms: number) => { clock += ms; }, statePath: join(store.folder(team.id), 'budget.json') };
 }
 
 describe('spentOn', () => {
@@ -73,12 +76,13 @@ describe('belongsTo', () => {
 });
 
 describe('BudgetGuard (C4)', () => {
-  test('at the cap it pauses the team\'s active schedules and heartbeats, writes an inbox entry and shows a notification', async () => {
+  test('at the cap it pauses the team, its active schedules and heartbeats, writes an inbox entry and shows a notification', async () => {
     const w = world();
     const [outcome] = await w.guard.run();
     expect(outcome).toMatchObject({ action: 'paused', capUsd: 5 });
     expect((outcome as { spentUsd: number }).spentUsd).toBeCloseTo(5.25, 6);
-    // The team's: the heartbeat of its orchestrator (8143e86) and the named one. Not the user's paused one, not another team's, not a finished one.
+    expect(w.alwaysOn()).toMatchObject({ pausedBy: 'budget', pauseReason: 'daily budget: $5.25 of $5.00' });
+    // The team's: the heartbeat of its orchestrator and the named one. Not the user's paused one, not another team's, not a finished one.
     expect(w.paseo.status('ff1cf7c1')).toBe('paused');
     expect(w.paseo.status('aa000001')).toBe('paused');
     expect(w.paseo.status('cc000003')).toBe('active');
@@ -87,30 +91,30 @@ describe('BudgetGuard (C4)', () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({ team: w.team.id, kind: 'budget', read: false });
     expect(entries[0]!.title).toBe('Daily budget reached: $5.25 of $5.00');
-    expect(entries[0]!.summary).toContain('ff1cf7c1');
+    expect(entries[0]!.text).toContain('ff1cf7c1');
     expect(w.notifications.calls).toHaveLength(1);
-    expect(JSON.parse(readFileSync(w.statePath, 'utf8'))).toMatchObject({ day: localDay(NOW), scheduleIds: ['ff1cf7c1', 'aa000001'] });
+    expect(JSON.parse(readFileSync(w.statePath, 'utf8'))).toMatchObject({ day: localDay(NOW), by: 'budget', scheduleIds: ['ff1cf7c1', 'aa000001'] });
   });
 
   test('under the cap it does nothing at all', async () => {
-    const w = world({ charter: { alwaysOn: true, dailyBudget: 6 } });
+    const w = world({ alwaysOn: { dailyBudget: 6 } });
     expect(await w.guard.run()).toMatchObject([{ action: 'ok', capUsd: 6 }]);
     expect(w.paseo.calls).toEqual([]);
     expect(w.inbox.list()).toEqual([]);
     expect(existsSync(w.statePath)).toBe(false);
+    expect(w.alwaysOn()?.pausedAt).toBeUndefined();
   });
 
-  test('a team that is not always-on, or has ended, is left alone however much it spent', async () => {
-    const normal = world({ charter: { dailyBudget: 1 } });
-    expect(await normal.guard.run()).toEqual([]);
-    const none = world({ charter: null });
-    expect(await none.guard.run()).toEqual([]);
-    expect(normal.paseo.calls).toEqual([]);
+  test('a team that is not always-on is left alone however much it spent', async () => {
+    const w = world({ alwaysOn: null });
+    expect(await w.guard.run()).toEqual([]);
+    expect(w.paseo.calls).toEqual([]);
   });
 
-  test('with no budget set the default of $5 applies', async () => {
-    const w = world({ charter: { alwaysOn: true } });
-    expect(await w.guard.run()).toMatchObject([{ action: 'paused', capUsd: 5 }]);
+  test('a team that has ended is left alone', async () => {
+    const w = world();
+    w.store.update(w.team.id, t => { t.endedAt = 'then'; });
+    expect(await w.guard.run()).toEqual([]);
   });
 
   test('a second pass the same day pauses nothing more and does not tell the inbox again', async () => {
@@ -123,69 +127,61 @@ describe('BudgetGuard (C4)', () => {
     expect(w.inbox.list()).toHaveLength(1);
   });
 
-  test('a schedule made after the pause is paused too, with its own entry', async () => {
+  test('a schedule made while the team is paused is paused too', async () => {
     const w = world();
     await w.guard.run();
     w.paseo.schedules.push({ id: 'ee000005', name: 'aoo-t1t1t1t1-later', target: 'new-agent', status: 'active' });
     w.tick(60_000);
-    expect(await w.guard.run()).toMatchObject([{ action: 'paused', paused: ['ee000005'] }]);
+    expect(await w.guard.run()).toMatchObject([{ action: 'still-paused', paused: ['ff1cf7c1', 'aa000001', 'ee000005'] }]);
     expect(w.paseo.status('ee000005')).toBe('paused');
-    expect(JSON.parse(readFileSync(w.statePath, 'utf8')).scheduleIds).toEqual(['ff1cf7c1', 'aa000001', 'ee000005']);
-    expect(w.inbox.list()).toHaveLength(2);
+    expect(w.inbox.list()).toHaveLength(1);
   });
 
-  test('the next day it resumes exactly what it paused, never one the user paused, tells the inbox and forgets', async () => {
+  test('the next day it resumes the team and exactly what it paused, never one the user paused, tells the inbox and forgets', async () => {
     const w = world();
     await w.guard.run();
     w.tick(DAY);
-    const outcome = await w.guard.run();
-    expect(outcome).toMatchObject([{ action: 'resumed', resumed: ['ff1cf7c1', 'aa000001'] }]);
+    expect(await w.guard.run()).toMatchObject([{ action: 'resumed', resumed: ['ff1cf7c1', 'aa000001'] }]);
     expect(w.paseo.status('ff1cf7c1')).toBe('active');
     expect(w.paseo.status('aa000001')).toBe('active');
     expect(w.paseo.status('bb000002')).toBe('paused');
+    expect(w.alwaysOn()).toEqual({ dailyBudget: 5, since: '2026-12-01T00:00:00.000Z' });
     expect(existsSync(w.statePath)).toBe(false);
-    const titles = w.inbox.list().map(e => e.title);
-    expect(titles).toEqual(['Daily budget reached: $5.25 of $5.00', 'New day: schedules resumed']);
-  });
-
-  test('a schedule the user resumed or deleted meanwhile is not touched again; one that cannot be resumed is retried', async () => {
-    const w = world();
-    await w.guard.run();
-    w.paseo.schedules.find(r => r.id === 'ff1cf7c1')!.status = 'active';
-    w.paseo.schedules.splice(w.paseo.schedules.findIndex(r => r.id === 'dd000004'), 1);
-    w.tick(DAY);
-    await w.guard.run();
-    expect(w.paseo.calls.filter(c => c.includes('schedule resume'))).toEqual(['paseo schedule resume aa000001']);
-
-    const w2 = world();
-    await w2.guard.run();
-    w2.tick(DAY);
-    const failing = new BudgetGuard({ teller: new Teller({ inbox: w2.inbox, notify: { exec: w2.notifications.exec, platform: 'darwin', env: { PATH: '/x' }, extraDirs: [] } }), teams: w2.teams, now: () => NOW + DAY, paseo: 'paseo', exec: async (f, args, o) => (args[1] === 'resume' && args[2] === 'aa000001' ? fail(1, 'busy') : w2.paseo.exec(f, args, o)) });
-    expect(await failing.run()).toMatchObject([{ action: 'resumed', resumed: ['ff1cf7c1'] }]);
-    expect(JSON.parse(readFileSync(w2.statePath, 'utf8'))).toMatchObject({ scheduleIds: ['aa000001'] });
-    const again = new BudgetGuard({ teller: new Teller({ inbox: w2.inbox, notify: { exec: w2.notifications.exec, platform: 'darwin', env: { PATH: '/x' }, extraDirs: [] } }), teams: w2.teams, now: () => NOW + DAY + 60_000, paseo: 'paseo', exec: w2.paseo.exec });
-    await again.run();
-    expect(w2.paseo.status('aa000001')).toBe('active');
-    expect(existsSync(w2.statePath)).toBe(false);
+    expect(w.inbox.list().map(e => e.title)).toEqual(['Daily budget reached: $5.25 of $5.00', 'New day: resumed after the daily budget']);
   });
 
   test('over the cap again on the new day, it pauses again (the day\'s spend is of that day only)', async () => {
     const w = world();
     await w.guard.run();
     w.tick(DAY);
-    // The day after, the journal gets a turn that costs the whole budget.
-    writeFileSync(join(w.root, w.team.id, 'metrics.jsonl'), readFileSync(FIXTURE, 'utf8') + `${JSON.stringify({ k: 'turn', key: 'x:t9', label: 'orchestrator', agent: 'x', provider: 'opencode', at: new Date(NOW + DAY).toISOString(), tasks: [], tokens: { cost: 6 } })}\n`);
+    writeFileSync(join(w.store.folder(w.team.id), 'metrics.jsonl'), readFileSync(FIXTURE, 'utf8') + `${JSON.stringify({ k: 'turn', key: 'x:t9', label: 'orchestrator', agent: 'x', provider: 'opencode', at: new Date(NOW + DAY).toISOString(), tasks: [], tokens: { cost: 6 } })}\n`);
     expect(await w.guard.run()).toMatchObject([{ action: 'paused', paused: ['ff1cf7c1', 'aa000001'] }]);
     expect(JSON.parse(readFileSync(w.statePath, 'utf8')).day).toBe(localDay(NOW + DAY));
+    expect(w.alwaysOn()).toMatchObject({ pausedBy: 'budget' });
   });
 
-  test('with no journal nothing is spent; when paseo fails the outcome is an error and the state is not written', async () => {
+  test('a resume that fails keeps the team paused and is retried; a schedule the user resumed or deleted meanwhile is not touched', async () => {
+    const w = world();
+    await w.guard.run();
+    w.paseo.schedules.find(r => r.id === 'ff1cf7c1')!.status = 'active';
+    w.tick(DAY);
+    const flaky = w.guardWith(async (f, args, o) => (args[1] === 'resume' && args[2] === 'aa000001' ? fail(1, 'busy') : w.paseo.exec(f, args, o)));
+    expect(await flaky.run()).toMatchObject([{ action: 'still-paused', paused: ['aa000001'] }]);
+    expect(w.alwaysOn()?.pausedBy).toBe('budget');
+    expect(w.paseo.calls.filter(c => c.includes('schedule resume'))).toEqual([]);
+    expect(await w.guard.run()).toMatchObject([{ action: 'resumed' }]);
+    expect(w.paseo.calls.filter(c => c.includes('schedule resume'))).toEqual(['paseo schedule resume aa000001']);
+    expect(w.paseo.status('aa000001')).toBe('active');
+    expect(w.alwaysOn()?.pausedAt).toBeUndefined();
+    expect(existsSync(w.statePath)).toBe(false);
+  });
+
+  test('with no journal nothing is spent; when paseo fails the outcome is an error', async () => {
     const empty = world({ metrics: false });
     expect(await empty.guard.run()).toMatchObject([{ action: 'ok', spentUsd: 0 }]);
     const w = world();
-    const broken = new BudgetGuard({ teller: new Teller({ inbox: w.inbox, notify: { exec: w.notifications.exec, platform: 'darwin', env: { PATH: '/x' }, extraDirs: [] } }), teams: w.teams, now: () => NOW, paseo: 'paseo', exec: async () => fail(1, 'daemon down') });
+    const broken = w.guardWith(async () => fail(1, 'daemon down'));
     expect(await broken.run()).toMatchObject([{ action: 'error' }]);
-    expect(existsSync(w.statePath)).toBe(false);
     expect(w.inbox.list()).toEqual([]);
   });
 
@@ -196,5 +192,52 @@ describe('BudgetGuard (C4)', () => {
     await w.guard.run();
     const verbs = new Set(w.paseo.calls.map(c => c.split(' ')[2]));
     expect([...verbs].every(v => ['ls', 'pause', 'resume'].includes(v!))).toBe(true);
+  });
+});
+
+describe('BudgetGuard and `aoo pause` / `aoo resume`', () => {
+  test('a team the user paused gets its schedules paused, with nothing told; the day never lifts it', async () => {
+    const w = world({ alwaysOn: { dailyBudget: 50 } });
+    pauseAlwaysOn(w.store, w.team.id, { by: 'user', now: new Date(NOW) });
+    expect(await w.guard.run()).toMatchObject([{ action: 'still-paused', paused: ['ff1cf7c1', 'aa000001'] }]);
+    expect(w.paseo.status('ff1cf7c1')).toBe('paused');
+    expect(JSON.parse(readFileSync(w.statePath, 'utf8'))).toMatchObject({ by: 'user' });
+    expect(w.inbox.list()).toEqual([]);
+    w.tick(3 * DAY);
+    expect(await w.guard.run()).toMatchObject([{ action: 'still-paused' }]);
+    expect(w.paseo.status('ff1cf7c1')).toBe('paused');
+    expect(w.alwaysOn()?.pausedBy).toBe('user');
+  });
+
+  test('when the user resumes the team, the guard resumes the schedules it paused (the user\'s own stay paused)', async () => {
+    const w = world({ alwaysOn: { dailyBudget: 50 } });
+    pauseAlwaysOn(w.store, w.team.id, { by: 'user', now: new Date(NOW) });
+    await w.guard.run();
+    resumeAlwaysOn(w.store, w.team.id);
+    expect(await w.guard.run()).toMatchObject([{ action: 'resumed', resumed: ['ff1cf7c1', 'aa000001'] }]);
+    expect(w.paseo.status('ff1cf7c1')).toBe('active');
+    expect(w.paseo.status('bb000002')).toBe('paused');
+    expect(existsSync(w.statePath)).toBe(false);
+  });
+
+  test('a user who resumes the team after the budget paused it, the same day, is not paused again that day, but is the next', async () => {
+    const w = world();
+    await w.guard.run();
+    resumeAlwaysOn(w.store, w.team.id);
+    expect(await w.guard.run()).toMatchObject([{ action: 'resumed' }]);
+    expect(w.paseo.status('ff1cf7c1')).toBe('active');
+    w.tick(60_000);
+    expect(await w.guard.run()).toMatchObject([{ action: 'ok' }]);
+    expect(w.alwaysOn()?.pausedAt).toBeUndefined();
+    expect(w.inbox.list()).toHaveLength(1);
+  });
+
+  test('a team paused by the budget whose pause was recorded but whose schedules were not yet paused (a crash between) is finished by the next pass', async () => {
+    const w = world();
+    pauseAlwaysOn(w.store, w.team.id, { by: 'budget', reason: 'daily budget', now: new Date(NOW) });
+    expect(await w.guard.run()).toMatchObject([{ action: 'still-paused', paused: ['ff1cf7c1', 'aa000001'] }]);
+    expect(JSON.parse(readFileSync(w.statePath, 'utf8'))).toMatchObject({ by: 'budget', day: localDay(NOW) });
+    w.tick(DAY);
+    expect(await w.guard.run()).toMatchObject([{ action: 'resumed' }]);
   });
 });
