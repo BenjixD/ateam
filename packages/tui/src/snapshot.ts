@@ -24,6 +24,12 @@ export interface NeedItem {
   pr?: string;
 }
 
+/** One of the team's own notes (a decision or a follow-up it recorded): shown apart from what waits on the user. */
+export interface TeamRecord {
+  id: string;
+  text: string;
+}
+
 export interface TrackedPR {
   url: string;
   repo: string;
@@ -41,7 +47,10 @@ export interface Snapshot {
   generatedAt: number;
   team: { id: string; name: string };
   members: SnapshotMember[];
+  /** Only what waits on the user. */
   needsYou: NeedItem[];
+  /** The team's own records: never part of `needsYou`. */
+  records: { decisions: TeamRecord[]; followUps: TeamRecord[] };
   trackedPRs: TrackedPR[];
   spend?: Spend;
 }
@@ -73,9 +82,6 @@ function adaptMember(member: SnapshotFile['members'][number]): SnapshotMember {
   };
 }
 
-/** The orchestrator's own notes can run long: they are one line each, a count, where permissions and questions are listed. */
-const counted = (kind: NeedItem['kind'], noun: string, count = 0): NeedItem[] => (count ? [{ kind, text: `${count} open ${noun}${count > 1 ? 's' : ''}` }] : []);
-
 export function adaptSnapshot(file: SnapshotFile): Snapshot {
   const needs = file.needsYou;
   const cost = file.cost;
@@ -86,9 +92,11 @@ export function adaptSnapshot(file: SnapshotFile): Snapshot {
     needsYou: [
       ...(needs?.permissions ?? []).map<NeedItem>(item => ({ kind: 'permission', text: item.text, member: item.member })),
       ...(needs?.questions ?? []).map<NeedItem>(item => ({ kind: 'question', text: `${item.goal} ${item.id}: ${item.text} (proposed: ${item.proposed})` })),
-      ...counted('decision', 'decision', needs?.decisions?.length),
-      ...counted('follow-up', 'follow-up', needs?.followUps?.length),
     ],
+    records: {
+      decisions: (needs?.decisions ?? []).map(item => ({ id: item.id, text: item.text })),
+      followUps: (needs?.followUps ?? []).map(item => ({ id: item.id, text: item.text })),
+    },
     trackedPRs: (file.trackedPRs ?? []).map(pr => ({ url: pr.url, repo: pr.repo, number: pr.number, member: pr.member })),
     spend: cost?.totalUsd === undefined ? undefined : { total: cost.totalUsd, cap: cost.budget?.usd },
   };

@@ -1,5 +1,5 @@
 // What the sections show, worked out from the snapshot and the last GitHub poll. No I/O and no clock but the `now` passed in.
-import { ago, bar, fit, money } from './format';
+import { ago, bar, fit, money, ROW_WIDTH } from './format';
 import type { NeedItem, Snapshot, SnapshotMember, TrackedPR } from './snapshot';
 
 export const STUCK_AFTER_MS = 10 * 60_000;
@@ -97,6 +97,25 @@ export function needsYou(snapshot: Snapshot, prs: PrView[]): Need[] {
   return [...listed, ...ready];
 }
 
+export interface RecordsView {
+  total: number;
+  summary: string;
+  rows: Array<{ id: string; text: string }>;
+}
+
+/** "Team notes": what the team recorded for itself. Never an alert, never in Needs you. */
+export function recordsView(snapshot: Snapshot): RecordsView | undefined {
+  const { decisions, followUps } = snapshot.records;
+  const total = decisions.length + followUps.length;
+  if (!total) return undefined;
+  const noun = (count: number, word: string) => (count ? [`${count} ${word}${count > 1 ? 's' : ''}`] : []);
+  return {
+    total,
+    summary: [...noun(decisions.length, 'decision'), ...noun(followUps.length, 'follow-up')].join(', '),
+    rows: [...decisions, ...followUps],
+  };
+}
+
 export interface SpendView {
   text: string;
   bar?: string;
@@ -119,15 +138,16 @@ export function spendView(snapshot: Snapshot): SpendView | undefined {
 
 export const isStale = (snapshot: Snapshot, now: number): boolean => snapshot.generatedAt > 0 && now - snapshot.generatedAt > STALE_AFTER_MS;
 
-/** The footer: running, stuck, open PRs, spend, and how old the data is when it is old. */
+/** The footer: `!n` for what waits on the user (the Needs you count), running, stuck, open PRs, spend, and how old the data is when it is old. */
 export function runHealth(snapshot: Snapshot, prs: PrView[], now: number): string {
+  const alerts = needsYou(snapshot, prs).length;
   const running = snapshot.members.filter(member => member.state === 'running').length;
   const stuck = snapshot.members.filter(member => isStuck(member, now)).length;
   const spend = snapshot.spend;
-  const parts = [`▶${running}`];
+  const parts = alerts ? [`!${alerts}`, `▶${running}`] : [`▶${running}`];
   if (stuck) parts.push(`⚠${stuck}`);
-  parts.push(`${prs.length} PR`);
+  parts.push(`⎇${prs.length}`);
   if (spend) parts.push(spend.cap ? `${money(spend.total)}/${money(spend.cap)}` : money(spend.total));
   if (isStale(snapshot, now)) parts.push(`${ago(now - snapshot.generatedAt)} old`);
-  return fit(parts.join(' · '), 36);
+  return fit(parts.join(' '), ROW_WIDTH);
 }
