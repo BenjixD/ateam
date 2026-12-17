@@ -1,7 +1,8 @@
 // The goal side of the project: specs, the question queue, the memory, and every gate that counts records.
 import { describe, expect, test } from 'vitest';
 import { AnswerKnown, applyProjectUpdate, emptyProject, LIMITS, projectSummary, projectText, specHash, tickRead, usesFiles } from '../../server/model';
-import type { Project } from '../../server/model';
+import type { Project, Team } from '../../server/model';
+import { checkBrief, teamText } from '../../server/team/briefCheck';
 import type { ProjectUpdate } from '../../server/model';
 
 const AT = '2026-12-17T10:00:00Z';
@@ -288,5 +289,14 @@ describe('what briefs read', () => {
     expect(projectText(project)).toContain('the p95 number on the dashboard.');
     expect(projectSummary(project)).toBe('Goals:\n- G1 Goal 1\n  Signal: the p95 number on the dashboard.\n- G2 Goal 2');
     expect(projectSummary(withGoals(2))).toBe('Goals:\n- G1 Goal 1\n- G2 Goal 2');
+  });
+
+  test('a brief is related to the team through a word found only in the spec\'s outcome, or only in its signal', () => {
+    const project = withGoals();
+    up(project, { goal: { id: 'G1', spec: 'Directive: "x". Why: y. Outcome: zeppelin hangars open. Signal: quokka telemetry graph.\nCriteria (at most 7): C1 [signal; draft] z', version: 1 } });
+    const reference = teamText({ id: 't', name: 'T', workspaceId: 'w', directory: '/', serverId: 's', createdAt: 'now', members: [], project } as Team);
+    expect(checkBrief('Build the zeppelin hangars', reference)).toMatchObject({ related: true, shared: ['zeppelin', 'hangar'] });
+    expect(checkBrief('Plot the quokka graph', reference)).toMatchObject({ related: true, shared: ['quokka', 'graph'] });
+    expect(checkBrief('Bake a sourdough loaf tonight', reference)).toMatchObject({ related: false });
   });
 });

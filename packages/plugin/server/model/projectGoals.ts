@@ -293,6 +293,19 @@ function addNotes(project: Project, ops: NoteOp[], at: string, added: string[], 
   }
 }
 
+/** An answer is stored twice, as a memory entry and on the question it closed: forgetting it removes both, so no copy of the user's words stays. */
+function purgeAnswer(project: Project, gone: MemoryEntry): void {
+  for (const file of Object.values(project.goalFiles ?? {})) {
+    for (const q of file.questions) {
+      const linked = q.status === 'answered' && q.answer !== undefined && (gone.qid === undefined || q.qid === gone.qid) && (q.answer === gone.text || (gone.quote !== undefined && q.quote === gone.quote));
+      if (!linked) continue;
+      delete q.answer;
+      delete q.quote;
+      q.forgotten = true;
+    }
+  }
+}
+
 function forget(project: Project, ops: ForgetOp[], did: string[]): void {
   for (const op of ops) {
     const entries = memoryOf(project);
@@ -300,6 +313,7 @@ function forget(project: Project, ops: ForgetOp[], did: string[]): void {
     if (index < 0) throw new Error(`forget ${op.id}: no such entry in ${op.section}.`);
     const [gone] = entries.splice(index, 1);
     did.push(`forgot ${gone.id}`);
+    if (gone.section === 'answers') purgeAnswer(project, gone);
   }
 }
 

@@ -19,7 +19,7 @@ const day = (at: string | undefined) => (at ? at.slice(0, 10) : '');
 const TITLES: Record<MemorySection, string> = { answers: 'Answers', preferences: 'Preferences', lessons: 'Lessons', glossary: 'Glossary' };
 
 const questionLine = (q: GoalQuestion): string => {
-  const tags = [q.status === 'open' ? 'queued' : q.status === 'asked' ? `asked ${day(q.askedAt)}` : `${q.auto ? 'assumed automatically' : q.status} ${day(q.closedAt)}`, q.cost, ...(q.needAt ? [`needed at: ${q.needAt}`] : [])];
+  const tags = [q.status === 'open' ? 'queued' : q.status === 'asked' ? `asked ${day(q.askedAt)}` : `${q.auto ? 'assumed automatically' : q.forgotten ? 'answered, forgotten' : q.status} ${day(q.closedAt)}`, q.cost, ...(q.needAt ? [`needed at: ${q.needAt}`] : [])];
   return [
     `- ${q.id} [${tags.join(', ')}] ${q.key}: ${q.text} (proposed: ${q.proposed})`,
     ...(q.status === 'answered' ? [`  Answer: ${q.answer}${q.quote ? ` - the user: "${q.quote}"` : ''}`] : []),

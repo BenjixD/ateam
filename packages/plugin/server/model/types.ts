@@ -212,6 +212,8 @@ export interface GoalQuestion {
   auto?: boolean;
   answer?: string;
   quote?: string;
+  /** Its answer was forgotten: the question stays as a record, without the answer or the user's words. */
+  forgotten?: boolean;
 }
 
 /** A goal's current spec (the `Spec G<n> vN` format of docs/goals.md) and the one-line log of its versions. */

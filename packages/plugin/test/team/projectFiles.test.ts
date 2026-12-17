@@ -1,9 +1,10 @@
 // goals/G<n>.md and project/memory.md: a view of the project record, rebuilt on every write; PROJECT.md of an old project is unchanged.
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { applyProjectUpdate, emptyProject, renderProjectFile, type ProjectUpdate } from '../../server/model';
 import { projectUpdateTool } from '../../server/team/projectTool';
+import type { TeamStore } from '../../server/team/store';
 import { renderProject, renderRead } from '../../server/team/projectFiles';
 import { hookAgent } from '../helpers/fakes';
 import { harness, member, type Harness } from '../helpers/tasks';
@@ -207,6 +208,58 @@ describe('reading the project', () => {
     expect(shown.length).toBeLessThan(3);
     expect(text).toContain(`Not shown here (over 8000 characters): goals/G1.md`);
     expect(text.indexOf('# Project of')).toBe(0);
+  });
+});
+
+describe('forgetting an answer', () => {
+  test('removes the answer and the user\'s words from team.json, every file, every read and the history; the question stays as a record', async () => {
+    h = harness(['p1'], [member('p1')]);
+    await first();
+    await run({ close: [{ goal: 'G1', key: 'loss-acceptable', status: 'answered', answer: 'zebra-answer', quote: 'zebra-quote verbatim' }] });
+    expect(read('goals/G1.md')).toContain('zebra-quote verbatim');
+    const result = await run({ forget: [{ section: 'answers', id: 'A1' }], why: 'the user took it back' });
+    expect(result.isError).toBeUndefined();
+    const everything = [
+      read('team.json'), read('PROJECT.md'), read('goals/G1.md'), read('project/memory.md'),
+      ...(existsSync(join(folder(), 'HISTORY.md')) ? [read('HISTORY.md')] : []),
+      String(result.text), String((await run({})).text), JSON.stringify(h.team()),
+    ].join('\n');
+    expect(everything).not.toContain('zebra');
+    expect(h.team().project!.memory!.entries).toEqual([]);
+    expect(h.team().project!.goalFiles!.G1.questions[0]).toMatchObject({ id: 'Q1', status: 'answered', forgotten: true });
+    expect(h.team().project!.goalFiles!.G1.questions[0].answer).toBeUndefined();
+    expect(read('goals/G1.md')).toContain('- Q1 [answered, forgotten 2026-12-17, high');
+  });
+
+  test('forgets only the linked copies: another goal\'s answer to a different question stays', async () => {
+    h = harness(['p1'], [member('p1')]);
+    await first();
+    await run({ close: [{ goal: 'G1', key: 'loss-acceptable', status: 'answered', answer: 'first-answer', quote: 'first-quote' }, { goal: 'G1', key: 'scale', status: 'answered', answer: 'second-answer', quote: 'second-quote' }] });
+    await run({ forget: [{ section: 'answers', id: 'A1' }] });
+    const text = read('goals/G1.md') + read('project/memory.md');
+    expect(text).not.toContain('first-');
+    expect(text).toContain('second-answer');
+    expect(text).toContain('second-quote');
+  });
+});
+
+describe('two writers of one team', () => {
+  test('a project_update that finds the team held by someone else changes nothing and says to try again; after that it goes through', async () => {
+    h = harness(['p1'], [member('p1')]);
+    await first();
+    const lock = join(folder(), 'update.lock');
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now() }));
+    const other = new (h.store.constructor as typeof TeamStore)(join(h.root, 'teams'), undefined, { lockWaitMs: 20, sleep: () => undefined });
+    const tool = projectUpdateTool(other, undefined, () => clock);
+    const agent = hookAgent({ id: 'a-orchestrator', metadata: { team: { id: 'Guess', label: 'orchestrator' } } });
+    const call = (input: Record<string, unknown>) => tool.execute(tool.input.parse(input), { agent, paseo: h.paseo.api, signal: new AbortController().signal });
+    const before = JSON.stringify(h.team());
+    expect(await call({ goal: { id: 'G1', spec: 'second writer', version: 2 } })).toMatchObject({ isError: true, text: expect.stringContaining('Not changed: Team guess is being changed by something else right now') });
+    expect(JSON.stringify(h.team())).toBe(before);
+    rmSync(lock);
+    expect((await call({ goal: { id: 'G1', spec: 'second writer', version: 2 } })).isError).toBeUndefined();
+    // The version is checked against the record the lock protects: the first writer's v1 is seen, so a v1 again is refused.
+    expect(await run({ goal: { id: 'G1', spec: 'late', version: 2 } })).toMatchObject({ isError: true, text: expect.stringContaining('the version must be 3') });
   });
 });
 

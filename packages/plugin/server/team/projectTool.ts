@@ -7,6 +7,7 @@ import { AnswerKnown, applyProjectUpdate, emptyProject, goalFileOf, MEMORY_SECTI
 import { failed, Identity, orchestratorCaller } from './identity';
 import { PROJECT_TOOL } from './prompt';
 import { renderProject, renderRead } from './projectFiles';
+import { TeamBusyError } from './store';
 import type { TeamStore } from './store';
 
 /** The context's advised size: the detail belongs in the goal specs and the memory, not in one blob that is resent whole. */
@@ -80,20 +81,26 @@ export function projectUpdateTool(store: TeamStore, identity: Identity = new Ide
       let assumed: string[] = [];
       let error: string | undefined;
       let carried: AnswerKnown | undefined;
-      const saved = store.update(team.id, current => {
-        const copy = structuredClone(current.project ?? emptyProject());
-        try {
-          if (reading) assumed = tickRead(copy, at);
-          else did = applyProjectUpdate(copy, input as Parameters<typeof applyProjectUpdate>[1], at);
-        } catch (thrown) {
-          error = (thrown as Error).message;
-          if (thrown instanceof AnswerKnown) carried = thrown;
-          return;
-        }
-        if (did.length || assumed.length || (reading && usesFiles(copy))) current.project = copy;
-      });
-      // An answer that was asked for again is carried: it counts as used (and stays in the always-read set).
-      if (carried) store.update(team.id, current => { if (current.project) touchEntry(current.project, (carried as AnswerKnown).entryId); });
+      let saved: ReturnType<typeof store.update>;
+      try {
+        saved = store.update(team.id, current => {
+          const copy = structuredClone(current.project ?? emptyProject());
+          try {
+            if (reading) assumed = tickRead(copy, at);
+            else did = applyProjectUpdate(copy, input as Parameters<typeof applyProjectUpdate>[1], at);
+          } catch (thrown) {
+            error = (thrown as Error).message;
+            if (thrown instanceof AnswerKnown) carried = thrown;
+            return;
+          }
+          if (did.length || assumed.length || (reading && usesFiles(copy))) current.project = copy;
+        });
+        // An answer that was asked for again is carried: it counts as used (and stays in the always-read set).
+        if (carried) store.update(team.id, current => { if (current.project) touchEntry(current.project, (carried as AnswerKnown).entryId); });
+      } catch (thrown) {
+        if (thrown instanceof TeamBusyError) return { isError: true, text: `Not changed: ${thrown.message}` };
+        throw thrown;
+      }
       if (error) return { isError: true, text: `Not changed: ${error}` };
       if (!saved) return { isError: true, text: `Team ${team.name} is not recorded.` };
       if (reading) {

@@ -1,5 +1,7 @@
 // The teams the plugin keeps: one folder per team with team.json (the state) and TEAM.md (what members read).
-// Written only by the plugin (design 6.1); all writes are synchronous, so two hooks never interleave a read-modify-write.
+// Written only by the plugin (design 6.1). All writes are synchronous, so two hooks of one process never interleave a read-modify-write;
+// `update` also holds a lock file per team, so another process (a second daemon, the adopt helper) cannot read the same record, change
+// it and write it back over this one: it waits its turn and sees the change.
 // The teams live in `~/.agent-teams/teams/<id>`. A team that is only in the old state folder is read from there (read-only) and
 // written to the new one with its next change; `agent-teams team migrate` moves the rest of its files.
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
@@ -7,6 +9,7 @@ import { join } from 'node:path';
 import { readRetire, renderTeamFile } from '../model';
 import type { Team } from '../model';
 import { legacyTeamsDir, slugify, teamsDir, writeFileAtomic } from '../shared';
+import { acquireLock } from '../adopt/lock';
 import { renderProject, writeProjectFiles } from './projectFiles';
 
 /** A charter member or start failure written before `agent` was renamed `provider`, and a member before `id` was renamed `label`. */
@@ -35,12 +38,37 @@ function upgrade(team: Team): Team {
   return team;
 }
 
+/** A team's lock is dead after this long whatever its pid says: a read-modify-write takes milliseconds. */
+const UPDATE_LOCK_MAX_AGE_MS = 30_000;
+const UPDATE_LOCK_WAIT_MS = 5_000;
+const UPDATE_LOCK_FILE = 'update.lock';
+
+const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** Another process (or a stuck one) holds the team's record: the change was not made, and may be tried again. */
+export class TeamBusyError extends Error {
+  constructor(id: string) {
+    super(`Team ${id} is being changed by something else right now; nothing was changed. Try again.`);
+  }
+}
+
+export interface StoreOptions {
+  /** How long `update` waits for another writer of the same team before it gives up. */
+  lockWaitMs?: number;
+  /** Waits that long, blocking (the store is synchronous). */
+  sleep?: (ms: number) => void;
+}
+
 export class TeamStore {
   /** `legacyDir`: where teams were kept before; read-only, and only a team missing from `dir` is read from it. Absent: no fallback. */
   constructor(
     private readonly dir: string = teamsDir(),
     private readonly legacyDir: string | undefined = dir === teamsDir() ? legacyTeamsDir() : undefined,
+    private readonly options: StoreOptions = {},
   ) {}
+
+  /** The teams this instance is inside an `update` of: a change that updates the same team again does not wait for itself. */
+  private readonly updating = new Set<string>();
 
   /** The team id for a team name. A team id (a UUID, or an old slug) is its own key, so a name and an id both find the team. */
   idOf(nameOrId: string): string {
@@ -118,10 +146,36 @@ export class TeamStore {
 
   /** Changes a team in place and saves it; does nothing for an unknown team. */
   update(id: string, change: (team: Team) => void): Team | undefined {
+    if (this.updating.has(id)) return this.updateLocked(id, change);
+    if (!this.get(id)) return undefined;
+    mkdirSync(this.folder(id), { recursive: true });
+    const lock = this.lock(id);
+    this.updating.add(id);
+    try {
+      return this.updateLocked(id, change);
+    } finally {
+      this.updating.delete(id);
+      lock.release();
+    }
+  }
+
+  /** The team read afresh under the lock, so a check in `change` (a spec version, a queue size) is made against the current record. */
+  private updateLocked(id: string, change: (team: Team) => void): Team | undefined {
     const team = this.get(id);
     if (!team) return undefined;
     change(team);
     this.save(team);
     return team;
+  }
+
+  private lock(id: string): { release(): void } {
+    const wait = this.options.lockWaitMs ?? UPDATE_LOCK_WAIT_MS;
+    const sleep = this.options.sleep ?? sleepSync;
+    for (let waited = 0; ; waited += 20) {
+      const lock = acquireLock(this.folder(id), Date.now, { file: UPDATE_LOCK_FILE, maxAgeMs: UPDATE_LOCK_MAX_AGE_MS });
+      if (lock) return lock;
+      if (waited >= wait) throw new TeamBusyError(id);
+      sleep(20);
+    }
   }
 }
