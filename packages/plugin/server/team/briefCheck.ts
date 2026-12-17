@@ -35,7 +35,7 @@ export function teamText(team: Team, request?: string): string {
     charter?.template,
     charter?.rules,
     charter?.repo,
-    ...(charter?.members ?? []).flatMap(m => [m.id, m.role, m.context, m.repo]),
+    ...(charter?.members ?? []).flatMap(m => [m.label, m.role, m.context, m.repo]),
   ].filter(Boolean).join('\n');
 }
 

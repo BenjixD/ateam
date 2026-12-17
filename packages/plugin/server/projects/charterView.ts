@@ -30,14 +30,14 @@ function collapse(ids: string[]): string {
 export function renderHierarchy(charter: Charter): string {
   const checkedBy = new Map<string, string[]>();
   for (const member of charter.members) {
-    for (const target of member.checks) checkedBy.set(target, [...(checkedBy.get(target) ?? []), member.id]);
+    for (const target of member.checks) checkedBy.set(target, [...(checkedBy.get(target) ?? []), member.label]);
   }
   const lines: Array<{ ids: string[] }> = [];
   for (const member of charter.members.filter(m => m.checks.length === 0)) {
-    const base = split(member.id)?.base;
+    const base = split(member.label)?.base;
     const previous = lines[lines.length - 1];
-    if (base && previous && split(previous.ids[0])?.base === base) previous.ids.push(member.id);
-    else lines.push({ ids: [member.id] });
+    if (base && previous && split(previous.ids[0])?.base === base) previous.ids.push(member.label);
+    else lines.push({ ids: [member.label] });
   }
   const rows = lines.map(({ ids }) => {
     const checkers = [...new Set(ids.flatMap(id => checkedBy.get(id) ?? []))];
@@ -63,7 +63,7 @@ function externalLine(charter: Charter): string {
 function repoLines(charter: Charter): string[] {
   const own = charter.members.filter(m => m.worktree && m.repo);
   const byRepo = new Map<string, string[]>();
-  for (const m of own) byRepo.set(m.repo!, [...(byRepo.get(m.repo!) ?? []), m.id]);
+  for (const m of own) byRepo.set(m.repo!, [...(byRepo.get(m.repo!) ?? []), m.label]);
   return [
     ...(charter.repo ? [`${charter.repo} (default)`] : []),
     ...[...byRepo].map(([repo, ids]) => `${repo} (${collapse(ids)})`),
@@ -97,7 +97,7 @@ export function renderCharter(charter: Charter): string[] {
 
 /** The charter member with this label. */
 export function charterMemberOf(charter: Charter | undefined, label: string): CharterMember | undefined {
-  return charter?.members.find(member => member.id === label);
+  return charter?.members.find(member => member.label === label);
 }
 
 /** What happens to a charter member when its task is done; `launchedKind` is the kind it was launched with, for a member whose charter entry has none. */
@@ -119,9 +119,9 @@ export function linksOf(charter: Charter, label: string): string[] {
   const own = charterMemberOf(charter, label);
   const linked = new Set([...(own?.checks ?? []), ...(own?.talksTo ?? [])]);
   for (const other of charter.members) {
-    if (other.checks.includes(label) || other.talksTo?.includes(label)) linked.add(other.id);
+    if (other.checks.includes(label) || other.talksTo?.includes(label)) linked.add(other.label);
   }
-  return charter.members.map(member => member.id).filter(id => id !== label && linked.has(id));
+  return charter.members.map(member => member.label).filter(id => id !== label && linked.has(id));
 }
 
 /** The roster cell for `linksOf`: the orchestrator, then those. */

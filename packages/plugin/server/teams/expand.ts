@@ -31,11 +31,11 @@ export function expandMember<T extends MemberSpec>(entry: T, team?: { charter?: 
   const charter = team?.charter;
   if (!entry.member) return charter ? { ...entry, approval: entry.approval ?? charter.approval } : entry;
   if (!charter) throw new Error(`member "${entry.member}" needs a team with an approved charter.`);
-  const member = charter.members.find(m => m.id === entry.member);
-  if (!member) throw new Error(`Unknown team member "${entry.member}". The team ${charter.template} has: ${charter.members.map(m => m.id).join(', ')}.`);
+  const member = charter.members.find(m => m.label === entry.member);
+  if (!member) throw new Error(`Unknown team member "${entry.member}". The team ${charter.template} has: ${charter.members.map(m => m.label).join(', ')}.`);
 
   const resume = member.state === 'retired' ? member.resume : undefined;
-  const label = entry.label ?? member.id;
+  const label = entry.label ?? member.label;
   const role = entry.role ?? member.role;
   const expanded: T = {
     ...entry,

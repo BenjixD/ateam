@@ -6,7 +6,8 @@ const PROVIDERS = ['claude', 'opencode', 'codex'] as const;
 
 /** A member of a template, after `x<N>` has been expanded. */
 export interface TemplateMember {
-  id: string;
+  /** Its label (`coder-1`). */
+  label: string;
   /** The section's id without `-<n>`; members of one `x<N>` section share it. */
   group: string;
   role: string;
@@ -239,7 +240,7 @@ export function parseTemplate(source: string): ParseResult {
       if (checksField) checkLines.set(memberId, checksField.line);
       if (talksField) talkLines.set(memberId, talksField.line);
       members.push({
-        id: memberId,
+        label: memberId,
         group: id,
         role: role?.value ?? '',
         ...(kind ? { kind } : {}),
@@ -258,13 +259,13 @@ export function parseTemplate(source: string): ParseResult {
     }
   }
   // `checks` and `talks-to` name members or whole groups.
-  const byId = new Set(members.map(m => m.id));
+  const byId = new Set(members.map(m => m.label));
   const expandIds = (member: TemplateMember, targets: string[], key: 'checks' | 'talks-to', lines: Map<string, number>): string[] => {
     const expanded: string[] = [];
     for (const target of targets) {
       const ids = byId.has(target) ? [target] : groups.get(target);
-      if (!ids) fail(lines.get(member.id) ?? 0, `${member.id} ${key} "${target}", which is not a member`);
-      else for (const id of ids) if (id !== member.id && !expanded.includes(id)) expanded.push(id);
+      if (!ids) fail(lines.get(member.label) ?? 0, `${member.label} ${key} "${target}", which is not a member`);
+      else for (const id of ids) if (id !== member.label && !expanded.includes(id)) expanded.push(id);
     }
     return expanded;
   };

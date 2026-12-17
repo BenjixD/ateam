@@ -21,7 +21,7 @@ describe('buildCharter', () => {
     expect(charter.changes).toBeUndefined();
     expect(charter.members).toHaveLength(9);
     expect(charter.members.every(m => m.state === 'planned')).toBe(true);
-    expect(charter.members.find(m => m.id === 'coder-1')).toMatchObject({ kind: 'developer', worktree: true, context: expect.stringContaining('Own only the files') });
+    expect(charter.members.find(m => m.label === 'coder-1')).toMatchObject({ kind: 'developer', worktree: true, context: expect.stringContaining('Own only the files') });
   });
 
   test('a member keeps its explicit retire and has none otherwise', () => {
@@ -55,7 +55,7 @@ describe('buildCharter', () => {
 describe('markCharterMember', () => {
   const launched = (label: string, extra: Partial<RosterMember> = {}): RosterMember => ({ label, serverId: 'srv_1', agentId: `agent-${label}`, provider: 'opencode', addedAt: '2026-12-11T09:00:00Z', ...extra });
   const charterOf = (): Charter => buildCharter(template('solo-review'));
-  const find = (charter: Charter, label: string) => charter.members.find(m => m.id === label)!;
+  const find = (charter: Charter, label: string) => charter.members.find(m => m.label === label)!;
 
   test('sets the state of a listed member', () => {
     const charter = charterOf();
@@ -93,6 +93,6 @@ describe('markCharterMember', () => {
   test('ignores an unlisted label without details', () => {
     const charter = charterOf();
     markCharterMember(charter, 'other', 'active');
-    expect(charter.members.map(m => m.id)).toEqual(['coder', 'reviewer']);
+    expect(charter.members.map(m => m.label)).toEqual(['coder', 'reviewer']);
   });
 });

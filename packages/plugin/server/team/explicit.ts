@@ -109,7 +109,7 @@ function namedMembers(text: string, template: Template): Explicit {
   }
   for (const member of template.members) {
     const problem = member.model ? modelNamed(text, member.model) : undefined;
-    if (problem) return fail(`${member.id}: ${problem}`);
+    if (problem) return fail(`${member.label}: ${problem}`);
   }
   return { ok: true };
 }

@@ -31,7 +31,7 @@ function policyClassOf(team: Team | undefined, principal: Principal | undefined)
   if (principal?.kind === 'orchestrator') return 'orchestrator';
   if (principal?.kind !== 'member') return 'member';
   const member = charterMemberOf(team?.charter, principal.label);
-  return member && resolveRoleKind(member.kind, member.id, member.role) === 'communicator' ? 'communicator' : 'member';
+  return member && resolveRoleKind(member.kind, member.label, member.role) === 'communicator' ? 'communicator' : 'member';
 }
 
 const clip = (text: string, length: number) => (text.length > length ? `${text.slice(0, length - 1)}…` : text);

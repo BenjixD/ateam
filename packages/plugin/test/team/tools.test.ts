@@ -55,8 +55,8 @@ describe('approve_team', () => {
     expect(result.text).toContain('Charter "solo-review" approved with 2 members: coder (active), reviewer (planned)');
     const charter = store.get('big-change')!.charter!;
     expect(charter).toMatchObject({ template: 'solo-review', approvedAt: '2026-12-14T10:00:00.000Z' });
-    expect(charter.members.find(m => m.id === 'coder')).toMatchObject({ state: 'active', serverId: 'srv_1', agentId: 'c1' });
-    expect(charter.members.map(m => m.id)).not.toContain('orchestrator');
+    expect(charter.members.find(m => m.label === 'coder')).toMatchObject({ state: 'active', serverId: 'srv_1', agentId: 'c1' });
+    expect(charter.members.map(m => m.label)).not.toContain('orchestrator');
   });
 
   test('two overlapping approvals record one charter, once', async () => {

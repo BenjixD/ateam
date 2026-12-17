@@ -42,8 +42,8 @@ export interface WorktreeInfo {
 
 /** One member of the approved team, from its template. */
 export interface CharterMember {
-  /** The label the member launches under (`coder-1`). */
-  id: string;
+  /** The member's label (`coder-1`), which it launches under; saved teams from before the rename call it `id`. */
+  label: string;
   role: string;
   kind?: RoleKind;
   /** Absent: the default worker model. */

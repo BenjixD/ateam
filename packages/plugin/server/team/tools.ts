@@ -65,7 +65,7 @@ export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<st
           }
         });
         if (already) return { isError: true, text: `Team ${team.name} already has the charter "${already}".` };
-        const members = charter.members.map(member => `${member.id} (${member.state})`).join(', ');
+        const members = charter.members.map(member => `${member.label} (${member.state})`).join(', ');
         return { text: `Charter "${charter.template}" approved${byRequest ? ' on the user\'s own request' : ''} with ${charter.members.length} members: ${members}. TEAM.md: ${store.teamFilePath(id)}.${byRequest ? ' Launch the members now, then tell the user the team in one short table (member, role, model).' : ''}` };
       } catch (error) {
         return { isError: true, text: (error as Error).message };
@@ -117,7 +117,7 @@ async function recoveryProof(team: Team, changes: readonly Change[], deps: Amend
     if (change.op !== 'replace' && change.op !== 'change') return undefined;
     const settings = Object.entries(change).filter(([key, value]) => value !== undefined && key !== 'op' && key !== 'id');
     if (settings.length === 0 || settings.some(([key]) => key !== 'model' && key !== 'provider')) return undefined;
-    const member = team.charter.members.find(m => m.id === change.id);
+    const member = team.charter.members.find(m => m.label === change.id);
     if (!member) return undefined;
     if (team.members.some(m => m.label === change.id)) {
       if (change.op !== 'replace' || member.state !== 'active') return undefined;
@@ -162,7 +162,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
       try {
         // A dry run on a copy: nothing is asked of the user, or changed, for a change that cannot be made.
         amendCharter(structuredClone(team.charter), rosterOf(team), changes as Change[]);
-        const known = new Map(team.charter.members.map(m => [m.id, m.kind] as [string, string | undefined]));
+        const known = new Map(team.charter.members.map(m => [m.label, m.kind] as [string, string | undefined]));
         const unattended = team.orchestrator === undefined && readTeamMeta(agent.metadata)?.unattended;
         let anchor: string | undefined;
         let byRequest: { reply: string } | undefined;
@@ -194,7 +194,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
           }
           const record = `${result.summary.join('; ')}${byRequest ? ` on the user's own request (message ${anchor}): "${truncate(byRequest.reply.replace(/\s+/g, ' '), 120)}"` : anchor ? ` with the user's yes (message ${anchor})` : recovery ? ` by the orchestrator, recovery verified by the plugin (${recovery.join('; ')})` : ''}${why ? ` (${truncate(why, 80)})` : ''}`;
           for (const change of changes as Change[]) {
-            const member = copy.members.find(m => m.id === change.id);
+            const member = copy.members.find(m => m.label === change.id);
             if (member && (change.model !== undefined || change.provider !== undefined)) delete member.startFailure;
           }
           copy.changes = [...(copy.changes ?? []), record];

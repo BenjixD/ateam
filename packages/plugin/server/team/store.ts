@@ -8,17 +8,22 @@ import { readRetire, renderProjectFile, renderTeamFile } from '../projects';
 import type { Team } from '../projects';
 import { legacyTeamsDir, slugify, teamsDir, writeFileAtomic } from '../shared';
 
-/** A charter member or start failure written before `agent` was renamed `provider`. */
-type OldNames = { agent?: string; provider?: string };
+/** A charter member or start failure written before `agent` was renamed `provider`, and a member before `id` was renamed `label`. */
+type OldNames = { agent?: string; provider?: string; id?: string; label?: string };
 
 /**
  * Reads a team written before the renames of docs/glossary.md: a charter member's (and its start failure's) `agent` becomes
- * `provider`, and `retire: close` becomes `auto`.
+ * `provider`, a charter member's `id` becomes `label`, and `retire: close` becomes `auto`.
  */
 function upgrade(team: Team): Team {
   const charter = team.charter;
   if (charter) charter.retire = readRetire(charter.retire) ?? 'auto';
   for (const member of charter?.members ?? []) {
+    const old = member as OldNames;
+    if (old.id !== undefined) {
+      if (old.label === undefined) old.label = old.id;
+      delete old.id;
+    }
     for (const record of [member, member.startFailure] as (OldNames | undefined)[]) {
       if (!record || record.agent === undefined) continue;
       if (record.provider === undefined) record.provider = record.agent;

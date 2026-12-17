@@ -93,8 +93,8 @@ describe('the snapshot', () => {
     expect((await view('coder')).pr).toBe('https://github.com/o/r/pull/99');
     const team = h.team();
     team.members = team.members.filter(m => m.label !== 'reviewer');
-    team.charter!.members.find(m => m.id === 'reviewer')!.state = 'retired';
-    team.charter!.members.find(m => m.id === 'reviewer')!.checkout = { path: '/wt/rev', branch: 'rev/x', repo: '/repo' };
+    team.charter!.members.find(m => m.label === 'reviewer')!.state = 'retired';
+    team.charter!.members.find(m => m.label === 'reviewer')!.checkout = { path: '/wt/rev', branch: 'rev/x', repo: '/repo' };
     h.store.save(team);
     expect(await view('reviewer')).toMatchObject({ state: 'retired', branch: 'rev/x', openTasks: 0 });
     expect(await view('communicator')).toMatchObject({ state: 'planned' });

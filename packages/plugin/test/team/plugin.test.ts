@@ -235,9 +235,9 @@ describe('agent.create.after: pane for opencode members', () => {
     const template = parseTemplate(readFileSync(join(__dirname, '../../templates/solo-review.md'), 'utf8')).template!;
     store.update('big-change', team => { team.charter = buildCharter(template); });
     await plugin.onCreateAfter(member('c1', 'opencode', 'coder'), paseo.api);
-    const coder = store.get('big-change')!.charter!.members.find(m => m.id === 'coder')!;
+    const coder = store.get('big-change')!.charter!.members.find(m => m.label === 'coder')!;
     expect(coder).toMatchObject({ state: 'active', serverId: 'srv_test', agentId: 'c1', paneSessionId: 'PANE-2' });
-    expect(store.get('big-change')!.charter!.members.map(m => m.id)).not.toContain('orchestrator');
+    expect(store.get('big-change')!.charter!.members.map(m => m.label)).not.toContain('orchestrator');
   });
 });
 

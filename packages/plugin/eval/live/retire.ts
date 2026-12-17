@@ -68,7 +68,7 @@ const client = createPaseoClient({ url: 'ws://127.0.0.1:6767/ws' });
 await client.connect();
 
 const teamNow = () => store.get(teamId);
-const charterOf = (label: string) => teamNow()?.charter?.members.find(m => m.id === label);
+const charterOf = (label: string) => teamNow()?.charter?.members.find(m => m.label === label);
 const rosterOf = (label: string) => teamNow()?.members.find(m => m.label === label);
 const panes = (): Array<{ sessionId: string }> => JSON.parse(execFileSync('node', [ITERM, 'pane', 'list', '--group', teamId, '--json'], { encoding: 'utf8' }));
 // The directory a pane's foreground process runs in: iTerm gives the session's tty, ps the processes on it, lsof their cwd.

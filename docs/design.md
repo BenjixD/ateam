@@ -318,7 +318,7 @@ The charter is the team the user approved: a copy of a template's settings and m
 
 | Field | On Paseo |
 | --- | --- |
-| `id`, `role`, `kind`, `model`, `worktree`, `start` (`now` \| `on-demand`), `retire`, `context` | Unchanged |
+| `label` (was `id`; a saved team with `id` loads as `label`), `role`, `kind`, `model`, `worktree`, `start` (`now` \| `on-demand`), `retire` (`auto` \| `keep`; `close` is read as `auto`), `context` | Unchanged |
 | `checks` (ids it reviews), `talksTo` (ids it may message) | Unchanged, including the rule: a member may send tasks only to the orchestrator and its links (both directions of `checks` and `talksTo`, `linksOf`). Now enforced by the plugin's `task_send`, which knows the caller (section 3) |
 | `provider` | `claude` \| `opencode` \| `codex` (was `claude` \| `opencode`; the field was called `agent`, which is still read, and a team saved with `agent` loads as `provider`). Default: the orchestrator's provider; a non-Anthropic `model` with no `provider` means `opencode`; `provider: claude` with a non-Anthropic model is an error |
 | `state` | `planned` \| `active` \| `retired`, unchanged |

@@ -37,4 +37,11 @@ describe('TeamStore', () => {
     expect(charter.retire).toBe('auto');
     expect(charter.members.map(m => m.retire)).toEqual(['auto', 'keep']);
   });
+
+  test('a charter member\'s id, the old name of label, is read as label', () => {
+    write(team([member({}), { ...member({}), id: undefined, label: 'coder' }]));
+    const members = new TeamStore(join(root, 'teams'), undefined).get('t1')!.charter!.members;
+    expect(members.map(m => m.label)).toEqual(['reviewer', 'coder']);
+    expect(members[0]).not.toHaveProperty('id');
+  });
 });

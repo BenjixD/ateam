@@ -72,7 +72,7 @@ async function setup(options: Options = {}): Promise<void> {
     const worktree = await createMemberWorktree(h.paseo.api, plan, { project: 'Guess', label, directory: r.repo });
     h.paseo.addAgent(`a-${label}`, { provider: options.provider ?? 'opencode' });
     team.members.push({ label, serverId: 'srv_1', agentId: `a-${label}`, provider: options.provider ?? 'opencode', roleKind: 'developer', paneSessionId: 'PANE-1', worktree, addedAt: 'now' });
-    const planned = team.charter!.members.find(m => m.id === label)!;
+    const planned = team.charter!.members.find(m => m.label === label)!;
     Object.assign(planned, { agentId: `a-${label}`, serverId: 'srv_1', paneSessionId: 'PANE-1', checkout: worktree });
   }
   h.store.save(team);
@@ -85,7 +85,7 @@ afterEach(() => {
 
 const agentOf = (label: string) => hookAgent({ id: `a-${label}`, metadata: { team: { project: 'Guess', label } } });
 const worktreeOf = (label: string) => h.store.get('guess')!.members.find(m => m.label === label)!.worktree!;
-const charterOf = (label: string) => h.store.get('guess')!.charter!.members.find(m => m.id === label)!;
+const charterOf = (label: string) => h.store.get('guess')!.charter!.members.find(m => m.label === label)!;
 const toOrchestrator = () => [...h.paseo.sends.filter(s => s.agentId === 'a-orchestrator').map(s => s.text), ...notes()];
 const notes = () => {
   const path = join(h.store.folder('guess'), 'notes.json');
@@ -224,7 +224,7 @@ describe('the retire policy', () => {
   test('a member with retire: keep stays even when the team closes; one with retire: close goes when the team keeps nothing by kind', async () => {
     await setup({ labels: ['coder', 'reviewer'] });
     const team = h.store.get('guess')!;
-    team.charter!.members.find(m => m.id === 'coder')!.retire = 'keep';
+    team.charter!.members.find(m => m.label === 'coder')!.retire = 'keep';
     h.store.save(team);
     commitFile(worktreeOf('coder').path, 'a.txt', true);
     commitFile(worktreeOf('reviewer').path, 'b.txt', true);

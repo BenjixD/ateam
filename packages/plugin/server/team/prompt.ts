@@ -108,7 +108,7 @@ function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string
   const charter = team?.charter;
   const planned = charterMemberOf(charter, meta.label);
   const role = planned?.role || team?.members.find(m => m.label === meta.label)?.role;
-  const communicator = planned ? resolveRoleKind(planned.kind, planned.id, planned.role) === 'communicator' : false;
+  const communicator = planned ? resolveRoleKind(planned.kind, planned.label, planned.role) === 'communicator' : false;
   return [
     remoteHost
       ? `You are ${meta.label} on the team "${meta.project}"${role ? `: ${role}` : ''}. You run on ${remoteHost}, not on the machine of the orchestrator and the rest of the team, so the team file is not available to you; what matters from it is below.`

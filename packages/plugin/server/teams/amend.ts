@@ -75,10 +75,10 @@ export function amendCharter(charter: Charter, roster: ReadonlySet<string>, chan
   if (changes.length === 0) throw new Error('No changes given.');
   if (changes.length > MAX_CHANGES) throw new Error(`At most ${MAX_CHANGES} changes in one amendment: a bigger change is a new team, put to the user as one.`);
   const out: Amended = { summary: [], added: [], replace: [], changed: [], removed: [], notes: [] };
-  const find = (id: string) => charter.members.find(m => m.id === id);
+  const find = (id: string) => charter.members.find(m => m.label === id);
   const need = (id: string, op: string): CharterMember => {
     const member = find(id);
-    if (!member) throw new Error(`${op}: the charter has no member "${id}" (it has ${charter.members.map(m => m.id).join(', ')}).`);
+    if (!member) throw new Error(`${op}: the charter has no member "${id}" (it has ${charter.members.map(m => m.label).join(', ')}).`);
     return member;
   };
   const touched = new Set<string>();
@@ -103,7 +103,7 @@ export function amendCharter(charter: Charter, roster: ReadonlySet<string>, chan
       const provider = providerFor(change.provider, undefined, model, id);
       const talksTo = change.talksTo?.length ? existing(change.talksTo, id) : undefined;
       charter.members.push({
-        id, role, ...(kind ? { kind } : {}), ...(model ? { model } : {}), ...(provider ? { provider } : {}),
+        label: id, role, ...(kind ? { kind } : {}), ...(model ? { model } : {}), ...(provider ? { provider } : {}),
         worktree: change.worktree ?? false, ...(change.repo ? { repo: change.repo } : {}),
         checks: existing(change.checks ?? [], id), ...(talksTo ? { talksTo } : {}),
         start: change.start ?? 'now', ...(readRetire(change.retire) ? { retire: readRetire(change.retire) } : {}), ...(change.context ? { context: change.context } : {}),

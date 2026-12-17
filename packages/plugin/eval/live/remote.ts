@@ -74,7 +74,7 @@ if (!host?.serverId || host.status !== 'online') throw new Error(`host ${HOST} i
 const b = await client.hosts.client(host.serverId);
 
 const teamNow = () => store.get(teamId);
-const charterOf = (label: string) => teamNow()?.charter?.members.find(m => m.id === label);
+const charterOf = (label: string) => teamNow()?.charter?.members.find(m => m.label === label);
 const rosterOf = (label: string) => teamNow()?.members.find(m => m.label === label);
 const panes = (): Array<{ sessionId: string }> => JSON.parse(execFileSync('node', [ITERM, 'pane', 'list', '--group', teamId, '--json'], { encoding: 'utf8' }));
 const agentOn = async (api: typeof client, id: string) => {

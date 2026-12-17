@@ -61,7 +61,7 @@ const launchTool = (input: Record<string, unknown>) => {
   return tool.execute(tool.input.parse(input), { agent, paseo: h.paseo.api, signal: new AbortController().signal });
 };
 const rosterOf = (label: string) => h.store.get('guess')!.members.find(m => m.label === label);
-const charterOf = (label: string) => h.store.get('guess')!.charter!.members.find(m => m.id === label)!;
+const charterOf = (label: string) => h.store.get('guess')!.charter!.members.find(m => m.label === label)!;
 const tasksTo = (label: string) => h.service.store.list('guess', { to: label });
 const toOrchestrator = () => h.paseo.sends.filter(s => s.agentId === 'a-orchestrator').map(s => s.text).join('\n---\n');
 const history = () => readFileSync(join(h.store.folder('guess'), 'HISTORY.md'), 'utf8');

@@ -233,7 +233,7 @@ export class TaskService {
     const { team } = caller;
     if (assignee === caller.label) return `You can't send a task to yourself (${assignee}).`;
     if (!this.memberOf(team, assignee)) {
-      const planned = team.charter?.members.find(m => m.id === assignee);
+      const planned = team.charter?.members.find(m => m.label === assignee);
       if (planned) return `${assignee} is on the charter but not started${caller.label === ORCHESTRATOR_LABEL ? ': start it with launch_member first' : '; ask the orchestrator to start it'}.`;
       return `${assignee} is not a member of team ${team.name}.`;
     }

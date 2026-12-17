@@ -30,7 +30,7 @@ export function teamStateTool(store: TeamStore, state: TeamState, notes: TeamNot
       if (failed(caller)) return caller;
       const { team } = caller;
       try {
-        const did = notes.apply(team.id, input, label => team.members.some(m => m.label === label) || Boolean(team.charter?.members.some(m => m.id === label)));
+        const did = notes.apply(team.id, input, label => team.members.some(m => m.label === label) || Boolean(team.charter?.members.some(m => m.label === label)));
         const snapshot = await state.snapshot(context.paseo, team);
         if (did.length) state.touch(context.paseo, team.id);
         return { text: `${did.length ? `Recorded: ${did.join(', ')}.\n\n` : ''}${state.render(snapshot, Date.now())}` };

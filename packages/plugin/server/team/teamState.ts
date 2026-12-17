@@ -214,7 +214,7 @@ export class TeamState {
     this.paseo = paseo;
     const records = this.deps.notes.read(team.id);
     const labels = new Set<string>();
-    for (const member of team.charter?.members ?? []) labels.add(member.id);
+    for (const member of team.charter?.members ?? []) labels.add(member.label);
     for (const member of team.members) if (member.label !== ORCHESTRATOR_LABEL) labels.add(member.label);
     const events = this.deps.tasks.store.events(team.id).entries();
     const members = await Promise.all([...labels].map(label => this.memberView(paseo, team, label, records.members[label], events)));
@@ -231,7 +231,7 @@ export class TeamState {
 
   private async memberView(paseo: PaseoApi, team: Team, label: string, notes: MemberNotes | undefined, events: Array<{ timestamp: string; data: Record<string, unknown> }>): Promise<MemberView> {
     const roster = team.members.find(m => m.label === label);
-    const planned = team.charter?.members.find(m => m.id === label);
+    const planned = team.charter?.members.find(m => m.label === label);
     const state: MemberView['state'] = roster ? 'active' : planned?.state === 'retired' ? 'retired' : 'planned';
     const worktree: WorktreeInfo | undefined = roster?.worktree ?? planned?.checkout;
     const tasks = this.deps.tasks.store.list(team.id, { to: label });

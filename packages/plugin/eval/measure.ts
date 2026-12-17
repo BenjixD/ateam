@@ -94,7 +94,7 @@ try {
   const parsed = parseTemplate(readFileSync(fileURLToPath(new URL('../eval/scenarios/guess-game/template.md', import.meta.url)), 'utf8'));
   if (!parsed.template) throw new Error(parsed.errors.join('; '));
   const charter = buildCharter(parsed.template, undefined, '2026-01-01T00:00:00.000Z');
-  charter.members.forEach(m => markCharterMember(charter, m.id, 'active', undefined, undefined));
+  charter.members.forEach(m => markCharterMember(charter, m.label, 'active', undefined, undefined));
   const team: Team = {
     id: 'guess', name: 'guess', workspaceId: 'w', directory: dir, serverId: 's', charter, createdAt: '', members: [],
   };

@@ -96,14 +96,14 @@ export function explainWorktreeError(error: unknown, source: string, teamDirecto
  * What would stop a worktree member of the charter from launching, one line each: run it before the charter is recorded, so a
  * wrong repository is found while the user is still being asked, not at the launch after their yes. Empty: all can launch.
  */
-export async function worktreeProblems(charter: { repo?: string; members: Array<{ id: string; repo?: string; worktree: boolean; host?: string }> }, input: { teamDirectory: string; project: string }, git: Git = runGit): Promise<string[]> {
+export async function worktreeProblems(charter: { repo?: string; members: Array<{ label: string; repo?: string; worktree: boolean; host?: string }> }, input: { teamDirectory: string; project: string }, git: Git = runGit): Promise<string[]> {
   const problems: string[] = [];
   for (const member of charter.members.filter(m => m.worktree && !m.host)) {
     const source = worktreeSource(member, charter, input.teamDirectory);
     try {
-      await planWorktree({ directory: source, label: member.id, project: input.project }, git);
+      await planWorktree({ directory: source, label: member.label, project: input.project }, git);
     } catch (error) {
-      problems.push(`${member.id}: ${explainWorktreeError(error, source, input.teamDirectory, member.id).message}`);
+      problems.push(`${member.label}: ${explainWorktreeError(error, source, input.teamDirectory, member.label).message}`);
     }
   }
   return problems;

@@ -11,7 +11,7 @@ import { fakePaseo, hookAgent, type FakePaseo } from './fakes';
 const PROJECT = 'Guess';
 
 export const member = (id: string, extra: Partial<CharterMember> = {}): CharterMember => ({
-  id, role: `${id} role`, worktree: false, checks: [], start: 'now', state: 'active', ...extra,
+  label: id, role: `${id} role`, worktree: false, checks: [], start: 'now', state: 'active', ...extra,
 });
 
 const roster = (label: string, provider = 'opencode'): RosterMember => ({

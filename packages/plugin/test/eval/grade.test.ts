@@ -66,7 +66,7 @@ function makeRun(options: Options = {}): string {
     ],
   };
   team.charter!.members = labels.map(label => ({
-    id: label, role: 'Player', worktree: false, checks: [], start: 'now' as const, serverId: 's', agentId: `a-${label}`,
+    label, role: 'Player', worktree: false, checks: [], start: 'now' as const, serverId: 's', agentId: `a-${label}`,
     state: options.notEnded || options.stayed?.includes(label) ? 'active' as const : 'retired' as const,
     ...(options.notEnded || options.stayed?.includes(label) ? {} : { resume: { serverId: 's', agentId: `a-${label}`, retiredAt: '2026-12-14T11:00:00.000Z' } }),
   }));

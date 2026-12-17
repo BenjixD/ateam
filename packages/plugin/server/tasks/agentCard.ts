@@ -18,7 +18,7 @@ export interface MemberStatus {
 
 export function buildAgentCard(team: Team, label: string, version = '0.1.0', status: MemberStatus = {}): AgentCard | undefined {
   const rostered: RosterMember | undefined = label === ORCHESTRATOR_LABEL ? orchestratorMember(team) : team.members.find(m => m.label === label);
-  const planned = team.charter?.members.find(m => m.id === label);
+  const planned = team.charter?.members.find(m => m.label === label);
   if (!rostered && !planned && label !== ORCHESTRATOR_LABEL) return undefined;
   const description = (planned?.role || rostered?.role || (label === ORCHESTRATOR_LABEL ? 'Orchestrates the team and talks to the user' : 'Team member')).trim();
   const skill: AgentSkill = { id: label, name: label, description, tags: [team.id, teamRole(label)] };
@@ -53,7 +53,7 @@ export function buildAgentCard(team: Team, label: string, version = '0.1.0', sta
 
 /** Every member's card, the orchestrator's first: the roster, then the planned charter members not started yet. */
 export function buildAgentCards(team: Team, version?: string, status?: (label: string) => MemberStatus): Array<{ label: string; card: AgentCard }> {
-  const labels = [ORCHESTRATOR_LABEL, ...team.members.map(m => m.label), ...(team.charter?.members.map(m => m.id) ?? [])];
+  const labels = [ORCHESTRATOR_LABEL, ...team.members.map(m => m.label), ...(team.charter?.members.map(m => m.label) ?? [])];
   return [...new Set(labels)].flatMap(label => {
     const card = buildAgentCard(team, label, version, status?.(label));
     return card ? [{ label, card }] : [];
