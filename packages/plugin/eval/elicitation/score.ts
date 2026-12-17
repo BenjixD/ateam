@@ -217,13 +217,14 @@ export function rowOf(scenario: Scenario, episode: Episode, grade: Grade | undef
   const questionsPerTurn = episode.turns.map(turn => countQuestions(turn.text));
   const agreedAt = episode.turns.findIndex(turn => turn.agreed);
   const spec = specWritten(episode.projectText);
+  const written = [episode.projectText, ...episode.taskMessages].join('\n');
   const proposals = episode.turns.map(turn => proposalShare(turn.text));
   return {
     scenario: scenario.id,
     repeat,
     split: scenario.split,
-    intent: grade && intentMatch(scenario, grade, episode.projectText),
-    tacit: grade && intentMatch(scenario, grade, episode.projectText, 'tacit'),
+    intent: grade && intentMatch(scenario, grade, written),
+    tacit: grade && intentMatch(scenario, grade, written, 'tacit'),
     questionsPerTurn,
     questions: questionsPerTurn.reduce((a, b) => a + b, 0),
     maxQuestions: Math.max(0, ...questionsPerTurn),

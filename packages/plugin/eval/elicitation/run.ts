@@ -2,7 +2,7 @@
 // through the real `project_update` operations. Direct model calls through OpenRouter, no Paseo and no team: about $1.3 per arm.
 // See docs/evals.md "Elicitation eval".
 //   npm run eval:elicitation -- [--arms current,norules,asknone,askall] [--scenarios <file|dir>] [--only a,b] [--repeat 2] [--persona scenario|ok|ignores|absent]
-//     [--label "row label"] [--report path.md] [--compare results.json] [--budget 3] [--no-probe] [--blind] [--dry]
+//     [--label "row label"] [--report path.md] [--compare results.json] [--regrade results.json] [--budget 3] [--no-probe] [--blind] [--dry]
 //     [--drafter anthropic/claude-sonnet-5.5] [--user anthropic/claude-haiku-5.5] [--grader openai/gpt-6.2-sol] [--concurrency 4]
 // --scenarios takes a JSON file (an array) or a folder of them in the shape {id, directive, priorContext?, hiddenIntent[], tacit[], wontAnswer[]}.
 // A scenario set from outside this folder runs blind: no transcript, no atom text and no grader evidence is written or printed.
@@ -19,7 +19,7 @@ const { values } = parseArgs({
   args: process.argv.slice(2),
   options: {
     arms: { type: 'string' }, scenarios: { type: 'string' }, 'split-name': { type: 'string' }, only: { type: 'string' }, repeat: { type: 'string' }, persona: { type: 'string' },
-    label: { type: 'string' }, report: { type: 'string' }, compare: { type: 'string' }, budget: { type: 'string' }, 'no-probe': { type: 'boolean' }, blind: { type: 'boolean' },
+    label: { type: 'string' }, report: { type: 'string' }, compare: { type: 'string' }, regrade: { type: 'string' }, budget: { type: 'string' }, 'no-probe': { type: 'boolean' }, blind: { type: 'boolean' },
     drafter: { type: 'string' }, user: { type: 'string' }, grader: { type: 'string' }, concurrency: { type: 'string' }, dry: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   },
 });
@@ -74,6 +74,12 @@ interface Result {
   row?: Row;
   error?: string;
 }
+/** --regrade: the episodes of an earlier run are graded again (the grader changed), nothing is regenerated. */
+const regraded = new Map<string, Episode>();
+if (values.regrade) {
+  const earlier = JSON.parse(readFileSync(resolve(values.regrade), 'utf8')) as { results: Array<{ arm: Arm; scenario: string; repeat: number; episode?: Episode }> };
+  for (const item of earlier.results) if (item.episode) regraded.set(`${item.arm}|${item.scenario}|${item.repeat}`, item.episode);
+}
 const results: Result[] = [];
 const jobs = arms.flatMap(arm => scenarios.flatMap(scenario => Array.from({ length: repeat }, (_, index) => ({ arm, scenario, repeat: index + 1 }))));
 let next = 0;
@@ -88,7 +94,7 @@ async function worker(): Promise<void> {
       continue;
     }
     try {
-      const episode = await runEpisode(job.scenario, models, meter, { arm: job.arm, persona, repeat: job.repeat, canary });
+      const episode = regraded.get(`${job.arm}|${job.scenario.id}|${job.repeat}`) ?? (await runEpisode(job.scenario, models, meter, { arm: job.arm, persona, repeat: job.repeat, canary }));
       const grade = await gradeEpisode(job.scenario, episode, models.grader, meter, canary);
       const row = rowOf(job.scenario, episode, grade, job.repeat);
       results.push({ arm: job.arm, scenario: job.scenario.id, repeat: job.repeat, episode, grade, row });

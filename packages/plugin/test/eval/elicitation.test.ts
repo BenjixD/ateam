@@ -60,6 +60,7 @@ describe('the hidden intent never reaches the drafter', () => {
   test('the grader does see the intent; the drafter gets the plugin\'s own goal rules, and none in the ablation arm', () => {
     const s = scenarios[0];
     expect(graderInput(s, episodeOf(s.id, [turn('hi')]))).toContain(s.atoms[0].text);
+    expect(graderInput(s, episodeOf(s.id, [turn('hi')], '', ['do the thing']))).toContain('T1: do the thing');
     expect(drafterSystem()).toContain(GOAL_RULES);
     expect(drafterSystem('norules')).not.toContain(GOAL_RULES);
     expect(drafterSystem('norules')).not.toContain('The team-start skill');
