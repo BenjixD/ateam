@@ -1,0 +1,33 @@
+Spec G6 v7 (approved; C6 amended: popup instead of dropdown)
+Directive: "I wonder if its possible to augment it. I can think of a few things which may be interesting
+- open worker panes and their status
+- list of tracked, open PRs and their status
+
+Think about any other interesting possibilities, get me a list and we can build some of them" then: "We can do it. Polling github every minute might be too verbose. We could probably do this once every 30min. 
+
+On a side note before we continue, is it possible to only list the openPRs specific to this team?" then: "i see 1 open decision, and 3 open followups in my Needs you" then: "lets continue to work on the Needs You part. I liked two
+- X open decisions
+- Y open followups
+
+
+I think that if I click on one of them, then I'd get the full list, rather than showing me the full list.
+
+Samething with "Team Notes"." then: "also for needs decision, i see an entry from another orchestrator.
+
+"D1: Team approved: feature-team with researcher starting now"
+
+This really doesn't concern me that an approval was made. I only care if an approval needs me, or a followup needs me" then: "itd be great if we have a list of "goals" as well in the sidebar. Goals can be cleaned up / changed as time goes by right?" then: "instead of a dropdown for goals, can I click on each goal and it opens like a popup window in opencode that fully describes the goal?"
+Why: see the team without asking -> notice stuck members, ready PRs, pending decisions and what the team is aiming at sooner -> fewer missed or delayed actions.
+Outcome: an OpenCode TUI plugin shows an agent-teams sidebar in this team's orchestrator session: members, goals, this team's open PRs, Needs you, spend, a health footer, and actions.
+Signal: open the orchestrator session and read the sidebar; it matches team_state and PROJECT.md.
+Criteria:
+C1 [human; user "open worker panes and their status"] member rows with state and stuck alert; met.
+C2 [human; user "list of tracked, open PRs and their status"] open PRs with checks/reviews; met.
+C3 [grader; approved] only this team's tracked PRs; GitHub polled at most every 30 min, configurable, plus on demand; met.
+C4 [grader; approved] Needs you, spend, footer and actions work; nothing renders outside team orchestrator sessions; met.
+C5 [grader; approved] versioned snapshot.json, no STATE.md or PROJECT.md parsing in the sidebar; must hold for the goal popup.
+C6 [human; user "click on each goal and it opens like a popup window in opencode that fully describes the goal"] Goals lists active goals, one row each; a click on a goal opens an OpenCode dialog with the whole goal (directive, why, outcome, signal, criteria with kind/by/status, not, assumed, open questions), scrollable, closed with Esc; no inline dropdown; how: render test of the dialog, then the user's look.
+C7 [human; user "I only care if an approval needs me, or a followup needs me" and "if I click on one of them, then I'd get the full list"] Needs you holds only what needs the user; summary rows expand on click; tests met, live click pending.
+Not: no posting outside the team; no live pane output; no token bar; no goal editing from the popup (goals change through the orchestrator).
+Horizon: ongoing. Review: PRs, approved by both reviewers.
+Assumed: the OpenCode TUI plugin API offers a dialog (DialogAlert/DialogSelect or a custom dialog); if it cannot hold long text, the closest scrollable equivalent is used. Needs you and Team notes keep their inline expansion.

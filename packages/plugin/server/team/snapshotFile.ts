@@ -62,8 +62,43 @@ export interface SnapshotCriterion {
   kind?: SnapshotCriterionKind;
   /** Whose it is: the user's own words (`user`), approved by a yes (`approved`), or a draft note (`draft`). */
   by: SnapshotCriterionBy;
-  /** The criterion's sentence, cut to 120 characters. */
+  /** The criterion's whole sentence, as the spec says it: a row shortens it, the goal's dialog shows it whole. */
   text: string;
+  /** The test to run or what to look at (the spec's `how:`). */
+  how?: string;
+  /** The user's own words that make it a `user` criterion. */
+  quote?: string;
+  /** The spec's own mark on it (`met`, `unmet`, `partial`) when its text ends with one ("...; met."); absent otherwise. Not a grade the plugin records. */
+  status?: 'met' | 'unmet' | 'partial';
+}
+
+/** What the goal's spec says, section by section, as the spec writes it. Every part is optional: a spec may leave one out. */
+export interface SnapshotGoalSpec {
+  /** The user's words, whole (every message of it), quotes and all: no cap, the spec itself is at most 4,000 characters. */
+  directive?: string;
+  /** The reasoning chain as written (`a -> b -> c`). */
+  why?: string;
+  outcome?: string;
+  signal?: string;
+  /** What the goal does not cover, as written. */
+  not?: string;
+  assumed?: string;
+  horizon?: string;
+  review?: string;
+  /** The other ways that would also reach the outcome, as written. */
+  alternatives?: string;
+}
+
+/** One question of the goal's queue, whatever its status. */
+export interface SnapshotGoalQuestion {
+  /** `Q1`, ... within the goal. */
+  id: string;
+  key: string;
+  text: string;
+  proposed: string;
+  status: 'open' | 'asked' | 'answered' | 'assumed' | 'dropped';
+  /** The answer, when `answered` and not forgotten. */
+  answer?: string;
 }
 
 export interface SnapshotGoal {
@@ -82,6 +117,10 @@ export interface SnapshotGoal {
   specState?: 'proposed' | 'approved';
   /** The spec's criteria in order; empty when it has no spec. */
   criteria: SnapshotCriterion[];
+  /** The spec's sections, for the goal's dialog; absent when it has no spec. */
+  spec?: SnapshotGoalSpec;
+  /** The goal's whole question queue, in order; empty when it has none. */
+  questions: SnapshotGoalQuestion[];
 }
 
 export interface SnapshotNeedsYou {
