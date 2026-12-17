@@ -10,6 +10,7 @@ import { isTerminalState, messageText, type Task, toTaskStateName } from '../pro
 import type { RosterMember, Team, WorktreeInfo } from '../model';
 import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared';
 import type { TaskService } from '../tasks';
+import { describeUsage, type Metrics } from '../metrics';
 import type { TeamStore } from './store';
 
 export const TEAM_STATE_TOOL = 'team_state';
@@ -147,11 +148,13 @@ export interface MemberView {
   state: 'active' | 'retired' | 'planned';
   agent?: AgentStatus;
   /** The task it is on: the one it is working, else the oldest waiting; or its last finished one. */
-  task?: { id: string; state: string; summary?: string };
+  task?: { id: string; state: string; summary?: string; usage?: string };
   openTasks: number;
   worktree?: string;
   branch?: string;
   pr?: string;
+  /** What the member has used, from the metrics (absent: none recorded). */
+  usage?: string;
   lastActivityAt?: string;
   keepOpen?: boolean;
   note?: string;
@@ -171,6 +174,8 @@ export interface TeamStateDeps {
   store: TeamStore;
   tasks: TaskService;
   notes: TeamNotes;
+  /** What each member and task has used; absent: not shown. */
+  metrics?: Pick<Metrics, 'agent' | 'task'>;
   /** The API that reaches a member's agent (a member on a connected host is reached through that host). Default: the daemon's own. */
   apiOf?: (paseo: PaseoApi, serverId: string) => Promise<PaseoApi>;
   now?: () => number;
@@ -244,15 +249,18 @@ export class TeamState {
     for (let i = events.length - 1; i >= 0; i--) {
       if (events[i].data.by === label) { activity = Math.max(activity, Date.parse(events[i].timestamp) || 0); break; }
     }
+    const taskUsage = current ? this.deps.metrics?.task(team.id, current.id) : undefined;
+    const usage = this.deps.metrics?.agent(team.id, label);
     return {
       label,
       ...(planned?.role || roster?.role ? { role: firstLine(planned?.role || roster?.role || '', 60) } : {}),
       state,
       ...(agent.status ? { agent: agent.status } : {}),
-      ...(current ? { task: { id: current.id, state: toTaskStateName(current.status.state), ...(this.summaryOf(current) ? { summary: this.summaryOf(current) } : {}) } } : {}),
+      ...(current ? { task: { id: current.id, state: toTaskStateName(current.status.state), ...(this.summaryOf(current) ? { summary: this.summaryOf(current) } : {}), ...(taskUsage ? { usage: describeUsage(taskUsage) } : {}) } } : {}),
       openTasks: open.length,
       ...(worktree ? { worktree: worktree.path, branch: worktree.branch } : {}),
       ...(pr ? { pr } : {}),
+      ...(usage ? { usage: describeUsage(usage) } : {}),
       ...(activity ? { lastActivityAt: new Date(activity).toISOString() } : {}),
       ...(notes?.keepOpen ? { keepOpen: true } : {}),
       ...(notes?.note ? { note: notes.note } : {}),
@@ -314,6 +322,8 @@ export class TeamState {
         ...(m.note ? [`note: ${m.note}`] : []),
       ];
       lines.push(`- ${head}: ${parts.join(' · ')}`);
+      if (m.task?.usage) lines.push(`    ${m.task.id} used: ${m.task.usage}`);
+      if (m.usage) lines.push(`    total used: ${m.usage}`);
     }
     lines.push('', '## Open decisions', ...(snapshot.decisions.length ? snapshot.decisions.map(d => `- ${d.id}: ${d.text}`) : ['- none']));
     lines.push('', '## Merge order', snapshot.mergeOrder.length ? snapshot.mergeOrder.map((item, i) => `${i + 1}. ${item}`).join('  ') : 'not set');

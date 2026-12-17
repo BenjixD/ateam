@@ -11,7 +11,9 @@ import { agentCardTool, taskTools } from './server/team/taskTools';
 import { amendTeamTool, approveTeamTool } from './server/team/tools';
 import { endTeamRpc, endTeamTool, resumeMemberTool, retireMemberTool } from './server/team/retireTools';
 import { Retirer } from './server/team/retire';
+import { onTurnEnd } from './server/team/turnEnd';
 import { Health } from './server/team/health';
+import { Metrics, opencodeTokens } from './server/metrics';
 import { TeamNotes, TeamState } from './server/team/teamState';
 import { teamStateTool } from './server/team/teamStateTool';
 import { projectUpdateTool } from './server/team/projectTool';
@@ -53,7 +55,8 @@ export default function contribute(server: PluginServerContext) {
   const deliver: Deliver = async (paseo, target, text, source) => queueDelivery(await hosts.apiFor(paseo, target.serverId), target, text, source);
   const namer = new Namer({ log });
   const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, wake: { mode: async () => (await read()).wakeOrchestrator, notify: async ({ agentId, title, body, key }) => { await server.notifications.send({ title, body, key, open: { type: 'agent', agentId } }); } }, wakeState: new WakeState(id => store.folder(id)), cursors: new CursorStore(id => store.folder(id)), log, onSent: event => { nameForTask(namer, event); health.taskSent(event.paseo, event.team.id); state.touch(event.paseo, event.team.id); }, onUnreachable: ({ paseo, team, from, to, taskId, reason }) => { void health.unreachable(paseo, team.id, to, { from, taskId, reason }); }, onCompleted: ({ team, label, message }) => { retirer.noteCompleted(team, label, message); state.touch(undefined, team.id); } });
-  state = new TeamState({ store, tasks, notes, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
+  const metrics = new Metrics({ store, tasks, identity, tokens: opencodeTokens(), log });
+  state = new TeamState({ store, tasks, notes, metrics, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
   const touched = (paseo: Parameters<TeamState['touch']>[0], agent: { metadata?: unknown }) => { const meta = readTeamMeta(agent.metadata as never); if (meta) state.touch(paseo, store.idOf(meta.teamId)); };
   const permissions = new PermissionPolicy({ store, identity, notices, log });
   const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
@@ -108,6 +111,8 @@ export default function contribute(server: PluginServerContext) {
   });
 
   server.addHook('agent.turn.before', async ({ agent }, { paseo }) => {
+    // First, and waited for (the baseline of the agent's tokens is read once): tokens a fast turn makes are not taken for the baseline.
+    await safely('metrics', () => metrics.turnStarted(paseo, agent));
     await safely('agent.turn.before', async () => tasks.turnBefore(agent));
     // After a restart of this daemon, an orchestrator with unread task updates is woken again, once any hook gives the plugin a client.
     await safely('wakes', async () => tasks.resumeWakes(paseo));
@@ -116,10 +121,9 @@ export default function contribute(server: PluginServerContext) {
     // After a restart of the daemon every pane is gone: the members whose agents are up get theirs again, once.
     void safely('panes', () => panes.sweepOnce(paseo));
   });
-  server.addHook('agent.turn.after', async ({ agent, outcome }, { paseo }) => {
+  server.addHook('agent.turn.after', async ({ agent, outcome, turnId }, { paseo }) => {
     await safely('wakes', async () => tasks.resumeWakes(paseo));
-    await safely('agent.turn.after', () => tasks.turnAfter(paseo, agent, outcome.kind));
-    await safely('agent.turn.after (retire)', () => retirer.onTurnEnd(paseo, agent));
+    await onTurnEnd({ tasks, metrics, retirer, safely }, paseo, agent, outcome.kind, turnId);
     touched(paseo, agent);
   });
   server.addHook('agent.permission.before', async ({ agent, request }, { paseo }) => {
