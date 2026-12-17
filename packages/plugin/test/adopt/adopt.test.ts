@@ -4,14 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { activate, unbind, waitIdle } from '../../server/adopt/activate';
 import { adoptTeam, ownsPartialImport, type AdoptDeps } from '../../server/adopt/adopt';
-import { attachTeam } from '../../server/adopt/attach';
+import { attachTeam, rollBackTeam } from '../../server/adopt/attach';
+import type { AdoptedTeam } from '../../server/adopt/state';
 import { checkProjectDir } from '../../server/adopt/dirs';
 import { teamIdForSession, uuidv5 } from '../../server/adopt/ids';
 import { migrateTeams } from '../../server/adopt/migrate';
 import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from '../../server/adopt/paseo';
 import { parseSessionExport } from '../../server/adopt/session';
 import { LABEL_NONCE, readRequest, teamOf, writeRequest } from '../../server/adopt/state';
-import { TeamStore } from '../../server/team/store';
+import { TeamBusyError, TeamStore } from '../../server/team/store';
 
 const SES = 'ses_d842d08eaffeaYOKodiI8OaFPf';
 const ID = teamIdForSession(SES);
@@ -406,6 +407,65 @@ describe('attach', () => {
     await expect(recovering(paseo)).rejects.toThrow(/metadata refused/);
     expect(recordBefore()).toBe(before);
     expect(paseo.agents.get('ag_1')!.archived).toBe(false);
+  });
+
+  test('recovery that fails before it wrote team.json writes nothing back: an update committed meanwhile survives', async () => {
+    const paseo = await closedWithBrokenBridge();
+    const other = new TeamStore((store as unknown as { dir: string }).dir);
+    paseo.metadataError = 'metadata refused';
+    const refuse = paseo.setMetadata.bind(paseo);
+    paseo.setMetadata = async (...args: Parameters<typeof refuse>) => {
+      other.update(ID, t => { t.description = 'committed during recovery'; t.project = { goals: [{ id: 'G1', text: 'Kept' }], outcomes: [], changes: [] }; });
+      return refuse(...args);
+    };
+    await expect(recovering(paseo)).rejects.toThrow(/metadata refused.*ag_1 is active again and team.json is as it was/s);
+    expect(teamOf(store, ID)).toMatchObject({ description: 'committed during recovery', project: { goals: [{ id: 'G1', text: 'Kept' }] } });
+  });
+
+  test('recovery that fails after it wrote team.json puts back only what attach wrote: the project, members and other updates committed meanwhile stay', async () => {
+    const paseo = await closedWithBrokenBridge();
+    const other = new TeamStore((store as unknown as { dir: string }).dir);
+    const orchestratorBefore = structuredClone(teamOf(store, ID)!.orchestrator);
+    const write = store.upsert.bind(store);
+    store.upsert = ((...args: Parameters<typeof write>) => {
+      const written = write(...args);
+      other.update(ID, t => {
+        t.description = 'committed after the write';
+        t.project = { goals: [{ id: 'G1', text: 'Kept' }], outcomes: [], changes: [] };
+        t.members.push({ label: 'coder-1', serverId: 'srv_test', agentId: 'w1', provider: 'opencode', addedAt: 'now' } as never);
+        t.directory = '/moved/meanwhile';
+      });
+      throw new Error('disk full after the write');
+    }) as typeof store.upsert;
+    await expect(recovering(paseo)).rejects.toThrow(/disk full after the write.*team.json is as it was, apart from what was written to it since/s);
+    const now = teamOf(store, ID)!;
+    expect(now.orchestrator).toEqual(orchestratorBefore);
+    expect(now).toMatchObject({ directory: '/moved/meanwhile', description: 'committed after the write', project: { goals: [{ id: 'G1', text: 'Kept' }] } });
+    expect(now.members.map(m => m.label).sort()).toEqual(['coder-1', 'orchestrator']);
+  });
+
+  test('recovery whose team write fails before it writes (the lock stays held) rolls nothing back: a newer value of a field attach owns survives', async () => {
+    const paseo = await closedWithBrokenBridge();
+    const other = new TeamStore((store as unknown as { dir: string }).dir);
+    store.upsert = (() => {
+      other.update(ID, t => { t.name = 'renamed meanwhile'; t.directory = '/moved/meanwhile'; t.project = { goals: [{ id: 'G1', text: 'Kept' }], outcomes: [], changes: [] }; });
+      throw new TeamBusyError(ID);
+    }) as typeof store.upsert;
+    await expect(recovering(paseo)).rejects.toThrow(/being changed by something else.*team.json is as it was\)?/s);
+    expect(teamOf(store, ID)).toMatchObject({ name: 'renamed meanwhile', directory: '/moved/meanwhile', project: { goals: [{ id: 'G1', text: 'Kept' }] } });
+  });
+
+  test('rollBackTeam puts back a field only while it still holds what attach wrote, and touches nothing when attach built no record', async () => {
+    await adopted(new FakePaseo());
+    const base = structuredClone(teamOf(store, ID)!) as AdoptedTeam;
+    const orchestrator = (agentId: string) => ({ ...base.orchestrator!, agentId });
+    const before: AdoptedTeam = { ...base, name: 'old', directory: '/old', serverId: 'srv_old', orchestrator: orchestrator('ag_old') };
+    const wrote: AdoptedTeam = { ...base, name: 'new', directory: '/new', serverId: 'srv_new', orchestrator: orchestrator('ag_new') };
+    store.save({ ...wrote, name: 'renamed later', description: 'later' });
+    expect(rollBackTeam(store, before, undefined)).toBe('is as it was');
+    expect(teamOf(store, ID)!.directory).toBe('/new');
+    rollBackTeam(store, before, wrote);
+    expect(teamOf(store, ID)).toMatchObject({ name: 'renamed later', directory: '/old', serverId: 'srv_old', orchestrator: { agentId: 'ag_old' }, description: 'later' });
   });
 
   test('an import that returns a different agent whose setup fails is archived, the old record is active again and team.json names it', async () => {

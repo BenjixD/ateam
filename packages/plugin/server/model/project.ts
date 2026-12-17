@@ -1,10 +1,11 @@
 // The project behind a team's work: changes to its context, goals and outcomes, and PROJECT.md. Pure, no file access.
+import { applyGoalOps, dropGoalFile, type GoalOps } from './projectGoals';
 import type { Project, ProjectItem, Team } from './types';
 
 export type ProjectItemKind = 'goal' | 'outcome';
 
 /** A change to the project, as `project_update` takes it. */
-export interface ProjectUpdate {
+export interface ProjectUpdate extends GoalOps {
   /** Replaces the context; an empty string clears it. */
   context?: string;
   add?: Array<{ kind: ProjectItemKind; text: string }>;
@@ -52,6 +53,7 @@ export function applyProjectUpdate(project: Project, update: ProjectUpdate, at: 
     const index = list?.findIndex(item => item.id.toLowerCase() === id.toLowerCase()) ?? -1;
     if (!list || index < 0) throw new Error(`remove ${id}: no such goal or outcome.`);
     list.splice(index, 1);
+    if (list === project.goals) dropGoalFile(project, id);
     did.push(`removed ${id.toUpperCase()}`);
   }
   for (const { id, text } of update.change ?? []) {
@@ -60,12 +62,15 @@ export function applyProjectUpdate(project: Project, update: ProjectUpdate, at: 
     item.text = clean(text, `change ${id}`);
     did.push(`changed ${item.id}`);
   }
+  const addedGoals: string[] = [];
   for (const { kind, text } of update.add ?? []) {
     const list = kind === 'goal' ? project.goals : project.outcomes;
     const id = nextId(list, kind);
     list.push({ id, text: clean(text, `add ${kind}`) });
+    if (kind === 'goal') addedGoals.push(id);
     did.push(`added ${id}`);
   }
+  applyGoalOps(project, update, at, update.why, addedGoals, did);
   if (did.length === 0) return did;
   const why = update.why?.trim().replace(/\s+/g, ' ').slice(0, 120);
   project.changes = [...(project.changes ?? []), `${at}: ${did.join(', ')}${why ? ` (${why})` : ''}`].slice(-50);
@@ -76,20 +81,53 @@ export function applyProjectUpdate(project: Project, update: ProjectUpdate, at: 
 /** The project's text for a check or a prompt: the context, then every goal and outcome. */
 export function projectText(project: Project | undefined): string {
   if (!project) return '';
-  return [project.context, ...project.goals.map(g => g.text), ...project.outcomes.map(o => o.text)].filter(Boolean).join('\n');
+  return [project.context, ...project.goals.map(g => g.text), ...project.outcomes.map(o => o.text), ...project.goals.flatMap(g => specLines(project, g.id))].filter(Boolean).join('\n');
+}
+
+/** The text after `Label:` on the spec's own line, up to the next label, cut to 200 characters. */
+function specField(spec: string, label: string, next: string[]): string | undefined {
+  const line = spec.split('\n').find(l => l.includes(`${label}:`));
+  if (!line) return undefined;
+  let text = line.slice(line.indexOf(`${label}:`) + label.length + 1);
+  for (const n of next) { const i = text.indexOf(` ${n}:`); if (i >= 0) text = text.slice(0, i); }
+  text = text.trim().replace(/\s+/g, ' ');
+  return text ? text.slice(0, 200) : undefined;
+}
+
+/** A goal's outcome and signal, as the spec says them: what a brief for it should name. */
+export function specLines(project: Project, goalId: string): string[] {
+  const spec = project.goalFiles?.[goalId]?.spec?.text;
+  if (!spec) return [];
+  return [specField(spec, 'Outcome', ['Signal', 'Criteria']), specField(spec, 'Signal', ['Criteria', 'Not', 'Horizon'])].filter((x): x is string => !!x);
 }
 
 /** The goals and outcomes in a few lines, for a prompt: `G1 ...`. Empty when there are none. */
 export function projectSummary(project: Project | undefined): string {
   if (!project || (project.goals.length === 0 && project.outcomes.length === 0)) return '';
   return [
-    ...(project.goals.length ? ['Goals:', ...project.goals.map(g => `- ${g.id} ${g.text}`)] : []),
+    ...(project.goals.length ? ['Goals:', ...project.goals.flatMap(g => [`- ${g.id} ${g.text}`, ...signalLine(project, g.id)])] : []),
     ...(project.outcomes.length ? ['Outcomes:', ...project.outcomes.map(o => `- ${o.id} ${o.text}`)] : []),
   ].join('\n');
 }
 
+const signalLine = (project: Project, goalId: string): string[] => {
+  const signal = project.goalFiles?.[goalId]?.spec ? specField(project.goalFiles[goalId].spec!.text, 'Signal', ['Criteria', 'Not', 'Horizon']) : undefined;
+  return signal ? [`  Signal: ${signal}`] : [];
+};
+
+/** A file kept beside PROJECT.md (goals/G1.md, project/memory.md) as PROJECT.md lists it. */
+export interface ProjectFileEntry {
+  /** Relative to the team folder. */
+  path: string;
+  /** What it holds, in a few words. */
+  about: string;
+  bytes: number;
+}
+
+const kb = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`);
+
 /** PROJECT.md: the project's context, goals, outcomes and changes. The plugin writes it; it is changed with `project_update`. */
-export function renderProjectFile(team: Team): string {
+export function renderProjectFile(team: Team, files: ProjectFileEntry[] = []): string {
   const project = team.project;
   const items = (list: ProjectItem[]) => (list.length ? list.map(item => `- **${item.id}** ${item.text}`) : ['None yet.']);
   return [
@@ -102,6 +140,7 @@ export function renderProjectFile(team: Team): string {
         '## Context', '', project.context ?? 'None yet.', '',
         '## Goals', '', ...items(project.goals), '',
         '## Outcomes', '', ...items(project.outcomes), '',
+        ...(files.length ? ['## Files', '', 'Beside this file; written by the plugin from the project record, changed only with `project_update`.', '', ...files.map(f => `- ${f.path} - ${f.about} - ${kb(f.bytes)}`), ''] : []),
         ...(project.changes?.length ? ['## Changes', '', ...project.changes.map(line => `- ${line}`), ''] : []),
       ]
       : ['Not recorded yet: the orchestrator records the context, goals and outcomes with `project_update`.', '']),

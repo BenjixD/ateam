@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -420,5 +420,27 @@ describe('agent.open.before: the team in the prompt', () => {
     expect(await plugin.onOpenBefore(plain, paseo.api)).toBe(plain);
     const background = openRequest({ background: true });
     expect(await plugin.onOpenBefore(background, paseo.api)).toBe(background);
+  });
+});
+
+describe('the team a first agent makes (ensureTeam)', () => {
+  const ensure = () => (plugin as unknown as { ensureTeam(p: unknown, w: unknown, m: unknown): Promise<{ id: string; name: string }> }).ensureTeam(paseo.api, { workspaceId: 'wks_1', cwd: '/repo' }, { teamId: 'Big change', label: 'orchestrator' });
+
+  test('is written under the team lock, and a team another hook made meanwhile is kept, not replaced', async () => {
+    const other = new TeamStore(join(root, 'teams'));
+    const made = await ensure();
+    expect(store.get(made.id)).toMatchObject({ name: 'Big change' });
+    other.update(made.id, t => { t.description = 'kept'; });
+    expect((await ensure()).id).toBe(made.id);
+    expect(store.get(made.id)!.description).toBe('kept');
+  });
+
+  test('stops at a lock another process holds, and makes nothing', async () => {
+    const id = store.idOf('Big change');
+    mkdirSync(store.folder(id), { recursive: true });
+    writeFileSync(join(store.folder(id), 'update.lock'), JSON.stringify({ pid: process.ppid, at: Date.now() }));
+    plugin = new TeamPlugin({ ...(plugin as unknown as { deps: ConstructorParameters<typeof TeamPlugin>[0] }).deps, store: new TeamStore(join(root, 'teams'), undefined, { lockWaitMs: 20, sleep: () => undefined }) });
+    await expect(ensure()).rejects.toThrow('is being changed by something else');
+    expect(store.get(id)).toBeUndefined();
   });
 });

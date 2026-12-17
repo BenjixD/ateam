@@ -1,4 +1,5 @@
-// One helper per team: a lock file made with O_EXCL (pid and time), so a repeated `team adopt` does not start a second one.
+// A lock file made with O_EXCL (pid and time): one helper per team, so a repeated `team adopt` does not start a second one, and
+// (with another file name and a short age) the lock a read-modify-write of a team's record holds (team/store.ts).
 import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -7,6 +8,9 @@ const LOCK_FILE = 'helper.lock';
 export const LOCK_MAX_AGE_MS = 30 * 60_000;
 
 export interface Lock { release(): void }
+
+/** Another lock beside the helper's: its file name, and the age after which it is dead whatever its pid says. */
+export interface LockOptions { file?: string; maxAgeMs?: number }
 
 interface LockInfo { pid: number; at: number }
 
@@ -29,14 +33,14 @@ function read(path: string): LockInfo | undefined {
 }
 
 /** Whether a live helper holds the team's lock. */
-export function lockHeld(folder: string, now: () => number = Date.now): boolean {
-  const info = read(join(folder, LOCK_FILE));
-  return Boolean(info) && now() - info!.at < LOCK_MAX_AGE_MS && alive(info!.pid);
+export function lockHeld(folder: string, now: () => number = Date.now, options: LockOptions = {}): boolean {
+  const info = read(join(folder, options.file ?? LOCK_FILE));
+  return Boolean(info) && now() - info!.at < (options.maxAgeMs ?? LOCK_MAX_AGE_MS) && alive(info!.pid);
 }
 
 /** The lock, or undefined when another live helper has it. A lock whose process is gone or that is too old is taken over. */
-export function acquireLock(folder: string, now: () => number = Date.now): Lock | undefined {
-  const path = join(folder, LOCK_FILE);
+export function acquireLock(folder: string, now: () => number = Date.now, options: LockOptions = {}): Lock | undefined {
+  const path = join(folder, options.file ?? LOCK_FILE);
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const fd = openSync(path, 'wx', 0o600);
@@ -48,7 +52,7 @@ export function acquireLock(folder: string, now: () => number = Date.now): Lock 
       return { release: () => { if (read(path)?.pid === process.pid) try { unlinkSync(path); } catch { /* already gone */ } } };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      if (lockHeld(folder, now)) return undefined;
+      if (lockHeld(folder, now, options)) return undefined;
       try { unlinkSync(path); } catch { /* another helper took it over first */ }
     }
   }

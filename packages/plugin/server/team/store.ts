@@ -1,12 +1,16 @@
 // The teams the plugin keeps: one folder per team with team.json (the state) and TEAM.md (what members read).
-// Written only by the plugin (design 6.1); all writes are synchronous, so two hooks never interleave a read-modify-write.
+// Written only by the plugin (design 6.1). All writes are synchronous, so two hooks of one process never interleave a read-modify-write;
+// `update` also holds a lock file per team, so another process (a second daemon, the adopt helper) cannot read the same record, change
+// it and write it back over this one: it waits its turn and sees the change.
 // The teams live in `~/.agent-teams/teams/<id>`. A team that is only in the old state folder is read from there (read-only) and
 // written to the new one with its next change; `agent-teams team migrate` moves the rest of its files.
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readRetire, renderProjectFile, renderTeamFile } from '../model';
+import { readRetire, renderTeamFile } from '../model';
 import type { Team } from '../model';
 import { legacyTeamsDir, slugify, teamsDir, writeFileAtomic } from '../shared';
+import { acquireLock } from '../adopt/lock';
+import { renderProject, writeProjectFiles } from './projectFiles';
 
 /** A charter member or start failure written before `agent` was renamed `provider`, and a member before `id` was renamed `label`. */
 type OldNames = { agent?: string; provider?: string; id?: string; label?: string };
@@ -34,12 +38,37 @@ function upgrade(team: Team): Team {
   return team;
 }
 
+/** A team's lock is dead after this long whatever its pid says: a read-modify-write takes milliseconds. */
+const UPDATE_LOCK_MAX_AGE_MS = 30_000;
+const UPDATE_LOCK_WAIT_MS = 5_000;
+const UPDATE_LOCK_FILE = 'update.lock';
+
+const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** Another process (or a stuck one) holds the team's record: the change was not made, and may be tried again. */
+export class TeamBusyError extends Error {
+  constructor(id: string) {
+    super(`Team ${id} is being changed by something else right now; nothing was changed. Try again.`);
+  }
+}
+
+export interface StoreOptions {
+  /** How long `update` waits for another writer of the same team before it gives up. */
+  lockWaitMs?: number;
+  /** Waits that long, blocking (the store is synchronous). */
+  sleep?: (ms: number) => void;
+}
+
 export class TeamStore {
   /** `legacyDir`: where teams were kept before; read-only, and only a team missing from `dir` is read from it. Absent: no fallback. */
   constructor(
     private readonly dir: string = teamsDir(),
     private readonly legacyDir: string | undefined = dir === teamsDir() ? legacyTeamsDir() : undefined,
+    private readonly options: StoreOptions = {},
   ) {}
+
+  /** The teams this instance is inside an `update` of, with the team the update is changing. */
+  private readonly transactions = new Map<string, Team>();
 
   /** The team id for a team name. A team id (a UUID, or an old slug) is its own key, so a name and an id both find the team. */
   idOf(nameOrId: string): string {
@@ -64,6 +93,11 @@ export class TeamStore {
   /** PROJECT.md: the project's context, goals and outcomes, beside TEAM.md. */
   projectFilePath(id: string): string {
     return join(this.folder(id), 'PROJECT.md');
+  }
+
+  /** The folder of PROJECT.md and the files beside it (goals/G<n>.md, project/memory.md). */
+  projectFolder(id: string): string {
+    return this.folder(id);
   }
 
   private read(dir: string, id: string): Team | undefined {
@@ -102,19 +136,82 @@ export class TeamStore {
     return hits.length === 1 ? hits[0] : undefined;
   }
 
+  /**
+   * Writes the whole record, under the team's lock: a rollback to a copy taken before, or a first record. A change to a team that
+   * exists is made with `update` (or `upsert`), which reads the current record under the lock; a `save` of an object read earlier
+   * replaces whatever was written since, so it is for those two cases only. Inside an `update` of the same team the only object
+   * it takes is the one `update` is changing (it is written when the change ends).
+   */
   save(team: Team): void {
-    mkdirSync(this.folder(team.id), { recursive: true });
-    writeFileAtomic(join(this.folder(team.id), 'team.json'), JSON.stringify(team, null, 2) + '\n');
-    writeFileAtomic(this.teamFilePath(team.id), renderTeamFile(team, this.teamFilePath(team.id)));
-    writeFileAtomic(this.projectFilePath(team.id), renderProjectFile(team));
+    const inside = this.transactions.get(team.id);
+    if (inside) {
+      if (inside === team) return;
+      throw new Error(`Team ${team.id} is being updated: change the team the update was given, do not save another copy of it.`);
+    }
+    this.under(team.id, () => this.write(team));
   }
 
   /** Changes a team in place and saves it; does nothing for an unknown team. */
   update(id: string, change: (team: Team) => void): Team | undefined {
-    const team = this.get(id);
-    if (!team) return undefined;
-    change(team);
-    this.save(team);
-    return team;
+    const inside = this.transactions.get(id);
+    // An update inside an update changes the outer one's team, so what the inner change did is written with it, not lost.
+    if (inside) {
+      change(inside);
+      return inside;
+    }
+    if (!this.get(id)) return undefined;
+    return this.under(id, () => {
+      const team = this.get(id);
+      if (!team) return undefined;
+      this.transactions.set(id, team);
+      try {
+        change(team);
+      } finally {
+        this.transactions.delete(id);
+      }
+      this.write(team);
+      return team;
+    });
+  }
+
+  /** The record `build` makes from the current one (undefined when there is none yet), written under the lock: a team that may be new. */
+  upsert(id: string, build: (current: Team | undefined) => Team): Team {
+    if (this.transactions.has(id)) throw new Error(`Team ${id} is being updated: use the update's own team.`);
+    return this.under(id, () => {
+      const team = build(this.get(id));
+      if (team.id !== id) throw new Error(`upsert of ${id} built the team ${team.id}.`);
+      this.write(team);
+      return team;
+    });
+  }
+
+  private write(team: Team): void {
+    mkdirSync(this.folder(team.id), { recursive: true });
+    writeFileAtomic(join(this.folder(team.id), 'team.json'), JSON.stringify(team, null, 2) + '\n');
+    writeFileAtomic(this.teamFilePath(team.id), renderTeamFile(team, this.teamFilePath(team.id)));
+    writeFileAtomic(this.projectFilePath(team.id), renderProject(team));
+    writeProjectFiles(this.folder(team.id), team);
+  }
+
+  /** `run` with the team's lock held (the folder is made for it, so a team that is new can be locked too). */
+  private under<T>(id: string, run: () => T): T {
+    mkdirSync(this.folder(id), { recursive: true });
+    const lock = this.lock(id);
+    try {
+      return run();
+    } finally {
+      lock.release();
+    }
+  }
+
+  private lock(id: string): { release(): void } {
+    const wait = this.options.lockWaitMs ?? UPDATE_LOCK_WAIT_MS;
+    const sleep = this.options.sleep ?? sleepSync;
+    for (let waited = 0; ; waited += 20) {
+      const lock = acquireLock(this.folder(id), Date.now, { file: UPDATE_LOCK_FILE, maxAgeMs: UPDATE_LOCK_MAX_AGE_MS });
+      if (lock) return lock;
+      if (waited >= wait) throw new TeamBusyError(id);
+      sleep(20);
+    }
   }
 }
