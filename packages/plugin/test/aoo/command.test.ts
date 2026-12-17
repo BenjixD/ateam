@@ -1,9 +1,9 @@
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { runAoo, type AooContext } from '../../server/aoo/command';
-import { inboxFor, readInbox } from '../../server/aoo/inbox';
+import { Inbox, isTerminalAttached } from '../../server/inbox';
 import type { Exec } from '../../server/autostart/exec';
 import type { Team } from '../../server/model/types';
 import { markAlwaysOn } from '../../server/team/alwaysOn';
@@ -15,6 +15,9 @@ let env: NodeJS.ProcessEnv;
 let opened: string[];
 let printed: string[];
 let order: string[];
+let inbox: Inbox;
+let clock: number;
+let attachedDuring: boolean[];
 const NOW = new Date('2026-12-17T10:00:00.000Z');
 
 const team = (id: string, name: string, extra: Partial<Team> = {}): Team => ({
@@ -25,10 +28,11 @@ const charter = (): NonNullable<Team['charter']> => ({ template: 'full-team', ap
 const exec = (agents: object[]): Exec => async () => ({ code: 0, stdout: JSON.stringify(agents), stderr: '', timedOut: false });
 const ctx = (extra: Partial<AooContext> = {}): AooContext => ({
   env, store, now: () => NOW, exec: exec([{ id: 'agent-pr', status: 'running' }, { id: 'agent-slack', status: 'closed' }]),
+  inbox,
   print: text => { printed.push(text); order.push('print'); },
-  openSession: async id => { opened.push(id); order.push('open'); return 0; }, ...extra,
+  openSession: async id => { opened.push(id); order.push('open'); attachedDuring.push(isTerminalAttached(store.folder('pr'))); return 0; }, ...extra,
 });
-const inbox = (...lines: object[]) => writeFileSync(join(root, 'inbox.jsonl'), lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+const tell = (team: string, title: string, extra: { text?: string; url?: string; kind?: string } = {}) => inbox.append({ team, kind: extra.kind ?? 'notice', title, ...extra });
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'agent-teams-aoo-cmd-'));
@@ -37,6 +41,9 @@ beforeEach(() => {
   opened = [];
   printed = [];
   order = [];
+  attachedDuring = [];
+  clock = Date.parse('2026-12-17T08:00:00.000Z');
+  inbox = new Inbox({ file: join(root, 'inbox.jsonl'), now: () => (clock += 60_000) });
   store.save(team('pr', 'PR watcher', { charter: charter() }));
   store.save(team('slack', 'Slack', { charter: charter() }));
   store.save(team('normal', 'Normal', { charter: charter() }));
@@ -101,42 +108,53 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
   });
 
   test('status: state, budget, session and the unread inbox count; --json carries the same', async () => {
-    inbox({ at: '2026-12-17T09:00:00Z', team: 'pr', kind: 'pr', title: 'PR 12 needs your review' }, { at: '2026-12-17T09:30:00Z', team: 'slack', title: 'other team' });
+    await tell('pr', 'PR 12 needs your review', { kind: 'pr', text: 'checks green' });
+    await tell('slack', 'other team');
     const text = (await runAoo('status', { name: 'pr' }, ctx())).out!;
     expect(text).toContain('state: running');
     expect(text).toContain('daily budget: $5');
     expect(text).toContain('session: ses_pr (agent agent-pr)');
-    expect(text).toContain('inbox: 1 since you last attached');
-    expect(text).toContain('[pr] PR 12 needs your review');
+    expect(text).toContain('inbox: 1 unread');
+    expect(text).toContain('[pr] PR 12 needs your review: checks green');
     expect(text).not.toContain('other team');
     expect((await runAoo('status', { name: 'pr', json: true }, ctx())).json).toMatchObject({ id: 'pr', state: 'running', inboxUnread: 1, sessionId: 'ses_pr' });
   });
 });
 
-describe('aoo attach (C2)', () => {
-  test('prints the inbox first, then opens the team\'s own session; the second attach shows only what is new', async () => {
-    inbox(
-      { at: '2026-12-17T08:00:00Z', team: 'pr', kind: 'pr', title: 'PR 12 needs your review', text: 'checks green', url: 'https://github.com/o/r/pull/12', read: false },
-      { at: '2026-12-17T08:30:00Z', title: 'for everyone' },
-      { at: '2026-12-17T08:40:00Z', team: 'slack', title: 'not mine' },
-    );
+describe('aoo attach (C2, C3)', () => {
+  test('prints the unread inbox first, marks it read, then opens the team\'s own session; the second attach has nothing new', async () => {
+    await tell('pr', 'PR 12 needs your review', { kind: 'pr', text: 'checks green', url: 'https://github.com/o/r/pull/12' });
+    await tell('slack', 'not mine');
     const first = await runAoo('attach', { name: 'PR watcher' }, ctx());
     expect(first.code).toBe(0);
     expect(opened).toEqual(['ses_pr']);
     expect(order).toEqual(['print', 'open']);
-    expect(printed.join('')).toContain('2 since the beginning');
-    expect(printed.join('')).toContain('PR 12 needs your review: checks green https://github.com/o/r/pull/12');
-    expect(printed.join('')).toContain('for everyone');
+    expect(printed.join('')).toContain('1 unread');
+    expect(printed.join('')).toContain('[pr] PR 12 needs your review: checks green https://github.com/o/r/pull/12');
     expect(printed.join('')).not.toContain('not mine');
+    expect(inbox.unreadCount('pr')).toBe(0);
+    expect(inbox.unreadCount('slack')).toBe(1);
 
-    appendFileSync(join(root, 'inbox.jsonl'), JSON.stringify({ at: '2026-12-17T11:00:00Z', team: 'pr', title: 'PR 13 merged' }) + '\n');
+    await tell('pr', 'PR 13 merged');
     printed = [];
-    await runAoo('attach', { name: 'pr' }, ctx({ now: () => new Date('2026-12-17T11:30:00.000Z') }));
+    await runAoo('attach', { name: 'pr' }, ctx());
     expect(printed.join('')).toContain('PR 13 merged');
     expect(printed.join('')).not.toContain('PR 12');
     printed = [];
-    await runAoo('attach', { name: 'pr' }, ctx({ now: () => new Date('2026-12-17T12:00:00.000Z') }));
-    expect(printed.join('')).toContain('nothing new since 2026-12-17 11:30Z');
+    await runAoo('attach', { name: 'pr' }, ctx());
+    expect(printed.join('')).toContain('nothing unread');
+  });
+
+  test('the attached marker is there while the session is open and gone once it is quit, also when opencode fails or throws', async () => {
+    expect(isTerminalAttached(store.folder('pr'))).toBe(false);
+    await runAoo('attach', { name: 'pr' }, ctx());
+    expect(attachedDuring).toEqual([true]);
+    expect(isTerminalAttached(store.folder('pr'))).toBe(false);
+    expect(existsSync(join(store.folder('pr'), 'attached.json'))).toBe(false);
+    await runAoo('attach', { name: 'pr' }, ctx({ openSession: async () => 127 }));
+    expect(isTerminalAttached(store.folder('pr'))).toBe(false);
+    await expect(runAoo('attach', { name: 'pr' }, ctx({ openSession: async () => { throw new Error('boom'); } }))).rejects.toThrow('boom');
+    expect(isTerminalAttached(store.folder('pr'))).toBe(false);
   });
 
   test('quitting leaves the orchestrator as it was: attach changes nothing in the team record and stops nothing', async () => {
@@ -159,27 +177,6 @@ describe('aoo attach (C2)', () => {
     expect((await runAoo('attach', { name: 'pr' }, ctx())).err).toContain('no orchestrator session recorded');
     expect((await runAoo('attach', { name: 'Normal' }, ctx())).err).toContain('not an always-on orchestrator');
     expect(opened).toEqual([]);
-  });
-});
-
-describe('the inbox reader', () => {
-  test('skips what is not an entry (a half-written last line, no time, no text) and accepts ts and message', () => {
-    mkdirSync(root, { recursive: true });
-    writeFileSync(join(root, 'inbox.jsonl'), [
-      JSON.stringify({ ts: '2026-12-17T08:00:00Z', message: 'by ts and message' }),
-      'not json', '[]', JSON.stringify({ at: 'yesterday', title: 'bad time' }), JSON.stringify({ at: '2026-12-17T08:00:00Z' }),
-      '{"at":"2026-12-17T09:00:00Z","title":"cut off',
-    ].join('\n'));
-    expect(readInbox(join(root, 'inbox.jsonl'))).toEqual([{ at: '2026-12-17T08:00:00Z', title: 'by ts and message' }]);
-    expect(readInbox(join(root, 'missing.jsonl'))).toEqual([]);
-  });
-
-  test('inboxFor matches the team by id or name in any case, and takes only entries after `since`', () => {
-    const entries = [
-      { at: '2026-12-17T08:00:00Z', team: 'PR WATCHER', title: 'a' }, { at: '2026-12-17T09:00:00Z', team: 'pr', title: 'b' },
-      { at: '2026-12-17T10:00:00Z', title: 'c' }, { at: '2026-12-17T10:00:00Z', team: 'slack', title: 'd' },
-    ];
-    expect(inboxFor(entries, { id: 'pr', name: 'PR watcher' }).map(e => e.title)).toEqual(['a', 'b', 'c']);
-    expect(inboxFor(entries, { id: 'pr', name: 'PR watcher' }, '2026-12-17T08:30:00Z').map(e => e.title)).toEqual(['b', 'c']);
+    expect(existsSync(join(store.folder('pr'), 'attached.json'))).toBe(false);
   });
 });

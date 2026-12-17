@@ -101,7 +101,7 @@ agent-teams aoo pause|resume [<team>]        # a paused team is not brought back
 agent-teams aoo disable <team>
 ```
 
-Stale sweeps skip always-on teams (`staleSweepCandidates`), and `agent-teams team end` asks first (`--yes` answers it; the `end_team` tool needs `confirmAlwaysOn`). The inbox is `~/.agent-teams/inbox.jsonl`, one JSON object per line (`at`, `team`, `kind`, `title`, optional `text` and `url`); `aoo` only reads it.
+Stale sweeps skip always-on teams (`staleSweepCandidates`), and `agent-teams team end` asks first (`--yes` answers it; the `end_team` tool needs `confirmAlwaysOn`). The inbox is `~/.agent-teams/inbox.jsonl` (see [`docs/inbox.md`](docs/inbox.md)): `aoo attach` prints a team's unread entries, marks them read, and while the terminal is attached writes `attached.json` in the team's folder (removed on quitting), so notices go to the terminal instead of the inbox. An always-on orchestrator's prompt carries its rules: `tell_user` for what needs you, `NO_REPLY` when nothing is new, nothing posted outside without your yes, nothing deleted; it reads them when its session is next opened.
 
 ### 4. Templates: the built-in ones and your own
 

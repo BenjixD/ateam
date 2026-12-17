@@ -6,7 +6,8 @@ import type { Team } from '../model/types';
 import { teamsDir } from '../shared';
 import { dailyBudgetOf, isAlwaysOn, isPaused, listAlwaysOnTeams, markAlwaysOn, pauseAlwaysOn, resumeAlwaysOn, shellArg, unmarkAlwaysOn } from '../team/alwaysOn';
 import { TeamStore } from '../team/store';
-import { inboxFile, inboxFor, lastAttach, markAttached, readInbox, type InboxEntry } from './inbox';
+import { clearTerminalAttached, Inbox, markTerminalAttached, type InboxEntry } from '../inbox';
+import { inboxFile } from './inbox';
 
 export const AOO_ACTIONS = ['list', 'status', 'pause', 'resume', 'enable', 'disable', 'attach'] as const;
 export type AooAction = (typeof AOO_ACTIONS)[number];
@@ -25,6 +26,8 @@ export interface AooContext {
   now?: () => Date;
   /** Runs `opencode attach --session <id>` in this terminal and returns its exit code. */
   openSession?: (sessionId: string, env: NodeJS.ProcessEnv) => Promise<number>;
+  /** The user's inbox. Default: `~/.agent-teams/inbox.jsonl` (`$AGENT_TEAMS_HOME`). */
+  inbox?: Inbox;
   /** Prints before the session opens (the inbox). Default: stdout. */
   print?: (text: string) => void;
 }
@@ -45,6 +48,18 @@ const openOpencode = (sessionId: string, env: NodeJS.ProcessEnv): Promise<number
   });
   child.on('exit', (code, signal) => resolve(code ?? (signal ? 1 : 0)));
 });
+
+/**
+ * While the TUI runs in this terminal: Ctrl-C belongs to it, and a terminal closed or a kill removes the marker before this process
+ * goes. Returns what puts the signals back.
+ */
+function holdUntilQuit(clear: () => void): () => void {
+  const ignore = () => {};
+  const quit = (code: number) => () => { clear(); process.exit(code); };
+  const handlers = [['SIGINT', ignore], ['SIGTERM', quit(143)], ['SIGHUP', quit(129)]] as const;
+  for (const [signal, handler] of handlers) process.on(signal, handler);
+  return () => { for (const [signal, handler] of handlers) process.off(signal, handler); };
+}
 
 /** The team named `name` (its id, its name in any case, or the start of its id); with no name, the only always-on team. */
 export function findAooTeam(store: TeamStore, name: string | undefined, always = true): { team: Team } | { error: string } {
@@ -93,6 +108,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
   const store = ctx.store ?? new TeamStore(teamsDir(ctx.env));
   const now = ctx.now ?? (() => new Date());
   const exec = ctx.exec ?? runCommand;
+  const inbox = ctx.inbox ?? new Inbox({ file: inboxFile(ctx.env) });
 
   if (action === 'list') {
     const teams = listAlwaysOnTeams(store);
@@ -135,7 +151,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
 
   if (action === 'status') {
     const states = await agentStates(exec);
-    const unread = inboxFor(readInbox(inboxFile(ctx.env)), team, lastAttach(team.id, ctx.env));
+    const unread = inbox.list({ team: team.id, unread: true });
     const info = {
       id: team.id, name: team.name, state: stateOf(team, states), dailyBudget: dailyBudgetOf(team), since: team.alwaysOn!.since,
       ...(team.alwaysOn!.pausedAt ? { pausedAt: team.alwaysOn!.pausedAt, pausedBy: team.alwaysOn!.pausedBy, ...(team.alwaysOn!.pauseReason ? { pauseReason: team.alwaysOn!.pauseReason } : {}) } : {}),
@@ -148,7 +164,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
       `  daily budget: $${info.dailyBudget}; always-on since ${day(info.since)}`,
       ...(info.pausedAt ? [`  paused since ${day(info.pausedAt)}${info.pausedBy ? ` by ${info.pausedBy}` : ''}${info.pauseReason ? `: ${info.pauseReason}` : ''}`] : []),
       `  session: ${info.sessionId ?? 'none'}${info.agentId ? ` (agent ${info.agentId})` : ''}`,
-      `  inbox: ${unread.length ? `${unread.length} since you last attached` : 'nothing new since you last attached'}`,
+      `  inbox: ${unread.length ? `${unread.length} unread` : 'nothing unread'}`,
       ...unread.slice(-3).map(entryLine),
     ];
     return { code: 0, out: lines.join('\n') + '\n' };
@@ -158,14 +174,22 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
   const sessionId = team.orchestrator?.sessionId;
   if (!sessionId) return { code: 1, err: `${team.name} has no orchestrator session recorded: run \`agent-teams team attach ${team.id}\` first.\n` };
   const print = ctx.print ?? ((text: string) => void process.stdout.write(text));
-  const since = lastAttach(team.id, ctx.env);
-  const entries = inboxFor(readInbox(inboxFile(ctx.env)), team, since);
-  print(entries.length
-    ? `Inbox for ${team.name}: ${entries.length} since ${since ? day(since) : 'the beginning'}\n${entries.map(entryLine).join('\n')}\n\n`
-    : `Inbox for ${team.name}: nothing new${since ? ` since ${day(since)}` : ''}.\n\n`);
-  if (isPaused(team)) print(`(${team.name} is paused: it will not wake by itself until \`agent-teams aoo resume ${shellArg(team.name)}\`.)\n\n`);
-  // Marked before the session opens: the entries were shown, and a terminal that dies in the TUI must not show them twice.
-  markAttached(team.id, now(), ctx.env);
-  const code = await (ctx.openSession ?? openOpencode)(sessionId, ctx.env);
-  return { code, ...(code === 0 ? {} : { err: `opencode attach exited with ${code}. ${team.name} keeps running.\n` }) };
+  const folder = store.folder(team.id);
+  // The marker first: from now on a notice for the user goes to the terminal, not the inbox. It is removed whenever this process ends.
+  markTerminalAttached(folder);
+  const release = ctx.openSession ? () => {} : holdUntilQuit(() => clearTerminalAttached(folder));
+  try {
+    const entries = inbox.list({ team: team.id, unread: true });
+    print(entries.length
+      ? `Inbox for ${team.name}: ${entries.length} unread\n${entries.map(entryLine).join('\n')}\n\n`
+      : `Inbox for ${team.name}: nothing unread.\n\n`);
+    // Shown, so read: a terminal that dies in the TUI must not show them twice.
+    if (entries.length) await inbox.markRead({ team: team.id, upTo: entries[entries.length - 1]!.at });
+    if (isPaused(team)) print(`(${team.name} is paused: it will not wake by itself until \`agent-teams aoo resume ${shellArg(team.name)}\`.)\n\n`);
+    const code = await (ctx.openSession ?? openOpencode)(sessionId, ctx.env);
+    return { code, ...(code === 0 ? {} : { err: `opencode attach exited with ${code}. ${team.name} keeps running.\n` }) };
+  } finally {
+    release();
+    clearTerminalAttached(folder);
+  }
 }
