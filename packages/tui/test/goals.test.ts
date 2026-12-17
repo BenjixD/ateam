@@ -14,17 +14,17 @@ const g6 = file({
   specState: 'approved',
   spec: {
     directive: '"itd be great if we have a list of goals as well in the sidebar"',
-    why: ['the user watches the team from the sidebar -> wants the goals beside it', 'a click is quicker than a command'],
+    why: 'the user watches the team from the sidebar -> wants the goals beside it -> a click is quicker than a command',
     outcome: 'a sidebar in the orchestrator session shows the team at a glance',
     signal: 'the user looks at the live sidebar',
-    not: ['a place to edit goals', 'polling GitHub every minute'],
+    not: 'a place to edit goals; polling GitHub every minute',
     assumed: 'the sidebar stays about 36 columns wide',
     horizon: 'this week',
     review: 'both reviewers',
-    alternatives: ['a slash command that prints the goals'],
+    alternatives: 'a slash command that prints the goals',
   },
   criteria: [
-    { id: 'C1', kind: 'human', by: 'user', quote: '"a list of goals as well in the sidebar"', how: 'render test, then the user looks', text: 'member rows with state and stuck alert, and a long tail of words that cannot fit in a sidebar row at all' },
+    { id: 'C1', kind: 'human', by: 'user', status: 'met', quote: '"a list of goals as well in the sidebar"', how: 'render test, then the user looks', text: 'member rows with state and stuck alert, and a long tail of words that cannot fit in a sidebar row at all' },
     { id: 'C2', kind: 'grader', by: 'approved', text: 'open PRs with checks and reviews' },
     { id: 'C3', by: 'draft', text: 'not judged yet' },
   ],
@@ -84,14 +84,14 @@ describe('Goals: the dialog a click opens', () => {
     expect(headings).toEqual(['Directive', 'Why', 'Outcome', 'Signal', 'Criteria (3)', 'Not', 'Assumed', 'Horizon', 'Review', 'Alternatives', 'Open questions (2)']);
     const text = lines.map(l => l.text).join('\n');
     expect(text).toContain('itd be great if we have a list of goals');
-    expect(text).toContain('the user watches the team from the sidebar -> wants the goals beside it');
-    expect(text).toContain('- a place to edit goals');
-    expect(text).toContain('- a slash command that prints the goals');
+    expect(text).toContain('the user watches the team from the sidebar -> wants the goals beside it -> a click is quicker than a command');
+    expect(text).toContain('a place to edit goals; polling GitHub every minute');
+    expect(text).toContain('a slash command that prints the goals');
     expect(text).toContain('the sidebar stays about 36 columns wide');
   });
-  it('lists every criterion in full with its kind and by, and its how and the user\'s words under it', () => {
+  it('lists every criterion in full with its kind, by and status, and its how and the user\'s words under it', () => {
     const text = lines.map(l => l.text);
-    expect(text).toContain('C1 [human, user] member rows with state and stuck alert, and a long tail of words that cannot fit in a sidebar row at all');
+    expect(text).toContain('C1 [human, user, met] member rows with state and stuck alert, and a long tail of words that cannot fit in a sidebar row at all');
     expect(text).toContain('   how: render test, then the user looks');
     expect(text).toContain('   user: "a list of goals as well in the sidebar"');
     expect(text).toContain('C2 [grader, approved] open PRs with checks and reviews');
@@ -106,7 +106,7 @@ describe('Goals: the dialog a click opens', () => {
   it('leaves out a part the goal does not have, and says so when there is no spec at all', () => {
     expect(goalDetail(goal(g7)).filter(l => l.kind === 'heading')).toEqual([]);
     expect(goalDetail(goal(file({ id: 'G9', title: 'Bare' }))).map(l => l.text)).toEqual(['Bare', 'No spec text is recorded for this goal yet.']);
-    expect(goalDetail(goal(file({ specVersion: 1, spec: { why: ['because'] }, criteria: [{ id: 'C1', by: 'user', text: 'a' }] }))).filter(l => l.kind === 'heading').map(l => l.text)).toEqual(['Why', 'Criteria (1)']);
+    expect(goalDetail(goal(file({ specVersion: 1, spec: { why: 'because' }, criteria: [{ id: 'C1', by: 'user', text: 'a' }] }))).filter(l => l.kind === 'heading').map(l => l.text)).toEqual(['Why', 'Criteria (1)']);
   });
   it('reads a file without a spec section or questions without failing', () => {
     const { questions: _q, ...bare } = file({ specVersion: 2, specState: 'approved', criteria: [{ id: 'C1', kind: 'signal', by: 'approved', text: 'cut…' }] });

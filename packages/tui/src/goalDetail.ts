@@ -15,7 +15,7 @@ export function goalDialogTitle(goal: Goal): string {
 }
 
 const criterionLines = (criterion: Goal['criteria'][number]): DetailLine[] => {
-  const tags = [criterion.kind, criterion.by].filter(Boolean).join(', ');
+  const tags = [criterion.kind, criterion.by, criterion.status].filter(Boolean).join(', ');
   return [
     { kind: 'text', text: `${criterion.id}${tags ? ` [${tags}]` : ''} ${criterion.text}` },
     ...(criterion.how ? [{ kind: 'muted', text: `   how: ${criterion.how}` } as DetailLine] : []),
@@ -32,7 +32,6 @@ export function goalDetail(goal: Goal): DetailLine[] {
   const text = (lines: string[]): DetailLine[] => lines.map<DetailLine>(line => ({ kind: 'text', text: line }));
   const field = (key: SpecKey): DetailLine[] => {
     const value = goal.spec?.[key];
-    if (Array.isArray(value)) return text(value.map(item => (key === 'why' ? item : `- ${item}`)));
     return typeof value === 'string' && value ? text([value]) : [];
   };
   const open = goal.questions.filter(question => question.status === 'open' || question.status === 'asked');

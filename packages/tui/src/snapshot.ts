@@ -35,6 +35,8 @@ export interface GoalCriterion {
   text: string;
   kind?: string;
   by?: string;
+  /** The spec's own mark on it (met, unmet, partial), when it has one. */
+  status?: 'met' | 'unmet' | 'partial';
   /** The test to run or what to look at. */
   how?: string;
   /** The user's own words that make it a user criterion. */
@@ -53,16 +55,16 @@ export interface GoalQuestion {
 /** The spec's text under each of its labels, whole. */
 export interface GoalSpecText {
   directive?: string;
-  /** The reasoning chain, a step each. */
-  why?: string[];
+  /** The reasoning chain as written. */
+  why?: string;
   outcome?: string;
   signal?: string;
-  /** What the goal does not cover, an item each. */
-  not?: string[];
+  /** What the goal does not cover, as written. */
+  not?: string;
   assumed?: string;
   horizon?: string;
   review?: string;
-  alternatives?: string[];
+  alternatives?: string;
 }
 
 export interface Goal {
@@ -135,7 +137,7 @@ export function adaptGoal(goal: SnapshotGoal): Goal {
     title: goal.title || goal.text,
     status: goal.status === 'done' ? 'done' : 'active',
     spec: goal.specVersion === undefined ? undefined : { version: goal.specVersion, state: goal.specState, ...goal.spec },
-    criteria: (goal.criteria ?? []).map(criterion => ({ id: criterion.id, text: criterion.text, kind: criterion.kind, by: criterion.by, how: criterion.how, quote: criterion.quote })),
+    criteria: (goal.criteria ?? []).map(criterion => ({ id: criterion.id, text: criterion.text, kind: criterion.kind, by: criterion.by, status: criterion.status, how: criterion.how, quote: criterion.quote })),
     questions: (goal.questions ?? []).map(question => ({ id: question.id, key: question.key, text: question.text, proposed: question.proposed, status: question.status, answer: question.answer })),
   };
 }
