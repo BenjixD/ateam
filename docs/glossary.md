@@ -82,7 +82,7 @@ The **Today** column gives the names the code uses, and the older words that sto
 | **Task** | An A2A task between two agents of the team, with an id `T-n`, a state, messages and artifacts. Stored in `tasks/T-n.json`. | | Not a goal. |
 | **Task state** | The A2A states: `submitted`, `working`, `input-required`, `auth-required`, `completed`, `failed`, `rejected`, `canceled`. A task is **open** until it is completed, failed, rejected or canceled. | | |
 | **Artifact** | A file or result attached to a task, such as `reports/T-3-reviewer.md`. | | |
-| **Task update** | A change to a task: a new state or message. Written to `events.jsonl` and returned by `task_wait`. | `UpdateBox` (formerly "news", "mail", "unread"; `task_wait`'s own description still says "news", see below) | |
+| **Task update** | A change to a task: a new state or message. Written to `events.jsonl` and returned by `task_wait`. | `UpdateBox` (formerly "news", "mail", "unread") | |
 | **Wait cursor** | Where an agent is in `events.jsonl`, passed between `task_wait` calls. The orchestrator's is kept in the team state. | `cursor` | |
 | **Agent Card** | A member's A2A description, built from its charter member and roster entry (`agent_card`). | | |
 | **Notice** | A prompt the plugin sends an agent: a task update, a permission prompt waiting for the user, a member the user is steering, a retire. For an adopted orchestrator, held until the user's next message or its next `task_wait`. | "notes" (in `task_wait`'s result) | |
@@ -132,7 +132,7 @@ All the renames agreed with this glossary are made. Old names are still read whe
 - `[team approval]` → `[permission]`.
 - The charter field `agent:` → `provider:` (`agent:`, `amend_team`'s `agent` and a saved team's `agent` are still read).
 - "project" for the team → team, team id, team name: agent and workspace metadata `metadata.team.id` (was `project`), task metadata and events `teamId` (was `projectId`), the brief's `{{teamName}}` (`{{projectName}}` is still filled in), the CLI's `--name` (`--project` still works) and `team end [<team>]`. The module `server/projects` is now `server/model`. "Project" now means only the project, and `~/.agent-teams/projects/<team id>` is the project folder.
-- "news", "mail", "unread" → task update (`UpdateBox`). `task_wait`'s title and description keep "news": they are part of the member tool definitions that a running opencode server binds, and changing them needs an opencode restart (`test/team/toolDefinitions.test.ts`).
+- "news", "mail", "unread" → task update (`UpdateBox`). `task_wait`'s title and description say task updates too: a running opencode server holds the member tool definitions, so after this change opencode is restarted once (`test/team/toolDefinitions.test.ts`).
 - `CharterMember.id` → `label` (a template's or a saved team's `id` is still read).
 - `retire: close` → `retire: auto` (`close` is still read).
 - "approval policy", "approvals" → permission policy.

@@ -107,7 +107,7 @@ export default function contribute(server: PluginServerContext) {
 
   server.addHook('agent.turn.before', async ({ agent }, { paseo }) => {
     await safely('agent.turn.before', async () => tasks.turnBefore(agent));
-    // After a restart of this daemon, an orchestrator with unread news is woken again, once any hook gives the plugin a client.
+    // After a restart of this daemon, an orchestrator with unread task updates is woken again, once any hook gives the plugin a client.
     await safely('wakes', async () => tasks.resumeWakes(paseo));
     // Members on connected hosts are followed again after a restart of this daemon, once any hook gives the plugin a client.
     void safely('remote members', () => watcher.ensure(paseo));

@@ -64,7 +64,7 @@ describe('the result a worker may give', () => {
 });
 
 describe('task_wait for the orchestrator', () => {
-  test('a worker moving to working is not news; a completion still is, and so is a task sent to the orchestrator', async () => {
+  test('a worker moving to working is not a task update for it; a completion still is, and so is a task sent to the orchestrator', async () => {
     h = harness(['p1']);
     await h.call('orchestrator', 'task_send', { to: 'p1', message: 'go' });
     const first = await h.call('orchestrator', 'task_wait', { timeoutSeconds: 0 });

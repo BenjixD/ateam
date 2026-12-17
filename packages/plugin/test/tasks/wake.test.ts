@@ -45,7 +45,7 @@ describe('the wake', () => {
     expect(timers).toEqual([{ run: expect.any(Function), ms: 20_000 }]);
   });
 
-  test('when it fires and the orchestrator is idle it gets one prompt that cannot be taken for the user, and the news is read', async () => {
+  test('when it fires and the orchestrator is idle it gets one prompt that cannot be taken for the user, and the task updates are read', async () => {
     const { timers } = adoptedHarness(['p1']);
     await sendTask('p1');
     await finish('p1', 'T-1', 'PR 12 opened');
@@ -73,7 +73,7 @@ describe('the wake', () => {
     expect(toOrchestrator()[0].text).toContain('second');
   });
 
-  test('a question and a new task from a member count as news too', async () => {
+  test('a question and a new task from a member count as task updates too', async () => {
     adoptedHarness(['p1']);
     await sendTask('p1');
     await h.call('p1', 'task_update', { taskId: 'T-1', state: 'input-required', message: 'which range?' });
@@ -122,7 +122,7 @@ describe('the wake', () => {
     expect(toOrchestrator().some(m => m.text.includes('steering'))).toBe(false);
   });
 
-  test('a watcher in task_wait (a subagent looping it) gets the news first: no prompt while it waits, none after it read it', async () => {
+  test('a watcher in task_wait (a subagent looping it) gets the task updates first: no prompt while it waits, none after it read it', async () => {
     const { timers } = adoptedHarness(['p1']);
     await sendTask('p1');
     const watching = h.call('orchestrator', 'task_wait', { timeoutSeconds: 5 });
@@ -135,7 +135,7 @@ describe('the wake', () => {
     expect(toOrchestrator()).toHaveLength(0);
   });
 
-  test('news read in the orchestrator\'s own tool call is not sent again', async () => {
+  test('task updates read in the orchestrator\'s own tool call is not sent again', async () => {
     adoptedHarness(['p1']);
     await sendTask('p1');
     await finish('p1', 'T-1');
@@ -163,7 +163,7 @@ describe('the wake', () => {
     expect(toOrchestrator()).toHaveLength(2);
   });
 
-  test('with the setting off nothing is sent, and the news stays for the next task call', async () => {
+  test('with the setting off nothing is sent, and the task updates stay for the next task call', async () => {
     adoptedHarness(['p1'], { wake: { mode: () => 'off', setTimer: () => 0 } });
     await sendTask('p1');
     await finish('p1', 'T-1');
@@ -173,7 +173,7 @@ describe('the wake', () => {
     expect(waited.json.changed).toMatchObject([{ id: 'T-1', state: 'completed' }]);
   });
 
-  test('notify mode: the user is notified once, nothing is sent to the chat, and the news stays unread for the orchestrator', async () => {
+  test('notify mode: the user is notified once, nothing is sent to the chat, and the task updates stay unread for the orchestrator', async () => {
     const notes: Array<{ title: string; body: string; agentId: string }> = [];
     adoptedHarness(['p1'], { wake: { mode: () => 'notify', setTimer: () => 0, notify: async note => { notes.push(note); } } });
     await sendTask('p1');
@@ -223,7 +223,7 @@ describe('the wake', () => {
 });
 
 describe('after a restart of the daemon', () => {
-  test('unread news is still pending on disk and the wake is armed again by the first hook', async () => {
+  test('unread task updates are still pending on disk and the wake is armed again by the first hook', async () => {
     const root = mkdtempSync(join(tmpdir(), 'agent-teams-wake-'));
     try {
       const folder = (id: string) => join(root, id);
