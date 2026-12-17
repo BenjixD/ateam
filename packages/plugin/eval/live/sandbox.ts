@@ -45,7 +45,7 @@ export function sandboxEnv(box: string, pass: Record<string, string | undefined>
   const env: Record<string, string> = {
     PATH: '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin', HOME: `${folder}/home`, TMPDIR: `${folder}/tmp`,
     XDG_DATA_HOME: `${folder}/data`, XDG_CONFIG_HOME: `${folder}/config`, XDG_CACHE_HOME: `${folder}/cache`, XDG_STATE_HOME: `${folder}/state`,
-    GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
+    TMPPREFIX: `${folder}/tmp/zsh`, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
   };
   for (const [name, value] of Object.entries(pass)) if (value) env[name] = value;
   return env;
