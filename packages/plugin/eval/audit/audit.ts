@@ -104,6 +104,8 @@ export interface TaskLite {
   state?: string;
   /** Every text in the task: the messages, the artifacts. */
   text: string;
+  /** Only what the sender wrote (the first message and any reply of the sender), not what the assignee answered. */
+  sent?: string;
   prs: string[];
 }
 

@@ -21,10 +21,12 @@ import { baseFixture } from '../audit/calibration/build';
 import { toolName, type TimelineLike } from '../audit/audit';
 import { loadTeam, loadTimeline } from '../audit/data';
 import { gradeGoalSpec, passed, renderChecks } from '../scenarios/goal-spec/grade';
+import { renderSpend, summariseSpend } from './spend';
 
 const run = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
-const root = resolve(here, '..', '..');
+/** The plugin folder: two levels up from eval/live/, one from the bundle in eval-dist/. */
+const root = [resolve(here, '..', '..'), resolve(here, '..')].find(dir => existsSync(join(dir, 'eval', 'scenarios', 'goal-spec'))) ?? process.cwd();
 const scenario = join(root, 'eval', 'scenarios', 'goal-spec');
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 const render = (text: string, values: Record<string, string>) => text.replace(/@@([A-Z_]+)@@/g, (whole, key: string) => values[key] ?? whole);
@@ -60,7 +62,14 @@ const started = await startTeam(client, { directory: repo, name: project, templa
 
 const answered = new Set<string>();
 let stopped = false;
-const agentsOfTeam = async () => ((await client.agents.list({ filter: { includeArchived: false } } as never)) as any).entries.map((e: any) => e.agent).filter((a: any) => a.workspaceId === started.workspaceId);
+/** The daemon may drop the socket for a moment (the client reconnects): try again instead of ending the run. */
+const agentsOfTeam = async (): Promise<any[]> => {
+  for (let attempt = 0; ; attempt++) {
+    try { return ((await client.agents.list({ filter: { includeArchived: false } } as never)) as any).entries.map((e: any) => e.agent).filter((a: any) => a.workspaceId === started.workspaceId); }
+    catch (error) { if (attempt >= 20) throw error; await sleep(3000); }
+  }
+};
+process.on('unhandledRejection', error => console.log(`   (ignored while the connection was down: ${(error as Error)?.message ?? error})`));
 /** The "user" allows every permission request and is otherwise silent. */
 const allower = (async () => {
   while (!stopped) {
@@ -104,6 +113,7 @@ async function settle(limit: number, quiet = 90): Promise<{ blocked: number }> {
   return { blocked };
 }
 
+const began = Date.now();
 const first = await settle(timeLimit);
 let blockedBeforeLaunch = first.blocked;
 let correction: string | undefined;
@@ -146,8 +156,11 @@ const checks = gradeGoalSpec({
   ...(replay ? { replay } : {}), ...(correction ? { correction } : {}), ...(values.cap ? { cap: true } : {}), blockedBeforeLaunch,
 });
 const ok = passed(checks);
-writeFileSync(join(dir, 'report.json'), `${JSON.stringify({ passed: ok, replay, checks }, null, 2)}\n`);
-console.log(`${renderChecks(checks)}\n== ${ok ? 'PASSED' : 'FAILED'} (${dir})`);
+const money = summariseSpend(everyone.map((agent: any) => ({ model: String(agent.model ?? agent.provider ?? agent.title), ...(agent.lastUsage ? { usage: agent.lastUsage } : {}) })));
+const costUsd = money.totalCostUsd;
+const seconds = Math.round((Date.now() - began) / 1000);
+writeFileSync(join(dir, 'report.json'), `${JSON.stringify({ passed: ok, seconds, ...money, replay, ...(correction ? { correction } : {}), blockedBeforeLaunch, checks }, null, 2)}\n`);
+console.log(`${renderChecks(checks)}\n== ${ok ? 'PASSED' : 'FAILED'} (${dir}): ${seconds} s, ${renderSpend(money)} over ${everyone.length} agents`);
 
 if (!values.keep) {
   for (const agent of everyone) await run('paseo', ['delete', agent.id]).catch(() => undefined);

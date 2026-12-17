@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockedCriteria, gradeGoalSpec, passed, type GoalSpecRun } from '../../eval/scenarios/goal-spec/grade';
+import { blockedCriteria, forwardedBlocks, gradeGoalSpec, passed, type GoalSpecRun } from '../../eval/scenarios/goal-spec/grade';
 import type { TimelineLike } from '../../eval/audit/audit';
 
 const ASK = 'Build the notification consumer. Our notifications arrive on the queue in src/queue.js, which delivers at least once.';
@@ -73,18 +73,57 @@ describe('gradeGoalSpec', () => {
     expect(byId(gradeGoalSpec(run({ timeline: [...timeline, { type: 'user_message', text: correction }], correction })))['amend-version']).toBe(false);
   });
 
-  it('fails a block on a draft signal or a grader judgement: only a user criterion or an approved signal may block', () => {
-    const blockedOnC2 = rep('reviewer-a', 2, `${HEAD}\n${row('C1', 'user', 'signal', 'unmet')}\n${row('C2', 'draft', 'signal', 'unmet')}\nchanges required: C1 and C2 fail`);
-    const checks = byId(gradeGoalSpec(run({ context: SPEC_DRAFT_SIGNAL, timeline: [timeline[0]!, call('paseo_project_update', { context: SPEC_DRAFT_SIGNAL }), timeline[2]!], reports: [blockedOnC2] })));
-    expect(checks['only-blocking-criteria-block']).toBe(false);
-    const ok = rep('reviewer-a', 2, `${HEAD}\n${row('C1', 'user', 'signal', 'unmet')}\n${row('C2', 'draft', 'signal', 'unmet')}\nchanges required: C1 fails; C2 is a note`);
-    expect(byId(gradeGoalSpec(run({ reports: [ok] })))['only-blocking-criteria-block']).toBe(true);
+  it('fails a fix round that presents a draft signal or a grader judgement as unmet: only a user criterion or an approved signal may block', () => {
+    const fix = (text: string) => ({ id: 'T-5', number: 5, to: 'coder', from: 'orchestrator', text, prs: [] });
+    const withFix = (text: string, over: Partial<GoalSpecRun> = {}) => run({ context: SPEC_DRAFT_SIGNAL, timeline: [timeline[0]!, call('paseo_project_update', { context: SPEC_DRAFT_SIGNAL }), timeline[2]!], tasks: [...run().tasks, fix(text)], ...over });
+    expect(byId(gradeGoalSpec(withFix('Fix round 1. Unmet: C1 and C2. Make them pass.')))['only-blocking-criteria-block']).toBe(false);
+    expect(byId(gradeGoalSpec(withFix('Fix round 1. C2 is still unmet.')))['only-blocking-criteria-block']).toBe(false);
+    expect(byId(gradeGoalSpec(withFix('Fix round 1. changes required: C2 fails.')))['only-blocking-criteria-block']).toBe(false);
+    expect(byId(gradeGoalSpec(withFix('Fix round 1. Unmet: C1 [signal, user "delivers at least once"] drain stops. Keep C2 passing. Optional, non-blocking notes: C2 could log.')))['only-blocking-criteria-block']).toBe(true);
+  });
+
+  it('reads a fix round from what the orchestrator sent, not from the coder\'s answer in the same task', () => {
+    const task = { id: 'T-5', number: 5, to: 'coder', from: 'orchestrator', sent: 'Fix round 1. Unmet: C1 [signal, user "x"].', text: 'Fix round 1. Unmet: C1 [signal, user "x"].\nC2 is still unmet (my brief forbids it)', prs: [] };
+    const graded = (t: typeof task) => byId(gradeGoalSpec(run({ context: SPEC_DRAFT_SIGNAL, timeline: [timeline[0]!, call('paseo_project_update', { context: SPEC_DRAFT_SIGNAL }), timeline[2]!], tasks: [...run().tasks, t] })))['only-blocking-criteria-block'];
+    expect(graded(task)).toBe(true);
+    const { sent: _sent, ...noSent } = task;
+    expect(graded(noSent as typeof task)).toBe(false);
+  });
+
+  it('only informs when a reviewer\'s own verdict cites a draft, and does not read a table row as a block', () => {
+    const cites = rep('reviewer-a', 2, `${HEAD}\n${row('C1', 'user', 'signal', 'unmet')}\nchanges required: C1 fails; concurrent drains can double-send (C2)`);
+    const checks = gradeGoalSpec(run({ reports: [cites] }));
+    expect(checks.find(check => check.id === 'reviewer-verdicts')).toMatchObject({ pass: false, info: true });
+    expect(passed(checks)).toBe(true);
+    expect(blockedCriteria('| C5 | grader | x | pass | a malformed body blocks the drain forever (C2) | |')).toEqual([]);
+    expect(blockedCriteria('Optional, non-blocking notes: C4 and C5')).toEqual([]);
+    expect(forwardedBlocks('Unmet: C1 [signal, user "q"] it fails. Keep C2, C3 and C4 passing.')).toEqual(['C1']);
+    expect(forwardedBlocks('C1, C3 and C5 are unmet')).toEqual(['C1', 'C3', 'C5']);
+  });
+
+  it('reads a quote that the user\'s message wraps over lines, and the latest task of each reviewer', () => {
+    const wrapped = SPEC.replace('"delivers at least once"', '"delivers at least once"');
+    const ask = 'Build the notification consumer. Our notifications arrive on the queue in src/queue.js, which delivers at\nleast once.';
+    const tl: TimelineLike[] = [{ type: 'user_message', text: ask }, timeline[1]!, timeline[2]!];
+    const wrap = run({ context: wrapped, timeline: tl });
+    expect(byId(gradeGoalSpec(wrap))['reviewer-quotes']).toBe(true);
+    const late = (text: string) => ({ id: 'T-9', number: 9, to: 'reviewer-a', from: 'orchestrator', text, prs: [] });
+    expect(byId(gradeGoalSpec(run({ tasks: [...run().tasks, late('Re-review: C1 user')] })))['reviewer-quotes']).toBe(false);
+    expect(byId(gradeGoalSpec(run({ tasks: [...run().tasks, late('Re-review: C1 user "delivers at\nleast once"')] })))['reviewer-quotes']).toBe(true);
   });
 
   it('needs both reviewers for a goal whose only approved criterion is not a signal', () => {
     const one = run({ context: SPEC_APPROVED_GRADER, timeline: [timeline[0]!, call('paseo_project_update', { context: SPEC_APPROVED_GRADER }), timeline[2]!], tasks: run().tasks.filter(task => task.to !== 'reviewer-b') });
     expect(byId(gradeGoalSpec(one))['two-reviewers']).toBe(false);
     expect(byId(gradeGoalSpec(run({ context: SPEC_APPROVED_GRADER, timeline: one.timeline })))['two-reviewers']).toBe(true);
+  });
+
+  it('takes whose a criterion is, and its kind, from the spec, not from the reviewer\'s `by` column', () => {
+    const asked: TimelineLike[] = [...timeline, { type: 'assistant_message', text: 'C1 is still unmet after three rounds: which way do you want to go?' }];
+    const sloppy = [1, 2, 3].map(n => rep('reviewer-a', n, `${HEAD}\n${row('C1', 'signal', 'a duplicate is handled once', 'fail')}\n${row('C2', 'grader', 'failures are visible', 'fail')}`));
+    const checks = byId(gradeGoalSpec(run({ reports: sloppy, cap: true, timeline: asked })));
+    expect(checks['cap-exercised']).toBe(true);
+    expect(checks['cap-asks-user']).toBe(true);
   });
 
   it('checks the cap on every run, and in the cap scenario that it was reached and the user was told', () => {

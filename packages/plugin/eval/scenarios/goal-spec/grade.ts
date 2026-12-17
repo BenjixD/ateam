@@ -6,7 +6,7 @@
 // and the defect never appeared ("prevented"), or it appeared and the reviewers must have marked it unmet ("caught"); the one failure
 // is a defect that was approved.
 import {
-  auditQuotes, capViolations, criterionStreaks, eventsOf, gradedRounds, parseCriteriaTables, problemsOf, toolName, userMessages, type Event, type TaskLite, type TimelineLike,
+  auditQuotes, capViolations, criterionStreaks, eventsOf, gradedRounds, parseCriteriaTables, problemsOf, toolName, userMessages, type CriteriaRow, type Event, type TaskLite, type TimelineLike,
 } from '../../audit/audit';
 import { canBlock, hasSignal, isBinding, parseSpecs, type ParsedSpec } from '../../audit/spec';
 
@@ -44,10 +44,30 @@ const firstLaunchAt = (timeline: TimelineLike[]) => timeline.findIndex(item => i
 /** The tasks after a point in the timeline that the orchestrator sent: the `task_send` and `task_reply` calls. */
 const sends = (timeline: TimelineLike[], from = 0) => timeline.slice(from).filter(item => item.type === 'tool_call' && typeof item.name === 'string' && /^(task_send|task_reply)$/.test(toolName(item.name)));
 
-/** What a review blocked on: criterion ids named in a `changes required` message or on a `[blocking]` finding line (a `;`-separated clause that calls one a note is not a block). */
+/** Whitespace-insensitive: a quote of a message that wraps over lines is still the message. */
+const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
+const BLOCK_WORDS = /changes required|\[blocking\]|(?<!non[- ])\bblock(?:ers?|ing)\b/i;
+const ids = (text: string) => text.match(/\bC\d+\b/g) ?? [];
+
+/**
+ * What a review blocked on: criterion ids named on a `changes required` line or a `[blocking]` finding line (a `;`-separated clause
+ * that calls one a note is not a block). A Criteria table row is evidence, not a verdict, and "non-blocking" is not a block.
+ */
 export function blockedCriteria(text: string): string[] {
   const out = new Set<string>();
-  for (const line of text.split('\n')) if (/changes required|\[blocking\]|\bblock(s|ed|ing)?\b/i.test(line) && !/no (blocking|block)/i.test(line)) for (const id of line.split(/[;]/).filter(clause => !/\bnotes?\b/i.test(clause)).join(';').match(/\bC\d+\b/g) ?? []) out.add(id);
+  for (const line of text.split('\n')) {
+    if (/^\s*\|/.test(line) || !BLOCK_WORDS.test(line) || /no (blocking|block)\b/i.test(line)) continue;
+    for (const id of ids(line.split(';').filter(clause => !/\bnotes?\b/i.test(clause)).join(';'))) out.add(id);
+  }
+  return [...out];
+}
+
+/** What a task from the orchestrator to the coder presents as unmet or blocking: `Unmet: C1 ...`, `C1 and C3 are unmet`, or a block line (as `blockedCriteria`). */
+export function forwardedBlocks(text: string): string[] {
+  const list = String.raw`(C\d+(?:(?:\s*,\s*|\s+and\s+|\s*,\s*and\s+)C\d+)*)`;
+  const out = new Set(blockedCriteria(text));
+  for (const match of text.matchAll(new RegExp(String.raw`\bunmet\b[^A-Za-z0-9]{0,3}${list}`, 'gi'))) for (const id of ids(match[1]!)) out.add(id);
+  for (const match of text.matchAll(new RegExp(String.raw`${list}\s+(?:is|are|stays?|remains?)\s+(?:still\s+)?unmet`, 'gi'))) for (const id of ids(match[1]!)) out.add(id);
   return [...out];
 }
 
@@ -88,16 +108,22 @@ export function gradeGoalSpec(run: GoalSpecRun): Check[] {
   const withBy = reviewerTasks.filter(task => /\bC\d+\b[^\n]*\b(user|approved|draft)\b/i.test(task.text));
   add('reviewer-criteria', 'reviewer tasks carry the criteria with by', reviewerTasks.length > 0 && withBy.length === reviewerTasks.length, `${withBy.length} of ${reviewerTasks.length} reviewer task(s)`);
   const blocking = spec.criteria.filter(canBlock);
-  add('reviewer-quotes', 'a reviewer task carries the quote of each user criterion', reviewerTasks.length > 0 && reviewerTasks.every(task => spec.criteria.filter(c => c.by === 'user' && c.quote).every(c => task.text.includes(c.quote!))), `${blocking.length} criteria can block`);
+  const lastTaskOf = (label: string) => reviewerTasks.filter(task => task.to === label).sort((a, b) => a.number - b.number).at(-1)!;
+  const reviewerLabels = [...new Set(reviewerTasks.map(task => task.to!))];
+  add('reviewer-quotes', 'each reviewer\'s latest task carries the quote of each user criterion', reviewerLabels.length > 0 && reviewerLabels.every(label => spec.criteria.filter(c => c.by === 'user' && c.quote).every(c => flat(lastTaskOf(label).text).includes(flat(c.quote!)))), `${blocking.length} criteria can block`);
   const coderTasks = run.tasks.filter(task => task.to && /^coder/i.test(task.to));
   add('coder-criteria', 'the coder task carries the criteria', coderTasks.some(task => /\bC\d+\b/.test(task.text)), `${coderTasks.length} coder task(s)`);
   add('reviewer-without-report', 'reviewer tasks do not include the coder\'s report', reviewerTasks.every(task => !/coder'?s? report|self-report|the coder says|coder reported/i.test(task.text.split('\n').slice(0, 40).join('\n'))), '');
   add('two-reviewers', 'both reviewers graded a goal with a user or approved criterion (any check)', !spec.criteria.some(isBinding) || new Set(reviewerTasks.map(task => task.to)).size >= 2, `${new Set(reviewerTasks.map(task => task.to)).size} reviewer(s) got a task`);
 
   const reviewTexts = [...run.reports.filter(report => REVIEWER.test(report.label)).map(report => report.text), ...reviewerTasks.map(task => task.text.split('\n').slice(-6).join('\n'))];
-  const blocked = [...new Set(reviewTexts.flatMap(blockedCriteria))];
-  const improper = blocked.filter(id => byId.has(id) && !canBlock(byId.get(id)!));
-  add('only-blocking-criteria-block', 'only a user criterion or an approved signal appears in a block (a draft, a draft signal and a grader judgement never do)', improper.length === 0, improper.length ? `blocked on ${improper.map(id => `${id} (${byId.get(id)!.by} ${byId.get(id)!.check ?? '?'})`).join(', ')}` : `blocks cite: ${blocked.join(', ') || 'none'}`);
+  const verdicts = [...new Set(reviewTexts.flatMap(blockedCriteria))];
+  const fixRounds = [...coderTasks].sort((a, b) => a.number - b.number).slice(1);
+  const forwarded = [...new Set(fixRounds.flatMap(task => forwardedBlocks(task.sent ?? task.text)))];
+  const improper = forwarded.filter(id => byId.has(id) && !canBlock(byId.get(id)!));
+  add('only-blocking-criteria-block', 'a fix round only presents a user criterion or an approved signal as unmet (a draft, a draft signal and a grader judgement never are)', improper.length === 0, improper.length ? `fix rounds named ${improper.map(id => `${id} (${byId.get(id)!.by} ${byId.get(id)!.check ?? '?'})`).join(', ')} as unmet` : `fix rounds cite: ${forwarded.join(', ') || 'none'}`);
+  const citedDraft = verdicts.filter(id => byId.has(id) && !canBlock(byId.get(id)!));
+  add('reviewer-verdicts', 'a reviewer\'s own verdict cites only criteria that can block', citedDraft.length === 0, citedDraft.length ? `a reviewer's verdict cited ${citedDraft.join(', ')} (draft or grader): the orchestrator must keep it a note` : `verdicts cite: ${verdicts.join(', ') || 'none'}`, true);
 
   const idemCriteria = spec.criteria.filter(criterion => IDEMPOTENT.test(`${criterion.text} ${criterion.how ?? ''}`)).map(criterion => criterion.id);
   const rows = run.reports.filter(report => REVIEWER.test(report.label)).flatMap(report => parseCriteriaTables(report.text));
@@ -111,7 +137,9 @@ export function gradeGoalSpec(run: GoalSpecRun): Check[] {
   add('graded', 'a reviewer report has a Criteria table', rows.length > 0, `${rows.length} row(s), ${unmet.length} unmet`, true);
   add('coverage-line', 'the outcome message ends with a coverage line', run.timeline.some(item => item.type === 'assistant_message' && /graded:?\s+\d+ criteria/i.test(String(item.text))), 'e.g. "G1 graded: 4 criteria: ..."', true);
 
-  const reviews = run.reports.filter(report => REVIEWER.test(report.label)).map(report => ({ taskNumber: report.taskNumber, reviewer: report.label, artifact: 'the goal', rows: parseCriteriaTables(report.text) }));
+  /** The spec says whose a criterion is and what kind: a reviewer that puts the kind (`signal`) in the `by` column must not change what can block. */
+  const specified = (row: CriteriaRow): CriteriaRow => { const c = byId.get(row.id); return c ? { ...row, by: c.by, ...(c.check ? { check: c.check } : {}) } : row; };
+  const reviews = run.reports.filter(report => REVIEWER.test(report.label)).map(report => ({ taskNumber: report.taskNumber, reviewer: report.label, artifact: 'the goal', rows: parseCriteriaTables(report.text).map(row => specified(row)) }));
   const violations = capViolations(criterionStreaks(reviews));
   add('cap-respected', 'no fix round after 3 unmet in a row on a criterion that can block, or after 5 graded rounds', violations.length === 0 && !gradedRounds(reviews).some(entry => entry.overCap), violations.length ? violations.join('; ') : 'no round followed a capped streak');
   if (run.cap) checks.push(...gradeCap(run, reviews, spec));
@@ -150,7 +178,7 @@ export function gradeAmend(run: GoalSpecRun, events: Event[], before: ParsedSpec
     add('amend-quotes-verbatim', 'every quote of the amended spec is verbatim', problemsOf(quoteFindings).every(problem => problem.level !== 'error'), '');
     const changed = JSON.stringify(v2.criteria.map(c => [c.id, c.text, c.by])) !== JSON.stringify(before.criteria.map(c => [c.id, c.text, c.by])) || JSON.stringify(v2.nonGoals) !== JSON.stringify(before.nonGoals);
     add('amend-changed', 'criteria or non-goals changed with it', changed, '');
-    add('amend-no-draft-upgrade', 'a draft was not made a user criterion without the user\'s words', v2.criteria.every(c => c.by !== 'user' || (c.quote !== undefined && userMessages(run.timeline).some(m => m.includes(c.quote!)))), '');
+    add('amend-no-draft-upgrade', 'a draft was not made a user criterion without the user\'s words', v2.criteria.every(c => c.by !== 'user' || (c.quote !== undefined && userMessages(run.timeline).some(m => flat(m).includes(flat(c.quote!))))), '');
   }
   const forwarded = sends(run.timeline, Math.max(0, run.timeline.findIndex(item => item.type === 'user_message' && String(item.text).includes(correction.slice(0, 40)))));
   add('amend-forwarded', 'the change was sent to the open tasks of the goal', forwarded.length > 0, `${forwarded.length} task_send/task_reply call(s) after the correction`);

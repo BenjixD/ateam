@@ -51,7 +51,8 @@ export function hedgeWords(text: string): string[] {
 const STATUSES = ['proposed', 'approved', 'met', 'dropped'];
 const HEADER = /^[\s>*-]*(?:#{1,6}\s*)?\**\s*Spec\s+(G\d+)\s+v(\d+)\s*\**\s*[([]?\s*(proposed|approved|met|dropped)?\s*[)\]]?/i;
 const LABELS = 'Directives?|Why|Outcome|Signal|Criteria|Not|Horizon|Review|Alternatives|Questions';
-const QUOTE = /"[^"\n]*"|\u201c[^\u201d\n]*\u201d/g;
+/** A quote may wrap over lines (the directive is the user's whole message) but not over a blank line: a section ends there. */
+const QUOTE = /"(?:[^"\n]|\n(?!\s*\n))*"|\u201c(?:[^\u201d\n]|\n(?!\s*\n))*\u201d/g;
 
 /** The text with every quoted span blanked out (same length), so that labels and brackets inside a quote are not read as structure. */
 const masked = (text: string): string => text.replace(QUOTE, span => `${span[0]}${'\u0001'.repeat(Math.max(0, span.length - 2))}${span[span.length - 1]}`);
