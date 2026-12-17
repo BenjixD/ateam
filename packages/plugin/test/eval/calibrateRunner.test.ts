@@ -1,8 +1,10 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { decideAccess, lockFiles, strings } from '../../eval/live/isolation';
+import { prepare } from '../../eval/audit/calibration/build';
+import { decideAccess, strings } from '../../eval/live/isolation';
+import { commit, holdBack, verify } from '../../eval/live/key';
 import { priceOf, renderSpend, summariseSpend } from '../../eval/live/spend';
 
 const base = mkdtempSync(join(tmpdir(), 'isolation-test-'));
@@ -51,18 +53,37 @@ describe('decideAccess', () => {
   });
 });
 
-describe('lockFiles', () => {
-  it('makes a file unreadable until it is restored, and restores its mode once', () => {
-    const file = join(base, 'matrix.json');
-    writeFileSync(file, '{"key":1}');
-    chmodSync(file, 0o644);
-    const restore = lockFiles([file, join(base, 'missing.json')]);
-    expect(statSync(file).mode & 0o777).toBe(0);
-    if (process.getuid?.() !== 0) expect(() => readFileSync(file, 'utf8')).toThrow();
-    restore();
-    restore();
-    expect(statSync(file).mode & 0o777).toBe(0o644);
-    expect(readFileSync(file, 'utf8')).toBe('{"key":1}');
+describe('the key off the disk', () => {
+  it('prepare can leave matrix.json unwritten, and writes it by default', () => {
+    const quiet = join(base, 'quiet');
+    const { matrix, matrixFile } = prepare(quiet, { writeKey: false });
+    expect(existsSync(matrixFile)).toBe(false);
+    expect(existsSync(join(quiet, 'runs', 'r1', 'repo'))).toBe(true);
+    expect(matrix.runs).toHaveLength(6);
+    const loud = join(base, 'loud');
+    expect(existsSync(prepare(loud).matrixFile)).toBe(true);
+  });
+
+  it('holds a file back (gone from the disk, kept in memory) until it is restored, once', () => {
+    const file = join(base, 'manifest.ts');
+    writeFileSync(file, 'export const D1 = "the defect";\n');
+    const missing = join(base, 'missing.ts');
+    const held = holdBack([file, missing]);
+    expect(held.held).toEqual([file]);
+    expect(existsSync(file)).toBe(false);
+    held.restore();
+    held.restore();
+    expect(readFileSync(file, 'utf8')).toBe('export const D1 = "the defect";\n');
+  });
+
+  it('commits to the key before the reviews and notices a changed key afterwards', () => {
+    const key = '{"runs":[{"id":"r1","arm":"S1"}]}\n';
+    const commitment = commit(key);
+    expect(commitment.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(verify(key, commitment)).toBe(true);
+    expect(verify(key.replace('S1', 'B0'), commitment)).toBe(false);
+    expect(commit(key).sha256).not.toBe(commitment.sha256);
+    expect(commit(key, commitment.salt)).toEqual(commitment);
   });
 });
 

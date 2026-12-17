@@ -5,7 +5,8 @@
 //   calibrate prepare --out <dir> [--margin 0.2] [--reviewers a,b]          six isolated runs (a repo with main and change, and its task), and the key
 //   calibrate score   --runs <dir> [--matrix <dir>/matrix.json]             miss and false-alarm rates per arm, and the 1b gate (exit 1 unless it passes)
 // Add --json for the data. Exit 1 when the audit finds an error (a quote that is not verbatim), 2 for a usage error.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { loadTeam, loadTimeline } from './data';
 import {
   auditQuotes, criterionStreaks, eventsOf, gradedRounds, loggedClimbMisses, parseCriteriaTables, problemsOf, reactionLabels, renderQuotes, reviewRounds, specAcceptance, userMessages,
@@ -14,6 +15,7 @@ import {
 import { parseSpecs } from './spec';
 import { THRESHOLDS, renderTally, specsFrom, tally } from './tally';
 import { loadRuns, prepare } from './calibration/build';
+import { verify } from '../live/key';
 import { renderScores, scoreAll } from './calibration/score';
 
 function flags(argv: string[]): { positional: string[]; flag: Map<string, string | true> } {
@@ -115,6 +117,8 @@ function runCalibrate(argv: string[]): void {
     if (typeof runs !== 'string') return fail('calibrate score: --runs <folder> is required.');
     const matrixFile = flag.get('matrix');
     const matrix = typeof matrixFile === 'string' ? (JSON.parse(readFileSync(matrixFile, 'utf8')) as { reviewers: string[]; margin: number }) : undefined;
+    const commitmentFile = typeof matrixFile === 'string' ? join(dirname(matrixFile), 'commitment.json') : undefined;
+    if (typeof matrixFile === 'string' && commitmentFile && existsSync(commitmentFile) && !verify(readFileSync(matrixFile, 'utf8'), JSON.parse(readFileSync(commitmentFile, 'utf8')))) return fail(`calibrate score: ${matrixFile} does not match the commitment in ${commitmentFile}, written before the reviews: the key was changed.`);
     const margin = Number(flag.get('margin') ?? matrix?.margin ?? 0.2);
     if (matrix && flag.has('margin') && Number(flag.get('margin')) !== matrix.margin) return fail(`calibrate score: --margin ${flag.get('margin')} differs from the ${matrix.margin} fixed in ${matrixFile} before the reviews.`);
     const reviewers = list(flag.get('reviewers')) ?? matrix?.reviewers;

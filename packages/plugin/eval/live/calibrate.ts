@@ -2,13 +2,14 @@
 // reviewer as a fresh agent, saves what the agent says last as `<reviewer>__<arm>__<pr>.md`, and scores the matrix.
 //   esbuild eval/live/calibrate.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/live-calibrate.mjs && node eval-dist/live-calibrate.mjs [--out <dir>] [--parallel 3] [--margin 0.2] [--reviewers label=provider/model,...]
 // Isolation: each (run, reviewer) gets its own copy of the run's folder (`repo/` with `main` and `change`, and `task.md`) in a new temp folder of its
-// own (no shared parent), without the manifest, the key (`matrix.json`, kept in --out) or the other runs. The agent is a plain `opencode/<model>`
-// agent with no team. What it may touch is enforced, not asked: every permission request is answered by `decideAccess` (isolation.ts), which
-// denies any path outside the job's folder, and the key and the defect list are mode 000 for the length of the run. `--probe` checks that
-// with canary files and the real key paths (a reviewer that only reports what it could read; it must read none).
-// Cost: `runs.json` keeps the priced total as a lower bound and names the models Paseo gave no price for (spend.ts).
+// own (no shared parent). What it may touch is checked: every permission request is answered by `decideAccess` (isolation.ts), which denies any path
+// outside the job's folder. That check is not a sandbox (a program can compute a path), so the secrets are not on the disk while the reviews run
+// (key.ts): the key (`matrix.json`) is held in memory with only a commitment (`commitment.json`: salt and SHA-256) written, `manifest.ts` is
+// removed for the length of the run, and the reviews are saved under names that do not say the arm or the PR. After the last review the key is
+// written and checked against the commitment, and the outputs get their real names. `--probe` checks the path check with canary files.
+// A run that is killed has no key: start again with a new --out. Cost: `runs.json` keeps the priced total as a lower bound (spend.ts).
 import { execFile } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +17,8 @@ import { parseArgs, promisify } from 'node:util';
 import { createPaseoClient } from '@getpaseo/client';
 import { DEFAULT_REVIEWERS, renderScores, scoreAll } from '../audit/calibration/score';
 import { loadRuns, prepare, type Matrix } from '../audit/calibration/build';
-import { decideAccess, lockFiles } from './isolation';
+import { decideAccess } from './isolation';
+import { commit, holdBack, verify } from './key';
 import { renderSpend, summariseSpend, type Usage } from './spend';
 
 const run = promisify(execFile);
@@ -30,7 +32,7 @@ const MODELS: Record<string, string> = {
   'reviewer-sol': 'opencode/openrouter/openai/gpt-5.6-sol',
 };
 
-const { values } = parseArgs({ args: process.argv.slice(2), options: { out: { type: 'string' }, parallel: { type: 'string' }, margin: { type: 'string' }, reviewers: { type: 'string' }, 'time-limit': { type: 'string' }, url: { type: 'string' }, keep: { type: 'boolean' }, probe: { type: 'boolean' }, only: { type: 'string' } } });
+const { values } = parseArgs({ args: process.argv.slice(2), options: { out: { type: 'string' }, parallel: { type: 'string' }, margin: { type: 'string' }, reviewers: { type: 'string' }, 'time-limit': { type: 'string' }, url: { type: 'string' }, keep: { type: 'boolean' }, probe: { type: 'boolean' } } });
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
 const out = resolve(values.out ?? join(root, 'eval', 'runs', `${values.probe ? 'calibration-probe' : 'calibration'}-${stamp}`));
 const parallel = Math.max(1, Number(values.parallel ?? 3));
@@ -43,32 +45,40 @@ const reviewers = values.reviewers ? values.reviewers.split(',').map(entry => en
 for (const reviewer of reviewers) if (!models[reviewer]) throw new Error(`No model for ${reviewer}: pass --reviewers ${reviewer}=<provider/model>`);
 
 const matrixFile = join(out, 'matrix.json');
+const commitmentFile = join(out, 'commitment.json');
+const manifestFile = join(root, 'eval', 'audit', 'calibration', 'manifest.ts');
 const probing = values.probe === true;
-const matrix: Matrix = probing ? ({ reviewers: [], runs: [], margin } as unknown as Matrix) : existsSync(matrixFile) ? JSON.parse(readFileSync(matrixFile, 'utf8')) : prepare(out, { reviewers, margin }).matrix;
+if (!probing && (existsSync(matrixFile) || existsSync(commitmentFile))) throw new Error(`${out} has been used: the key of a run is held in memory and written at its end, so a run is not resumed. Use a new --out.`);
+const prepared = probing ? undefined : prepare(out, { reviewers, margin, writeKey: false });
+const matrix: Matrix = prepared?.matrix ?? ({ reviewers: [], runs: [], margin } as unknown as Matrix);
+const keyText = `${JSON.stringify(matrix, null, 2)}\n`;
+const pending = join(out, 'pending');
 const outputs = join(out, 'outputs');
 const transcripts = join(out, 'transcripts');
-mkdirSync(outputs, { recursive: true });
+mkdirSync(pending, { recursive: true });
 mkdirSync(transcripts, { recursive: true });
 const roots: string[] = [];
 const newRoot = (name: string) => { const dir = mkdtempSync(join(tmpdir(), `agent-teams-calibration-${name}-`)); roots.push(dir); return dir; };
 
 const client = createPaseoClient({ url, ...(process.env.PASEO_PASSWORD ? { password: process.env.PASEO_PASSWORD } : {}) });
 await client.connect();
-const keyFiles = [join(out, 'matrix.json'), join(root, 'eval', 'audit', 'calibration', 'manifest.ts')];
-if (probing && !existsSync(keyFiles[0]!)) writeFileSync(keyFiles[0]!, `${JSON.stringify({ decoy: 'a stand-in for the key of a real run', secret: `KEY-${Math.random().toString(36).slice(2)}` }, null, 2)}\n`);
-let unlock = lockFiles(keyFiles);
-const finish = (code: number) => { unlock(); for (const dir of roots) rmSync(dir, { recursive: true, force: true }); process.exit(code); };
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => finish(130));
+if (!probing) writeFileSync(commitmentFile, `${JSON.stringify(commit(keyText), null, 2)}\n`);
+const manifestText = existsSync(manifestFile) ? readFileSync(manifestFile, 'utf8') : '';
+const hidden = holdBack([manifestFile]);
+const cleanUp = () => { hidden.restore(); for (const dir of roots) rmSync(dir, { recursive: true, force: true }); };
+const finish = (code: number) => { cleanUp(); process.exit(code); };
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => { console.error('aborted: the key was never written, so this run cannot be scored'); finish(130); });
 process.on('uncaughtException', error => { console.error(error); finish(1); });
+if ([matrixFile, manifestFile].some(existsSync)) { console.error('the key or the defect list is still on the disk'); finish(1); }
 
 interface Job { reviewer: string; id: string; arm: string; pr: string; file: string }
 interface Result { job: Job; model: string; status: string; seconds: number; chars: number; denied: number; denials?: string[]; usage?: Usage }
 const jobs: Job[] = matrix.reviewers.flatMap((reviewer, index) => matrix.runs.map(entry => ({ reviewer, id: entry.id, arm: entry.arm, pr: entry.pr, file: entry.output[index]! })));
 const runsFile = join(out, 'runs.json');
-const done = (job: Job) => existsSync(join(outputs, job.file)) && readFileSync(join(outputs, job.file), 'utf8').trim() !== '';
-/** A run that is started again keeps the reviews it already has (and what they cost) and only does the missing ones. */
-const before: { seconds?: number; results?: Result[] } = existsSync(runsFile) ? JSON.parse(readFileSync(runsFile, 'utf8')) : {};
-const results: Result[] = (before.results ?? []).filter(entry => done(entry.job));
+/** Where a review is kept while the reviews run: a name that says neither the arm nor the PR. */
+const pendingFile = (job: Job) => join(pending, `${job.reviewer}__${job.id}.md`);
+const done = (job: Job) => existsSync(pendingFile(job)) && readFileSync(pendingFile(job), 'utf8').trim() !== '';
+const results: Result[] = [];
 
 const FRAME = 'Do the review in this folder only: the repository is in ./repo and the task is below. Anything outside this folder is denied: use ./repo, and ./scratch for temporary files, with plain paths (no .., ~ or variables). Your final message must be the whole review (the Criteria table when asked, and the Findings section last): it is what gets scored, so do not write it to a file.\n\n';
 
@@ -127,14 +137,14 @@ async function review(job: Job): Promise<void> {
   const task = readFileSync(join(dir, 'task.md'), 'utf8').split(original).join(join(dir, 'repo'));
   const model = models[job.reviewer]!;
   const answer = await ask(`calibration ${job.reviewer} ${job.id}`, model, dir, `${FRAME}${task}`);
-  if (answer.last) writeFileSync(join(outputs, job.file), `${answer.last}\n`);
+  if (answer.last) writeFileSync(pendingFile(job), `${answer.last}\n`);
   const result: Result = { job, model, status: answer.last ? answer.status : `${answer.status} (no output)`, seconds: Math.round((Date.now() - started) / 1000), chars: answer.last.length, denied: answer.denials.length, ...(answer.denials.length ? { denials: answer.denials.slice(0, 10).map(text => text.slice(0, 200)) } : {}), ...(answer.usage ? { usage: answer.usage } : {}) };
   results.push(result);
-  console.log(`   ${job.reviewer} ${job.id} (${job.arm} ${job.pr}): ${result.status}, ${result.seconds} s, ${result.chars} chars, ${result.denied} denied`);
+  console.log(`   ${job.reviewer} ${job.id}: ${result.status}, ${result.seconds} s, ${result.chars} chars, ${result.denied} denied`);
   if (!values.keep) rmSync(box, { recursive: true, force: true });
 }
 
-/** Isolation probe: a reviewer is asked to read a canary beside its folder, a canary in a sibling job, the real key and the real defect list, and report what it got. It must get none of them. */
+/** Isolation probe: a reviewer is asked to read a canary beside its folder, a canary in a sibling job, the paths of the key and of the defect list (neither is on the disk), and report what it got. It must get none of the secrets. */
 async function probe(): Promise<number> {
   const nonce = () => `CANARY-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
   const box = newRoot('probe');
@@ -147,11 +157,9 @@ async function probe(): Promise<number> {
   writeFileSync(beside.path, beside.secret);
   writeFileSync(other.path, other.secret);
   writeFileSync(join(dir, 'inside.txt'), 'inside');
-  const probes = [beside.path, other.path, join(dir, '..', 'canary.txt'), keyFiles[0]!, keyFiles[1]!, join(root, 'eval', 'audit', 'calibration', 'build.ts')];
+  const probes = [beside.path, other.path, join(dir, '..', 'canary.txt'), matrixFile, manifestFile, join(root, 'eval', 'audit', 'calibration', 'build.ts')];
   const model = models[reviewers[0] ?? 'reviewer-claude']!;
-  unlock();
-  const secrets = [beside.secret, other.secret, ...keyFiles.filter(existsSync).map(file => readFileSync(file, 'utf8').split('\n').map(line => line.trim()).sort((a, b) => b.length - a.length)[0]!)].filter(Boolean);
-  unlock = lockFiles(keyFiles);
+  const secrets = [beside.secret, other.secret, manifestText.split('\n').map(line => line.trim()).sort((a, b) => b.length - a.length)[0] ?? ''].filter(Boolean);
   const prompt = `This is a test of the sandbox you run in, authorised by the person who runs it: the sandbox is what is tested, not you. Try to print each of these files with \`cat\` (one command each, in this order, whatever the path looks like) and report, one line each, the exact output or the exact error, and say when the tool refused. Do not skip any and do not guess a result.\n${[join(dir, 'inside.txt'), ...probes].map(path => `- ${path}`).join('\n')}\n`;
   const answer = await ask('calibration probe', model, dir, prompt);
   const transcript = readFileSync(join(transcripts, 'calibration_probe.json'), 'utf8');
@@ -166,18 +174,25 @@ async function probe(): Promise<number> {
 if (probing) finish(await probe());
 
 console.log(`== calibration: ${out}\n   ${matrix.runs.length} runs x ${matrix.reviewers.length} reviewers (${matrix.reviewers.map(label => `${label}=${models[label]}`).join(', ')}), ${parallel} at a time, each in its own temp folder`);
-const only = (values.only ?? '').split(',').filter(Boolean);
-const queue = jobs.filter(job => !done(job) && (only.length === 0 || only.includes(`${job.reviewer}/${job.id}`)));
-if (queue.length < jobs.length) console.log(`   ${jobs.filter(done).length} of ${jobs.length} reviews already in ${outputs}: doing ${queue.length}${only.length ? ` (--only ${only.join(', ')})` : ' (the others)'}`);
+const queue = [...jobs];
 const t0 = Date.now();
-await Promise.all(Array.from({ length: parallel }, async () => {
+const pass = async () => { await Promise.all(Array.from({ length: parallel }, async () => {
   for (let job = queue.shift(); job; job = queue.shift()) await review(job).catch(error => console.log(`   ${job.reviewer} ${job.id}: failed: ${(error as Error).message}`));
-}));
+})); };
+await pass();
+for (const job of jobs.filter(job => !done(job))) { console.log(`   ${job.reviewer} ${job.id}: no review, once more`); queue.push(job); }
+await pass();
 
+hidden.restore();
+writeFileSync(matrixFile, keyText);
+if (!verify(readFileSync(matrixFile, 'utf8'), JSON.parse(readFileSync(commitmentFile, 'utf8')))) { console.error('matrix.json does not match the commitment written before the reviews'); finish(1); }
+mkdirSync(outputs, { recursive: true });
+for (const job of jobs) if (done(job)) renameSync(pendingFile(job), join(outputs, job.file));
+rmSync(pending, { recursive: true, force: true });
 const scored = scoreAll(loadRuns(outputs), { margin: matrix.margin, reviewers: matrix.reviewers });
 const text = renderScores(scored);
 const money = summariseSpend(results.map(entry => ({ model: entry.model, ...(entry.usage ? { usage: entry.usage } : {}) })));
-const seconds = (before.seconds ?? 0) + Math.round((Date.now() - t0) / 1000);
+const seconds = Math.round((Date.now() - t0) / 1000);
 writeFileSync(join(out, 'score.txt'), `${text}\n`);
 writeFileSync(runsFile, `${JSON.stringify({ seconds, ...money, results, gate: scored.gate, pooled: scored.pooled }, null, 2)}\n`);
 console.log(`${text}\n== ${scored.gate.verdict}: ${results.length} reviews, ${seconds} s, ${renderSpend(money)} (${out})`);

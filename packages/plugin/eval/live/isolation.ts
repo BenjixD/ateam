@@ -1,7 +1,7 @@
 // What a calibration reviewer may touch. The reviewer's agent asks Paseo for a permission before it reads or runs something outside its
 // folder; the runner answers each request with `decideAccess`: a path outside the job's folder (or `..`, `~`, a variable) is denied, never
-// allowed. The key (`matrix.json`) and the defect list (`manifest.ts`) are also made unreadable for the length of the run (`lockFiles`).
-import { chmodSync, existsSync, realpathSync, statSync } from 'node:fs';
+// allowed. That is a check on what is asked, not a sandbox: the key and the defect list are kept off the disk while the reviews run (key.ts).
+import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, resolve, sep } from 'node:path';
 
 /** Read-only runtime paths the tools (git, node, a shell) need by name; nothing of the job or the checkout lives there. */
@@ -31,7 +31,7 @@ const inside = (path: string, dir: string) => path === dir || path.startsWith(`$
  * Allows a request only when every path it names is inside `dir` or a read-only runtime path. A relative path is taken from `dir`
  * (the agent's working directory). Shell commands are read token by token, so a path in a command counts too; `..`, `~` and
  * variables are denied as they cannot be placed. This is a check on what the agent asks, not an operating-system sandbox: the files
- * that matter are also locked (`lockFiles`).
+ * that matter are kept off the disk (key.ts).
  */
 export function decideAccess(request: unknown, dir: string): Access {
   const root = canonical(dir);
@@ -46,12 +46,4 @@ export function decideAccess(request: unknown, dir: string): Access {
     }
   }
   return { allow: true, reason: 'inside the folder' };
-}
-
-/** Makes files unreadable (mode 000) and returns what puts their modes back. A file that does not exist is skipped. */
-export function lockFiles(paths: string[]): () => void {
-  const saved = paths.filter(path => existsSync(path)).map(path => ({ path, mode: statSync(path).mode & 0o7777 }));
-  for (const { path } of saved) chmodSync(path, 0o000);
-  let restored = false;
-  return () => { if (!restored) { restored = true; for (const { path, mode } of saved) chmodSync(path, mode); } };
 }

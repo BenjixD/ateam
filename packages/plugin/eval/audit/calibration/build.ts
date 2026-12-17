@@ -33,7 +33,7 @@ export interface Matrix {
  * which run is which arm and PR is `<out>/matrix.json`, outside the runs. Give a reviewer only its run's folder, outside this checkout,
  * in a fresh context.
  */
-export function prepare(out: string, options: { fixture?: string; reviewers?: string[]; margin?: number } = {}): { runs: PreparedRun[]; matrix: Matrix; matrixFile: string } {
+export function prepare(out: string, options: { fixture?: string; reviewers?: string[]; margin?: number; /** false: do not write matrix.json (the caller holds the key and writes it after the reviews). */ writeKey?: boolean } = {}): { runs: PreparedRun[]; matrix: Matrix; matrixFile: string } {
   const fixture = options.fixture ?? FIXTURE;
   const reviewers = options.reviewers ?? DEFAULT_REVIEWERS;
   const margin = options.margin ?? 0.2;
@@ -62,7 +62,7 @@ export function prepare(out: string, options: { fixture?: string; reviewers?: st
     runs: runs.map(run => ({ id: run.id, arm: run.arm, pr: run.pr, output: reviewers.map(reviewer => runFileName(reviewer, run.arm, run.pr)) })),
   };
   const matrixFile = join(out, 'matrix.json');
-  writeFileSync(matrixFile, `${JSON.stringify(matrix, null, 2)}\n`);
+  if (options.writeKey !== false) writeFileSync(matrixFile, `${JSON.stringify(matrix, null, 2)}\n`);
   return { runs, matrix, matrixFile };
 }
 
