@@ -130,10 +130,11 @@ describe('operations need no approval', () => {
     for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(OPERATIONS_RULES);
     expect(read('agents/orchestrator.md')).toContain(OPERATIONS_RULES);
     expect(read('skills/team-status/SKILL.md')).toContain(OPERATIONS_RULES);
-    for (const word of ['replacing a dead, silent or misconfigured member', '`opencode models`', 'closest match', 'reloading the plugin', 're-sending work', 'one line']) expect(OPERATIONS_RULES).toContain(word);
+    for (const word of ['replacing a member that is dead, silent or never started', '`opencode models`', 'closest match', 'reloading the plugin', 're-sending work', 'one line']) expect(OPERATIONS_RULES).toContain(word);
     expect(OPERATIONS_RULES).toContain('Ask the user only about scope');
     expect(OPERATIONS_RULES).toContain('posted outside the team');
-    expect(AMEND_RULES).toContain('Replacing a member or fixing its model is operations');
+    expect(AMEND_RULES).toContain('Bringing back a member that is down needs no yes');
+    expect(AMEND_RULES).toContain('replacing a healthy or retired one');
   });
   test('members are not told about it', () => {
     expect(buildTeamPrompt(input('coder-1'))).not.toContain('Operations are yours');

@@ -11,6 +11,14 @@ export type AgentProvider = 'claude' | 'opencode' | 'codex';
 /** Where a charter member is: not started, running, or finished and closed (can be resumed). */
 export type CharterMemberState = 'planned' | 'active' | 'retired';
 
+/** A launch that did not start: what the model and agent were, and what Paseo or the provider said. */
+export interface StartFailure {
+  model?: string;
+  agent?: string;
+  reason: string;
+  at: string;
+}
+
 /** How to bring a retired member back: Paseo's unarchive of this agent, the same for every provider (design 6.4). */
 export interface ResumeInfo {
   serverId: string;
@@ -67,6 +75,8 @@ export interface CharterMember {
   agentId?: string;
   /** The iTerm pane showing it; opencode members only. */
   paneSessionId?: string;
+  /** Set when a launch of this planned member failed to start (its model or provider was refused): the plugin's own record, which lets amend_team change the model without the user. */
+  startFailure?: StartFailure;
   /** Set once retired. */
   resume?: ResumeInfo;
   /** Its worktree, once launched in one (kept after it retired: the branch comes back on resume). The member's `worktree` is only the wish. */

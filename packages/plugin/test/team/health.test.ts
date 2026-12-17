@@ -428,6 +428,7 @@ describe('launch_member surfaces a start that fails', () => {
     expect(h.paseo.calls.archive).toEqual(['agent-x']);
     expect(h.team().members.map(m => m.label)).toEqual(['orchestrator']);
     expect(h.team().charter!.members[0].state).toBe('planned');
+    expect(h.team().charter!.members[0].startFailure).toMatchObject({ reason: 'ProviderModelNotFoundError: nope' });
   });
 
   test('an agent that is closed straight away fails the same way; one that runs is fine', async () => {
@@ -435,6 +436,7 @@ describe('launch_member surfaces a start that fails', () => {
     await expect(launchMember(h.paseo.api, deps, h.team(), { member: 'coder' })).rejects.toThrow(/its agent is closed/);
     h.paseo.api.workspaces.ref = ((id: string) => ({ id, agents: { create: async () => { h.paseo.addAgent('agent-z').status = 'running'; return { id: 'agent-z' }; } } })) as never;
     expect(await launchMember(h.paseo.api, deps, h.team(), { member: 'coder' })).toMatchObject({ agentId: 'agent-z' });
+    expect(h.team().charter!.members[0].startFailure).toBeUndefined();
   });
 
   test('a member on the roster whose agent is dead is revived by launch_member instead of refused', async () => {

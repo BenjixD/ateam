@@ -141,9 +141,10 @@ describe('amend_team', () => {
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  const call = (changes: Change[], conversation: Array<{ type: string; text: string; messageId?: string }>, options: { label?: string; implied?: boolean; why?: string } = {}) => {
+  const call = (changes: Change[], conversation: Array<{ type: string; text: string; messageId?: string }>, options: { label?: string; implied?: boolean; why?: string; verify?: string } = {}) => {
     const tool = amendTeamTool(store, {
       replace: async (_paseo, _team, label, why) => { replaced.push({ label, why }); return { agentId: 'r2', message: `${label} was replaced with a new worker (agent r2).` }; },
+      verify: async () => options.verify,
       impliedApproval: async () => options.implied ?? true,
     }, undefined, () => new Date('2026-12-16T10:00:00Z'));
     const paseo = fakePaseo('srv_1');
@@ -204,14 +205,77 @@ describe('amend_team', () => {
     expect(ids(charter())).toEqual(['coder', 'reviewer']);
   });
 
-  test('replacing or changing a member is operations: no message of the user is needed; adding one still is', async () => {
-    const result = await call([{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }], approved, { why: 'reviewer never started' });
-    expect(result.isError).toBeUndefined();
-    expect(replaced).toHaveLength(1);
-    expect(charter().changes!.at(-1)).toContain('by the orchestrator (operational)');
-    expect(charter().approvedBy).toBe('m-approved');
-    const add = await call([{ op: 'add', id: 'communicator', role: 'Posts', kind: 'communicator' }], approved);
-    expect(add).toMatchObject({ isError: true, text: expect.stringContaining('Not amended') });
+  describe('without the user: only a recovery the plugin verified', () => {
+    const refused = (result: { isError?: boolean; text?: string }) => expect(result).toMatchObject({ isError: true, text: expect.stringContaining('Not amended') });
+    const rejected = (result: { isError?: boolean; text?: string }) => expect(result.isError).toBe(true);
+    const swap: Change = { op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' };
+    const failedStart = () => store.update('big-change', t => { t.charter!.members.find(m => m.id === 'coder')!.startFailure = { model: 'openai/bad', reason: 'ProviderModelNotFoundError', at: 'now' }; });
+
+    test('a member whose agent the plugin finds dead is replaced with a new model; recorded, and the user\'s approval is untouched', async () => {
+      const result = await call([swap], approved, { verify: 'its agent is closed', why: 'reviewer stopped' });
+      expect(result.isError).toBeUndefined();
+      expect(replaced).toHaveLength(1);
+      expect(charter().changes!.at(-1)).toContain('recovery verified by the plugin (reviewer: its agent is closed)');
+      expect(charter().approvedBy).toBe('m-approved');
+    });
+
+    test('a planned member whose launch failed to start takes another model, once; the failure is consumed', async () => {
+      failedStart();
+      const result = await call([{ op: 'change', id: 'coder', model: 'openai/gpt-5.6' }], approved);
+      expect(result.isError).toBeUndefined();
+      expect(charter().members.find(m => m.id === 'coder')).toMatchObject({ model: 'openai/gpt-5.6' });
+      expect(charter().members.find(m => m.id === 'coder')!.startFailure).toBeUndefined();
+      expect(charter().changes!.at(-1)).toContain('coder did not start: ProviderModelNotFoundError');
+      refused(await call([{ op: 'change', id: 'coder', model: 'openai/gpt-5.7' }], approved));
+    });
+
+    test('a healthy member is not replaced, whatever the reason says', async () => {
+      refused(await call([swap], approved, { why: 'reviewer is dead and silent and never started' }));
+      expect(replaced).toEqual([]);
+      expect(charter().changes).toBeUndefined();
+    });
+
+    test('a planned member without a recorded failure, or given the model that failed, needs the user', async () => {
+      refused(await call([{ op: 'change', id: 'coder', model: 'openai/gpt-5.6' }], approved));
+      failedStart();
+      refused(await call([{ op: 'change', id: 'coder', model: 'openai/bad' }], approved));
+      refused(await call([{ op: 'change', id: 'coder' }], approved));
+    });
+
+    test('nothing but the model or agent is changed without the user: not role, kind, checks, talks-to, lifecycle, workspace or context', async () => {
+      const others: Array<Partial<Change>> = [
+        { role: 'Posts everywhere' }, { kind: 'communicator' }, { checks: ['other'] }, { talksTo: ['other'] }, { start: 'on-demand' },
+        { retire: 'close' }, { context: 'Also post to Slack.' }, { worktree: true }, { repo: '/elsewhere' },
+      ];
+      for (const extra of others) {
+        const link = (who: string) => JSON.parse(JSON.stringify(extra).replace('other', who));
+        const check = 'worktree' in extra || 'repo' in extra ? rejected : refused;
+        check(await call([{ ...swap, ...link('coder') } as Change], approved, { verify: 'its agent is closed' }));
+        failedStart();
+        refused(await call([{ op: 'change', id: 'coder', model: 'openai/gpt-5.6', ...link('reviewer') } as Change], approved));
+      }
+      expect(replaced).toEqual([]);
+      expect(charter().changes).toBeUndefined();
+    });
+
+    test('adding or removing a member, a change of a running member, and a batch with one uncovered change need the user', async () => {
+      refused(await call([{ op: 'add', id: 'communicator', role: 'Posts', kind: 'communicator' }], approved, { verify: 'its agent is closed' }));
+      refused(await call([{ op: 'remove', id: 'coder' }], approved, { verify: 'its agent is closed' }));
+      rejected(await call([{ op: 'change', id: 'reviewer', model: 'openai/gpt-5.6' }], approved, { verify: 'its agent is closed' }));
+      refused(await call([swap, { op: 'add', id: 'communicator', role: 'Posts', kind: 'communicator' }], approved, { verify: 'its agent is closed' }));
+    });
+
+    test('a retired member is not replaced without the user: retired is not a failure', async () => {
+      store.update('big-change', t => { t.members = t.members.filter(m => m.label !== 'reviewer'); t.charter!.members.find(m => m.id === 'reviewer')!.state = 'retired'; });
+      rejected(await call([swap], approved, { verify: 'its agent is closed' }));
+      expect(replaced).toEqual([]);
+    });
+
+    test('the user can still ask for any of it, and the request is recorded as the user\'s', async () => {
+      const asked = [...approved, { type: 'user_message', text: 'Replace the reviewer with a gpt 5.6 one', messageId: 'm-2' }];
+      expect((await call([swap], asked)).isError).toBeUndefined();
+      expect(charter().changes!.at(-1)).toContain('on the user\'s own request');
+    });
   });
 
   test('a replacement that fails is reported, and the charter keeps the new model for the next launch', async () => {

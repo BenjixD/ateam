@@ -16,7 +16,7 @@ import { buildTeamPrompt, LAUNCH_TOOL } from './prompt';
 import { baseProvider, ensureTeamProviders, toTeamProvider } from './providers';
 import type { PolicyProvider } from './policy';
 import type { RemoteSupport } from './remote';
-import { markCharterMember } from '../teams/charter';
+import { markCharterMember, recordStartFailure } from '../teams/charter';
 import { recordMember } from './roster';
 import { approvalSetup, needsStrictSetup } from './setup';
 import type { TeamStore } from './store';
@@ -191,11 +191,15 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
     await paseo.agents.ref(agent.id).archive().catch(() => undefined);
     deps.store.update(team.id, current => {
       current.members = current.members.filter(m => m.agentId !== agent.id);
-      if (current.charter) markCharterMember(current.charter, planned.id, 'planned');
+      if (current.charter) {
+        markCharterMember(current.charter, planned.id, 'planned');
+        recordStartFailure(current.charter, planned.id, refused, new Date().toISOString());
+      }
     });
     if (worktree?.workspaceId && !options.reuseWorktree) await paseo.workspaces.archive(worktree.workspaceId).catch(() => undefined);
     throw new Error(await startError(paseo, planned.id, provider, refused));
   }
+  if (planned.startFailure) deps.store.update(team.id, current => { const member = current.charter?.members.find(m => m.id === planned.id); if (member) delete member.startFailure; });
   return { agentId: agent.id, label: planned.id, provider, ...(worktree ? { worktree } : {}) };
 }
 
