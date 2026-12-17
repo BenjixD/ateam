@@ -97,25 +97,6 @@ export function needsYou(snapshot: Snapshot, prs: PrView[]): Need[] {
   return [...listed, ...ready];
 }
 
-export interface RecordsView {
-  total: number;
-  summary: string;
-  rows: Array<{ id: string; text: string }>;
-}
-
-/** "Team notes": what the team recorded for itself. Never an alert, never in Needs you. */
-export function recordsView(snapshot: Snapshot): RecordsView | undefined {
-  const { decisions, followUps } = snapshot.records;
-  const total = decisions.length + followUps.length;
-  if (!total) return undefined;
-  const noun = (count: number, word: string) => (count ? [`${count} ${word}`] : []);
-  return {
-    total,
-    summary: [...noun(decisions.length, 'dec'), ...noun(followUps.length, 'f/u')].join(', '),
-    rows: [...decisions, ...followUps],
-  };
-}
-
 export interface SpendView {
   text: string;
   bar?: string;
