@@ -2,7 +2,7 @@
 // of its own, so what the file holds is what the callers passed in.
 import { messageText, type Task } from '../protocol';
 import { goalFileOf, type ProjectItem, type Team } from '../model';
-import { parseSpecs } from '../../eval/audit/spec';
+import { parseSpecs } from '../model/specParse';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import type { AgentUsage } from '../metrics';
 import { addTokens } from '../metrics/tokens';
