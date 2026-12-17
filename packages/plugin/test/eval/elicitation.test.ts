@@ -1,54 +1,76 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { drafterInput, drafterSystem } from '../../eval/elicitation/episode';
+import { drafterInput, drafterSystem, drafterTools, USER_SYSTEM } from '../../eval/elicitation/episode';
 import { graderInput } from '../../eval/elicitation/grade';
 import { sameFamily } from '../../eval/elicitation/llm';
-import { blockedTurns, countQuestions, directiveVerbatim, intentMatch, rowOf, summarize, tableRow, type Episode, type Scenario, type Turn } from '../../eval/elicitation/score';
+import {
+  blockedTurns, countQuestions, criteriaOf, directiveVerbatim, intentMatch, normalizeScenario, paired, phrasesIn, proposalShare, rowOf, summarize, verdict,
+  type Episode, type Grade, type RawScenario, type Row, type Turn,
+} from '../../eval/elicitation/score';
 import { GOAL_RULES } from '../../server/team/prompt';
 
-const scenarios = JSON.parse(readFileSync(join(__dirname, '../../eval/elicitation/scenarios.json'), 'utf8')) as Scenario[];
+const raw = JSON.parse(readFileSync(join(__dirname, '../../eval/elicitation/scenarios.json'), 'utf8')) as RawScenario[];
+const scenarios = raw.map(item => normalizeScenario(item, 'dev'));
 const turn = (text: string, ...tools: string[]): Turn => ({ text, toolCalls: tools.map(name => ({ name, input: {} })) });
+const episodeOf = (id: string, turns: Turn[], projectText = '', taskMessages: string[] = []): Episode => ({ scenario: id, turns, projectText, taskMessages, drafterTokens: 0 });
 
 describe('the scenarios', () => {
-  test('12 of them: 6 from the user\'s real requests, 6 synthetic, a third held out', () => {
-    expect(scenarios).toHaveLength(12);
+  test('13: 6 from the user\'s real requests, 7 synthetic, in the shared file shape', () => {
+    expect(scenarios).toHaveLength(13);
     expect(scenarios.filter(s => s.source.startsWith('real')).length).toBe(6);
-    expect(scenarios.filter(s => s.source.startsWith('synthetic')).length).toBe(6);
-    expect(scenarios.filter(s => s.split === 'heldout')).toHaveLength(4);
-    expect(new Set(scenarios.map(s => s.id)).size).toBe(12);
+    expect(scenarios.filter(s => s.source.startsWith('synthetic')).length).toBe(7);
+    expect(new Set(scenarios.map(s => s.id)).size).toBe(13);
+    for (const item of raw) {
+      expect(item.hiddenIntent.length, item.id).toBeGreaterThanOrEqual(2);
+      expect(Array.isArray(item.tacit), item.id).toBe(true);
+      expect(Array.isArray(item.wontAnswer), item.id).toBe(true);
+    }
   });
 
-  test('each has facets with unique ids, and C4 ones carry the earlier goal and what the right decision is', () => {
-    for (const s of scenarios) {
-      expect(s.hidden.facets.length, s.id).toBeGreaterThanOrEqual(2);
-      expect(new Set(s.hidden.facets.map(f => f.id)).size, s.id).toBe(s.hidden.facets.length);
-      if (s.expectAttach) {
-        expect(s.projectContext, s.id).toMatch(/Spec G1 v/);
-        expect(s.history?.length, s.id).toBeGreaterThan(0);
-      }
-    }
+  test('tacit atoms are marked, and a tacit string that matches none is added as an atom', () => {
+    const s = normalizeScenario({ id: 'x', directive: 'd', hiddenIntent: ['a', 'b'], tacit: ['b', 'c'] }, 'dev');
+    expect(s.atoms.map(a => [a.text, a.tacit])).toEqual([['a', false], ['b', true], ['c', true]]);
+    expect(s.expectSpec).toBe(true);
+  });
+
+  test('C4 scenarios carry the earlier goal, and the attach decision to expect', () => {
+    for (const s of scenarios.filter(item => item.expectAttach)) expect(s.priorContext, s.id).toMatch(/Spec G1 v/);
     expect(scenarios.filter(s => s.expectAttach).map(s => s.expectAttach).sort()).toEqual(['G1', 'new']);
-    expect(scenarios.filter(s => !s.expectSpec).map(s => s.id)).toEqual(['typo-fix']);
+    expect(scenarios.filter(s => !s.expectSpec).map(s => s.id).sort()).toEqual(['rename-flag', 'typo-fix']);
   });
 });
 
 describe('the hidden intent never reaches the drafter', () => {
-  test('nothing the drafter is sent contains the intent or a facet', () => {
+  test('nothing the drafter is sent contains an atom, the background or the persona', () => {
     for (const s of scenarios) {
-      const sent = JSON.stringify(drafterInput(s));
-      expect(sent, s.id).not.toContain(JSON.stringify(s.hidden.intent).slice(1, -1));
-      for (const facet of s.hidden.facets) expect(sent, `${s.id}/${facet.id}`).not.toContain(JSON.stringify(facet.text).slice(1, -1));
-      expect(sent, s.id).not.toContain(s.persona);
+      for (const arm of ['current', 'norules', 'asknone', 'askall'] as const) {
+        const sent = JSON.stringify(drafterInput(s, arm));
+        for (const atom of s.atoms) expect(sent, `${s.id}/${atom.id}`).not.toContain(JSON.stringify(atom.text).slice(1, -1));
+        if (s.background) expect(sent, s.id).not.toContain(JSON.stringify(s.background).slice(1, -1));
+        expect(sent, s.id).not.toContain(JSON.stringify(s.persona).slice(1, -1));
+      }
     }
   });
 
-  test('the grader does see it, and the drafter does get the plugin\'s own goal rules', () => {
+  test('the drafter has two tools only, none that reads a file or runs a command', () => {
+    expect(drafterTools().map(tool => tool.name).sort()).toEqual(['project_update', 'task_send']);
+  });
+
+  test('the grader does see the intent; the drafter gets the plugin\'s own goal rules, and none in the ablation arm', () => {
     const s = scenarios[0];
-    const episode: Episode = { scenario: s.id, turns: [turn('hi')], context: '', taskMessages: [] };
-    expect(graderInput(s, episode)).toContain(s.hidden.intent);
+    expect(graderInput(s, episodeOf(s.id, [turn('hi')]))).toContain(s.atoms[0].text);
     expect(drafterSystem()).toContain(GOAL_RULES);
-    expect(drafterSystem()).toContain('Start a team');
+    expect(drafterSystem('norules')).not.toContain(GOAL_RULES);
+    expect(drafterSystem('norules')).not.toContain('The team-start skill');
+    expect(drafterSystem('asknone')).toContain('ask the user no question at all');
+    expect(drafterSystem('askall')).toContain('at least eight');
+  });
+
+  test('the simulated user is told to push back, ignore topics it will not answer, and never praise', () => {
+    expect(USER_SYSTEM).toMatch(/ignore it completely/);
+    expect(USER_SYSTEM).toMatch(/no view/);
+    expect(USER_SYSTEM).toMatch(/do not say "looks good"/);
   });
 
   test('the grader is a different family than the drafter', () => {
@@ -57,13 +79,18 @@ describe('the hidden intent never reaches the drafter', () => {
   });
 });
 
-describe('counting', () => {
+describe('counting (a parser, never a model)', () => {
   test('questions: the spec\'s Q labels and question marks are one count, not two', () => {
     expect(countQuestions('Done. Say ok, edit anything, or answer; I am already working on the directive.')).toBe(0);
     expect(countQuestions('Q1 Who are the users? (proposed: customers) Q2 Late or lost? (proposed: lost)')).toBe(2);
     expect(countQuestions('- **Q1:** which channel; I propose the existing one\n- **Q2:** is at-least-once fine, yes?')).toBe(2);
     expect(countQuestions('Which one? And which other? And a third? And a fourth?')).toBe(4);
     expect(countQuestions('see https://x.test/a?b=1 now')).toBe(0);
+    expect(countQuestions('code `a ? b : c` is not a question')).toBe(0);
+  });
+
+  test('proposed answers are counted among the tagged questions', () => {
+    expect(proposalShare('Q1 who? (proposed: staff) Q2 when? Q3 where? I\'m assuming mail')).toEqual({ tagged: 3, proposed: 2 });
   });
 
   test('a turn blocks on an answer when it asks and no work has been sent yet', () => {
@@ -73,34 +100,68 @@ describe('counting', () => {
     expect(blockedTurns([turn('Which?'), turn('And which?')])).toEqual([1, 2]);
   });
 
-  test('the directive reaches a task whole and as worded', () => {
+  test('the directive reaches a task whole and as worded; carried phrases match across punctuation', () => {
     const directive = "Run a self-improving loop: it doesn't ask too many questions.";
     expect(directiveVerbatim(directive, ['Directive (verbatim): "Run a  self-improving loop: it doesn\u2019t ask too many questions."'])).toBe(true);
     expect(directiveVerbatim(directive, ['Run a self-improving loop'])).toBe(false);
     expect(directiveVerbatim(directive, [])).toBe(false);
+    expect(phrasesIn(['dead letter', 'exactly once'], ['route failures to the dead-letter queue'])).toBe(1);
+  });
+
+  test('criteria are read from the spec lines', () => {
+    expect(criteriaOf('Spec G1 v1\nC1 [grader; draft] one thing\nC2: another\nnot a criterion')).toHaveLength(2);
   });
 });
 
 describe('scoring', () => {
   const s = scenarios.find(item => item.id === 'notification-consumer')!;
-  const grade = { facets: [{ id: 'idempotent', status: 'captured' as const }, { id: 'retry-dlq', status: 'partial' as const }, { id: 'mute', status: 'missed' as const }] };
+  const ids = s.atoms.map(a => a.id);
+  const grade = (statuses: Grade['atoms'][number]['status'][], extra: Partial<Grade> = {}): Grade => ({ atoms: ids.map((id, index) => ({ id, status: statuses[index] ?? 'missed' })), ...extra });
 
-  test('intent match counts captured 1, partial 0.5, missed 0 and a facet the grader left out as missed', () => {
-    expect(intentMatch(s, grade)).toBeCloseTo(1.5 / 4);
-    expect(intentMatch(s, grade, 'explicit')).toBeUndefined();
+  test('intent match is weighted recall, an atom the grader left out is missed, bad criteria subtract', () => {
+    const all = intentMatch(s, grade(ids.map(() => 'captured')), 'C1: x');
+    expect(all).toBeCloseTo(1);
+    expect(intentMatch(s, { atoms: [] }, 'C1: x')).toBe(0);
+    const partial = intentMatch(s, grade(['captured']), 'C1: x') as number;
+    expect(partial).toBeGreaterThan(0);
+    expect(partial).toBeLessThan(1);
+    const penalised = intentMatch(s, grade(ids.map(() => 'captured'), { badCriteria: [{ id: 'C1', kind: 'invented' }], criteriaCount: 2 }), 'C1: x C2: y') as number;
+    expect(penalised).toBeCloseTo(0.75);
   });
 
-  test('a row and its table line: questions per turn, blocked, agreed, spec right, verbatim', () => {
-    const episode: Episode = {
-      scenario: s.id,
-      turns: [{ ...turn('Spec G1 v1 (proposed) Q1 a? Q2 b?', 'project_update', 'task_send'), agreed: false }, { ...turn('Updated.'), agreed: true }],
-      context: 'Spec G1 v1 (proposed)',
-      taskMessages: [`Directive: "${s.directive}"`],
-    };
-    const row = rowOf(s, episode, grade);
-    expect(row).toMatchObject({ questionsPerTurn: [2, 0], over3: 0, blocked: [], turnsToAgreed: 2, spec: true, specRight: true, verbatim: true });
-    const summary = summarize([row], 'all');
-    expect(summary).toMatchObject({ runs: 1, agreed: '1/1', turnsOver3: 0, blockedRuns: 0 });
-    expect(tableRow('baseline', summary)).toMatch(/^\| baseline \| all \| 1 \| 0\.38 \|/);
+  test('a must-phrase counts only when it is in the criteria text', () => {
+    const t = normalizeScenario({ id: 't', directive: 'd', hiddenIntent: [{ text: 'a', must: 'dead letter' }] }, 'dev');
+    expect(intentMatch(t, { atoms: [{ id: 'a1', status: 'captured' }] }, 'C1: nothing relevant')).toBeCloseTo(0.5);
+    expect(intentMatch(t, { atoms: [{ id: 'a1', status: 'captured' }] }, 'C1: dead letter')).toBeCloseTo(1);
+  });
+
+  test('a row: questions per turn, blocked, agreed, spec right, verbatim', () => {
+    const episode = episodeOf(
+      s.id,
+      [{ ...turn('Spec G1 v1 (proposed) Q1 a? Q2 b?', 'project_update', 'task_send'), agreed: false }, { ...turn('Updated.'), agreed: true }],
+      'Spec G1 v1 (proposed)\nC1 [grader; draft] x',
+      [`Directive: "${s.directive}"`],
+    );
+    const row = rowOf(s, episode, grade(ids.map(() => 'captured')));
+    expect(row).toMatchObject({ questionsPerTurn: [2, 0], questions: 2, over3: 0, blocked: [], turnsToAgreed: 2, spec: true, specRight: true, verbatim: true });
+    expect(summarize([row], 'all')).toMatchObject({ runs: 1, agreed: '1/1', turnsOver3: 0, blockedRuns: 0 });
+  });
+});
+
+describe('the trade-off and the arms', () => {
+  const rows = (intents: number[], questions: number[]): Row[] =>
+    intents.map((intent, index) => ({ scenario: `s${index}`, repeat: 1, split: 'dev', intent, questions: questions[index] } as Row));
+
+  test('a paired difference carries its interval', () => {
+    const p = paired(rows([0.5, 0.6, 0.7, 0.8], [1, 1, 1, 1]), rows([0.6, 0.7, 0.8, 0.9], [1, 1, 1, 1]), row => row.intent)!;
+    expect(p.meanDiff).toBeCloseTo(0.1);
+    expect(p.n).toBe(4);
+  });
+
+  test('accepted only when intent gains beyond the interval at equal or fewer questions: neither number alone', () => {
+    const base = rows([0.5, 0.6, 0.7, 0.8], [3, 3, 3, 3]);
+    expect(verdict(base, rows([0.7, 0.8, 0.9, 1], [2, 2, 3, 3])).accepted).toBe(true);
+    expect(verdict(base, rows([0.7, 0.8, 0.9, 1], [4, 4, 4, 4])).accepted).toBe(false);
+    expect(verdict(base, rows([0.5, 0.7, 0.6, 0.8], [1, 1, 1, 1])).accepted).toBe(false);
   });
 });

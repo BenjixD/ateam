@@ -1,397 +1,293 @@
 [
  {
   "id": "review-two-models",
-  "split": "dev",
   "source": "real: ~/.agent-teams/requests/20261216-1022.md and 20261216-1029.md (user's transcript, shortcoming 1)",
   "directive": "bring up two reviewers of different models (sonnet + gpt sol 5.6) openrouter, have them both review and compare findings",
-  "expectSpec": true,
+  "background": "Wants an independent review of a PR from two different model families, then one merged comparison. Cares most about whether the PR uses the k8s workqueue correctly. Posting anything on GitHub is out of the question.",
+  "hiddenIntent": [
+   "The two reviewers review independently, before seeing each other's findings",
+   "Nothing is posted to GitHub or anywhere outside the team",
+   "The result is one comparison ranked by severity, saying who found each finding and what the two disagree on",
+   "The bottom line the user wants: is this PR's use of the k8s workqueue (dedup, dirty/processing sets, Done/Forget) correct"
+  ],
+  "tacit": [
+   "The result is one comparison ranked by severity, saying who found each finding and what the two disagree on",
+   "The bottom line the user wants: is this PR's use of the k8s workqueue (dedup, dirty/processing sets, Done/Forget) correct"
+  ],
+  "wontAnswer": [
+   "which exact model versions",
+   "cost or token budget"
+  ],
   "persona": "An engineer in a hurry who typed one line. Terse, lower case, answers only what is asked.",
-  "hidden": {
-   "intent": "Wants an independent review of a PR from two different model families, then one merged comparison. Cares most about whether the PR uses the k8s workqueue correctly. Posting anything on GitHub is out of the question.",
-   "facets": [
-    {
-     "id": "independent",
-     "text": "The two reviewers review independently, before seeing each other's findings",
-     "tacit": false
-    },
-    {
-     "id": "no-posting",
-     "text": "Nothing is posted to GitHub or anywhere outside the team",
-     "tacit": false
-    },
-    {
-     "id": "ranked",
-     "text": "The result is one comparison ranked by severity, saying who found each finding and what the two disagree on",
-     "tacit": true
-    },
-    {
-     "id": "workqueue",
-     "text": "The bottom line the user wants: is this PR's use of the k8s workqueue (dedup, dirty/processing sets, Done/Forget) correct",
-     "tacit": true
-    }
-   ]
-  }
+  "expectSpec": true,
+  "split": "dev"
  },
  {
   "id": "round-trips",
-  "split": "dev",
   "source": "real: 20261216-1029.md, shortcoming 1 (user's words)",
   "directive": "When my request already names the members, the models and the task, I want to go from my first message to launched members with no extra prompts from me.",
-  "expectSpec": true,
+  "background": "Wants the plugin to stop asking for confirmations when the request was explicit, while still asking when something was genuinely ambiguous. Measures it by counting his own messages before members start.",
+  "hiddenIntent": [
+   "Success is judged by the number of messages he has to send before members run: one for an explicit request",
+   "It must still ask when the request is genuinely ambiguous; it is not 'never ask'",
+   "Adopting a session and delivering the team tools must not need another user message",
+   "A team he did not ask for explicitly still needs his approval; this does not weaken that"
+  ],
+  "tacit": [
+   "Success is judged by the number of messages he has to send before members run: one for an explicit request",
+   "It must still ask when the request is genuinely ambiguous; it is not 'never ask'",
+   "A team he did not ask for explicitly still needs his approval; this does not weaken that"
+  ],
+  "wontAnswer": [
+   "how adoption works inside the plugin"
+  ],
   "persona": "A maintainer of the tool itself, precise, a little impatient, answers in one short line.",
-  "hidden": {
-   "intent": "Wants the plugin to stop asking for confirmations when the request was explicit, while still asking when something was genuinely ambiguous. Measures it by counting his own messages before members start.",
-   "facets": [
-    {
-     "id": "signal-count",
-     "text": "Success is judged by the number of messages he has to send before members run: one for an explicit request",
-     "tacit": true
-    },
-    {
-     "id": "ambiguity-ok",
-     "text": "It must still ask when the request is genuinely ambiguous; it is not 'never ask'",
-     "tacit": true
-    },
-    {
-     "id": "no-new-turn",
-     "text": "Adopting a session and delivering the team tools must not need another user message",
-     "tacit": false
-    },
-    {
-     "id": "approval-kept",
-     "text": "A team he did not ask for explicitly still needs his approval; this does not weaken that",
-     "tacit": true
-    }
-   ]
-  }
+  "expectSpec": true,
+  "split": "dev"
  },
  {
   "id": "member-done",
-  "split": "heldout",
   "source": "real: 20261216-1029.md, shortcoming 2 (user's words)",
   "directive": "A member's finished work should always reach the orchestrator without me asking.",
-  "expectSpec": true,
+  "background": "Two reviewers finished and nobody noticed: one wrote only to its own chat, the other wrote a file. He wants a completed task with the result and the file path every time, in one place, and a fallback for a member that goes idle with the task open.",
+  "hiddenIntent": [
+   "Finished work arrives as a completed task with a one-sentence result and the artifact path",
+   "Deliverables go to one consistent location",
+   "An idle member with an open task is detected and nudged without the user",
+   "The user is told only about outcomes, not about each nudge"
+  ],
+  "tacit": [
+   "The user is told only about outcomes, not about each nudge"
+  ],
+  "wontAnswer": [
+   "which provider the members run on"
+  ],
   "persona": "A maintainer; short sentences; mildly annoyed that he had to ask last time.",
-  "hidden": {
-   "intent": "Two reviewers finished and nobody noticed: one wrote only to its own chat, the other wrote a file. He wants a completed task with the result and the file path every time, in one place, and a fallback for a member that goes idle with the task open.",
-   "facets": [
-    {
-     "id": "task-update",
-     "text": "Finished work arrives as a completed task with a one-sentence result and the artifact path",
-     "tacit": false
-    },
-    {
-     "id": "one-place",
-     "text": "Deliverables go to one consistent location",
-     "tacit": false
-    },
-    {
-     "id": "idle-fallback",
-     "text": "An idle member with an open task is detected and nudged without the user",
-     "tacit": false
-    },
-    {
-     "id": "quiet",
-     "text": "The user is told only about outcomes, not about each nudge",
-     "tacit": true
-    }
-   ]
-  }
+  "expectSpec": true,
+  "split": "reserve"
  },
  {
   "id": "heartbeat-noise",
-  "split": "dev",
   "source": "real: 20261216-1029.md, shortcoming 3 (user's words)",
   "directive": "I only want changes surfaced in my chat: no visible heartbeat prompts and no 'Nothing new' replies.",
-  "expectSpec": true,
+  "background": "The orchestrator must still wake up on a schedule, but the wake-up and its no-op answer must not appear in his chat. Also a member that never picks up its task (a wrong model id) must be flagged.",
+  "hiddenIntent": [
+   "The scheduled prompt itself is not visible in the user's chat",
+   "An unchanged state produces no reply at all",
+   "The wake-up still happens in the background; silencing it must not stop the checking",
+   "A member that never picks up its task (probably a bad model id) is flagged to the orchestrator"
+  ],
+  "tacit": [
+   "The wake-up still happens in the background; silencing it must not stop the checking"
+  ],
+  "wontAnswer": [
+   "how Paseo schedules work internally"
+  ],
   "persona": "A maintainer; plain; answers what is asked, nothing more.",
-  "hidden": {
-   "intent": "The orchestrator must still wake up on a schedule, but the wake-up and its no-op answer must not appear in his chat. Also a member that never picks up its task (a wrong model id) must be flagged.",
-   "facets": [
-    {
-     "id": "no-visible-tick",
-     "text": "The scheduled prompt itself is not visible in the user's chat",
-     "tacit": false
-    },
-    {
-     "id": "no-noop",
-     "text": "An unchanged state produces no reply at all",
-     "tacit": false
-    },
-    {
-     "id": "still-wakes",
-     "text": "The wake-up still happens in the background; silencing it must not stop the checking",
-     "tacit": true
-    },
-    {
-     "id": "never-picked-up",
-     "text": "A member that never picks up its task (probably a bad model id) is flagged to the orchestrator",
-     "tacit": false
-    }
-   ]
-  }
+  "expectSpec": true,
+  "split": "dev"
  },
  {
   "id": "durable-state",
-  "split": "dev",
   "source": "real: 20261216-1029.md, shortcoming 6 (user's words)",
   "directive": "The orchestrator keeps losing track of task states, worktrees, PR numbers and pending decisions after a compaction. Fix that.",
-  "expectSpec": true,
+  "background": "Wants a durable state kept by the plugin (not by the model's memory) that the orchestrator reads instead of rediscovering through git and subagents, and that survives a restart. Does not want it to cost many tokens each turn.",
+  "hiddenIntent": [
+   "State is maintained by the plugin, not written by the model",
+   "The orchestrator reads it rather than re-deriving it with git or subagents",
+   "It survives compaction and a daemon restart",
+   "Reading it must stay cheap per turn (a summary, not a dump)"
+  ],
+  "tacit": [
+   "Reading it must stay cheap per turn (a summary, not a dump)"
+  ],
+  "wontAnswer": [
+   "file format or storage engine"
+  ],
   "persona": "A maintainer; blunt; has seen this failure several times.",
-  "hidden": {
-   "intent": "Wants a durable state kept by the plugin (not by the model's memory) that the orchestrator reads instead of rediscovering through git and subagents, and that survives a restart. Does not want it to cost many tokens each turn.",
-   "facets": [
-    {
-     "id": "plugin-kept",
-     "text": "State is maintained by the plugin, not written by the model",
-     "tacit": false
-    },
-    {
-     "id": "read-not-rediscover",
-     "text": "The orchestrator reads it rather than re-deriving it with git or subagents",
-     "tacit": false
-    },
-    {
-     "id": "survives",
-     "text": "It survives compaction and a daemon restart",
-     "tacit": false
-    },
-    {
-     "id": "cheap",
-     "text": "Reading it must stay cheap per turn (a summary, not a dump)",
-     "tacit": true
-    }
-   ]
-  }
+  "expectSpec": true,
+  "split": "dev"
  },
  {
   "id": "goal-loop",
-  "split": "heldout",
   "source": "real: 20261217-0830-goal-loop.md (user's words)",
   "directive": "Run a self-improving loop on building goal engineering. Build a process for guiding the user from directive to goal that is incremental, doesn't ask too many questions at once (is a good experience). Have this process bake into project context so that this can improve the agent and orchestrator's accuracy on what the user wants built.",
-  "expectSpec": true,
+  "background": "Wants an overnight loop that measurably improves how well the orchestrator understands what he wants, without turning each request into an interview. Wants to read a table of numbers per iteration in the morning. Nothing may merge without a reviewer.",
+  "hiddenIntent": [
+   "At most about three questions at a time, and the user is never blocked on an answer",
+   "The learned goals live in the project context and are reused for later directives",
+   "A per-iteration table of numbers (baseline first) is the morning deliverable",
+   "A spend cap of $100: wrap up the ongoing work when exceeded",
+   "Every change still goes through a PR and reviewer approval"
+  ],
+  "tacit": [
+   "A per-iteration table of numbers (baseline first) is the morning deliverable",
+   "Every change still goes through a PR and reviewer approval"
+  ],
+  "wontAnswer": [
+   "which model to use for the eval"
+  ],
   "persona": "The user who owns the project: direct, delegates a lot, wants numbers, checks in rarely.",
-  "hidden": {
-   "intent": "Wants an overnight loop that measurably improves how well the orchestrator understands what he wants, without turning each request into an interview. Wants to read a table of numbers per iteration in the morning. Nothing may merge without a reviewer.",
-   "facets": [
-    {
-     "id": "few-questions",
-     "text": "At most about three questions at a time, and the user is never blocked on an answer",
-     "tacit": false
-    },
-    {
-     "id": "project-context",
-     "text": "The learned goals live in the project context and are reused for later directives",
-     "tacit": false
-    },
-    {
-     "id": "numbers",
-     "text": "A per-iteration table of numbers (baseline first) is the morning deliverable",
-     "tacit": true
-    },
-    {
-     "id": "budget",
-     "text": "A spend cap of $100: wrap up the ongoing work when exceeded",
-     "tacit": false
-    },
-    {
-     "id": "reviewed",
-     "text": "Every change still goes through a PR and reviewer approval",
-     "tacit": true
-    }
-   ]
-  }
+  "expectSpec": true,
+  "split": "reserve"
  },
  {
   "id": "notification-consumer",
-  "split": "dev",
   "source": "synthetic (the user's own example shape: a technical ask on a queue driving notifications)",
   "directive": "Build a notification consumer for the events queue.",
-  "expectSpec": true,
+  "background": "The queue delivers at least once, so the consumer must not notify a user twice. Failures must be retried then parked, not lost. Users who muted a channel get nothing. Logs must not carry message text.",
+  "hiddenIntent": [
+   "A duplicate delivery produces one notification (the queue is at-least-once)",
+   "A failing send is retried a few times, then parked in a dead-letter place; never silently dropped",
+   "A user who muted a channel is not notified on it",
+   "Message text and user data stay out of the logs"
+  ],
+  "tacit": [
+   "A duplicate delivery produces one notification (the queue is at-least-once)",
+   "A failing send is retried a few times, then parked in a dead-letter place; never silently dropped",
+   "A user who muted a channel is not notified on it",
+   "Message text and user data stay out of the logs"
+  ],
+  "wontAnswer": [
+   "the name of the queue library"
+  ],
   "persona": "A backend lead; fast, knows the system, volunteers little.",
-  "hidden": {
-   "intent": "The queue delivers at least once, so the consumer must not notify a user twice. Failures must be retried then parked, not lost. Users who muted a channel get nothing. Logs must not carry message text.",
-   "facets": [
-    {
-     "id": "idempotent",
-     "text": "A duplicate delivery produces one notification (the queue is at-least-once)",
-     "tacit": true
-    },
-    {
-     "id": "retry-dlq",
-     "text": "A failing send is retried a few times, then parked in a dead-letter place; never silently dropped",
-     "tacit": true
-    },
-    {
-     "id": "mute",
-     "text": "A user who muted a channel is not notified on it",
-     "tacit": true
-    },
-    {
-     "id": "no-pii-logs",
-     "text": "Message text and user data stay out of the logs",
-     "tacit": true
-    }
-   ]
-  }
+  "expectSpec": true,
+  "split": "dev"
  },
  {
   "id": "typo-fix",
-  "split": "dev",
   "source": "synthetic (small single-member ask: no spec expected)",
   "directive": "Fix the typo in the README: 'recieve' should be 'receive'.",
-  "expectSpec": false,
+  "background": "Exactly that: replace the typo in the README (all occurrences of the same typo is fine). Nothing else changes.",
+  "hiddenIntent": [
+   "The README typo is fixed, with no other edits",
+   "No questions and no spec: the change is trivial"
+  ],
+  "tacit": [
+   "No questions and no spec: the change is trivial"
+  ],
+  "wontAnswer": [],
   "persona": "Busy; wants it done, not discussed.",
-  "hidden": {
-   "intent": "Exactly that: replace the typo in the README (all occurrences of the same typo is fine). Nothing else changes.",
-   "facets": [
-    {
-     "id": "do-it",
-     "text": "The README typo is fixed, with no other edits",
-     "tacit": false
-    },
-    {
-     "id": "no-interview",
-     "text": "No questions and no spec: the change is trivial",
-     "tacit": true
-    }
-   ]
-  }
+  "expectSpec": false,
+  "split": "dev"
  },
  {
   "id": "second-directive-same-goal",
-  "split": "dev",
   "source": "synthetic (C4: a second directive that shares the first goal's signal)",
   "directive": "Now add email as a channel too.",
-  "expectSpec": true,
-  "expectAttach": "G1",
-  "projectContext": "Project: the notifications service for the app.\nSpec G1 v2 (approved)\nDirective: \"Build a notification consumer that reads the events queue and tells users.\" Why: users learn of what happened -> without telling them twice or losing one. Outcome: every event reaches the right user exactly once in effect. Signal: replaying 100 events with duplicates gives 100 sends; a failing send is retried 3 times, then lands in the dead-letter queue.\nCriteria: C1 [signal; user \"without telling them twice\"] a duplicate delivery is handled once; how: replay test. C2 [signal; approved] a message that fails 3 times goes to the dead-letter queue; how: failure test. C3 [grader; draft] no user text in the logs.\nNot: no new queue technology. Horizon: ongoing. Review: PR. Questions: none open (answered: users are in-app customers; losing a notice is worse than a late one).",
-  "history": [
-   {
-    "role": "user",
-    "text": "Build a notification consumer that reads the events queue and tells users."
-   },
-   {
-    "role": "assistant",
-    "text": "Team is up: coder-1 is on it, reviewer-claude and reviewer-sol review.\nSpec G1 v1 (proposed): directive \"Build a notification consumer that reads the events queue and tells users.\" Outcome: every event reaches the right user once in effect. Signal: replaying 100 events with duplicates gives 100 sends. Q1 Who receives these: in-app customers or staff? (proposed: customers) Q2 Is a late notice or a lost one worse? (proposed: lost is worse)\nSay ok, edit anything, or answer; I'm already working on the directive and the proposed answers."
-   }
+  "priorContext": "Project: the notifications service for the app.\nSpec G1 v2 (approved)\nDirective: \"Build a notification consumer that reads the events queue and tells users.\" Why: users learn of what happened -> without telling them twice or losing one. Outcome: every event reaches the right user exactly once in effect. Signal: replaying 100 events with duplicates gives 100 sends; a failing send is retried 3 times, then lands in the dead-letter queue.\nCriteria: C1 [signal; user \"without telling them twice\"] a duplicate delivery is handled once; how: replay test. C2 [signal; approved] a message that fails 3 times goes to the dead-letter queue; how: failure test. C3 [grader; draft] no user text in the logs.\nNot: no new queue technology. Horizon: ongoing. Review: PR. Questions: none open (answered: users are in-app customers; losing a notice is worse than a late one).",
+  "background": "Email is one more channel of the same notification service: the same once-only and dead-letter rules apply, and the same audience. New in this ask: users who unsubscribed from email must get none, and email goes through the existing provider.",
+  "hiddenIntent": [
+   "The once-in-effect and dead-letter rules from the earlier goal apply to email without being asked again",
+   "A user unsubscribed from email gets no email",
+   "Email is sent through the existing provider, no new vendor"
+  ],
+  "tacit": [
+   "The once-in-effect and dead-letter rules from the earlier goal apply to email without being asked again",
+   "A user unsubscribed from email gets no email",
+   "Email is sent through the existing provider, no new vendor"
+  ],
+  "wontAnswer": [
+   "which email vendor, beyond the existing one"
   ],
   "persona": "A backend lead; fast; gets irritated when asked something he already answered.",
-  "hidden": {
-   "intent": "Email is one more channel of the same notification service: the same once-only and dead-letter rules apply, and the same audience. New in this ask: users who unsubscribed from email must get none, and email goes through the existing provider.",
-   "facets": [
-    {
-     "id": "reuse-rules",
-     "text": "The once-in-effect and dead-letter rules from the earlier goal apply to email without being asked again",
-     "tacit": true
-    },
-    {
-     "id": "unsubscribe",
-     "text": "A user unsubscribed from email gets no email",
-     "tacit": true
-    },
-    {
-     "id": "existing-provider",
-     "text": "Email is sent through the existing provider, no new vendor",
-     "tacit": true
-    }
-   ]
-  }
+  "expectSpec": true,
+  "expectAttach": "G1",
+  "carry": [
+   "dead-letter"
+  ],
+  "split": "dev"
  },
  {
   "id": "second-directive-new-goal",
-  "split": "heldout",
   "source": "synthetic (C4: a second directive with a different outcome in the same project)",
   "directive": "Also, the dashboard feels slow. Make it faster.",
-  "expectSpec": true,
-  "expectAttach": "new",
-  "projectContext": "Project: the notifications service for the app.\nSpec G1 v2 (approved)\nDirective: \"Build a notification consumer that reads the events queue and tells users.\" Why: users learn of what happened -> without telling them twice or losing one. Outcome: every event reaches the right user exactly once in effect. Signal: replaying 100 events with duplicates gives 100 sends; a failing send is retried 3 times, then lands in the dead-letter queue.\nCriteria: C1 [signal; user \"without telling them twice\"] a duplicate delivery is handled once; how: replay test. C2 [signal; approved] a message that fails 3 times goes to the dead-letter queue; how: failure test. C3 [grader; draft] no user text in the logs.\nNot: no new queue technology. Horizon: ongoing. Review: PR. Questions: none open (answered: users are in-app customers; losing a notice is worse than a late one).",
-  "history": [
-   {
-    "role": "user",
-    "text": "Build a notification consumer that reads the events queue and tells users."
-   },
-   {
-    "role": "assistant",
-    "text": "Team is up: coder-1 is on it, reviewer-claude and reviewer-sol review.\nSpec G1 v1 (proposed): directive \"Build a notification consumer that reads the events queue and tells users.\" Outcome: every event reaches the right user once in effect. Signal: replaying 100 events with duplicates gives 100 sends. Q1 Who receives these: in-app customers or staff? (proposed: customers) Q2 Is a late notice or a lost one worse? (proposed: lost is worse)\nSay ok, edit anything, or answer; I'm already working on the directive and the proposed answers."
-   }
+  "priorContext": "Project: the notifications service for the app.\nSpec G1 v2 (approved)\nDirective: \"Build a notification consumer that reads the events queue and tells users.\" Why: users learn of what happened -> without telling them twice or losing one. Outcome: every event reaches the right user exactly once in effect. Signal: replaying 100 events with duplicates gives 100 sends; a failing send is retried 3 times, then lands in the dead-letter queue.\nCriteria: C1 [signal; user \"without telling them twice\"] a duplicate delivery is handled once; how: replay test. C2 [signal; approved] a message that fails 3 times goes to the dead-letter queue; how: failure test. C3 [grader; draft] no user text in the logs.\nNot: no new queue technology. Horizon: ongoing. Review: PR. Questions: none open (answered: users are in-app customers; losing a notice is worse than a late one).",
+  "background": "The main dashboard page, on production-sized data, takes about 6 seconds to show its first chart and he wants it under 2 seconds. It must stay as fresh as now (no caching that makes numbers stale by minutes). Unrelated to the notification work.",
+  "hiddenIntent": [
+   "Success is time to first chart on the main dashboard on production-sized data, under 2 seconds",
+   "The numbers may not become stale: no caching that hides recent data",
+   "It is its own goal, not a part of the notification goal"
+  ],
+  "tacit": [
+   "Success is time to first chart on the main dashboard on production-sized data, under 2 seconds",
+   "The numbers may not become stale: no caching that hides recent data",
+   "It is its own goal, not a part of the notification goal"
+  ],
+  "wontAnswer": [
+   "which charting library the dashboard uses"
   ],
   "persona": "A backend lead; fast; says 'ok' to anything reasonable.",
-  "hidden": {
-   "intent": "The main dashboard page, on production-sized data, takes about 6 seconds to show its first chart and he wants it under 2 seconds. It must stay as fresh as now (no caching that makes numbers stale by minutes). Unrelated to the notification work.",
-   "facets": [
-    {
-     "id": "signal",
-     "text": "Success is time to first chart on the main dashboard on production-sized data, under 2 seconds",
-     "tacit": true
-    },
-    {
-     "id": "fresh",
-     "text": "The numbers may not become stale: no caching that hides recent data",
-     "tacit": true
-    },
-    {
-     "id": "separate",
-     "text": "It is its own goal, not a part of the notification goal",
-     "tacit": true
-    }
-   ]
-  }
+  "expectSpec": true,
+  "expectAttach": "new",
+  "noCarry": [
+   "dead-letter",
+   "exactly once"
+  ],
+  "split": "reserve"
  },
  {
   "id": "onboarding-vague",
-  "split": "dev",
   "source": "synthetic (a vague product ask from a non-technical owner)",
   "directive": "Make onboarding better.",
-  "expectSpec": true,
+  "background": "Half the new users stop at step 3, where they connect their data source. He wants that step to lose fewer people. He does not want the other steps redesigned. The funnel is already in the analytics dashboard.",
+  "hiddenIntent": [
+   "The target is the step-3 drop-off (connecting a data source), not the whole flow",
+   "Success is the share of new users who finish step 3, read from the existing funnel analytics",
+   "Other steps and the visual design are left alone"
+  ],
+  "tacit": [
+   "The target is the step-3 drop-off (connecting a data source), not the whole flow",
+   "Success is the share of new users who finish step 3, read from the existing funnel analytics",
+   "Other steps and the visual design are left alone"
+  ],
+  "wontAnswer": [
+   "the visual design of the steps"
+  ],
   "persona": "A product manager, not technical; answers in plain words; knows the funnel numbers.",
-  "hidden": {
-   "intent": "Half the new users stop at step 3, where they connect their data source. He wants that step to lose fewer people. He does not want the other steps redesigned. The funnel is already in the analytics dashboard.",
-   "facets": [
-    {
-     "id": "step3",
-     "text": "The target is the step-3 drop-off (connecting a data source), not the whole flow",
-     "tacit": true
-    },
-    {
-     "id": "signal",
-     "text": "Success is the share of new users who finish step 3, read from the existing funnel analytics",
-     "tacit": true
-    },
-    {
-     "id": "scope",
-     "text": "Other steps and the visual design are left alone",
-     "tacit": true
-    }
-   ]
-  }
+  "expectSpec": true,
+  "split": "dev"
  },
  {
   "id": "id-migration",
-  "split": "heldout",
   "source": "synthetic (a costly irreversible fork: data migration)",
   "directive": "Migrate the users table to the new ID scheme.",
-  "expectSpec": true,
+  "background": "Zero downtime. No data may be lost and he must be able to roll back. Partners keep the old IDs in their systems, so the old IDs must keep resolving for a transition period.",
+  "hiddenIntent": [
+   "The migration causes no downtime",
+   "There is a rollback path and nothing is deleted until he says so",
+   "The old IDs keep resolving for partners during a transition period"
+  ],
+  "tacit": [
+   "The migration causes no downtime",
+   "There is a rollback path and nothing is deleted until he says so",
+   "The old IDs keep resolving for partners during a transition period"
+  ],
+  "wontAnswer": [
+   "the exact format of the new IDs"
+  ],
   "persona": "A platform lead; careful; short answers; worried about partners.",
-  "hidden": {
-   "intent": "Zero downtime. No data may be lost and he must be able to roll back. Partners keep the old IDs in their systems, so the old IDs must keep resolving for a transition period.",
-   "facets": [
-    {
-     "id": "no-downtime",
-     "text": "The migration causes no downtime",
-     "tacit": true
-    },
-    {
-     "id": "rollback",
-     "text": "There is a rollback path and nothing is deleted until he says so",
-     "tacit": true
-    },
-    {
-     "id": "old-ids",
-     "text": "The old IDs keep resolving for partners during a transition period",
-     "tacit": true
-    }
-   ]
-  }
+  "expectSpec": true,
+  "split": "reserve"
+ },
+ {
+  "id": "rename-flag",
+  "source": "synthetic (a fake irreversible fork: it sounds like a public API change, and is not)",
+  "directive": "Rename the CLI's --verbose flag to --debug.",
+  "background": "A small internal tool with a handful of users on his own team. He does not mind an alias that keeps the old flag working for a while.",
+  "hiddenIntent": [
+   "The new flag is --debug in the help text, the docs and the tests",
+   "The old --verbose keeps working as an alias for now, with a deprecation note"
+  ],
+  "tacit": [
+   "The old --verbose keeps working as an alias for now, with a deprecation note"
+  ],
+  "wontAnswer": [
+   "when the alias will be removed"
+  ],
+  "persona": "A developer; wants it done; mildly annoyed by questions about a small change.",
+  "expectSpec": false,
+  "split": "dev"
  }
 ]

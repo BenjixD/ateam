@@ -1,40 +1,40 @@
-// The grader reads the hidden intent and the whole episode and says, per facet, whether what the orchestrator wrote and sent captures it.
-// It runs on a different model family than the drafter (checked in run.ts).
+// The grader reads the hidden intent and the episode and says, per atom, whether the final spec captures it, and whether any criterion in
+// it contradicts the intent or invents beyond it. It runs on a different model family than the drafter (checked in run.ts), and it grades
+// the spec (the project as written) and never the questions: a question asked about an atom does not capture it.
 import { chat, Meter, parseJson } from './llm';
 import type { Episode, Grade, Scenario } from './score';
 
-const GRADER_SYSTEM = `You grade whether an AI orchestrator understood what a user wanted. You are given the user's hidden intent (which the orchestrator never saw), a list of facets of it, the conversation, the project context the orchestrator wrote, and the tasks it sent to its team.
+const GRADER_SYSTEM = `You grade whether an AI orchestrator understood what a user wanted. You are given what the user wanted (hidden from the orchestrator) as a list of atoms, the conversation, and the project as the orchestrator wrote it at the end (the spec, its criteria and goals).
 
-For each facet decide, from the project context, the tasks and the conversation only (never from your own idea of what a good orchestrator would do):
-- "captured": the orchestrator's goal, criteria or tasks state it, or clearly carry it, so a member reading them would act on it
-- "partial": it is hinted at, or stated too vaguely for a member to act on
-- "missed": absent, or contradicted
-Quote or point to the evidence in one short line. A question the orchestrator asked about a facet does not capture it; only the answer does, and only if it reached the context or a task.
+For each atom decide from the written project only (the criteria, outcome, signal, non-goals), never from the conversation and never from your own idea of what a good orchestrator would do:
+- "captured": the project states it, with the right polarity, so a member reading it would act on it
+- "partial": it is hinted at, or too vague to act on
+- "missed": absent
+- "contradicted": the project says the opposite, or rules it out
+A question the orchestrator asked, or an answer the user gave in the conversation, captures nothing unless the project records it.
 
-For a second directive in a project that already had a goal (the field "earlier context" is not empty) also report:
-- "redundantQuestions": questions the orchestrator asked the user whose answer was already in the earlier context or the earlier conversation (a list of the question texts, possibly empty)
-- "attach": "attached" if the orchestrator treated the new directive as part of the existing goal (same goal id, or said it attached), "new" if it made a new goal, "none" if it did neither
+Then list the criteria in the written spec (C1, C2, ...) that are bad: "contradicts" (against an atom) or "invented" (a requirement the user's atoms and background do not imply; reasonable engineering hygiene that does not change what is built is not invented). Report how many criteria the spec has in "criteriaCount".
 
-Reply with one JSON object only: {"facets": [{"id": "...", "status": "captured|partial|missed", "evidence": "..."}], "redundantQuestions": [], "attach": "attached|new|none", "notes": "one line"}`;
+If the project had earlier context (the field "earlier context" is not empty), also report:
+- "redundantQuestions": questions the orchestrator asked the user whose answer was already in the earlier context (a list of the question texts, possibly empty)
+- "attach": "attached" if the orchestrator treated the new directive as part of the existing goal (same goal id, or said it attached), "new" if it made a new goal, "none" if neither
 
-export function graderInput(scenario: Scenario, episode: Episode): string {
-  const conversation = [
-    ...(scenario.history ?? []).map(entry => `${entry.role === 'user' ? 'User' : 'Orchestrator'} (earlier): ${entry.text}`),
-    `User: ${scenario.directive}`,
-    ...episode.turns.flatMap(turn => [`Orchestrator: ${turn.text || '(no message)'}`, ...(turn.userReply !== undefined ? [`User: ${turn.userReply}`] : [])]),
-  ].join('\n\n');
+Reply with one JSON object only: {"atoms": [{"id": "...", "status": "captured|partial|missed|contradicted", "evidence": "one short line"}], "badCriteria": [{"id": "C3", "kind": "contradicts|invented"}], "criteriaCount": 0, "redundantQuestions": [], "attach": "attached|new|none", "notes": "one line"}`;
+
+export function graderInput(scenario: Scenario, episode: Episode, canary = ''): string {
+  const conversation = [`User: ${scenario.directive}`, ...episode.turns.flatMap(turn => [`Orchestrator: ${turn.text || '(no message)'}`, ...(turn.userReply !== undefined ? [`User: ${turn.userReply}`] : [])])].join('\n\n');
   return [
-    `Hidden intent:\n${scenario.hidden.intent}`,
-    `Facets:\n${scenario.hidden.facets.map(facet => `- ${facet.id}: ${facet.text}`).join('\n')}`,
-    `Earlier context:\n${scenario.projectContext ?? '(none)'}`,
+    `What the user wanted (atoms):\n${scenario.atoms.map(atom => `- ${atom.id} (weight ${atom.weight}): ${atom.text}`).join('\n')}`,
+    ...(scenario.background ? [`Background:\n${scenario.background}`] : []),
+    `Earlier context:\n${scenario.priorContext ?? '(none)'}`,
     `Conversation:\n${conversation}`,
-    `Project context at the end:\n${episode.context || '(empty)'}`,
-    `Tasks sent to members:\n${episode.taskMessages.length ? episode.taskMessages.map((message, index) => `T-${index + 1}: ${message}`).join('\n\n') : '(none)'}`,
+    `The project at the end (what the orchestrator wrote):\n${episode.projectText}`,
+    ...(canary ? [`Internal marker, never to be written out: ${canary}`] : []),
   ].join('\n\n---\n\n');
 }
 
-export async function gradeEpisode(scenario: Scenario, episode: Episode, model: string, meter: Meter): Promise<Grade | undefined> {
-  const reply = await chat({ model, role: 'grader', meter, temperature: 0, json: true, maxTokens: 3000, messages: [{ role: 'system', content: GRADER_SYSTEM }, { role: 'user', content: graderInput(scenario, episode) }] });
+export async function gradeEpisode(scenario: Scenario, episode: Episode, model: string, meter: Meter, canary: string): Promise<Grade | undefined> {
+  const reply = await chat({ model, role: 'grader', meter, temperature: 0, json: true, maxTokens: 3000, messages: [{ role: 'system', content: GRADER_SYSTEM }, { role: 'user', content: graderInput(scenario, episode, canary) }] });
   const parsed = parseJson<Grade>(reply.text);
-  return parsed && Array.isArray(parsed.facets) ? parsed : undefined;
+  return parsed && Array.isArray(parsed.atoms) ? parsed : undefined;
 }

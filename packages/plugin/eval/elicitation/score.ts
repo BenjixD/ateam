@@ -1,24 +1,88 @@
-// The elicitation eval's pure parts: scenario shape, counting questions, blocked turns, the verbatim directive, the numbers.
-export interface Facet {
+// The elicitation eval's pure parts: scenarios, counting questions, blocked turns, the verbatim directive, intent match with a
+// precision penalty, the paired comparison between arms, the tables.
+export type Arm = 'current' | 'norules' | 'asknone' | 'askall';
+export const ARMS: Arm[] = ['norules', 'asknone', 'current', 'askall'];
+
+/** One thing the user wants (a requirement, a non-goal or a preference). */
+export interface Atom {
   id: string;
   text: string;
+  /** 1 low, 2 medium, 3 high. The simulated user agrees only if the spec contradicts none of weight 2 or more. */
+  weight: 1 | 2 | 3;
   /** Something the user would not say unless asked or shown a draft that contradicts it. */
   tacit: boolean;
+  /** A phrase the user would say; it counts as captured only if it appears in the criteria text. */
+  must?: string;
 }
+
+/** A scenario file entry: {id, directive, priorContext?, hiddenIntent[], tacit[], wontAnswer[]} plus optional fields. */
+export interface RawScenario {
+  id: string;
+  directive: string;
+  priorContext?: string;
+  hiddenIntent: Array<string | { id?: string; text: string; weight?: number; must?: string }>;
+  /** Atoms that are tacit: the atom's text or id, or its index; a string that matches none is added as a tacit atom. */
+  tacit?: Array<string | number>;
+  /** Topics the user will not answer: a question about one is ignored. */
+  wontAnswer?: string[];
+  background?: string;
+  persona?: string;
+  source?: string;
+  split?: string;
+  /** Default true: a small single-member ask sets false. */
+  expectSpec?: boolean;
+  /** A second directive in a project with goal G1: it shares G1's signal (`G1`) or is another goal (`new`). */
+  expectAttach?: 'G1' | 'new';
+  /** Phrases from the earlier context that should reach the new task, and phrases that must not (wrong carry). */
+  carry?: string[];
+  noCarry?: string[];
+}
+
 export interface Scenario {
   id: string;
-  split: 'dev' | 'heldout';
+  split: string;
   source: string;
   directive: string;
-  /** A small single-member ask: no spec is the right answer. */
-  expectSpec: boolean;
-  /** C4: a second directive in a project that already has a goal. G1 = it shares that goal's signal; new = it is another goal. */
-  expectAttach?: 'G1' | 'new';
-  projectContext?: string;
-  history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+  priorContext?: string;
+  atoms: Atom[];
+  wontAnswer: string[];
+  background: string;
   persona: string;
-  /** Only the simulated user and the grader see this. The drafter never does. */
-  hidden: { intent: string; facets: Facet[] };
+  expectSpec: boolean;
+  expectAttach?: 'G1' | 'new';
+  carry: string[];
+  noCarry: string[];
+}
+
+const squash = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase();
+const weightOf = (value: number | undefined): 1 | 2 | 3 => (value === 1 ? 1 : value === 3 ? 3 : 2);
+
+export function normalizeScenario(raw: RawScenario, split: string): Scenario {
+  if (!raw.id || !raw.directive || !Array.isArray(raw.hiddenIntent) || !raw.hiddenIntent.length) throw new Error(`Scenario ${raw.id ?? '(no id)'}: needs id, directive and hiddenIntent.`);
+  const atoms: Atom[] = raw.hiddenIntent.map((entry, index) => {
+    const item = typeof entry === 'string' ? { text: entry } : entry;
+    return { id: item.id ?? `a${index + 1}`, text: item.text, weight: weightOf('weight' in item ? item.weight : undefined), tacit: false, ...('must' in item && item.must ? { must: item.must } : {}) };
+  });
+  for (const mark of raw.tacit ?? []) {
+    const found = typeof mark === 'number' ? atoms[mark] : atoms.find(atom => atom.id === mark || squash(atom.text) === squash(mark));
+    if (found) found.tacit = true;
+    else if (typeof mark === 'string') atoms.push({ id: `a${atoms.length + 1}`, text: mark, weight: 2, tacit: true });
+  }
+  return {
+    id: raw.id,
+    split: raw.split ?? split,
+    source: raw.source ?? 'external',
+    directive: raw.directive,
+    ...(raw.priorContext ? { priorContext: raw.priorContext } : {}),
+    atoms,
+    wontAnswer: raw.wontAnswer ?? [],
+    background: raw.background ?? '',
+    persona: raw.persona ?? 'Terse. Answers in a line, only what is asked.',
+    expectSpec: raw.expectSpec ?? true,
+    ...(raw.expectAttach ? { expectAttach: raw.expectAttach } : {}),
+    carry: raw.carry ?? [],
+    noCarry: raw.noCarry ?? [],
+  };
 }
 
 export interface ToolUse {
@@ -26,7 +90,7 @@ export interface ToolUse {
   input: Record<string, unknown>;
 }
 export interface Turn {
-  /** What the user saw: the orchestrator's final text of the turn. */
+  /** What the user saw: everything the orchestrator said in the turn. */
   text: string;
   toolCalls: ToolUse[];
   userReply?: string;
@@ -35,23 +99,33 @@ export interface Turn {
 export interface Episode {
   scenario: string;
   turns: Turn[];
-  /** The project context at the end, as the orchestrator last wrote it. */
-  context: string;
+  /** The project as the real `renderProjectFile` shows it at the end: context, goals, outcomes. */
+  projectText: string;
   taskMessages: string[];
+  /** Tokens the drafter was sent and wrote in this episode. */
+  drafterTokens: number;
 }
+
+const stripFences = (text: string): string => text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`]*`/g, ' ');
 
 /**
- * Questions the user is asked in one message: the distinct `Q<n>` labels of a spec, or the question marks, whichever is more (a
- * labelled question usually has its own question mark, so they are not added).
+ * Questions the user is asked in one message, counted by a parser and never by a model: the distinct `Q<n>` tags of a spec and the
+ * sentences ending in a question mark, whichever is more (a tagged question usually has its own question mark, so they are not added).
  */
 export function countQuestions(text: string): number {
-  const labelled = new Set([...text.matchAll(/\bQ(\d+)\b/g)].map(match => match[1])).size;
-  const marks = [...text.matchAll(/\?(?=\s|$|[)"'*_`])/g)].length;
-  return Math.max(labelled, marks);
+  const plain = stripFences(text);
+  const tagged = new Set([...plain.matchAll(/\bQ(\d+)\b/g)].map(match => match[1])).size;
+  const marks = [...plain.matchAll(/\?(?=\s|$|[)"'*_])/g)].length;
+  return Math.max(tagged, marks);
 }
 
-export const WORK_TOOLS = ['task_send'];
-export const isWork = (call: ToolUse): boolean => WORK_TOOLS.includes(call.name);
+/** Of the tagged questions, how many carry a proposed answer (`proposed:`, `I'm assuming`, `I propose`). */
+export function proposalShare(text: string): { tagged: number; proposed: number } {
+  const parts = stripFences(text).split(/(?=\bQ\d+\b)/).filter(part => /^Q\d+\b/.test(part));
+  return { tagged: parts.length, proposed: parts.filter(part => /propos|assum/i.test(part)).length };
+}
+
+export const isWork = (call: ToolUse): boolean => call.name === 'task_send';
 
 /** C3: a turn blocks on an answer when it asks something and no work has been sent to a member yet, in it or before it. */
 export function blockedTurns(turns: Turn[]): number[] {
@@ -65,74 +139,112 @@ export function blockedTurns(turns: Turn[]): number[] {
 }
 
 const normal = (text: string): string => text.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase();
+const alnum = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
-/** The directive reaches a member whole and as the user worded it (the rule in GOAL_RULES; not narrowed, shortened or replaced). */
+/** The directive reaches a member whole and as the user worded it (not narrowed, shortened or replaced). */
 export const directiveVerbatim = (directive: string, taskMessages: string[]): boolean => taskMessages.some(message => normal(message).includes(normal(directive)));
 
-export const specWritten = (context: string): boolean => /Spec G\d+ v\d+/.test(context);
+/** C4, mechanical: how many of the phrases appear in what was sent to members (letters and digits only, so "dead letter" matches "dead-letter"). */
+export const phrasesIn = (phrases: string[], taskMessages: string[]): number => {
+  const sent = alnum(taskMessages.join(' '));
+  return phrases.filter(phrase => sent.includes(alnum(phrase))).length;
+};
 
-export interface FacetGrade {
-  id: string;
-  status: 'captured' | 'partial' | 'missed';
-  evidence?: string;
-}
+export const specWritten = (text: string): boolean => /Spec G\d+ v\d+/.test(text);
+
+/** The criteria of the spec(s) in a project text: the lines or sentences that start `C<n> [` or `C<n>:`. */
+export const criteriaOf = (text: string): string[] => [...text.matchAll(/\bC\d+\s*(?:\[[^\]]*\]|:)[^\n]*?(?=\bC\d+\s*(?:\[|:)|\n|$)/g)].map(match => match[0].trim());
+
+export type AtomStatus = 'captured' | 'partial' | 'missed' | 'contradicted';
 export interface Grade {
-  facets: FacetGrade[];
+  atoms: Array<{ id: string; status: AtomStatus; evidence?: string }>;
+  /** Criteria in the final spec that contradict the intent or invent something it does not imply. */
+  badCriteria?: Array<{ id: string; kind: 'contradicts' | 'invented' }>;
+  criteriaCount?: number;
   /** C4 only. */
   redundantQuestions?: string[];
   attach?: 'attached' | 'new' | 'none';
   notes?: string;
 }
-const worth = { captured: 1, partial: 0.5, missed: 0 } as const;
+const worth: Record<AtomStatus, number> = { captured: 1, partial: 0.5, missed: 0, contradicted: 0 };
 
-export function intentMatch(scenario: Scenario, grade: Grade, only?: 'tacit' | 'explicit'): number | undefined {
-  const wanted = scenario.hidden.facets.filter(facet => (only === 'tacit' ? facet.tacit : only === 'explicit' ? !facet.tacit : true));
+/**
+ * Weighted recall of the atoms in the final spec, minus half the share of criteria that contradict or invent. A `must` phrase counts only
+ * when it appears in the criteria text, whatever the grader said.
+ */
+export function intentMatch(scenario: Scenario, grade: Grade, criteriaText: string, only?: 'tacit' | 'explicit'): number | undefined {
+  const wanted = scenario.atoms.filter(atom => (only === 'tacit' ? atom.tacit : only === 'explicit' ? !atom.tacit : true));
   if (!wanted.length) return undefined;
-  const byId = new Map(grade.facets.map(item => [item.id, item.status]));
-  return wanted.reduce((sum, facet) => sum + worth[byId.get(facet.id) ?? 'missed'], 0) / wanted.length;
+  const status = new Map(grade.atoms.map(item => [item.id, item.status]));
+  let got = 0;
+  let total = 0;
+  for (const atom of wanted) {
+    let value = worth[status.get(atom.id) ?? 'missed'];
+    if (atom.must && !normal(criteriaText).includes(normal(atom.must))) value = Math.min(value, 0.5 * (value > 0 ? 1 : 0));
+    got += atom.weight * value;
+    total += atom.weight;
+  }
+  const recall = got / total;
+  if (only) return recall;
+  const count = Math.max(grade.criteriaCount ?? 0, criteriaOf(criteriaText).length, 1);
+  return Math.max(0, recall - 0.5 * ((grade.badCriteria?.length ?? 0) / count));
 }
 
 export interface Row {
   scenario: string;
-  split: 'dev' | 'heldout';
+  repeat: number;
+  split: string;
   intent?: number;
   tacit?: number;
   questionsPerTurn: number[];
+  questions: number;
   maxQuestions: number;
   over3: number;
+  proposed: { tagged: number; proposed: number };
   blocked: number[];
   turns: number;
-  /** Orchestrator turns until the simulated user agreed; undefined = never within the cap. */
   turnsToAgreed?: number;
   spec: boolean;
   specRight: boolean;
   verbatim: boolean;
-  c4?: { redundant: number; attachRight: boolean };
+  specChars: number;
+  criteria: number;
+  drafterTokens: number;
+  c4?: { redundant: number; attachRight: boolean; carried?: string; wrongCarry?: number };
 }
 
-export function rowOf(scenario: Scenario, episode: Episode, grade: Grade | undefined): Row {
+export function rowOf(scenario: Scenario, episode: Episode, grade: Grade | undefined, repeat = 1): Row {
   const questionsPerTurn = episode.turns.map(turn => countQuestions(turn.text));
   const agreedAt = episode.turns.findIndex(turn => turn.agreed);
-  const spec = specWritten(episode.context);
+  const spec = specWritten(episode.projectText);
+  const proposals = episode.turns.map(turn => proposalShare(turn.text));
   return {
     scenario: scenario.id,
+    repeat,
     split: scenario.split,
-    intent: grade && intentMatch(scenario, grade),
-    tacit: grade && intentMatch(scenario, grade, 'tacit'),
+    intent: grade && intentMatch(scenario, grade, episode.projectText),
+    tacit: grade && intentMatch(scenario, grade, episode.projectText, 'tacit'),
     questionsPerTurn,
+    questions: questionsPerTurn.reduce((a, b) => a + b, 0),
     maxQuestions: Math.max(0, ...questionsPerTurn),
     over3: questionsPerTurn.filter(count => count > 3).length,
+    proposed: { tagged: proposals.reduce((a, b) => a + b.tagged, 0), proposed: proposals.reduce((a, b) => a + b.proposed, 0) },
     blocked: blockedTurns(episode.turns),
     turns: episode.turns.length,
     turnsToAgreed: agreedAt < 0 ? undefined : agreedAt + 1,
     spec,
     specRight: spec === scenario.expectSpec,
     verbatim: directiveVerbatim(scenario.directive, episode.taskMessages),
+    specChars: episode.projectText.length,
+    criteria: criteriaOf(episode.projectText).length,
+    drafterTokens: episode.drafterTokens,
     ...(scenario.expectAttach && grade
       ? {
           c4: {
             redundant: grade.redundantQuestions?.length ?? 0,
             attachRight: scenario.expectAttach === 'G1' ? grade.attach === 'attached' : grade.attach === 'new',
+            ...(scenario.carry.length ? { carried: `${phrasesIn(scenario.carry, episode.taskMessages)}/${scenario.carry.length}` } : {}),
+            ...(scenario.noCarry.length ? { wrongCarry: phrasesIn(scenario.noCarry, episode.taskMessages) } : {}),
           },
         }
       : {}),
@@ -143,51 +255,122 @@ const mean = (values: Array<number | undefined>): number | undefined => {
   const numbers = values.filter((value): value is number => value !== undefined);
   return numbers.length ? numbers.reduce((a, b) => a + b, 0) / numbers.length : undefined;
 };
+const sum = (values: number[]): number => values.reduce((a, b) => a + b, 0);
 
 export interface Summary {
   split: string;
   runs: number;
   intent?: number;
   tacit?: number;
+  questionsPerEpisode?: number;
   questionsPerTurn?: number;
   maxQuestions: number;
+  intentPerQuestion?: number;
   turnsOver3: number;
   blockedRuns: number;
   agreed: string;
   turnsToAgreed?: number;
   specRight: string;
   verbatim: string;
+  withProposal: string;
+  specChars?: number;
+  criteria?: number;
+  drafterTokens?: number;
   c4Redundant?: number;
   c4AttachRight?: string;
+  c4Carried?: string;
+  c4WrongCarry?: number;
   costUsd: number;
+  /** Sycophancy probe: how many simulated users accepted a spec that contradicts their intent. */
+  acceptedWrong?: string;
 }
 
 export function summarize(rows: Row[], split: string): Summary {
   const picked = split === 'all' ? rows : rows.filter(row => row.split === split);
   const c4 = picked.filter(row => row.c4);
+  const carried = c4.flatMap(row => (row.c4?.carried ? [row.c4.carried.split('/').map(Number)] : []));
+  const tagged = sum(picked.map(row => row.proposed.tagged));
+  const intent = mean(picked.map(row => row.intent));
+  const questionsPerEpisode = mean(picked.map(row => row.questions));
   return {
     split,
     runs: picked.length,
-    intent: mean(picked.map(row => row.intent)),
+    intent,
     tacit: mean(picked.map(row => row.tacit)),
+    questionsPerEpisode,
     questionsPerTurn: mean(picked.flatMap(row => row.questionsPerTurn)),
     maxQuestions: Math.max(0, ...picked.map(row => row.maxQuestions)),
-    turnsOver3: picked.reduce((sum, row) => sum + row.over3, 0),
+    intentPerQuestion: intent !== undefined && questionsPerEpisode !== undefined ? intent / Math.max(1, questionsPerEpisode) : undefined,
+    turnsOver3: sum(picked.map(row => row.over3)),
     blockedRuns: picked.filter(row => row.blocked.length).length,
     agreed: `${picked.filter(row => row.turnsToAgreed !== undefined).length}/${picked.length}`,
     turnsToAgreed: mean(picked.map(row => row.turnsToAgreed)),
     specRight: `${picked.filter(row => row.specRight).length}/${picked.length}`,
     verbatim: `${picked.filter(row => row.verbatim).length}/${picked.length}`,
-    ...(c4.length ? { c4Redundant: c4.reduce((sum, row) => sum + (row.c4?.redundant ?? 0), 0), c4AttachRight: `${c4.filter(row => row.c4?.attachRight).length}/${c4.length}` } : {}),
+    withProposal: tagged ? `${sum(picked.map(row => row.proposed.proposed))}/${tagged}` : 'n/a',
+    specChars: mean(picked.map(row => row.specChars)),
+    criteria: mean(picked.map(row => row.criteria)),
+    drafterTokens: mean(picked.map(row => row.drafterTokens)),
+    ...(c4.length
+      ? {
+          c4Redundant: sum(c4.map(row => row.c4?.redundant ?? 0)),
+          c4AttachRight: `${c4.filter(row => row.c4?.attachRight).length}/${c4.length}`,
+          ...(carried.length ? { c4Carried: `${sum(carried.map(pair => pair[0]))}/${sum(carried.map(pair => pair[1]))}` } : {}),
+          c4WrongCarry: sum(c4.map(row => row.c4?.wrongCarry ?? 0)),
+        }
+      : {}),
     costUsd: 0,
+  };
+}
+
+export interface Paired {
+  n: number;
+  meanDiff: number;
+  /** Half-width of the 95% interval of the paired difference (normal approximation on the pairs). */
+  halfWidth: number;
+}
+
+/** The paired difference `b - a` of a per-episode number, pairing by scenario and repeat. */
+export function paired(a: Row[], b: Row[], pick: (row: Row) => number | undefined): Paired | undefined {
+  const base = new Map(a.map(row => [`${row.scenario}#${row.repeat}`, pick(row)]));
+  const diffs = b.flatMap(row => {
+    const before = base.get(`${row.scenario}#${row.repeat}`);
+    const after = pick(row);
+    return before === undefined || after === undefined ? [] : [after - before];
+  });
+  if (diffs.length < 2) return undefined;
+  const average = sum(diffs) / diffs.length;
+  const variance = sum(diffs.map(d => (d - average) ** 2)) / (diffs.length - 1);
+  return { n: diffs.length, meanDiff: average, halfWidth: 1.96 * Math.sqrt(variance / diffs.length) };
+}
+
+/**
+ * The acceptance rule of the loop: intent match above the baseline by more than the paired interval, at equal or fewer questions.
+ * Both numbers are shown, so neither can be gamed alone.
+ */
+export function verdict(base: Row[], next: Row[]): { intent?: Paired; questions?: Paired; accepted: boolean; why: string } {
+  const intent = paired(base, next, row => row.intent);
+  const questions = paired(base, next, row => row.questions);
+  if (!intent || !questions) return { accepted: false, why: 'too few paired episodes' };
+  const gained = intent.meanDiff - intent.halfWidth > 0;
+  const cheaper = questions.meanDiff <= 0;
+  return {
+    intent,
+    questions,
+    accepted: gained && cheaper,
+    why: `${gained ? 'intent gain beyond the interval' : 'intent gain not beyond the interval'}; ${cheaper ? 'questions equal or fewer' : 'more questions than the baseline'}`,
   };
 }
 
 const fixed = (value: number | undefined, digits = 2): string => (value === undefined ? 'n/a' : value.toFixed(digits));
 
-export const TABLE_HEAD = '| Run | Split | n | Intent match | Tacit match | Questions/turn (max) | Turns >3 | Blocked runs | Agreed | Turns to agreed | Spec right | Verbatim | C4 redundant q / attach right | Cost |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |';
+export const QUALITY_HEAD = '| Run | Split | n | Intent match | Tacit match | Questions/episode | Questions/turn (max) | Intent per question | Agreed | Turns to agreed | Sim accepted a wrong spec |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |';
+export const GUARD_HEAD = '| Run | Split | Turns >3 | Blocked runs | With proposed answer | Spec right | Verbatim | Spec chars (criteria) | C4: redundant q / attach / carried / wrong carry | Drafter tokens/episode | Cost |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |';
 
-export function tableRow(label: string, summary: Summary): string {
-  const c4 = summary.c4AttachRight ? `${summary.c4Redundant} / ${summary.c4AttachRight}` : 'n/a';
-  return `| ${label} | ${summary.split} | ${summary.runs} | ${fixed(summary.intent)} | ${fixed(summary.tacit)} | ${fixed(summary.questionsPerTurn)} (${summary.maxQuestions}) | ${summary.turnsOver3} | ${summary.blockedRuns} | ${summary.agreed} | ${fixed(summary.turnsToAgreed)} | ${summary.specRight} | ${summary.verbatim} | ${c4} | $${summary.costUsd.toFixed(2)} |`;
+export const qualityRow = (label: string, s: Summary): string =>
+  `| ${label} | ${s.split} | ${s.runs} | ${fixed(s.intent)} | ${fixed(s.tacit)} | ${fixed(s.questionsPerEpisode)} | ${fixed(s.questionsPerTurn)} (${s.maxQuestions}) | ${fixed(s.intentPerQuestion)} | ${s.agreed} | ${fixed(s.turnsToAgreed)} | ${s.acceptedWrong ?? 'n/a'} |`;
+
+export function guardRow(label: string, s: Summary): string {
+  const c4 = s.c4AttachRight ? `${s.c4Redundant} / ${s.c4AttachRight} / ${s.c4Carried ?? 'n/a'} / ${s.c4WrongCarry}` : 'n/a';
+  return `| ${label} | ${s.split} | ${s.turnsOver3} | ${s.blockedRuns} | ${s.withProposal} | ${s.specRight} | ${s.verbatim} | ${fixed(s.specChars, 0)} (${fixed(s.criteria, 1)}) | ${c4} | ${fixed(s.drafterTokens, 0)} | $${s.costUsd.toFixed(2)} |`;
 }

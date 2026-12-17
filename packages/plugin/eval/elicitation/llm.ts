@@ -42,6 +42,8 @@ export interface ChatOptions {
   messages: Message[];
   tools?: ToolDef[];
   temperature?: number;
+  /** Best effort: the same seed gives the same simulated user across arms (paired runs). */
+  seed?: number;
   json?: boolean;
   maxTokens?: number;
   /** Mark the system prompt cacheable (Anthropic models): the same few thousand tokens go out on every turn. */
@@ -78,6 +80,7 @@ export async function chat(options: ChatOptions, key = process.env.OPENROUTER_AP
     messages: wire(options),
     usage: { include: true },
     ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
+    ...(options.seed === undefined ? {} : { seed: options.seed }),
     ...(options.maxTokens ? { max_tokens: options.maxTokens } : {}),
     ...(options.json ? { response_format: { type: 'json_object' } } : {}),
     ...(options.tools?.length ? { tools: options.tools.map(tool => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters } })) } : {}),
