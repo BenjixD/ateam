@@ -109,7 +109,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
     if ('error' in found) return { code: 1, err: found.error + '\n' };
     try {
       const team = markAlwaysOn(store, found.team.id, { ...(args.budget !== undefined ? { dailyBudget: args.budget } : {}), now: now() });
-      const out = `${team.name} is an always-on orchestrator: $${dailyBudgetOf(team)}/day${team.charter ? ', retire keep, external ask' : ''}. Attach with \`agent-teams aoo attach ${shellArg(team.name)}\`.\n`;
+      const out = `${team.name} is an always-on orchestrator: $${dailyBudgetOf(team)}/day${', retire keep, external ask'}. Attach with \`agent-teams aoo attach ${shellArg(team.name)}\`.\n`;
       return { code: 0, out, json: { id: team.id, name: team.name, alwaysOn: team.alwaysOn } };
     } catch (error) {
       return { code: 1, err: `${(error as Error).message}\n` };

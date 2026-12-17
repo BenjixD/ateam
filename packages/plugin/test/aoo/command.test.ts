@@ -21,6 +21,7 @@ const team = (id: string, name: string, extra: Partial<Team> = {}): Team => ({
   id, name, directory: `/tmp/${id}`, workspaceId: 'w', serverId: 's', createdAt: '2026-12-01T00:00:00.000Z', members: [],
   orchestrator: { sessionId: `ses_${id}`, agentId: `agent-${id}`, serverId: 's', adoptedAt: '2026-12-01T00:00:00.000Z' }, ...extra,
 });
+const charter = (): NonNullable<Team['charter']> => ({ template: 'full-team', approval: 'orchestrator-only', retire: 'auto', external: 'auto', externalTools: [], externalRead: [], members: [] });
 const exec = (agents: object[]): Exec => async () => ({ code: 0, stdout: JSON.stringify(agents), stderr: '', timedOut: false });
 const ctx = (extra: Partial<AooContext> = {}): AooContext => ({
   env, store, now: () => NOW, exec: exec([{ id: 'agent-pr', status: 'running' }, { id: 'agent-slack', status: 'closed' }]),
@@ -36,9 +37,10 @@ beforeEach(() => {
   opened = [];
   printed = [];
   order = [];
-  store.save(team('pr', 'PR watcher'));
-  store.save(team('slack', 'Slack'));
-  store.save(team('normal', 'Normal'));
+  store.save(team('pr', 'PR watcher', { charter: charter() }));
+  store.save(team('slack', 'Slack', { charter: charter() }));
+  store.save(team('normal', 'Normal', { charter: charter() }));
+  store.save(team('bare', 'Bare'));
   markAlwaysOn(store, 'pr', { now: NOW });
   markAlwaysOn(store, 'slack', { dailyBudget: 2, now: NOW });
 });
@@ -90,6 +92,10 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
     expect(enabled.out).toContain('$3/day');
     expect(store.get('normal')!.alwaysOn).toEqual({ dailyBudget: 3, since: NOW.toISOString() });
     expect((await runAoo('enable', {}, ctx())).code).toBe(2);
+    const bare = await runAoo('enable', { name: 'Bare' }, ctx());
+    expect(bare.code).toBe(1);
+    expect(bare.err).toContain('no approved charter');
+    expect(store.get('bare')).not.toHaveProperty('alwaysOn');
     await runAoo('disable', { name: 'normal' }, ctx());
     expect(store.get('normal')).not.toHaveProperty('alwaysOn');
   });

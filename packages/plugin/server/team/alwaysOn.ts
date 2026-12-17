@@ -32,20 +32,20 @@ export const alwaysOnEndRefusal = (team: Team): string =>
   `${team.name} is an always-on orchestrator: it is meant to run for good. Ending it stops its watches. Ask the user, and only on their yes run \`agent-teams team end ${shellArg(team.name)} --yes\` (the end_team tool: confirmAlwaysOn: true). To stop it for now use \`agent-teams aoo pause ${shellArg(team.name)}\`.`;
 
 /**
- * Marks the team always-on (or changes its daily budget when it already is). With a charter, `retire` becomes `keep` and `external`
- * `ask`: an always-on team keeps its members and asks before anything is posted outside. A pause is kept.
+ * Marks the team always-on (or changes its daily budget when it already is). Only a team with a charter (the one the user approved) can
+ * be: `retire` becomes `keep` and `external` `ask`, so an always-on team keeps its members and asks before anything is posted outside.
+ * Without a charter those rules would not be there to enforce, so nothing is written. A pause is kept.
  */
 export function markAlwaysOn(store: TeamStore, id: string, options: { dailyBudget?: number; now?: Date } = {}): Team {
   const budget = options.dailyBudget;
   if (budget !== undefined && !(Number.isFinite(budget) && budget > 0)) throw new Error(`The daily budget must be a number of dollars above 0 (not ${budget}).`);
   const updated = store.update(id, team => {
     if (team.endedAt) throw new Error(`${team.name} has ended: an ended team cannot be always-on.`);
+    if (!team.charter) throw new Error(`${team.name} has no approved charter: an always-on orchestrator must keep its members and ask before posting outside, and that is set on the charter. Have the orchestrator propose and get your yes to a team first (approve_team), then run this again.`);
     const current = team.alwaysOn;
     team.alwaysOn = { ...current, dailyBudget: budget ?? current?.dailyBudget ?? DEFAULT_DAILY_BUDGET, since: current?.since ?? (options.now ?? new Date()).toISOString() };
-    if (team.charter) {
-      team.charter.retire = 'keep';
-      team.charter.external = 'ask';
-    }
+    team.charter.retire = 'keep';
+    team.charter.external = 'ask';
   });
   if (!updated) throw new Error(`No team ${id}: it has not been started on this machine.`);
   return updated;

@@ -33,17 +33,25 @@ describe('always-on teams (G7, C5)', () => {
     expect(store.get('plain')).not.toHaveProperty('alwaysOn');
   });
 
-  test('a team without a charter can be marked too; a new budget changes only the budget', () => {
-    store.save(team('x'));
+  test('a new budget changes only the budget', () => {
+    store.save(team('x', { charter: charter() }));
     markAlwaysOn(store, 'x', { now: NOW });
     const again = markAlwaysOn(store, 'x', { dailyBudget: 2.5, now: new Date('2026-12-18T00:00:00.000Z') });
     expect(again.alwaysOn).toEqual({ dailyBudget: 2.5, since: NOW.toISOString() });
     expect(dailyBudgetOf(again)).toBe(2.5);
-    expect(again.charter).toBeUndefined();
+    expect(again.charter).toMatchObject({ retire: 'keep', external: 'ask' });
+  });
+
+  test('a team without a charter is refused and no flag is written: retire keep and external ask would not be there to enforce', () => {
+    store.save(team('bare'));
+    expect(() => markAlwaysOn(store, 'bare')).toThrow(/no approved charter/);
+    expect(store.get('bare')).not.toHaveProperty('alwaysOn');
+    expect(store.get('bare')).not.toHaveProperty('charter');
+    expect(listAlwaysOnTeams(store)).toEqual([]);
   });
 
   test('refuses a budget that is not above 0, an ended team and an unknown team', () => {
-    store.save(team('x'));
+    store.save(team('x', { charter: charter() }));
     store.save(team('gone', { endedAt: NOW.toISOString() }));
     expect(() => markAlwaysOn(store, 'x', { dailyBudget: 0 })).toThrow(/above 0/);
     expect(() => markAlwaysOn(store, 'x', { dailyBudget: Number.NaN })).toThrow(/above 0/);
@@ -53,7 +61,7 @@ describe('always-on teams (G7, C5)', () => {
   });
 
   test('pause and resume: the first pause is kept, nothing else changes', () => {
-    store.save(team('x'));
+    store.save(team('x', { charter: charter() }));
     markAlwaysOn(store, 'x', { now: NOW });
     const paused = pauseAlwaysOn(store, 'x', { by: 'budget', reason: 'over $5 today', now: NOW });
     expect(isPaused(paused)).toBe(true);
