@@ -99,20 +99,21 @@ describe('row text fits 36 columns', () => {
 });
 
 describe('team notes are not Needs you (C7 of the Needs you fix)', () => {
-  const records = { permissions: [], decisions: [{ id: 'D4', text: 'the stricter review wins', at: 'x' }], questions: [], followUps: [{ id: 'F9', text: 'restart each server', at: 'x' }, { id: 'F13', text: 'run the tally', at: 'x' }] };
+  const records = { decisions: [{ id: 'D4', text: 'the stricter review wins', at: 'x' }], followUps: [{ id: 'F9', text: 'restart each server', at: 'x' }, { id: 'F13', text: 'run the tally', at: 'x' }] };
+  const empty = { permissions: [], decisions: [], questions: [], followUps: [] };
   it('never lists a decision or follow-up under Needs you, whatever the poll says', () => {
-    const s = snapshot({ needsYou: records });
+    const s = snapshot({ needsYou: empty, teamRecords: records });
     expect(needsYou(s, [])).toEqual([]);
     const { open } = prViews(s, { 'https://github.com/o/r/pull/46': gh() });
     expect(needsYou(s, open).map(n => n.text)).toEqual(['#46 ready to merge']);
     expect(needsYou(s, open).map(n => n.text).join(' ')).not.toMatch(/stricter|restart|tally/);
   });
   it('counts them apart, as "Team notes"', () => {
-    expect(recordsView(snapshot({ needsYou: records }))).toMatchObject({ total: 3, summary: '1 decision, 2 follow-ups' });
+    expect(recordsView(snapshot({ needsYou: empty, teamRecords: records }))).toMatchObject({ total: 3, summary: '1 dec, 2 f/u' });
     expect(recordsView(snapshot())).toBeUndefined();
   });
   it('keeps the footer alert count to Needs you items only', () => {
-    const s = snapshot({ needsYou: records });
+    const s = snapshot({ needsYou: empty, teamRecords: records });
     expect(runHealth(s, [], NOW)).toBe('▶1 ⚠1 ⎇0 $82.4/$100');
     expect(runHealth(snapshot(), [], NOW)).toMatch(/^!1 /);
   });

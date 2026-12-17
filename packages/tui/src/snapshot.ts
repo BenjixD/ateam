@@ -92,10 +92,12 @@ export function adaptSnapshot(file: SnapshotFile): Snapshot {
     needsYou: [
       ...(needs?.permissions ?? []).map<NeedItem>(item => ({ kind: 'permission', text: item.text, member: item.member })),
       ...(needs?.questions ?? []).map<NeedItem>(item => ({ kind: 'question', text: `${item.goal} ${item.id}: ${item.text} (proposed: ${item.proposed})` })),
+      ...(needs?.decisions ?? []).map<NeedItem>(item => ({ kind: 'decision', text: `${item.id}: ${item.text}` })),
+      ...(needs?.followUps ?? []).map<NeedItem>(item => ({ kind: 'follow-up', text: `${item.id}: ${item.text}` })),
     ],
     records: {
-      decisions: (needs?.decisions ?? []).map(item => ({ id: item.id, text: item.text })),
-      followUps: (needs?.followUps ?? []).map(item => ({ id: item.id, text: item.text })),
+      decisions: (file.teamRecords?.decisions ?? []).map(item => ({ id: item.id, text: item.text })),
+      followUps: (file.teamRecords?.followUps ?? []).map(item => ({ id: item.id, text: item.text })),
     },
     trackedPRs: (file.trackedPRs ?? []).map(pr => ({ url: pr.url, repo: pr.repo, number: pr.number, member: pr.member })),
     spend: cost?.totalUsd === undefined ? undefined : { total: cost.totalUsd, cap: cost.budget?.usd },

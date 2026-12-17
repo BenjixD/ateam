@@ -108,10 +108,10 @@ export function recordsView(snapshot: Snapshot): RecordsView | undefined {
   const { decisions, followUps } = snapshot.records;
   const total = decisions.length + followUps.length;
   if (!total) return undefined;
-  const noun = (count: number, word: string) => (count ? [`${count} ${word}${count > 1 ? 's' : ''}`] : []);
+  const noun = (count: number, word: string) => (count ? [`${count} ${word}`] : []);
   return {
     total,
-    summary: [...noun(decisions.length, 'decision'), ...noun(followUps.length, 'follow-up')].join(', '),
+    summary: [...noun(decisions.length, 'dec'), ...noun(followUps.length, 'f/u')].join(', '),
     rows: [...decisions, ...followUps],
   };
 }
