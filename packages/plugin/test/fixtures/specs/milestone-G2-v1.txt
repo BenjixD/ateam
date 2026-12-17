@@ -1,0 +1,19 @@
+Spec G2 v1 (proposed)
+Directive: "do a root cause analysis on why merging 13607 broke sandboxclaims with the error 
+
+Conditions:
+    Reason:                ReconcilerError
+    Status:                False
+  Sandbox:
+    Name:  example-pod
+Events:    <none>"
+Why: understand the break -> fix it safely without weakening the boundary guarantee.
+Outcome: an RCA report naming the component that patches the pod label, why #13607 triggered it, and fix options.
+Signal: the report traces the denied patch to a specific actor and code/config line, with a reproduction or evidence.
+Criteria:
+C1 [grader; draft] Names who issues the pod patch (e.g. agent-sandbox controller syncing template labels onto existing/warm-pool pods) and why it touches stacks.sigma.dev/security-boundary; how: code/config references.
+C2 [grader; draft] Explains exactly what #13607 changed (label key rename on pools/templates) and why existing pods now differ from their template; how: diff of #13607 + VAP CEL.
+C3 [human; draft] Gives fix options with trade-offs (VAP exemption for unset->set on warm pods, roll pools, change sync behaviour, revert) and a recommended immediate mitigation; how: read report.
+Not: changing prod config or posting anywhere without the user.
+Horizon: one-off. Review: report.
+Assumed: read-only investigation; no cluster changes.
