@@ -48,7 +48,7 @@ export function taskOf(raw: any): TaskLite | undefined {
     id, number: Number(id.replace(/\D/g, '')) || 0,
     ...(meta.from ? { from: String(meta.from) } : {}), ...(meta.to ? { to: String(meta.to) } : {}),
     ...(raw.status?.state ? { state: String(raw.status.state).replace(/^TASK_STATE_/, '').toLowerCase() } : {}),
-    text, prs: [...new Set(text.match(PR_URL) ?? [])],
+    text, ...(Array.isArray(raw.history) ? { sent: textsOf(raw.history.filter((entry: any) => entry?.role === 'ROLE_USER')).join('\n') } : {}), prs: [...new Set(text.match(PR_URL) ?? [])],
   };
 }
 

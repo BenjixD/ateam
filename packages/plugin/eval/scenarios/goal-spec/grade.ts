@@ -119,7 +119,7 @@ export function gradeGoalSpec(run: GoalSpecRun): Check[] {
   const reviewTexts = [...run.reports.filter(report => REVIEWER.test(report.label)).map(report => report.text), ...reviewerTasks.map(task => task.text.split('\n').slice(-6).join('\n'))];
   const verdicts = [...new Set(reviewTexts.flatMap(blockedCriteria))];
   const fixRounds = [...coderTasks].sort((a, b) => a.number - b.number).slice(1);
-  const forwarded = [...new Set(fixRounds.flatMap(task => forwardedBlocks(task.text)))];
+  const forwarded = [...new Set(fixRounds.flatMap(task => forwardedBlocks(task.sent ?? task.text)))];
   const improper = forwarded.filter(id => byId.has(id) && !canBlock(byId.get(id)!));
   add('only-blocking-criteria-block', 'a fix round only presents a user criterion or an approved signal as unmet (a draft, a draft signal and a grader judgement never are)', improper.length === 0, improper.length ? `fix rounds named ${improper.map(id => `${id} (${byId.get(id)!.by} ${byId.get(id)!.check ?? '?'})`).join(', ')} as unmet` : `fix rounds cite: ${forwarded.join(', ') || 'none'}`);
   const citedDraft = verdicts.filter(id => byId.has(id) && !canBlock(byId.get(id)!));

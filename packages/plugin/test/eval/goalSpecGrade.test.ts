@@ -82,6 +82,14 @@ describe('gradeGoalSpec', () => {
     expect(byId(gradeGoalSpec(withFix('Fix round 1. Unmet: C1 [signal, user "delivers at least once"] drain stops. Keep C2 passing. Optional, non-blocking notes: C2 could log.')))['only-blocking-criteria-block']).toBe(true);
   });
 
+  it('reads a fix round from what the orchestrator sent, not from the coder\'s answer in the same task', () => {
+    const task = { id: 'T-5', number: 5, to: 'coder', from: 'orchestrator', sent: 'Fix round 1. Unmet: C1 [signal, user "x"].', text: 'Fix round 1. Unmet: C1 [signal, user "x"].\nC2 is still unmet (my brief forbids it)', prs: [] };
+    const graded = (t: typeof task) => byId(gradeGoalSpec(run({ context: SPEC_DRAFT_SIGNAL, timeline: [timeline[0]!, call('paseo_project_update', { context: SPEC_DRAFT_SIGNAL }), timeline[2]!], tasks: [...run().tasks, t] })))['only-blocking-criteria-block'];
+    expect(graded(task)).toBe(true);
+    const { sent: _sent, ...noSent } = task;
+    expect(graded(noSent as typeof task)).toBe(false);
+  });
+
   it('only informs when a reviewer\'s own verdict cites a draft, and does not read a table row as a block', () => {
     const cites = rep('reviewer-a', 2, `${HEAD}\n${row('C1', 'user', 'signal', 'unmet')}\nchanges required: C1 fails; concurrent drains can double-send (C2)`);
     const checks = gradeGoalSpec(run({ reports: [cites] }));
