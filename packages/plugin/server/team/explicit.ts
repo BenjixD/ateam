@@ -16,7 +16,7 @@ export type Explicit = { ok: true } | { ok: false; reason: string };
 const fail = (reason: string): Explicit => ({ ok: false, reason });
 
 /** Harness and plugin text that arrives as a user message and is not the user's. */
-const NOT_THE_USER = /^\s*(?:<background-result|<system-update|\[task\b|\[team\b|\[agent-teams\])/i;
+const NOT_THE_USER = /^\s*(?:<background-result|<system-update|\[task\b|\[team\b|\[permission\b|\[agent-teams\])/i;
 const QUESTION_START = /^\s*(?:what|which|how|why|when|where|who|can|could|would|should|is|are|do|does|did|compare|explain|show|list|tell|describe|help)\b/i;
 const NO_START = /^\s*(?:no|nope|nah|don'?t|do not|stop|wait|hold on|cancel|not yet)\b/i;
 const NEGATION = /\b(?:not|no|never|without|instead of|rather than|except|skip|drop|don'?t|do not|isn'?t)\b[^.\n]{0,30}$/i;

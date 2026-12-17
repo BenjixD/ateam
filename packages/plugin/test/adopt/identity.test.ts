@@ -15,7 +15,7 @@ import { projectDir } from '../../server/shared';
 import { TaskService, TaskStore } from '../../server/tasks';
 import { NoticeBox } from '../../server/tasks/NoticeBox';
 import { Identity } from '../../server/team/identity';
-import { approvalNotice, PermissionPolicy } from '../../server/team/permissions';
+import { permissionNotice, PermissionPolicy } from '../../server/team/permissions';
 import { TeamPlugin } from '../../server/team/plugin';
 import { TeamStore } from '../../server/team/store';
 import { agentCardTool, taskTools } from '../../server/team/taskTools';
@@ -177,10 +177,10 @@ describe('notices: nothing starts a turn in the user\'s own session', () => {
   });
 
   test('the notices are delivered once, with the orchestrator\'s next task_wait, which returns without polling', async () => {
-    notices.add(ID, '[team approval] coder is waiting');
+    notices.add(ID, '[permission] coder is waiting');
     const waited = await call(user(), 'task_wait', { timeoutSeconds: 30 });
     expect(sleeps).toEqual([]);
-    expect(waited.json.notes).toEqual(['[team approval] coder is waiting']);
+    expect(waited.json.notes).toEqual(['[permission] coder is waiting']);
     expect(notices.pending(ID)).toEqual([]);
     expect((await call(user(), 'task_list')).json.notices).toBeUndefined();
   });
@@ -201,8 +201,8 @@ describe('notices: nothing starts a turn in the user\'s own session', () => {
     expect(notices.pending(ID)).toEqual(['left over']);
   });
 
-  test('approvalNotice names the member and what it asked for', () => {
-    const text = approvalNotice('coder', { id: 'r', provider: 'claude', name: 'Bash', kind: 'tool', input: { command: 'npm test' } } as never, { action: 'user', class: { kind: 'x' }, reason: 'asks' } as never);
+  test('permissionNotice names the member and what it asked for', () => {
+    const text = permissionNotice('coder', { id: 'r', provider: 'claude', name: 'Bash', kind: 'tool', input: { command: 'npm test' } } as never, { action: 'user', class: { kind: 'x' }, reason: 'asks' } as never);
     expect(text).toContain('coder');
   });
 });

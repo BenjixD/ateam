@@ -14,8 +14,11 @@ import { commandText, decide, rulesOf, type PolicyProvider, type PolicyRole, typ
 import { baseProvider } from './providers';
 import type { TeamStore } from './store';
 
+/** Starts the notice that tells the orchestrator a member waits for the user's yes or no to a permission request. */
+export const PERMISSION_NOTICE = '[permission]';
+
 /** Marks the prompts the plugin queues for an agent, so that they are never taken for the user's own words. */
-export const PLUGIN_PROMPT = /^\[(?:task|team)\b/;
+export const PLUGIN_PROMPT = /^\[(?:task|team|permission)\b/;
 
 const POLICY_PROVIDERS: readonly string[] = ['opencode', 'claude', 'codex'];
 
@@ -40,9 +43,9 @@ export function describeRequest(request: AgentPermissionRequest): string {
   return clip(`${request.name}: ${what}`.replace(/\s+/g, ' ').trim(), 240);
 }
 
-export const approvalNotice = (label: string, request: AgentPermissionRequest, verdict: Verdict, host?: string) =>
+export const permissionNotice = (label: string, request: AgentPermissionRequest, verdict: Verdict, host?: string) =>
   [
-    `[team approval] ${label} is waiting for the user's yes or no: ${describeRequest(request)}.`,
+    `${PERMISSION_NOTICE} ${label} is waiting for the user's yes or no: ${describeRequest(request)}.`,
     `Why it is the user's: ${verdict.reason}.`,
     `Tell the user in a line, so they can answer ${host ? `in Paseo on ${host}, where ${label} runs` : `in Paseo or in ${label}'s pane`}. You cannot answer it for them and must not try another way around it; ${label} carries on once they answer. If the user already has, ignore this.`,
   ].join('\n');
@@ -108,7 +111,7 @@ export class PermissionPolicy {
     const key = `${team.id}:${request.id}`;
     if (this.told.has(key)) return;
     this.told.add(key);
-    const notice = approvalNotice(label, request, verdict, host);
+    const notice = permissionNotice(label, request, verdict, host);
     if (isAdopted(team)) {
       if (this.deps.notices) this.deps.notices.add(team.id, notice);
       else this.deps.log?.(`${label}: left to the user; the orchestrator is the user's own session and there is nowhere to keep a notice for it`);

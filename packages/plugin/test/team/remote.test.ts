@@ -337,7 +337,7 @@ describe('approvals for a member whose hooks run on the host', () => {
     b.emit(agentId, { type: 'permission_requested', request: request('npm test') });
     await settle();
     expect(b.permissionResponses).toEqual([]);
-    expect(toOrchestrator()).toContain('[team approval] r-claude is waiting');
+    expect(toOrchestrator()).toContain('[permission] r-claude is waiting');
     expect(toOrchestrator()).toContain('in Paseo on b, where r-claude runs');
   });
 });

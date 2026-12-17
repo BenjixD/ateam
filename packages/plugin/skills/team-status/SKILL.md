@@ -32,7 +32,7 @@ If you were started by `team start --spawn`, members' changes reach you as promp
 - `[task T-n: X needs an answer]`: the plan or the user's words settle it: `task_reply`. Else ask the user.
 - `failed` or `rejected`: read the reason, then re-send a clearer task, give it to someone else, or tell the user. `task_cancel` stops an open task.
 - A task from a member to you (from `X`): answer with `task_update` (`completed`, message), don't leave it open.
-- `[team approval] X is waiting for the user's yes or no`: tell the user in one line what X asks (this is one you do tell them). You can't answer it, and don't try another way around it.
+- `[permission] X is waiting for the user's yes or no`: tell the user in one line what X asks (this is one you do tell them). You can't answer it, and don't try another way around it.
 - `[team] X finished but stays open: <reason>`: its work is not committed or pushed. `task_send` it to do that; it retires once clean. Never push for it.
 - `[agent-teams] The user is steering X`: they typed in X's session. They know: don't mention it to them. Send X nothing that contradicts it; ask the user only if unsure.
 - `[team] X finished: ...` (only sent when its worktree was kept or tasks were canceled) or `X was archived in Paseo`: X retired; its branch, PR and how to resume are in the message. Tell the user only if something is wrong or they must act. A member that retires normally sends no notice at all: its completion was the news.

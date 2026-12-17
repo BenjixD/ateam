@@ -116,7 +116,7 @@ describe('explicitAmendment', () => {
     expect(ask('The reviewer looks fine', { op: 'replace', id: 'reviewer', model: 'claude-opus-5-5' }).ok).toBe(false);
     expect(ask('No, replace reviewer with opus', { op: 'replace', id: 'reviewer', model: 'claude-opus-5-5' }).ok).toBe(false);
     expect(ask('Add two reviewers', { op: 'add', id: 'reviewer-a', role: 'r' }, { op: 'add', id: 'reviewer-b', role: 'r' }, { op: 'add', id: 'reviewer-c', role: 'r' }).ok).toBe(false);
-    expect(ask('[team approval] add a reviewer', { op: 'add', id: 'reviewer-a', role: 'r' }).ok).toBe(false);
+    expect(ask('[permission] add a reviewer', { op: 'add', id: 'reviewer-a', role: 'r' }).ok).toBe(false);
   });
 });
 
