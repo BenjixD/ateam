@@ -1,7 +1,7 @@
 // The loose check that a brief belongs to this team: the text the orchestrator adds to a member's brief must share at least one
 // meaningful word with the project or the team. It catches a brief meant for something else (a prompt sent to the wrong session),
 // not a weak brief; `launch_member`'s `unrelated: true` overrides it once the user confirmed.
-import { projectText, type Team } from '../projects';
+import { projectText, type Team } from '../model';
 
 /** Words too common in any instruction to say what it is about. Only words of 4 or more letters are compared at all. */
 const COMMON = new Set([
@@ -35,7 +35,7 @@ export function teamText(team: Team, request?: string): string {
     charter?.template,
     charter?.rules,
     charter?.repo,
-    ...(charter?.members ?? []).flatMap(m => [m.id, m.role, m.context, m.repo]),
+    ...(charter?.members ?? []).flatMap(m => [m.label, m.role, m.context, m.repo]),
   ].filter(Boolean).join('\n');
 }
 

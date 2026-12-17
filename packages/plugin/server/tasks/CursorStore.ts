@@ -1,5 +1,5 @@
 // Where each member's task_wait left off, kept by the plugin: a task_wait that comes without a cursor (after a compaction, a restart,
-// or a watcher that started over) resumes from here, so news is neither missed nor handed on by hand.
+// or a watcher that started over) resumes from here, so task updates are neither missed nor handed on by hand.
 //
 // A cursor is the highest number ever written for its label, and the files only ever grow by atomic appends or are replaced by an
 // atomic rename, so there is no lock to hold or to steal and no read-modify-write that could take a place back:

@@ -4,7 +4,7 @@ import type { PluginHookAgent, PluginHookRequests, PluginHookResult, PluginSessi
 import type { AgentToolDefinition } from '@getpaseo/plugin/server';
 import type { JsonValue } from '@getpaseo/protocol/agent-types';
 import { slugify, ORCHESTRATOR_LABEL } from '../shared';
-import { orchestratorOf, type RosterMember, type Team, type WorktreeInfo } from '../projects';
+import { orchestratorOf, type RosterMember, type Team, type WorktreeInfo } from '../model';
 import { readWorkspaceWorktree } from '../worktrees';
 import { Identity } from './identity';
 import { recordMember } from './roster';
@@ -67,15 +67,15 @@ export class TeamPlugin {
   async onCreateBefore(request: CreateRequest, paseo: PaseoApi): Promise<PluginHookResult<'agent.create.before'>> {
     let metadata = request.metadata;
     const claimed = readTeamMeta(metadata);
-    if (claimed?.label === ORCHESTRATOR_LABEL && this.deps.store.get(this.deps.store.idOf(claimed.project))?.orchestrator) {
-      throw new Error(`The orchestrator of team ${claimed.project} is the user's own session; it cannot be created again. Start members with launch_member.`);
+    if (claimed?.label === ORCHESTRATOR_LABEL && this.deps.store.get(this.deps.store.idOf(claimed.teamId))?.orchestrator) {
+      throw new Error(`The orchestrator of team ${claimed.teamId} is the user's own session; it cannot be created again. Start members with launch_member.`);
     }
     if (!claimed) {
-      const project = await this.workspaceTeam(request, paseo);
-      if (!project) return undefined;
-      const label = this.freeLabel(this.deps.store.idOf(project), request.config.title ?? '', request.config.provider);
-      this.log(`agent created in the workspace of team ${project}: joins as ${label}`);
-      metadata = { ...metadata, team: teamMetaValue({ project, label }) };
+      const teamId = await this.workspaceTeam(request, paseo);
+      if (!teamId) return undefined;
+      const label = this.freeLabel(this.deps.store.idOf(teamId), request.config.title ?? '', request.config.provider);
+      this.log(`agent created in the workspace of team ${teamId}: joins as ${label}`);
+      metadata = { ...metadata, team: teamMetaValue({ teamId, label }) };
     }
     return {
       config: await this.teamConfig(request.config, paseo, readTeamMeta(metadata)!),
@@ -92,7 +92,7 @@ export class TeamPlugin {
   }
 
   /**
-   * The config on the member's team provider, with the provider settings the approval policy needs (setup.ts). Fails the
+   * The config on the member's team provider, with the provider settings the permission policy needs (setup.ts). Fails the
    * creation when the providers cannot be set up, or the policy cannot be applied to this member: a member must not start with
    * Paseo's tools, or able to act where the plugin would not see the request.
    */
@@ -108,7 +108,7 @@ export class TeamPlugin {
     } catch (error) {
       throw new Error(`agent-teams could not set up its team providers: ${(error as Error).message}`);
     }
-    const charter = this.deps.store.get(this.deps.store.idOf(meta.project))?.charter;
+    const charter = this.deps.store.get(this.deps.store.idOf(meta.teamId))?.charter;
     try {
       const setup = approvalSetup(baseProvider(provider) as PolicyProvider, config, needsStrictSetup(meta.label === ORCHESTRATOR_LABEL, charter?.approval));
       return { ...config, provider, ...(setup.modeId ? { modeId: setup.modeId } : {}), providerOptions: setup.providerOptions } as CreateRequest['config'];
@@ -180,14 +180,14 @@ export class TeamPlugin {
 
   /** The team the agent belongs to; created from its workspace when this is the first agent seen for it. */
   private async ensureTeam(paseo: PaseoApi, where: { workspaceId: string | null; cwd: string }, meta: TeamMeta): Promise<Team> {
-    const id = this.deps.store.idOf(meta.project);
+    const id = this.deps.store.idOf(meta.teamId);
     const known = this.deps.store.get(id);
     if (known) return known;
     const workspace = where.workspaceId ? paseo.workspaces.ref(where.workspaceId) : undefined;
     await workspace?.refresh();
     const team: Team = {
       id,
-      name: meta.project,
+      name: meta.teamId,
       workspaceId: where.workspaceId ?? '',
       directory: workspace?.directory ?? where.cwd,
       serverId: await this.identity.serverId(paseo),
@@ -227,7 +227,7 @@ export class TeamPlugin {
   }
 
   private async closePane(agent: PluginHookAgent, meta: TeamMeta): Promise<void> {
-    const teamId = this.deps.store.idOf(meta.project);
+    const teamId = this.deps.store.idOf(meta.teamId);
     const member = this.deps.store.get(teamId)?.members.find(m => m.agentId === agent.id);
     const paneId = member?.paneSessionId ?? meta.paneSessionId;
     try {
@@ -264,9 +264,9 @@ export class TeamPlugin {
     let team: Team | undefined;
     if (principal) {
       team = principal.team;
-      meta = { ...(hint ?? { project: team.id, label: principal.label }), project: team.id, label: principal.label };
+      meta = { ...(hint ?? { teamId: team.id, label: principal.label }), teamId: team.id, label: principal.label };
     } else if (hint && hint.label !== ORCHESTRATOR_LABEL) {
-      team = this.deps.store.get(this.deps.store.idOf(hint.project));
+      team = this.deps.store.get(this.deps.store.idOf(hint.teamId));
       if (team?.members.some(m => m.label === hint.label && m.agentId !== request.agentId)) return request;
       meta = hint;
     } else {
@@ -274,9 +274,9 @@ export class TeamPlugin {
     }
     const isOrchestrator = principal?.kind === 'orchestrator';
     const prompt = buildTeamPrompt({
-      meta: { ...meta, project: team?.name ?? meta.project },
+      meta: { ...meta, teamId: team?.name ?? meta.teamId },
       team,
-      teamFile: this.deps.store.teamFilePath(team?.id ?? this.deps.store.idOf(meta.project)),
+      teamFile: this.deps.store.teamFilePath(team?.id ?? this.deps.store.idOf(meta.teamId)),
       adopted: isOrchestrator && Boolean(team?.orchestrator),
       templatesDir: await this.deps.templatesDir(),
     });
@@ -293,7 +293,7 @@ export class TeamPlugin {
 
   /** The first open of a spawned orchestrator: the team has no orchestrator yet, so this agent is recorded as it. */
   private async claim(paseo: PaseoApi, request: PluginSessionOpenRequest, meta: TeamMeta) {
-    const known = this.deps.store.get(this.deps.store.idOf(meta.project));
+    const known = this.deps.store.get(this.deps.store.idOf(meta.teamId));
     if (known?.orchestrator) return undefined;
     const team = known ?? await this.ensureTeam(paseo, { workspaceId: request.workspaceId, cwd: request.cwd }, meta);
     this.record(team.id, { label: ORCHESTRATOR_LABEL, serverId: await this.identity.serverId(paseo), agentId: request.agentId, provider: baseProvider(request.provider), addedAt: this.now() });

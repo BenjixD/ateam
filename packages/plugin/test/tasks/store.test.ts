@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { TaskStore } from '../../server/tasks/TaskStore';
-import { MailBox, mailText } from '../../server/tasks/MailBox';
+import { UpdateBox, updatesText } from '../../server/tasks/UpdateBox';
 import { decodeCursor, encodeCursor } from '../../server/tasks/EventLog';
+import { teamMeta } from '../../server/protocol';
 
 let root: string;
 let store: TaskStore;
@@ -25,6 +26,19 @@ describe('TaskStore', () => {
     const task = store.update('t', 'T-1', { by: 'a', state: 'TASK_STATE_COMPLETED', message: 'yes' });
     expect(task.status).toMatchObject({ state: 'TASK_STATE_COMPLETED' });
     expect(task.history!.map(m => m.role)).toEqual(['ROLE_USER', 'ROLE_AGENT']);
+  });
+
+  test('a task file written before the rename, with projectId, still reads and updates', () => {
+    store.create('t', { from: 'orchestrator', to: 'a', message: 'q' });
+    const file = join(root, 't', 'tasks', 'T-1.json');
+    const raw = JSON.parse(readFileSync(file, 'utf8'));
+    const uri = Object.keys(raw.metadata)[0];
+    const { teamId, ...rest } = raw.metadata[uri];
+    raw.metadata[uri] = { ...rest, projectId: teamId };
+    writeFileSync(file, JSON.stringify(raw));
+    const task = store.update('t', 'T-1', { by: 'a', state: 'TASK_STATE_COMPLETED', message: 'yes' });
+    expect(teamMeta(task)).toMatchObject({ teamId: 't', from: 'orchestrator', to: 'a' });
+    expect(store.list('t', { to: 'a' }).map(t => t.id)).toEqual(['T-1']);
   });
 
   test('a finished task refuses changes; an unknown task and unsafe ids are errors or absent', () => {
@@ -73,21 +87,21 @@ describe('cursors', () => {
   });
 });
 
-describe('MailBox', () => {
+describe('UpdateBox', () => {
   test('a change is unread until read; a new change makes it unread again', () => {
-    const mail = new MailBox();
-    mail.notify('t', 'a', 'T-1');
-    expect(mail.unread('t', 'a').map(i => i.taskId)).toEqual(['T-1']);
-    mail.markRead('t', 'a', ['T-1']);
-    expect(mail.unread('t', 'a')).toEqual([]);
-    mail.notify('t', 'a', 'T-1');
-    expect(mail.unread('t', 'a')).toHaveLength(1);
-    expect(mail.unread('t', 'b')).toEqual([]);
+    const updates = new UpdateBox();
+    updates.notify('t', 'a', 'T-1');
+    expect(updates.unread('t', 'a').map(i => i.taskId)).toEqual(['T-1']);
+    updates.markRead('t', 'a', ['T-1']);
+    expect(updates.unread('t', 'a')).toEqual([]);
+    updates.notify('t', 'a', 'T-1');
+    expect(updates.unread('t', 'a')).toHaveLength(1);
+    expect(updates.unread('t', 'b')).toEqual([]);
   });
 
-  test('mailText names the tasks, shortening long lists', () => {
-    expect(mailText(['T-1'])).toBe('[agent-teams] 1 task needs you (T-1): task_list');
-    expect(mailText(['T-1', 'T-2', 'T-3', 'T-4', 'T-5', 'T-6'])).toContain('T-1, T-2, T-3, T-4, T-5 +1 more');
-    expect(mailText([], ['T-2'])).toContain('T-2 is open and you stopped');
+  test('updatesText names the tasks, shortening long lists', () => {
+    expect(updatesText(['T-1'])).toBe('[agent-teams] 1 task needs you (T-1): task_list');
+    expect(updatesText(['T-1', 'T-2', 'T-3', 'T-4', 'T-5', 'T-6'])).toContain('T-1, T-2, T-3, T-4, T-5 +1 more');
+    expect(updatesText([], ['T-2'])).toContain('T-2 is open and you stopped');
   });
 });

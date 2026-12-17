@@ -34,7 +34,7 @@ const windows = () => ({
 
 interface Options {
   labels?: string[];
-  retire?: 'close' | 'keep';
+  retire?: 'auto' | 'keep';
   provider?: string;
   /** label -> the members it checks (a reviewer link). */
   checks?: Record<string, string[]>;
@@ -65,14 +65,14 @@ async function setup(options: Options = {}): Promise<void> {
     },
   });
   const team = h.store.get('guess')!;
-  team.charter!.retire = options.retire ?? 'close';
+  team.charter!.retire = options.retire ?? 'auto';
   team.directory = r.repo;
   for (const label of labels) {
-    const plan = await planWorktree({ directory: r.repo, label, project: 'Guess' });
-    const worktree = await createMemberWorktree(h.paseo.api, plan, { project: 'Guess', label, directory: r.repo });
+    const plan = await planWorktree({ directory: r.repo, label, teamName: 'Guess' });
+    const worktree = await createMemberWorktree(h.paseo.api, plan, { teamId: 'guess', teamName: 'Guess', label, directory: r.repo });
     h.paseo.addAgent(`a-${label}`, { provider: options.provider ?? 'opencode' });
     team.members.push({ label, serverId: 'srv_1', agentId: `a-${label}`, provider: options.provider ?? 'opencode', roleKind: 'developer', paneSessionId: 'PANE-1', worktree, addedAt: 'now' });
-    const planned = team.charter!.members.find(m => m.id === label)!;
+    const planned = team.charter!.members.find(m => m.label === label)!;
     Object.assign(planned, { agentId: `a-${label}`, serverId: 'srv_1', paneSessionId: 'PANE-1', checkout: worktree });
   }
   h.store.save(team);
@@ -83,9 +83,9 @@ afterEach(() => {
   if (repoRoot) rmSync(repoRoot, { recursive: true, force: true });
 });
 
-const agentOf = (label: string) => hookAgent({ id: `a-${label}`, metadata: { team: { project: 'Guess', label } } });
+const agentOf = (label: string) => hookAgent({ id: `a-${label}`, metadata: { team: { id: 'Guess', label } } });
 const worktreeOf = (label: string) => h.store.get('guess')!.members.find(m => m.label === label)!.worktree!;
-const charterOf = (label: string) => h.store.get('guess')!.charter!.members.find(m => m.id === label)!;
+const charterOf = (label: string) => h.store.get('guess')!.charter!.members.find(m => m.label === label)!;
 const toOrchestrator = () => [...h.paseo.sends.filter(s => s.agentId === 'a-orchestrator').map(s => s.text), ...notes()];
 const notes = () => {
   const path = join(h.store.folder('guess'), 'notes.json');
@@ -224,7 +224,7 @@ describe('the retire policy', () => {
   test('a member with retire: keep stays even when the team closes; one with retire: close goes when the team keeps nothing by kind', async () => {
     await setup({ labels: ['coder', 'reviewer'] });
     const team = h.store.get('guess')!;
-    team.charter!.members.find(m => m.id === 'coder')!.retire = 'keep';
+    team.charter!.members.find(m => m.label === 'coder')!.retire = 'keep';
     h.store.save(team);
     commitFile(worktreeOf('coder').path, 'a.txt', true);
     commitFile(worktreeOf('reviewer').path, 'b.txt', true);
@@ -375,7 +375,7 @@ describe.each(['opencode', 'claude', 'codex'])('resume (%s)', provider => {
     expect(outcome.paneSessionId).toBe(provider === 'opencode' ? 'PANE-2' : undefined);
     expect(panes.opened).toHaveLength(provider === 'opencode' ? 1 : 0);
     if (provider === 'opencode') expect(panes.opened[0].cwd).toBe(wt.path);
-    expect(h.paseo.agents.get('a-coder')!.metadata.team).toMatchObject({ project: 'Guess', label: 'coder' });
+    expect(h.paseo.agents.get('a-coder')!.metadata.team).toMatchObject({ id: 'guess', label: 'coder' });
     expect(renamed).toEqual([{ target: { agentId: 'a-coder', provider }, name: 'coder: coder role' }]);
   });
 

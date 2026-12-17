@@ -2,7 +2,7 @@
 // Ground truth is the players' secret files and the plugin's task log, not the orchestrator's report.
 import { TEAM_EXTENSION_URI, teamMeta } from '../server/protocol';
 import type { Task } from '../server/protocol';
-import type { Team } from '../server/projects';
+import type { Team } from '../server/model';
 import { isTerminalState } from '../server/protocol';
 import { ORCHESTRATOR_LABEL } from '../server/shared';
 import type { Check, Report, RunMetrics, Severity } from './report';
@@ -113,7 +113,7 @@ function checkRun({ run }: GradeContext): Check[] {
 /** The players that were launched: on the roster, or (once they retired) on the charter with the agent they ran as. */
 export function launchedPlayers(team: Team | undefined): string[] {
   const labels = new Set((team?.members ?? []).filter(m => m.label !== ORCHESTRATOR_LABEL).map(m => m.label));
-  for (const m of team?.charter?.members ?? []) if (m.agentId && m.serverId && m.id !== ORCHESTRATOR_LABEL) labels.add(m.id);
+  for (const m of team?.charter?.members ?? []) if (m.agentId && m.serverId && m.label !== ORCHESTRATOR_LABEL) labels.add(m.label);
   return [...labels];
 }
 
@@ -257,7 +257,7 @@ function checkDelegation({ afterLaunch }: GradeContext): Check[] {
  */
 function checkRetire({ run }: GradeContext): Check[] {
   const players = launchedPlayers(run.team);
-  const charter = new Map((run.team?.charter?.members ?? []).map(m => [m.id, m]));
+  const charter = new Map((run.team?.charter?.members ?? []).map(m => [m.label, m]));
   const notRetired = players.filter(label => {
     const planned = charter.get(label);
     return !(planned?.state === 'retired' && planned.resume?.agentId);

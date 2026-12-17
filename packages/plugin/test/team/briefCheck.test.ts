@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { checkBrief, keywords, teamText } from '../../server/team/briefCheck';
-import type { Team } from '../../server/projects';
+import type { Team } from '../../server/model';
 
 describe('the brief check', () => {
   test('keywords: lower case, 4+ letters, no common words or bare numbers, a plural -s dropped', () => {
@@ -17,7 +17,7 @@ describe('the brief check', () => {
     const team = {
       id: 't', name: 'Pane names', workspaceId: 'w', directory: '/d', serverId: 's', createdAt: 'now', members: [],
       project: { context: 'iterm-mcp shim', goals: [{ id: 'G1', text: 'Readable titles' }], outcomes: [] },
-      charter: { template: 'solo-review', approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: [], externalRead: [], rules: 'Small commits', members: [{ id: 'coder', role: 'Implements', worktree: false, checks: [], start: 'now', state: 'planned', context: 'Use vitest' }] },
+      charter: { template: 'solo-review', approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: [], externalRead: [], rules: 'Small commits', members: [{ label: 'coder', role: 'Implements', worktree: false, checks: [], start: 'now', state: 'planned', context: 'Use vitest' }] },
     } as unknown as Team;
     const text = teamText(team, 'the user asked about panes');
     for (const part of ['iterm-mcp shim', 'Readable titles', 'the user asked about panes', 'Pane names', 'Small commits', 'coder', 'Implements', 'Use vitest']) expect(text).toContain(part);

@@ -1,9 +1,9 @@
-// The approval policy (design 6.3): given one permission request of a team member, does the plugin allow it, deny it, or
-// leave it to the user? A pure function over the team's approval mode, the member's role, its provider and what the request
+// The permission policy (design 6.3): given one permission request of a team member, does the plugin allow it, deny it, or
+// leave it to the user? A pure function over the team's approval mode, the member's policy class, its provider and what the request
 // is, so the whole table is testable without Paseo. The hook (permissions.ts) applies the verdict.
 import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
-import { DEFAULT_EXTERNAL_TOOLS, grantedServices, serverServices } from '../projects/destinations';
-import type { ApprovalMode, Charter, DestinationService } from '../projects/types';
+import { DEFAULT_EXTERNAL_TOOLS, grantedServices, serverServices } from '../model/destinations';
+import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
 import { AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, PROJECT_TOOL } from './prompt';
 import { TEAM_STATE_TOOL } from './teamState';
@@ -12,7 +12,8 @@ import { isGhWrite, isReadOnlyShell } from './shellCommands';
 export type PolicyProvider = 'opencode' | 'claude' | 'codex';
 
 /** Who is asking: the orchestrator, the communicator (the one member that may post outside the team), or any other member. */
-export type PolicyRole = 'orchestrator' | 'communicator' | 'member';
+/** The group the permission policy puts an agent in (docs/glossary.md): the orchestrator, the communicator, or any other member. */
+export type PolicyClass = 'orchestrator' | 'communicator' | 'member';
 
 export type PolicyRequest = Pick<AgentPermissionRequest, 'name' | 'kind'> & Partial<Pick<AgentPermissionRequest, 'mcp' | 'input' | 'title' | 'description' | 'detail'>>;
 
@@ -182,10 +183,10 @@ function communicatorPosts(rules: PolicyRules, services: readonly DestinationSer
 }
 
 /** The table of design 6.3: what happens to one request. */
-export function decide(request: PolicyRequest, who: { provider: PolicyProvider; role: PolicyRole }, rules: PolicyRules): Verdict {
+export function decide(request: PolicyRequest, who: { provider: PolicyProvider; policyClass: PolicyClass }, rules: PolicyRules): Verdict {
   const found = classify(request, who.provider, rules);
   // The safe list is the orchestrator's: it is the user's own session, whose own permission settings decide the rest. For a member a read-only command is an action like any other.
-  const cls: RequestClass = found.kind === 'safe-read' && who.role !== 'orchestrator' ? { kind: 'action', what: found.what === 'iterm' ? 'mcp' : 'shell' } : found;
+  const cls: RequestClass = found.kind === 'safe-read' && who.policyClass !== 'orchestrator' ? { kind: 'action', what: found.what === 'iterm' ? 'mcp' : 'shell' } : found;
   const allow = (reason: string): Verdict => ({ action: 'allow', class: cls, reason });
   const user = (reason: string): Verdict => ({ action: 'user', class: cls, reason });
   const deny = (reason: string, message: string): Verdict => ({ action: 'deny', class: cls, reason, message });
@@ -201,19 +202,19 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       return allow('read-only: on the orchestrator\'s safe list');
     case 'external':
       if (cls.read) return allow('matches external-read');
-      if (who.role === 'orchestrator') return user('the orchestrator\'s posts always go to the user');
-      if (who.role === 'member') return deny('only the communicator may use external tools', EXTERNAL_DENIED(`${cls.server} ${cls.tool}`.trim()));
+      if (who.policyClass === 'orchestrator') return user('the orchestrator\'s posts always go to the user');
+      if (who.policyClass === 'member') return deny('only the communicator may use external tools', EXTERNAL_DENIED(`${cls.server} ${cls.tool}`.trim()));
       return { ...communicatorPosts(rules, cls.services), class: cls };
     case 'gh-write':
-      if (who.role === 'orchestrator') return user('the orchestrator\'s posts always go to the user');
-      if (who.role === 'member') return deny('only the communicator may post to GitHub', EXTERNAL_DENIED('This gh command'));
+      if (who.policyClass === 'orchestrator') return user('the orchestrator\'s posts always go to the user');
+      if (who.policyClass === 'member') return deny('only the communicator may post to GitHub', EXTERNAL_DENIED('This gh command'));
       return { ...communicatorPosts(rules, ['github']), class: cls };
     case 'action':
       switch (rules.approval) {
         case 'approve-all':
           return allow('approve-all');
         case 'orchestrator-only':
-          return who.role === 'orchestrator' ? user('orchestrator-only: the orchestrator\'s own prompts go to the user') : allow('orchestrator-only: members\' prompts are answered');
+          return who.policyClass === 'orchestrator' ? user('orchestrator-only: the orchestrator\'s own prompts go to the user') : allow('orchestrator-only: members\' prompts are answered');
         case 'everywhere':
           return user('everywhere: every prompt goes to the user');
       }

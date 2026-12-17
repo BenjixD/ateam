@@ -11,7 +11,7 @@ iterm-mcp grew from an iTerm driver into an agent orchestrator: launching agents
 1. **iterm-mcp becomes the iTerm shim again.** Keep the pane tools; above all, creating and closing panes and windows.
 2. **The orchestration layer moves out**, to its own repo, [`BenjixD/agent-teams`](https://github.com/BenjixD/agent-teams), and is built on Paseo.
 3. **Every Paseo provider coordinates; only opencode gets iTerm (2026-12-14).** The orchestrator and members can be Claude Code, opencode or Codex agents: charter, roles, tasks, approvals and retire work the same for all three, through Paseo. The iTerm layer (a live pane per agent, typing into it) is built for opencode only for now; Claude and Codex agents are followed in Paseo (section 5.1).
-4. **The team layer sits on the orchestration layer:** starting the orchestrator, making a team from a template, roles, approvals and A2A tasks.
+4. **The team layer sits on the orchestration layer:** starting the orchestrator, making a team from a template, roles, permissions and A2A tasks.
 5. **iTerm is how the user manages it:** every opencode worker gets a pane (point 3), so the user can follow the conversations they care about, review alongside the orchestrator, and type into a worker directly.
 
 ## 2. Target shape
@@ -23,7 +23,7 @@ iterm-mcp grew from an iTerm driver into an agent orchestrator: launching agents
                 │ open/close panes, windows     │ same opencode session
         ┌───────┴────────┐               ┌──────┴───────────────────┐
         │ iterm-mcp      │◄── CLI ───────│ agent-teams (plugin)     │
-        │ (shim, MCP+CLI)│               │ charter, roles, approvals│
+        │ (shim, MCP+CLI)│               │ charter, roles, perms    │
         └────────────────┘               │ tasks/A2A, window manager│
                                          └──────┬───────────────────┘
                                                 │ Paseo plugin API
@@ -56,7 +56,7 @@ The plugin API covers what the team layer needs (`skills/paseo-plugin/SKILL.md`,
 | --- | --- |
 | Charter text, brief and TEAM.md pointer in every member's prompt | `agent.open.before` → `appendSystemPrompt` |
 | Task tools (`task_send`, `task_update`, `task_wait`, …) for members | `defineAgentTool`, attached in `agent.open.before` → `tools`. `execute` gets `{ agent, paseo }`, so the **caller is the Paseo agent**, set by the daemon and never taken from arguments (today: found from the calling pane or token) |
-| Saving a member's label, role and project with the agent | `agent.create.before` → `metadata` |
+| Saving a member's label, role and team with the agent | `agent.create.before` → `metadata` |
 | Approval modes, external-posting rules | `agent.permission.before`: answer a pending permission through `paseo` |
 | Knowing a worker finished a turn, handing results on, retire | `agent.turn.after` |
 | Opening and closing worker panes | `agent.create.after`, `agent.close.after`, `agent.archive.after` → spawn the iterm-mcp CLI (`spawnProcess` from `@getpaseo/plugin/server`) |
@@ -74,7 +74,7 @@ A small MCP server plus a CLI over the same code. The CLI is what the plugin cal
 
 **Added:**
 - `create_window` and `close_window` as their own tools. Today a window only comes from `location: "window"` or `layout: "window"` (`src/mcp/toolSchemas.ts:38,42`), and nothing closes one.
-- A `group` on created panes (a project name), so a project's panes can be found, laid out and closed together.
+- A `group` on created panes (the team name), so a team's panes can be found, laid out and closed together.
 - **CLI:** `iterm-mcp pane open --title <t> --group <g> [--layout side|bottom|window] -- <command…>` prints the pane's `sessionId`; `iterm-mcp pane close <sessionId>`; `iterm-mcp window close --group <g>`; `iterm-mcp pane list --group <g> --json`.
 
 **Removed** (moved or replaced, section 8): `launch_agents`, `relaunch_agent`, `set_agent_model`, every project tool, every `task_*` tool, `watch_project`, `add_remote_agent`, the token tools, and the `iterm-mcp-a2a` daemon binary.
@@ -83,7 +83,7 @@ A small MCP server plus a CLI over the same code. The CLI is what the plugin cal
 
 ### 5.1 What a worker's pane runs
 
-Panes are built for opencode only for now. Claude and Codex members are full team members (tasks, approvals, retire) without a pane; the user follows them in Paseo's app or with `paseo attach <id>`. Their rows below record what a pane would take later.
+Panes are built for opencode only for now. Claude and Codex members are full team members (tasks, permissions, retire) without a pane; the user follows them in Paseo's app or with `paseo attach <id>`. Their rows below record what a pane would take later.
 
 | Provider | Pane | Source |
 | --- | --- | --- |
@@ -95,7 +95,7 @@ Panes are built for opencode only for now. Claude and Codex members are full tea
 
 **Recommended: the plugin does it, not an agent.** On `agent.create.after` for an opencode team member (other providers get no pane, 5.1), the plugin looks up the opencode server port and session id, runs `iterm-mcp pane open --group <project> --title <label> -- opencode --server … --session …`, and stores the returned `sessionId` in the agent's metadata. On close or archive it runs `iterm-mcp pane close`. The orchestrator never gets a pane, except the one `team start --spawn` makes (the hook passes `--spawn` for it, and `WindowManager` and `iterm-mcp pane open` both refuse a pane titled `orchestrator` without it): the orchestrator of an adopted team is the user's own session. The orchestrator still has the iterm-mcp tools for ad-hoc layout ("put coder-2 in its own window"), but nothing depends on it remembering to open a pane.
 
-**Names.** An agent is called `<Label>: <what it is doing, at most 6 words>` (`coder-3: iterm-mcp dead-code cleanup`; the orchestrator is `Orchestrator: <project> · <its current task>`). `server/team/names.ts` makes the summary the same way every time (the task's first heading or line, markup and links taken off, cut at a word) and sets it on the Paseo agent (`paseo agent update --name`: the SDK cannot rename an agent) and on the opencode session (`opencode api patch /api/session/<id>`), whose title opencode's TUI puts in the iTerm pane's title. When: at launch (the agent's `title`), on `resume_member`, and on every `task_send` (the assignee, and the orchestrator when it is the sender). Members on another host keep the name they were launched with. It is cosmetic: a failure is logged, never thrown. The pane's `--title` stays the label, which iterm-mcp's orchestrator check reads. The names went missing in the Paseo move: iterm-mcp 1.x named agents ("Developer: <label> · <project>", `AgentLauncher`, `orchestratorName.ts`) and set the pane, the opencode session and Claude's name; the plugin (`team start` from phase 2, `launch_member` after it) created agents with the bare label as `title` and never renamed them.
+**Names.** An agent is called `<Label>: <what it is doing, at most 6 words>` (`coder-3: iterm-mcp dead-code cleanup`; the orchestrator is `Orchestrator: <team> · <its current task>`). `server/team/names.ts` makes the summary the same way every time (the task's first heading or line, markup and links taken off, cut at a word) and sets it on the Paseo agent (`paseo agent update --name`: the SDK cannot rename an agent) and on the opencode session (`opencode api patch /api/session/<id>`), whose title opencode's TUI puts in the iTerm pane's title. When: at launch (the agent's `title`), on `resume_member`, and on every `task_send` (the assignee, and the orchestrator when it is the sender). Members on another host keep the name they were launched with. It is cosmetic: a failure is logged, never thrown. The pane's `--title` stays the label, which iterm-mcp's orchestrator check reads. The names went missing in the Paseo move: iterm-mcp 1.x named agents ("Developer: <label> · <project>", `AgentLauncher`, `orchestratorName.ts`) and set the pane, the opencode session and Claude's name; the plugin (`team start` from phase 2, `launch_member` after it) created agents with the bare label as `title` and never renamed them.
 
 This replaces the idea of a "window manager" agent with deterministic code. An agent can still be given the job later; the CLI is the same either way.
 
@@ -111,7 +111,7 @@ This replaces the idea of a "window manager" agent with deterministic code. An a
 ### 6.1 Starting and manifesting a team
 
 1. **`team adopt [<template>]`** (CLI; 6.7): the opencode session the user is talking to becomes the orchestrator. It is never replaced and nothing is handed off. The team gets a stable UUID and a folder `~/.agent-teams/projects/<id>` (never the cwd, `$HOME` or a temp folder); the session moves there, is imported into Paseo as `opencode-team`, and is recorded in `team.json` as `orchestrator = { sessionId, agentId, serverId, adoptedAt }`. Team state is in `~/.agent-teams/teams/<id>/`.
-   **`team start --spawn [<template>]`** (the earlier behaviour, no longer the default): creates a Paseo workspace, creates a *new* orchestrator agent with `metadata.team = { project, label: "orchestrator" }` and opens its pane (opencode only). It is for unattended and eval runs, for Claude Code and Codex orchestrators, and for sessions that cannot be adopted. By default that orchestrator runs as the opencode agent `orchestrator` (`~/.config/opencode/agents/orchestrator.md`: same tools as `build`, `anthropic/claude-opus-5-5#medium` to keep a long-lived orchestrator affordable), not the default `build`. Paseo selects the agent with `mode: "orchestrator"` but ignores the agent file's `model:` and uses its own default (S9), so `--spawn` always passes mode, model and thinking: `--provider opencode --mode orchestrator --model anthropic/claude-opus-5-5 --thinking medium`, or the create-call equivalent. `--provider claude|codex` starts a Claude or Codex orchestrator instead, with no pane.
+   **`team start --spawn [<template>]`** (the earlier behaviour, no longer the default): creates a Paseo workspace, creates a *new* orchestrator agent with `metadata.team = { id, label: "orchestrator" }` and opens its pane (opencode only). It is for unattended and eval runs, for Claude Code and Codex orchestrators, and for sessions that cannot be adopted. By default that orchestrator runs as the opencode agent `orchestrator` (`~/.config/opencode/agents/orchestrator.md`: same tools as `build`, `anthropic/claude-opus-5-5#medium` to keep a long-lived orchestrator affordable), not the default `build`. Paseo selects the agent with `mode: "orchestrator"` but ignores the agent file's `model:` and uses its own default (S9), so `--spawn` always passes mode, model and thinking: `--provider opencode --mode orchestrator --model anthropic/claude-opus-5-5 --thinking medium`, or the create-call equivalent. `--provider claude|codex` starts a Claude or Codex orchestrator instead, with no pane.
 2. The orchestrator proposes a team from a template, as today (`docs/plans/team-templates.md` sections 2 to 4), with `codex` added to the member `provider` field (`claude` | `opencode` | `codex`; `agent` is its old name, still read). The user approves.
 3. `approve_team` (plugin tool; the user's yes must come after the adoption, 6.3) stores the charter (6.6) and `launch_member` creates a charter member as a Paseo agent: provider (opencode, Claude or Codex) and model from the charter, the brief as its first prompt, its label and role in metadata. Panes open per section 5.2. Built in phase 3; `worktree: true` (charter member or argument) gives the member its own Paseo worktree and branch (phase 5, 6.4).
 
@@ -125,7 +125,7 @@ Keep the A2A data model: Task, states, messages, artifacts, Agent Cards. Change 
 | Caller from the calling pane or a member token | `execute`'s `agent`, resolved to a label through `metadata.team` and the team's roster. A tool has no `from` argument |
 | Assignee told by typing into its pane, or by opencode's API | `paseo.agents.ref(id)` → send a prompt with `{ activeTurnBehavior: "queue", sourceAgentId }` (S4: without `queue` each send interrupts the running turn). The prompt carries the whole task text and the `task_update` hint. Queued messages arrive in order, but opencode and Codex answer several in one turn, so nothing assumes one reply per message: the assignee reports through `task_update`. The eval counts such answers as `mergedReplies` |
 | Waiting: `task_wait`, Stop hook, pane monitor | `task_wait` (default 50 s, max 60) with a cursor over `events.jsonl`; `agent.turn.after` instead of the Stop hook and pane monitor (below) |
-| Agent Card per member, on disk | `agent_card` tool (orchestrator): built from the charter member and the roster entry, same shape. Mail (the unread-news pointer) is in memory and lost on a plugin restart |
+| Agent Card per member, on disk | `agent_card` tool (orchestrator): built from the charter member and the roster entry, same shape. Unread task updates (`UpdateBox`) is in memory and lost on a plugin restart |
 | Remote agents over A2A HTTP with expiring tokens | Paseo agents on other machines: section 6.5. Agents outside Paseo that speak A2A: **deferred** (decision D3) |
 
 Data. A task file `tasks/<id>.json` in the team's folder (`~/.agent-teams/teams/<id>/`; before 6.7 `~/.local/state/agent-teams/teams/<team>/`, still read) is a plain A2A task. The plugin's own fields (`from`, `to` labels, `fromRef` / `toRef` = `{serverId, agentId}`, `createdAt`) are under `metadata["https://github.com/BenjixD/agent-teams/a2a/extensions/team/v1"]` instead of iterm-mcp's `itermMeta`. `events.jsonl` (`task.updated`, cursor `{v:2, s}`) and `a2a-log.md` sit beside them; the eval's grader reads these as the task log.
@@ -136,14 +136,14 @@ Links. A member may `task_send` only to the orchestrator and to its links in the
 
 Notices (replace the Stop hook and the pane monitor), all queued sends:
 - When the assignee sets input-required, auth-required, completed, failed or rejected, the sender is told (and the assignee when the sender cancels). A sender inside `task_wait` gets it in the tool result; a running sender gets it at its `agent.turn.after`; an idle sender at once.
-- `agent.turn.after` also points a member at unread mail and reminds it once about open tasks that were already open before the turn.
+- `agent.turn.after` also points a member at unread task updates and reminds it once about open tasks that were already open before the turn.
 - A turn nobody asked for on a worker (the user typed into its pane) is noted for the orchestrator as "The user is steering <label>"; a launch's first turn is not.
 
-### 6.3 Approvals and external posting
+### 6.3 Permissions and external posting
 
 **Built in phase 4** (`packages/plugin/server/team/{policy,setup,permissions,confirm}.ts`). The three approval modes (`approve-all`, `orchestrator-only`, `everywhere`) and the communicator rules are applied in `agent.permission.before`: each request is classified, then the verdict is **allow** (the plugin answers), **deny** (answers with a message) or **user** (left on screen, in Paseo and in the opencode pane). This replaces command-line flags and opencode permission rules built per launch (`src/agents/approval.ts`) and applies to every provider (S5). Answers take about 2 ms, so a request the plugin allows is on screen for that long.
 
-*Roles.* The orchestrator, the communicator (a charter member whose kind resolves to communicator; a label like `communicator` is not enough) and every other member. A team with no charter uses the defaults: `orchestrator-only`, `external: ask`, servers `slack` and `atlassian`.
+*Policy classes.* The orchestrator, the communicator (a charter member whose kind resolves to communicator; a label like `communicator` is not enough) and every other member. A team with no charter uses the defaults: `orchestrator-only`, `external: ask`, servers `slack` and `atlassian`.
 
 *Request classes and verdicts.*
 
@@ -190,7 +190,7 @@ Tool naming differs per provider and the policy reads all of it: `mcp__<server>_
 
 **Built in phase 5** (`server/team/retire.ts`, `retireTools.ts`, `server/worktrees/`).
 
-**Worktrees.** `launch_member` with `worktree: true` (the charter member's wish, or the argument) creates a Paseo worktree workspace (`workspaces.create` with `source.kind: 'worktree'`, `action: 'branch-off'` from the team directory's HEAD) and starts the agent in it, for all three providers; for opencode the pane opens there too. Paseo shows these workspaces in its UI and puts them under `~/.paseo/worktrees/<hash>/<slug>`, not iterm-mcp's `<repo>-wt/<label>`. Naming is iterm-mcp's: slug `<label>` on branch `feat/<label>`, else `<project>-<label>` and `feat/<project>-<label>` when that is taken; a branch is never reused silently, and launching fails in a directory that is not a git repository with a commit. The worktree workspace carries `metadata.team = { project, worktree }`, which the plugin reads when the agent is created, so the roster entry (`worktree: { path, branch, repo, workspaceId }`) is never racy. The charter member keeps the same record as `checkout` after it retires, to resume from.
+**Worktrees.** `launch_member` with `worktree: true` (the charter member's wish, or the argument) creates a Paseo worktree workspace (`workspaces.create` with `source.kind: 'worktree'`, `action: 'branch-off'` from the team directory's HEAD) and starts the agent in it, for all three providers; for opencode the pane opens there too. Paseo shows these workspaces in its UI and puts them under `~/.paseo/worktrees/<hash>/<slug>`, not iterm-mcp's `<repo>-wt/<label>`. Naming is iterm-mcp's: slug `<label>` on branch `feat/<label>`, else `<project>-<label>` and `feat/<project>-<label>` when that is taken; a branch is never reused silently, and launching fails in a directory that is not a git repository with a commit. The worktree workspace carries `metadata.team = { id, worktree }`, which the plugin reads when the agent is created, so the roster entry (`worktree: { path, branch, repo, workspaceId }`) is never racy. The charter member keeps the same record as `checkout` after it retires, to resume from.
 
 **Retire policy.** `retire: close | keep` (team default, per member; `keep` overrides; defaults by kind: developer and research close, reviewer, watcher and communicator keep). When a task completes, the member is checked again at the end of its turn (never mid-turn) and retires if the policy is `close` and it has no other open task. It retires only if its worktree is clean and pushed (iterm-mcp's checks, same messages: uncommitted or untracked files, unpushed commits, a branch with no upstream). When it is not, the member stays open and the orchestrator gets one notice per reason (`[team] <label> finished but stays open: <reason>. It retires once that is fixed.`); the plugin rechecks after a minute and at the member's next turn end. A member with no worktree has nothing to check and retires on the policy alone.
 
@@ -208,7 +208,7 @@ Tool naming differs per provider and the policy reads all of it: `mcp__<server>_
 
 **Never delete work.** Worktree removal (retire, archive by hand, team end) is refused for uncommitted or unpushed work; the directory and branch stay and the reason goes to the orchestrator. Branches are never deleted. `git worktree remove` is never forced.
 
-**Team end** (`end_team` tool, `agent-teams team end [<project>]`, which calls the plugin's `team.end` RPC). Every member retires under the checks above (open tasks are cancelled; the team is ending). What could not be closed is reported with the reason, and the team keeps running (exit 1 from the CLI). When everyone closed, the team is marked ended, `HISTORY.md` gets a line and the team workspace is archived (from the tool, a few seconds after the answer, so the orchestrator can read it). This replaces iterm-mcp's teardown for teams.
+**Team end** (`end_team` tool, `agent-teams team end [<team>]`, which calls the plugin's `team.end` RPC). Every member retires under the checks above (open tasks are cancelled; the team is ending). What could not be closed is reported with the reason, and the team keeps running (exit 1 from the CLI). When everyone closed, the team is marked ended, `HISTORY.md` gets a line and the team workspace is archived (from the tool, a few seconds after the answer, so the orchestrator can read it). This replaces iterm-mcp's teardown for teams.
 
 ### 6.5 Remote members
 
@@ -262,7 +262,7 @@ Tool naming differs per provider and the policy reads all of it: `mcp__<server>_
 
 **Worktrees on B are refused**, with a message that says to launch with `worktree: false` (the member then works in `cwd` on B). The clean-and-pushed check and the worktree removal run git on A's disk; doing them on B means running commands there, which no part of the plugin does today. Writing a Paseo worktree on B (`workspaces.create` with a worktree source) would work, but the retire checks would have to be re-done over B's API first, so a remote member could lose work on retire. Not worth it for the first version.
 
-**Approvals.** What the plugin can and cannot enforce when the agent's hooks run on B:
+**Permissions.** What the plugin can and cannot enforce when the agent's hooks run on B:
 
 | | For a remote member |
 | --- | --- |
@@ -318,7 +318,7 @@ The charter is the team the user approved: a copy of a template's settings and m
 
 | Field | On Paseo |
 | --- | --- |
-| `id`, `role`, `kind`, `model`, `worktree`, `start` (`now` \| `on-demand`), `retire`, `context` | Unchanged |
+| `label` (was `id`; a saved team with `id` loads as `label`), `role`, `kind`, `model`, `worktree`, `start` (`now` \| `on-demand`), `retire` (`auto` \| `keep`; `close` is read as `auto`), `context` | Unchanged |
 | `checks` (ids it reviews), `talksTo` (ids it may message) | Unchanged, including the rule: a member may send tasks only to the orchestrator and its links (both directions of `checks` and `talksTo`, `linksOf`). Now enforced by the plugin's `task_send`, which knows the caller (section 3) |
 | `provider` | `claude` \| `opencode` \| `codex` (was `claude` \| `opencode`; the field was called `agent`, which is still read, and a team saved with `agent` loads as `provider`). Default: the orchestrator's provider; a non-Anthropic `model` with no `provider` means `opencode`; `provider: claude` with a non-Anthropic model is an error |
 | `state` | `planned` \| `active` \| `retired`, unchanged |
@@ -382,7 +382,7 @@ The charter is the team the user approved: a copy of a template's settings and m
 
 ### 6.9 The project and the brief check (built 2026-12-17)
 
-The terms are in [glossary.md](glossary.md). **The project** is the full context behind the team's work, its goals and the outcomes it expects. One per team, keyed by the team id: `Team.project = { context, goals: [{id, text}], outcomes: [{id, text}], changes, updatedAt }` in `team.json` (`server/projects/project.ts`), rendered as `PROJECT.md` beside `TEAM.md` on every save. Goal ids are `G<n>` and outcome ids `O<n>`, never reused. The orchestrator records it from the user's request before the first launch and changes it with `project_update` (`server/team/projectTool.ts`, orchestrator only, on the team-tool allowlist). The user and the orchestrator may both change goals and outcomes, so unlike `amend_team` no yes is checked; `changes` keeps the last 50 changes with the time and the reason. Members' prompts point at `PROJECT.md`; a remote member, which cannot read it, gets the goals and outcomes inline. Project history is `HISTORY.md`.
+The terms are in [glossary.md](glossary.md). **The project** is the full context behind the team's work, its goals and the outcomes it expects. One per team, keyed by the team id: `Team.project = { context, goals: [{id, text}], outcomes: [{id, text}], changes, updatedAt }` in `team.json` (`server/model/project.ts`), rendered as `PROJECT.md` beside `TEAM.md` on every save. Goal ids are `G<n>` and outcome ids `O<n>`, never reused. The orchestrator records it from the user's request before the first launch and changes it with `project_update` (`server/team/projectTool.ts`, orchestrator only, on the team-tool allowlist). The user and the orchestrator may both change goals and outcomes, so unlike `amend_team` no yes is checked; `changes` keeps the last 50 changes with the time and the reason. Members' prompts point at `PROJECT.md`; a remote member, which cannot read it, gets the goals and outcomes inline. Project history is `HISTORY.md`.
 
 **The brief check** (`server/team/briefCheck.ts`, in `launch_member`'s tool, not in `launchMember`, so the plugin's own recovery launches are not checked). Only the text the orchestrator adds (`brief` or `briefFile`) is checked; the rest of the brief comes from the charter. It passes when it shares one meaningful word (4 or more letters, not a common word or a bare number, a plural `-s` dropped) with the project, the adoption request (`request.json`), the team's name, description, template, rules and repo, or any charter member's id, role, context or repo. A brief with no meaningful word passes. The aim is a brief meant for something else (a prompt sent to the wrong session), not a judgement of quality, so the match is deliberately loose. A refusal tells the orchestrator to drop the brief, or to record missing goals, or to ask the user. `unrelated: true` launches an unrelated brief only after the user's yes: `confirmedByUser` (6.3) needs an orchestrator message that names the member, then a yes as the user's latest message, after the adoption boundary and after the message that last confirmed one (`Team.briefConfirmedBy`). An unattended spawned orchestrator (the eval) skips the yes.
 
@@ -396,7 +396,7 @@ From the file list; not every file has been read, so treat the last column as a 
 | `mcp/` (2.0k) | **Stays, slimmed** | Keep the `io`, `panes`, `sessions` handlers; drop `agents`, `projects`, `orchestratorPane`, `workerGuard`, task and token tools; rewrite `instructions.ts` |
 | `agents/` (2.1k) | **Replaced by Paseo** | `AgentLauncher`, `commandLine`, `opencodeApi`, `opencodeCaller`, `ModelSwitcher`, `BriefWatcher`, `agentSessions`. `brief.ts` and `approval.ts` move, rewritten |
 | `a2a/` (2.8k) | **Mostly replaced** | HTTP server, JSON-RPC, SSE, daemon, client, keychain go unless A2A agents outside Paseo come back (D3), or remote members use option c (6.5). `stopHook*` → `agent.turn.after` |
-| `tasks/` (2.0k) | **Moves** | `TaskService`, `TaskStore`, `TaskWaiter`, `MailBox`, `views`. `WorkerMonitor`, `paneTasks` → Paseo status and hooks |
+| `tasks/` (2.0k) | **Moves** | `TaskService`, `TaskStore`, `TaskWaiter`, `UpdateBox`, `views`. `WorkerMonitor`, `paneTasks` → Paseo status and hooks |
 | `projects/` (1.3k) | **Moves** | `Member.sessionId` becomes `serverId` + `agentId` plus an optional `paneSessionId` (6.6) |
 | `teams/` (0.6k) | **Moves as is** | Pure code |
 | `worktrees/` (0.6k) | **Moves, smaller (built, phase 5)** | `prepare` → Paseo worktrees (`server/worktrees/prepare.ts` names and creates them); retire checks, cleanup and `history` stay |
@@ -432,7 +432,7 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 3. **Tasks (built):** `tasks/` and `protocol/` ported; task tools via `defineAgentTool`; delivery and completion through Paseo for all three providers; `launch_member`; team tools auto-allowed in `agent.permission.before`; guess-game eval and token measure (`docs/evals.md` 2, 3, 6).
 4. **Approvals and external rules (built):** `agent.permission.before` policy by mode, role and provider; per-provider setup that fails closed; the orchestrator's half; the `approve_team` gate; `[permission]` notices to the orchestrator (6.3).
 5. **Retire and resume, worktrees (built):** a Paseo worktree per member (`worktree: true`); the retire policy on task completion with iterm-mcp's clean-and-pushed checks; `retire_member`, `resume_member`, `end_team` and `agent-teams team end`; archive-by-hand handling; `HISTORY.md` and worktree cleanup; `members_retired` and `npm run live:retire` (`docs/evals.md`).
-6. **Remote members, option a (built):** S7 and S8 run; `host:` and `cwd:` on charter members and `launch_member`; a timeline watcher that completes tasks and applies the approval policy for members whose hooks run on another host; retire, resume and team end across hosts; worktrees on a host refused; `npm run live:remote` (`docs/spikes.md`, "A second daemon"). Option b is not available through the SDK (S8); option c when a remote worker needs to send tasks.
+6. **Remote members, option a (built):** S7 and S8 run; `host:` and `cwd:` on charter members and `launch_member`; a timeline watcher that completes tasks and applies the permission policy for members whose hooks run on another host; retire, resume and team end across hosts; worktrees on a host refused; `npm run live:remote` (`docs/spikes.md`, "A second daemon"). Option b is not available through the SDK (S8); option c when a remote worker needs to send tasks.
 7. **iterm-mcp 2.0 and the skills.**
    - **7b, skills (built):** `team-start`, `team-status` and `team-end` replace the three iterm skills; `agent-teams skills install|remove`; a proposed `orchestrator.md` body (`docs/orchestrator-agent.md`) and the same routing rules in the team orchestrator's prompt (`ROUTING_RULES`); the plugin's `dryRun` setting; the routing eval ported (`npm run eval:routing`, `docs/evals.md` 1, results in `docs/results/`). The D8 `iterm-spawn` text for iterm-mcp 2.0 is in `packages/plugin/eval/routing/fixtures/iterm-spawn/SKILL.md`.
    - **7a, iterm-mcp 2.0 (built):** the moved and replaced code is deleted and the docs, skills and instructions are slimmed (iterm-mcp #90, tagged `v2.0.0`). A later change (iterm-mcp #91, with agent-teams #15) makes `pane open` refuse a pane titled `orchestrator` unless `--spawn` is passed, which only `team start --spawn` does.

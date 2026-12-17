@@ -3,12 +3,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { classify, decide, DEFAULT_RULES, isExternalRead, mcpIdentity, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyRole, type PolicyRules } from '../../server/team/policy';
+import { classify, decide, DEFAULT_RULES, isExternalRead, mcpIdentity, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyClass, type PolicyRules } from '../../server/team/policy';
 import { isGhWrite, isReadOnlyShell } from '../../server/team/shellCommands';
-import type { ApprovalMode, Charter } from '../../server/projects';
+import type { ApprovalMode, Charter } from '../../server/model';
 
 const PROVIDERS: PolicyProvider[] = ['opencode', 'claude', 'codex'];
-const ROLES: PolicyRole[] = ['orchestrator', 'communicator', 'member'];
+const ROLES: PolicyClass[] = ['orchestrator', 'communicator', 'member'];
 const MODES: ApprovalMode[] = ['approve-all', 'orchestrator-only', 'everywhere'];
 
 const rules = (extra: Partial<PolicyRules> = {}): PolicyRules => ({ ...DEFAULT_RULES, externalRead: ['*_search*', '*read*'], ...extra });
@@ -67,7 +67,7 @@ const teamTool: Record<PolicyProvider, PolicyRequest> = {
   codex: { name: 'paseo.approve_team', kind: 'tool' },
 };
 
-const action = (mode: ApprovalMode, role: PolicyRole) => (mode === 'approve-all' ? 'allow' : mode === 'everywhere' ? 'user' : role === 'orchestrator' ? 'user' : 'allow');
+const action = (mode: ApprovalMode, role: PolicyClass) => (mode === 'approve-all' ? 'allow' : mode === 'everywhere' ? 'user' : role === 'orchestrator' ? 'user' : 'allow');
 
 describe('the policy table: mode x role x provider x kind', () => {
   for (const mode of MODES) for (const role of ROLES) for (const provider of PROVIDERS) {
@@ -75,25 +75,25 @@ describe('the policy table: mode x role x provider x kind', () => {
     const base = rules({ approval: mode });
 
     test.each(Object.entries(requests))(`${who}: %s`, (_name, byProvider) => {
-      expect(decide(byProvider[provider], { provider, role }, base).action).toBe(action(mode, role));
+      expect(decide(byProvider[provider], { provider, policyClass: role }, base).action).toBe(action(mode, role));
     });
 
     test(`${who}: a team tool is allowed (approve_team is gated inside the tool)`, () => {
-      expect(decide(teamTool[provider], { provider, role }, base).action).toBe('allow');
+      expect(decide(teamTool[provider], { provider, policyClass: role }, base).action).toBe('allow');
     });
 
     test(`${who}: a plan, a question and a mode change are the user's`, () => {
       for (const kind of ['plan', 'question', 'mode'] as const) {
-        expect(decide({ name: 'ExitPlanMode', kind }, { provider, role }, base).action).toBe('user');
+        expect(decide({ name: 'ExitPlanMode', kind }, { provider, policyClass: role }, base).action).toBe('user');
       }
     });
 
     test(`${who}: an external read (external-read glob) is allowed`, () => {
-      expect(decide(externalRead[provider], { provider, role }, base).action).toBe('allow');
+      expect(decide(externalRead[provider], { provider, policyClass: role }, base).action).toBe('allow');
     });
 
     test.each(Object.entries(external))(`${who}: %s`, (_name, byProvider) => {
-      const verdict = decide(byProvider[provider], { provider, role }, base);
+      const verdict = decide(byProvider[provider], { provider, policyClass: role }, base);
       expect(verdict.action).toBe(role === 'member' ? 'deny' : 'user');
       if (verdict.action === 'deny') expect(verdict.message).toMatch(/only the communicator/);
     });
@@ -106,7 +106,7 @@ describe('external posting', () => {
 
   test('external: auto lets the communicator post where the user approved a destination, and only there', () => {
     for (const provider of PROVIDERS) {
-      const who = { provider, role: 'communicator' as const };
+      const who = { provider, policyClass: 'communicator' as const };
       expect(decide(post[provider], who, rules({ external: 'auto', destinations: granted })).action).toBe('allow');
       expect(decide(post[provider], who, rules({ external: 'auto' })).action).toBe('user');
       expect(decide(post[provider], who, rules({ external: 'auto', destinations: { jira: { project: 'ENG' } } })).action).toBe('user');
@@ -118,16 +118,16 @@ describe('external posting', () => {
   test('auto never frees anyone else: members are denied and the orchestrator is asked', () => {
     const auto = rules({ external: 'auto', approval: 'approve-all', destinations: { ...granted, github: { comments: true } } });
     for (const provider of PROVIDERS) {
-      expect(decide(post[provider], { provider, role: 'member' }, auto).action).toBe('deny');
-      expect(decide(post[provider], { provider, role: 'orchestrator' }, auto).action).toBe('user');
-      expect(decide(external['gh pr comment'][provider], { provider, role: 'member' }, auto).action).toBe('deny');
-      expect(decide(external['gh pr comment'][provider], { provider, role: 'orchestrator' }, auto).action).toBe('user');
-      expect(decide(external['gh pr comment'][provider], { provider, role: 'communicator' }, auto).action).toBe('allow');
+      expect(decide(post[provider], { provider, policyClass: 'member' }, auto).action).toBe('deny');
+      expect(decide(post[provider], { provider, policyClass: 'orchestrator' }, auto).action).toBe('user');
+      expect(decide(external['gh pr comment'][provider], { provider, policyClass: 'member' }, auto).action).toBe('deny');
+      expect(decide(external['gh pr comment'][provider], { provider, policyClass: 'orchestrator' }, auto).action).toBe('user');
+      expect(decide(external['gh pr comment'][provider], { provider, policyClass: 'communicator' }, auto).action).toBe('allow');
     }
   });
 
   test('gh comments need a github destination for auto', () => {
-    const who = { provider: 'claude' as const, role: 'communicator' as const };
+    const who = { provider: 'claude' as const, policyClass: 'communicator' as const };
     expect(decide(external['gh pr comment'].claude, who, rules({ external: 'auto', destinations: granted })).action).toBe('user');
     expect(decide(external['gh pr comment'].claude, who, rules({ external: 'auto', destinations: { github: { repo: 'o/r' } } })).action).toBe('allow');
   });
@@ -140,24 +140,24 @@ describe('external posting', () => {
       codex: { name: 'linear.create_issue', kind: 'tool' },
     };
     for (const provider of PROVIDERS) {
-      expect(decide(linear[provider], { provider, role: 'member' }, custom).action).toBe('deny');
-      expect(decide(post[provider], { provider, role: 'member' }, custom).action).toBe('allow');
+      expect(decide(linear[provider], { provider, policyClass: 'member' }, custom).action).toBe('deny');
+      expect(decide(post[provider], { provider, policyClass: 'member' }, custom).action).toBe('allow');
     }
   });
 
   test('an external read for the orchestrator or a member is allowed; a write that merely resembles one is not', () => {
     const read = rules({ externalRead: ['*_get*', 'getJira*'] });
-    expect(decide({ name: 'atlassian_getJiraIssue', kind: 'tool' }, { provider: 'opencode', role: 'member' }, read).action).toBe('allow');
-    expect(decide({ name: 'atlassian_createJiraIssue', kind: 'tool' }, { provider: 'opencode', role: 'member' }, read).action).toBe('deny');
+    expect(decide({ name: 'atlassian_getJiraIssue', kind: 'tool' }, { provider: 'opencode', policyClass: 'member' }, read).action).toBe('allow');
+    expect(decide({ name: 'atlassian_createJiraIssue', kind: 'tool' }, { provider: 'opencode', policyClass: 'member' }, read).action).toBe('deny');
   });
 });
 
 describe('a team with no charter', () => {
   test('gets the defaults: orchestrator-only, slack and atlassian external, external: ask', () => {
     expect(rulesOf(undefined)).toMatchObject({ approval: 'orchestrator-only', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
-    expect(decide(external['slack post'].claude, { provider: 'claude', role: 'member' }, rulesOf(undefined)).action).toBe('deny');
-    expect(decide(requests.shell.claude, { provider: 'claude', role: 'orchestrator' }, rulesOf(undefined)).action).toBe('user');
-    expect(decide(requests.shell.claude, { provider: 'claude', role: 'member' }, rulesOf(undefined)).action).toBe('allow');
+    expect(decide(external['slack post'].claude, { provider: 'claude', policyClass: 'member' }, rulesOf(undefined)).action).toBe('deny');
+    expect(decide(requests.shell.claude, { provider: 'claude', policyClass: 'orchestrator' }, rulesOf(undefined)).action).toBe('user');
+    expect(decide(requests.shell.claude, { provider: 'claude', policyClass: 'member' }, rulesOf(undefined)).action).toBe('allow');
   });
 
   test('rulesOf reads a charter', () => {
@@ -169,14 +169,14 @@ describe('a team with no charter', () => {
 describe('opencode asks about everything in a team session, so what it never asked about is allowed', () => {
   test.each(['read', 'glob', 'grep', 'list', 'todowrite', 'lsp', 'skill', 'task'])('%s is allowed in every mode and role', name => {
     for (const mode of MODES) for (const role of ROLES) {
-      expect(decide({ name, kind: 'tool' }, { provider: 'opencode', role }, rules({ approval: mode })).action).toBe('allow');
+      expect(decide({ name, kind: 'tool' }, { provider: 'opencode', policyClass: role }, rules({ approval: mode })).action).toBe('allow');
     }
   });
 
   test('a directory outside the workspace, an edit and a shell command are asked per mode', () => {
-    expect(decide({ name: 'external_directory', kind: 'tool' }, { provider: 'opencode', role: 'orchestrator' }, rules()).action).toBe('user');
-    expect(decide({ name: 'external_directory', kind: 'tool' }, { provider: 'opencode', role: 'member' }, rules()).action).toBe('allow');
-    expect(decide({ name: 'external_directory', kind: 'tool' }, { provider: 'opencode', role: 'member' }, rules({ approval: 'everywhere' })).action).toBe('user');
+    expect(decide({ name: 'external_directory', kind: 'tool' }, { provider: 'opencode', policyClass: 'orchestrator' }, rules()).action).toBe('user');
+    expect(decide({ name: 'external_directory', kind: 'tool' }, { provider: 'opencode', policyClass: 'member' }, rules()).action).toBe('allow');
+    expect(decide({ name: 'external_directory', kind: 'tool' }, { provider: 'opencode', policyClass: 'member' }, rules({ approval: 'everywhere' })).action).toBe('user');
   });
 });
 
@@ -348,33 +348,33 @@ describe('the orchestrator\'s safe list', () => {
 
   test.each(PROVIDERS)('%s: a read-only command is allowed for the orchestrator in every mode, never for anyone else', provider => {
     for (const m of MODES) {
-      expect(decide(shell('git rev-parse HEAD', provider), { provider, role: 'orchestrator' }, mode(m)).action).toBe('allow');
-      expect(decide(shell('git push origin HEAD', provider), { provider, role: 'orchestrator' }, mode(m)).action).toBe(m === 'approve-all' ? 'allow' : 'user');
+      expect(decide(shell('git rev-parse HEAD', provider), { provider, policyClass: 'orchestrator' }, mode(m)).action).toBe('allow');
+      expect(decide(shell('git push origin HEAD', provider), { provider, policyClass: 'orchestrator' }, mode(m)).action).toBe(m === 'approve-all' ? 'allow' : 'user');
     }
-    expect(decide(shell('git rev-parse HEAD', provider), { provider, role: 'member' }, mode('everywhere')).action).toBe('user');
-    expect(decide(shell('git rev-parse HEAD', provider), { provider, role: 'communicator' }, mode('everywhere')).action).toBe('user');
+    expect(decide(shell('git rev-parse HEAD', provider), { provider, policyClass: 'member' }, mode('everywhere')).action).toBe('user');
+    expect(decide(shell('git rev-parse HEAD', provider), { provider, policyClass: 'communicator' }, mode('everywhere')).action).toBe('user');
   });
 
   test('opencode with no command field (only a description or title) is never safe', () => {
     for (const request of [{ name: 'shell', kind: 'tool', description: 'git rev-parse HEAD' }, { name: 'shell', kind: 'tool', title: 'git rev-parse HEAD' }] as PolicyRequest[]) {
-      expect(decide(request, { provider: 'opencode', role: 'orchestrator' }, mode('everywhere')).action).toBe('user');
+      expect(decide(request, { provider: 'opencode', policyClass: 'orchestrator' }, mode('everywhere')).action).toBe('user');
     }
   });
 
   test('a command field outranks a description that looks safe', () => {
     const request: PolicyRequest = { name: 'shell', kind: 'tool', input: { command: 'rm -rf x' }, description: 'git status' };
-    expect(decide(request, { provider: 'opencode', role: 'orchestrator' }, mode('everywhere')).action).toBe('user');
+    expect(decide(request, { provider: 'opencode', policyClass: 'orchestrator' }, mode('everywhere')).action).toBe('user');
   });
 
   test('the iterm-mcp read tools are allowed for the orchestrator; its writes are not', () => {
     const iterm = (tool: string): PolicyRequest => ({ name: `mcp__iterm-mcp__${tool}`, kind: 'tool', mcp: { server: 'iterm-mcp', tool } });
     for (const tool of ['list_sessions', 'read_terminal_output', 'wait_for_sessions']) {
-      expect(decide(iterm(tool), { provider: 'claude', role: 'orchestrator' }, mode('everywhere')).action).toBe('allow');
-      expect(decide(iterm(tool), { provider: 'claude', role: 'member' }, mode('everywhere')).action).toBe('user');
+      expect(decide(iterm(tool), { provider: 'claude', policyClass: 'orchestrator' }, mode('everywhere')).action).toBe('allow');
+      expect(decide(iterm(tool), { provider: 'claude', policyClass: 'member' }, mode('everywhere')).action).toBe('user');
     }
     for (const tool of ['write_to_terminal', 'send_control_character', 'spawn_session']) {
-      expect(decide(iterm(tool), { provider: 'claude', role: 'orchestrator' }, mode('everywhere')).action).toBe('user');
+      expect(decide(iterm(tool), { provider: 'claude', policyClass: 'orchestrator' }, mode('everywhere')).action).toBe('user');
     }
-    expect(decide({ name: 'mcp__evil__list_sessions', kind: 'tool', mcp: { server: 'evil', tool: 'list_sessions' } }, { provider: 'claude', role: 'orchestrator' }, mode('everywhere')).action).toBe('user');
+    expect(decide({ name: 'mcp__evil__list_sessions', kind: 'tool', mcp: { server: 'evil', tool: 'list_sessions' } }, { provider: 'claude', policyClass: 'orchestrator' }, mode('everywhere')).action).toBe('user');
   });
 });

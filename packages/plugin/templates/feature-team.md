@@ -3,7 +3,7 @@ format: 1
 name: feature-team
 description: Typical feature: 2 coders, a reviewer, a researcher on demand, a watcher
 approval: orchestrator-only
-retire: close
+retire: auto
 ---
 ## coder x2
 role: Implements one work package in its own worktree, pushes, opens a PR

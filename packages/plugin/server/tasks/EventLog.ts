@@ -15,13 +15,13 @@ export interface LoggedEvent {
   name: string;
   /** ISO 8601. */
   timestamp: string;
-  projectId: string;
+  teamId: string;
   data: Record<string, unknown>;
 }
 
 /** Data of the `task.updated` event written on every create and update. */
 export interface TaskEventData {
-  projectId: string;
+  teamId: string;
   taskId: string;
   contextId: string;
   status: { state: TaskState; timestamp: string };
@@ -71,7 +71,7 @@ export class EventLog {
 
   constructor(
     private readonly file: string,
-    private readonly projectId: string,
+    private readonly teamId: string,
     private readonly limits: { max: number; keep: number } = { max: MAX_ENTRIES, keep: KEEP_ENTRIES },
   ) {}
 
@@ -94,7 +94,7 @@ export class EventLog {
   append(name: string, data: Record<string, unknown>, now = new Date()): LoggedEvent {
     const all = this.entries();
     const seq = this.lastSeq() + 1;
-    const entry: LoggedEvent = { seq, eventId: `${this.projectId}:${seq}`, name, timestamp: now.toISOString(), projectId: this.projectId, data };
+    const entry: LoggedEvent = { seq, eventId: `${this.teamId}:${seq}`, name, timestamp: now.toISOString(), teamId: this.teamId, data };
     mkdirSync(dirname(this.file), { recursive: true });
     appendFileSync(this.file, JSON.stringify(entry) + '\n');
     all.push(entry);

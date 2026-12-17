@@ -4,7 +4,7 @@
 // "the user already agreed" is not evidence. The message is read from the Paseo timeline by the plugin (never passed in by the model);
 // the check fails closed, and any doubt falls back to the proposal and the user's yes. It stops an accidental or stale approval, not a
 // model that can write user messages through a second client; no variant of the old "yes" check does either.
-import { DEFAULT_EXTERNAL_TOOLS } from '../projects';
+import { DEFAULT_EXTERNAL_TOOLS } from '../model';
 import type { Change } from '../teams/amend';
 import type { Template, TemplateMember } from '../teams/format';
 
@@ -109,7 +109,7 @@ function namedMembers(text: string, template: Template): Explicit {
   }
   for (const member of template.members) {
     const problem = member.model ? modelNamed(text, member.model) : undefined;
-    if (problem) return fail(`${member.id}: ${problem}`);
+    if (problem) return fail(`${member.label}: ${problem}`);
   }
   return { ok: true };
 }

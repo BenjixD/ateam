@@ -25,7 +25,7 @@ const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 const settle = () => sleep(40);
 
 interface Options {
-  retire?: 'close' | 'keep';
+  retire?: 'auto' | 'keep';
   members?: Array<ReturnType<typeof member>>;
   hostStatus?: string;
 }
@@ -43,7 +43,7 @@ function setup(options: Options = {}): void {
   b = fakePaseo('srv_b');
   h.paseo.peers.set('srv_b', { label: 'b', status: options.hostStatus ?? 'online', fake: b });
   h.paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Guess', directory: '/repo', metadata: {} });
-  h.store.update('guess', team => { team.charter!.retire = options.retire ?? 'close'; });
+  h.store.update('guess', team => { team.charter!.retire = options.retire ?? 'auto'; });
   const permissions = new PermissionPolicy({ store: h.store, log: m => logs.push(m) });
   watcher = new RemoteWatcher({ store: h.store, tasks: h.service, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log: m => logs.push(m) });
   const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };
@@ -57,11 +57,11 @@ afterEach(() => h?.cleanup());
 const launch = (input: Record<string, unknown>) => launchMember(h.paseo.api, launchDeps, h.store.get('guess')!, input as never);
 const launchTool = (input: Record<string, unknown>) => {
   const tool = launchMemberTool(launchDeps);
-  const agent = hookAgent({ id: 'a-orchestrator', metadata: { team: { project: 'Guess', label: 'orchestrator' } } });
+  const agent = hookAgent({ id: 'a-orchestrator', metadata: { team: { id: 'Guess', label: 'orchestrator' } } });
   return tool.execute(tool.input.parse(input), { agent, paseo: h.paseo.api, signal: new AbortController().signal });
 };
 const rosterOf = (label: string) => h.store.get('guess')!.members.find(m => m.label === label);
-const charterOf = (label: string) => h.store.get('guess')!.charter!.members.find(m => m.id === label)!;
+const charterOf = (label: string) => h.store.get('guess')!.charter!.members.find(m => m.label === label)!;
 const tasksTo = (label: string) => h.service.store.list('guess', { to: label });
 const toOrchestrator = () => h.paseo.sends.filter(s => s.agentId === 'a-orchestrator').map(s => s.text).join('\n---\n');
 const history = () => readFileSync(join(h.store.folder('guess'), 'HISTORY.md'), 'utf8');
@@ -407,7 +407,7 @@ describe('retire, resume and the end of the team for a member on another host', 
     const { agentId } = await launch({ member: 'r-open' });
     await retirer.retire(h.paseo.api, 'guess', 'r-open', { cause: 'asked' as never });
     const tool = resumeMemberTool(h.store, retirer);
-    const orchestrator = hookAgent({ id: 'a-orchestrator', metadata: { team: { project: 'Guess', label: 'orchestrator' } } });
+    const orchestrator = hookAgent({ id: 'a-orchestrator', metadata: { team: { id: 'Guess', label: 'orchestrator' } } });
     const result = await tool.execute(tool.input.parse({ member: 'r-open', reason: 'more' }), { agent: orchestrator, paseo: h.paseo.api, signal: new AbortController().signal });
     expect(result.isError).toBeUndefined();
     expect(result.text).toContain(`agent ${agentId}`);

@@ -5,7 +5,7 @@
 // the roster entry {label, serverId, agentId} of every other member. A label alone is never enough.
 import type { PaseoApi } from '@getpaseo/client';
 import type { AgentToolContext, PluginHookAgent } from '@getpaseo/plugin/server';
-import { orchestratorOf, type RosterMember, type Team } from '../projects';
+import { orchestratorOf, type RosterMember, type Team } from '../model';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { readTeamMeta } from './meta';
 import type { TeamStore } from './store';
@@ -58,7 +58,7 @@ export class Identity {
     const sameServer = (serverId: string) => server === undefined || serverId === server;
     const adopted = this.deps.store.findByOrchestrator(agent.id);
     const hint = readTeamMeta(agent.metadata);
-    const team = adopted ?? (hint ? this.deps.store.get(this.deps.store.idOf(hint.project)) ?? this.deps.store.findByLegacyName(hint.project, agent.id, hint.label, server) : undefined);
+    const team = adopted ?? (hint ? this.deps.store.get(this.deps.store.idOf(hint.teamId)) ?? this.deps.store.findByLegacyName(hint.teamId, agent.id, hint.label, server) : undefined);
     if (!team) return undefined;
 
     const orchestrator = orchestratorOf(team);

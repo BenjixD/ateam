@@ -9,20 +9,20 @@ import { parseTemplate } from '../../server/teams/format';
 import { explicitAmendment } from '../../server/team/explicit';
 import { TeamStore } from '../../server/team/store';
 import { amendTeamTool } from '../../server/team/tools';
-import type { Charter, Team } from '../../server/projects';
+import type { Charter, Team } from '../../server/model';
 import { fakePaseo, hookAgent } from '../helpers/fakes';
 
 const charterOf = (file = 'full-team.md'): Charter => buildCharter(parseTemplate(BUILTIN_TEMPLATES[file]).template!);
 const roster = (...labels: string[]) => new Set(['orchestrator', ...labels]);
-const ids = (charter: Charter) => charter.members.map(m => m.id);
-const known = (charter: Charter) => new Map(charter.members.map(m => [m.id, m.kind] as [string, string | undefined]));
+const ids = (charter: Charter) => charter.members.map(m => m.label);
+const known = (charter: Charter) => new Map(charter.members.map(m => [m.label, m.kind] as [string, string | undefined]));
 
 describe('amendCharter', () => {
   test('adds a planned member, guessing its kind from the id and the agent from the model', () => {
     const charter = charterOf();
     const out = amendCharter(charter, roster(), [{ op: 'add', id: 'reviewer-gpt', role: 'Second opinion', model: 'openai/gpt-5.6', checks: ['coder-1'] }]);
     expect(out).toMatchObject({ added: ['reviewer-gpt'], summary: ['added reviewer-gpt (Second opinion, openai/gpt-5.6)'] });
-    expect(charter.members.find(m => m.id === 'reviewer-gpt')).toMatchObject({ kind: 'reviewer', provider: 'opencode', model: 'openai/gpt-5.6', state: 'planned', start: 'now', checks: ['coder-1'], worktree: false });
+    expect(charter.members.find(m => m.label === 'reviewer-gpt')).toMatchObject({ kind: 'reviewer', provider: 'opencode', model: 'openai/gpt-5.6', state: 'planned', start: 'now', checks: ['coder-1'], worktree: false });
   });
 
   test('refuses a bad or taken id, no role, an unknown link, a model the agent cannot run, two changes of one member', () => {
@@ -41,7 +41,7 @@ describe('amendCharter', () => {
 
   test('removes a member without an agent and drops the links to it; one with an agent must be retired first', () => {
     const charter = charterOf();
-    const linked = charter.members.filter(m => m.checks.includes('coder-1') || m.talksTo?.includes('coder-1')).map(m => m.id);
+    const linked = charter.members.filter(m => m.checks.includes('coder-1') || m.talksTo?.includes('coder-1')).map(m => m.label);
     expect(linked.length).toBeGreaterThan(0);
     expect(() => amendCharter(charter, roster('coder-1'), [{ op: 'remove', id: 'coder-1' }])).toThrow('Retire it first');
     const out = amendCharter(charter, roster(), [{ op: 'remove', id: 'coder-1' }]);
@@ -54,16 +54,16 @@ describe('amendCharter', () => {
   test('change edits a member that has not started; a running one only takes soft fields, a model needs replace', () => {
     const charter = charterOf();
     amendCharter(charter, roster(), [{ op: 'change', id: 'coder-1', model: 'claude-opus-5-5', worktree: false }]);
-    expect(charter.members.find(m => m.id === 'coder-1')).toMatchObject({ model: 'claude-opus-5-5', worktree: false });
+    expect(charter.members.find(m => m.label === 'coder-1')).toMatchObject({ model: 'claude-opus-5-5', worktree: false });
     expect(() => amendCharter(charter, roster('coder-1'), [{ op: 'change', id: 'coder-1', model: 'claude-sonnet-5-5' }])).toThrow('Use replace');
     const out = amendCharter(charter, roster('coder-1'), [{ op: 'change', id: 'coder-1', role: 'Builds the parser' }]);
     expect(out.changed).toEqual(['coder-1']);
-    expect(charter.members.find(m => m.id === 'coder-1')!.role).toBe('Builds the parser');
+    expect(charter.members.find(m => m.label === 'coder-1')!.role).toBe('Builds the parser');
   });
 
   test('a retired member can be replaced or have its model changed through replace; no message points to an option that refuses', () => {
     const charter = charterOf();
-    const retired = charter.members.find(m => m.id === 'reviewer-1')!;
+    const retired = charter.members.find(m => m.label === 'reviewer-1')!;
     retired.state = 'retired';
     expect(() => amendCharter(structuredClone(charter), roster(), [{ op: 'change', id: 'reviewer-1', model: 'openai/gpt-5.6' }])).toThrow('Use replace');
     const out = amendCharter(charter, roster(), [{ op: 'replace', id: 'reviewer-1', model: 'openai/gpt-5.6' }]);
@@ -72,16 +72,16 @@ describe('amendCharter', () => {
     // what replace refuses is not suggested by change
     expect(() => amendCharter(structuredClone(charter), roster(), [{ op: 'change', id: 'reviewer-1', worktree: true }])).toThrow(/retire it if it is running, remove it, and add it again/);
     expect(() => amendCharter(structuredClone(charter), roster(), [{ op: 'replace', id: 'coder-1', model: 'x' }])).toThrow('Use change to set its model, then launch_member');
-    charter.members.find(m => m.id === 'coder-1')!.state = 'active';
+    charter.members.find(m => m.label === 'coder-1')!.state = 'active';
     expect(() => amendCharter(structuredClone(charter), roster(), [{ op: 'replace', id: 'coder-1', model: 'x' }])).toThrow('Start it with launch_member');
   });
 
   test('replace swaps the model of a member that has an agent, switching the agent when the model needs it, and queues the restart', () => {
     const charter = charterOf();
-    charter.members.find(m => m.id === 'reviewer-1')!.provider = 'claude';
+    charter.members.find(m => m.label === 'reviewer-1')!.provider = 'claude';
     const out = amendCharter(charter, roster('reviewer-1'), [{ op: 'replace', id: 'reviewer-1', model: 'openai/gpt-5.6' }]);
     expect(out.replace).toEqual(['reviewer-1']);
-    expect(charter.members.find(m => m.id === 'reviewer-1')).toMatchObject({ model: 'openai/gpt-5.6', provider: 'opencode' });
+    expect(charter.members.find(m => m.label === 'reviewer-1')).toMatchObject({ model: 'openai/gpt-5.6', provider: 'opencode' });
     expect(out.summary[0]).toContain('→ openai/gpt-5.6');
     expect(() => amendCharter(charter, roster(), [{ op: 'replace', id: 'reviewer-1', model: 'x' }])).toThrow('no agent on the team');
     expect(() => amendCharter(charter, roster('reviewer-1'), [{ op: 'replace', id: 'reviewer-1', worktree: true }])).toThrow('worktree stays');
@@ -130,7 +130,7 @@ describe('amend_team', () => {
       { label: 'orchestrator', serverId: 'srv_1', agentId: 'o1', provider: 'opencode', addedAt: 'now' },
       { label: 'reviewer', serverId: 'srv_1', agentId: 'r1', provider: 'opencode', addedAt: 'now' },
     ],
-    charter: (() => { const c = { ...charterOf('solo-review.md'), approvedBy: 'm-approved', ...extra }; c.members.find(m => m.id === 'reviewer')!.state = 'active'; return c; })(),
+    charter: (() => { const c = { ...charterOf('solo-review.md'), approvedBy: 'm-approved', ...extra }; c.members.find(m => m.label === 'reviewer')!.state = 'active'; return c; })(),
   });
 
   beforeEach(() => {
@@ -150,7 +150,7 @@ describe('amend_team', () => {
     const paseo = fakePaseo('srv_1');
     paseo.addAgent('o1').timeline = conversation;
     const label = options.label ?? 'orchestrator';
-    return tool.execute({ changes, ...(options.why ? { why: options.why } : {}) } as never, { agent: hookAgent({ id: label === 'orchestrator' ? 'o1' : 'r1', metadata: { team: { project: 'Big change', label } } }), paseo: paseo.api, signal: new AbortController().signal });
+    return tool.execute({ changes, ...(options.why ? { why: options.why } : {}) } as never, { agent: hookAgent({ id: label === 'orchestrator' ? 'o1' : 'r1', metadata: { team: { id: 'Big change', label } } }), paseo: paseo.api, signal: new AbortController().signal });
   };
   const charter = () => store.get('big-change')!.charter!;
   const approved = [{ type: 'user_message', text: 'Start solo-review', messageId: 'm-approved' }];
@@ -160,7 +160,7 @@ describe('amend_team', () => {
     expect(result.isError).toBeUndefined();
     expect(result.text).toContain('Launch communicator now with launch_member');
     expect(ids(charter())).toEqual(['coder', 'reviewer', 'communicator']);
-    expect(charter().members.find(m => m.id === 'reviewer')!.state).toBe('active');
+    expect(charter().members.find(m => m.label === 'reviewer')!.state).toBe('active');
     expect(charter().approvedBy).toBe('m-2');
     expect(charter().changes!.at(-1)).toContain('added communicator');
     expect(charter().changes!.at(-1)).toContain('on the user\'s own request (message m-2)');
@@ -201,22 +201,22 @@ describe('amend_team', () => {
     expect(result.isError).toBeUndefined();
     expect(replaced).toEqual([{ label: 'reviewer', why: expect.stringContaining('reviewer stopped responding'), origin: 'user' }]);
     expect(result.text).toContain('reviewer was replaced with a new worker');
-    expect(charter().members.find(m => m.id === 'reviewer')).toMatchObject({ model: 'openai/gpt-5.6', provider: 'opencode' });
+    expect(charter().members.find(m => m.label === 'reviewer')).toMatchObject({ model: 'openai/gpt-5.6', provider: 'opencode' });
     expect(ids(charter())).toEqual(['coder', 'reviewer']);
   });
 
   test('agent, the old name of provider, still sets the provider', async () => {
     const result = await call([{ op: 'replace', id: 'reviewer', model: 'claude-opus-4-5', agent: 'claude' } as never], [...approved, { type: 'user_message', text: 'Replace the reviewer with a claude-opus-4-5 one', messageId: 'm-2' }]);
     expect(result.isError).toBeUndefined();
-    expect(charter().members.find(m => m.id === 'reviewer')).toMatchObject({ model: 'claude-opus-4-5', provider: 'claude' });
-    expect(charter().members.find(m => m.id === 'reviewer')).not.toHaveProperty('agent');
+    expect(charter().members.find(m => m.label === 'reviewer')).toMatchObject({ model: 'claude-opus-4-5', provider: 'claude' });
+    expect(charter().members.find(m => m.label === 'reviewer')).not.toHaveProperty('agent');
   });
 
   describe('without the user: only a recovery the plugin verified', () => {
     const refused = (result: { isError?: boolean; text?: string }) => expect(result).toMatchObject({ isError: true, text: expect.stringContaining('Not amended') });
     const rejected = (result: { isError?: boolean; text?: string }) => expect(result.isError).toBe(true);
     const swap: Change = { op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' };
-    const failedStart = () => store.update('big-change', t => { t.charter!.members.find(m => m.id === 'coder')!.startFailure = { model: 'openai/bad', reason: 'ProviderModelNotFoundError', at: 'now' }; });
+    const failedStart = () => store.update('big-change', t => { t.charter!.members.find(m => m.label === 'coder')!.startFailure = { model: 'openai/bad', reason: 'ProviderModelNotFoundError', at: 'now' }; });
 
     test('a member whose agent the plugin finds dead is replaced with a new model; recorded, and the user\'s approval is untouched', async () => {
       const result = await call([swap], approved, { verify: 'its agent is closed', why: 'reviewer stopped' });
@@ -232,8 +232,8 @@ describe('amend_team', () => {
       failedStart();
       const result = await call([{ op: 'change', id: 'coder', model: 'openai/gpt-5.6' }], approved);
       expect(result.isError).toBeUndefined();
-      expect(charter().members.find(m => m.id === 'coder')).toMatchObject({ model: 'openai/gpt-5.6' });
-      expect(charter().members.find(m => m.id === 'coder')!.startFailure).toBeUndefined();
+      expect(charter().members.find(m => m.label === 'coder')).toMatchObject({ model: 'openai/gpt-5.6' });
+      expect(charter().members.find(m => m.label === 'coder')!.startFailure).toBeUndefined();
       expect(charter().changes!.at(-1)).toContain('coder did not start: ProviderModelNotFoundError');
       refused(await call([{ op: 'change', id: 'coder', model: 'openai/gpt-5.7' }], approved));
     });
@@ -275,7 +275,7 @@ describe('amend_team', () => {
     });
 
     test('a retired member is not replaced without the user: retired is not a failure', async () => {
-      store.update('big-change', t => { t.members = t.members.filter(m => m.label !== 'reviewer'); t.charter!.members.find(m => m.id === 'reviewer')!.state = 'retired'; });
+      store.update('big-change', t => { t.members = t.members.filter(m => m.label !== 'reviewer'); t.charter!.members.find(m => m.label === 'reviewer')!.state = 'retired'; });
       refused(await call([swap], approved, { verify: 'its agent is closed' }));
       expect(replaced).toEqual([]);
     });
@@ -291,9 +291,9 @@ describe('amend_team', () => {
     const tool = amendTeamTool(store, { replace: async () => { throw new Error('openai/gpt-5.6 is not a model'); } });
     const paseo = fakePaseo('srv_1');
     paseo.addAgent('o1').timeline = [...approved, { type: 'user_message', text: 'Replace reviewer with a gpt 5.6 one', messageId: 'm-2' }];
-    const result = await tool.execute({ changes: [{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }] } as never, { agent: hookAgent({ id: 'o1', metadata: { team: { project: 'Big change', label: 'orchestrator' } } }), paseo: paseo.api, signal: new AbortController().signal });
+    const result = await tool.execute({ changes: [{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }] } as never, { agent: hookAgent({ id: 'o1', metadata: { team: { id: 'Big change', label: 'orchestrator' } } }), paseo: paseo.api, signal: new AbortController().signal });
     expect(result.text).toContain('reviewer could not be replaced: openai/gpt-5.6 is not a model');
-    expect(charter().members.find(m => m.id === 'reviewer')!.model).toBe('openai/gpt-5.6');
+    expect(charter().members.find(m => m.label === 'reviewer')!.model).toBe('openai/gpt-5.6');
   });
 
   test('a change that cannot be made is refused before the user is involved, and nothing is recorded', async () => {

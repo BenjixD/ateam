@@ -23,48 +23,48 @@ const worktreeFor = (label: string) => {
 
 describe('worktree naming', () => {
   test('feat/<label> on a worktree called <label>, from the HEAD of the directory', async () => {
-    const plan = await planWorktree({ directory: r.repo, label: 'Coder 1', project: 'Big change' });
+    const plan = await planWorktree({ directory: r.repo, label: 'Coder 1', teamName: 'Big change' });
     expect(plan).toMatchObject({ repo: r.repo, slug: 'coder-1', branch: 'feat/coder-1', existing: false, base: git(r.repo, 'rev-parse', 'HEAD').trim() });
   });
 
-  test('a taken branch or worktree name moves on to <project>-<label>; a branch is never silently reused', async () => {
+  test('a taken branch or worktree name moves on to <team>-<label>; a branch is never silently reused', async () => {
     git(r.repo, 'branch', 'feat/coder');
-    expect(await planWorktree({ directory: r.repo, label: 'coder', project: 'Big change' })).toMatchObject({ slug: 'big-change-coder', branch: 'feat/big-change-coder' });
+    expect(await planWorktree({ directory: r.repo, label: 'coder', teamName: 'Big change' })).toMatchObject({ slug: 'big-change-coder', branch: 'feat/big-change-coder' });
     git(r.repo, 'worktree', 'add', '-b', 'other', join(r.worktrees, 'reviewer'));
-    expect(await planWorktree({ directory: r.repo, label: 'reviewer', project: 'Big change' })).toMatchObject({ slug: 'big-change-reviewer', branch: 'feat/big-change-reviewer' });
+    expect(await planWorktree({ directory: r.repo, label: 'reviewer', teamName: 'Big change' })).toMatchObject({ slug: 'big-change-reviewer', branch: 'feat/big-change-reviewer' });
   });
 
   test('fails with the reasons when every name is taken', async () => {
     git(r.repo, 'branch', 'feat/coder');
     git(r.repo, 'branch', 'feat/big-change-coder');
-    await expect(planWorktree({ directory: r.repo, label: 'coder', project: 'Big change' })).rejects.toThrow(/branch feat\/coder exists; branch feat\/big-change-coder exists/);
+    await expect(planWorktree({ directory: r.repo, label: 'coder', teamName: 'Big change' })).rejects.toThrow(/branch feat\/coder exists; branch feat\/big-change-coder exists/);
   });
 
   test('a member coming back checks out its own branch, which must exist and be free', async () => {
     git(r.repo, 'branch', 'feat/coder');
-    expect(await planWorktree({ directory: r.repo, label: 'coder', project: 'p', branch: 'feat/coder' })).toMatchObject({ slug: 'coder', branch: 'feat/coder', existing: true });
-    await expect(planWorktree({ directory: r.repo, label: 'coder', project: 'p', branch: 'feat/gone' })).rejects.toThrow(/feat\/gone of coder is gone/);
+    expect(await planWorktree({ directory: r.repo, label: 'coder', teamName: 'p', branch: 'feat/coder' })).toMatchObject({ slug: 'coder', branch: 'feat/coder', existing: true });
+    await expect(planWorktree({ directory: r.repo, label: 'coder', teamName: 'p', branch: 'feat/gone' })).rejects.toThrow(/feat\/gone of coder is gone/);
     git(r.repo, 'worktree', 'add', join(r.worktrees, 'coder'), 'feat/coder');
-    await expect(planWorktree({ directory: r.repo, label: 'coder', project: 'p', branch: 'feat/coder' })).rejects.toThrow(/already checked out/);
+    await expect(planWorktree({ directory: r.repo, label: 'coder', teamName: 'p', branch: 'feat/coder' })).rejects.toThrow(/already checked out/);
   });
 
   test('fails for a directory that is not a git repository, a missing one, and a bare repository', async () => {
     const plain = join(root, 'plain');
     mkdirSync(plain);
-    await expect(planWorktree({ directory: plain, label: 'a', project: 'p' })).rejects.toThrow(/not in a git repository/);
-    await expect(planWorktree({ directory: join(root, 'nope'), label: 'a', project: 'p' })).rejects.toThrow(/does not exist/);
-    await expect(planWorktree({ directory: r.origin, label: 'a', project: 'p' })).rejects.toThrow(/bare repository|not in a git repository/);
+    await expect(planWorktree({ directory: plain, label: 'a', teamName: 'p' })).rejects.toThrow(/not in a git repository/);
+    await expect(planWorktree({ directory: join(root, 'nope'), label: 'a', teamName: 'p' })).rejects.toThrow(/does not exist/);
+    await expect(planWorktree({ directory: r.origin, label: 'a', teamName: 'p' })).rejects.toThrow(/bare repository|not in a git repository/);
   });
 
   test('createMemberWorktree asks Paseo for a worktree workspace with the plan, and marks it as the team\'s', async () => {
     const paseo = fakePaseo();
     paseo.worktreeRoot = r.worktrees;
-    const plan = await planWorktree({ directory: r.repo, label: 'coder', project: 'Big change' });
-    const info = await createMemberWorktree(paseo.api, plan, { project: 'Big change', label: 'coder', directory: r.repo });
+    const plan = await planWorktree({ directory: r.repo, label: 'coder', teamName: 'Big change' });
+    const info = await createMemberWorktree(paseo.api, plan, { teamId: 'big-change', teamName: 'Big change', label: 'coder', directory: r.repo });
     expect(info).toMatchObject({ path: realPath(join(r.worktrees, 'coder')), branch: 'feat/coder', repo: r.repo, workspaceId: 'wks_1' });
     expect(paseo.calls.workspaceCreate[0]).toMatchObject({
       source: { kind: 'worktree', cwd: r.repo, action: 'branch-off', refName: plan.base, branchName: 'feat/coder', worktreeSlug: 'coder' },
-      metadata: { team: { project: 'Big change', worktree: { label: 'coder', branch: 'feat/coder', repo: r.repo } } },
+      metadata: { team: { id: 'big-change', worktree: { label: 'coder', branch: 'feat/coder', repo: r.repo } } },
     });
     expect(git(info.path, 'branch', '--show-current').trim()).toBe('feat/coder');
   });

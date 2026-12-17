@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { applyProjectUpdate, emptyProject, projectSummary, renderProjectFile } from '../../server/projects';
-import type { Team } from '../../server/projects';
+import { applyProjectUpdate, emptyProject, projectSummary, renderProjectFile } from '../../server/model';
+import type { Team } from '../../server/model';
 
 const AT = '2026-12-17T10:00:00Z';
 

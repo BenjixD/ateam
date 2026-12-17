@@ -7,7 +7,7 @@ import { parseTemplate } from '../../server/teams/format';
 import { explicitRequest } from '../../server/team/explicit';
 import { TeamStore } from '../../server/team/store';
 import { approveTeamTool } from '../../server/team/tools';
-import type { Team } from '../../server/projects';
+import type { Team } from '../../server/model';
 import { fakePaseo, hookAgent } from '../helpers/fakes';
 
 const NAMES = ['feature-team', 'full-team', 'research-pair', 'solo-review'];
@@ -105,7 +105,7 @@ describe('approve_team on an explicit request', () => {
     const tool = approveTeamTool(store, async () => templates, () => new Date('2026-12-14T10:00:00Z'), undefined, async () => implied);
     const paseo = fakePaseo('srv_1');
     paseo.addAgent('o1').timeline = conversation;
-    return tool.execute({ template }, { agent: hookAgent({ id: 'o1', metadata: { team: { project: 'Big change', label: 'orchestrator' } } }), paseo: paseo.api, signal: new AbortController().signal });
+    return tool.execute({ template }, { agent: hookAgent({ id: 'o1', metadata: { team: { id: 'Big change', label: 'orchestrator' } } }), paseo: paseo.api, signal: new AbortController().signal });
   };
   const adopt = (extra: object = {}) => store.update('big-change', t => { t.orchestrator = { sessionId: 'ses_o1', agentId: 'o1', serverId: 'srv_1', adoptedAt: 'x', boundarySeq: 1, ...extra }; });
 

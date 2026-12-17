@@ -1,12 +1,12 @@
 // Names a member's worktree and branch, and finds what a new one starts from: `feat/<label>` on a worktree called `<label>`,
-// or `feat/<project>-<label>` on `<project>-<label>` when those are taken. Ported from iterm-mcp's worktrees/prepare.ts;
+// or `feat/<team>-<label>` on `<team>-<label>` when those are taken. Ported from iterm-mcp's worktrees/prepare.ts;
 // Paseo makes the worktree itself (`createMemberWorktree`), so this only decides, and checks, what to ask it for.
 import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import type { PaseoApi } from '@getpaseo/client';
 import type { JsonValue } from '@getpaseo/protocol/agent-types';
 import { expandHome, slugify } from '../shared';
-import type { WorktreeInfo } from '../projects';
+import type { WorktreeInfo } from '../model';
 import { type Git, listWorktrees, realPath, runGit } from './git';
 
 export interface WorktreePlan {
@@ -24,7 +24,8 @@ export interface PlanInput {
   /** The team's directory: the repository the worktree is made from. */
   directory: string;
   label: string;
-  project: string;
+  /** The team's name: a second worktree and branch name is made from it. */
+  teamName: string;
   /** A retired member coming back: its branch is checked out again, never a new one. */
   branch?: string;
 }
@@ -33,7 +34,7 @@ const firstGitLine = (text: string | undefined): string => (text ?? '').split('\
 
 /**
  * Decides the worktree for `label`. A new worktree starts from the HEAD of `directory`. A branch is never silently
- * reused: if `feat/<label>` (or its path) exists, `feat/<project>-<label>` is tried, and if that is taken too the launch
+ * reused: if `feat/<label>` (or its path) exists, `feat/<team>-<label>` is tried, and if that is taken too the launch
  * fails. Only a member coming back (`branch`) checks out an existing branch. Throws, with the reason, when `directory`
  * is not in a git repository (or in a bare one), or when every name is taken.
  */
@@ -57,8 +58,8 @@ export async function planWorktree(input: PlanInput, git: Git = runGit): Promise
   const inUse = (slug: string) => listed.worktrees.some(item => !item.main && basename(item.path) === slug);
   const branchExists = async (branch: string): Promise<boolean> => (await git(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`])).ok;
 
-  const project = slugify(input.project);
-  const names = [{ slug: label, branch: `feat/${label}` }, ...(project ? [{ slug: `${project}-${label}`, branch: `feat/${project}-${label}` }] : [])];
+  const team = slugify(input.teamName);
+  const names = [{ slug: label, branch: `feat/${label}` }, ...(team ? [{ slug: `${team}-${label}`, branch: `feat/${team}-${label}` }] : [])];
   const reasons: string[] = [];
   if (input.branch) {
     if (!(await branchExists(input.branch))) throw new Error(`Branch ${input.branch} of ${label} is gone, so its worktree cannot come back.`);
@@ -73,7 +74,7 @@ export async function planWorktree(input: PlanInput, git: Git = runGit): Promise
     if (await branchExists(name.branch)) { reasons.push(`branch ${name.branch} exists`); continue; }
     return { repo, base, ...name, existing: false };
   }
-  throw new Error(`No worktree for ${label}: ${reasons.join('; ')}.${project ? '' : ' (Without a project name there is no second name to try.)'} Use another label, or remove what is in the way.`);
+  throw new Error(`No worktree for ${label}: ${reasons.join('; ')}.${team ? '' : ' (Without a team name there is no second name to try.)'} Use another label, or remove what is in the way.`);
 }
 
 /**
@@ -96,14 +97,14 @@ export function explainWorktreeError(error: unknown, source: string, teamDirecto
  * What would stop a worktree member of the charter from launching, one line each: run it before the charter is recorded, so a
  * wrong repository is found while the user is still being asked, not at the launch after their yes. Empty: all can launch.
  */
-export async function worktreeProblems(charter: { repo?: string; members: Array<{ id: string; repo?: string; worktree: boolean; host?: string }> }, input: { teamDirectory: string; project: string }, git: Git = runGit): Promise<string[]> {
+export async function worktreeProblems(charter: { repo?: string; members: Array<{ label: string; repo?: string; worktree: boolean; host?: string }> }, input: { teamDirectory: string; teamName: string }, git: Git = runGit): Promise<string[]> {
   const problems: string[] = [];
   for (const member of charter.members.filter(m => m.worktree && !m.host)) {
     const source = worktreeSource(member, charter, input.teamDirectory);
     try {
-      await planWorktree({ directory: source, label: member.id, project: input.project }, git);
+      await planWorktree({ directory: source, label: member.label, teamName: input.teamName }, git);
     } catch (error) {
-      problems.push(`${member.id}: ${explainWorktreeError(error, source, input.teamDirectory, member.id).message}`);
+      problems.push(`${member.label}: ${explainWorktreeError(error, source, input.teamDirectory, member.label).message}`);
     }
   }
   return problems;
@@ -111,16 +112,16 @@ export async function worktreeProblems(charter: { repo?: string; members: Array<
 
 /**
  * The member's worktree as a Paseo workspace: a new branch off the base, or an existing branch checked out. The workspace
- * carries `metadata.team` (project, plus the label and branch), so an agent created in it joins the team like any agent in
+ * carries `metadata.team` (the team id, plus the label and branch), so an agent created in it joins the team like any agent in
  * the team's workspace, and `onCreateAfter` finds its worktree there.
  */
-export async function createMemberWorktree(paseo: PaseoApi, plan: WorktreePlan, input: { project: string; label: string; directory: string }): Promise<WorktreeInfo> {
-  const metadata: Record<string, JsonValue> = { team: { project: input.project, worktree: { label: input.label, branch: plan.branch, repo: plan.repo } } };
+export async function createMemberWorktree(paseo: PaseoApi, plan: WorktreePlan, input: { teamId: string; teamName: string; label: string; directory: string }): Promise<WorktreeInfo> {
+  const metadata: Record<string, JsonValue> = { team: { id: input.teamId, worktree: { label: input.label, branch: plan.branch, repo: plan.repo } } };
   const workspace = await paseo.workspaces.create({
     source: plan.existing
       ? { kind: 'worktree', cwd: plan.repo, action: 'checkout', refName: plan.branch, worktreeSlug: plan.slug }
       : { kind: 'worktree', cwd: plan.repo, action: 'branch-off', refName: plan.base, branchName: plan.branch, worktreeSlug: plan.slug },
-    title: `${input.project}: ${input.label}`,
+    title: `${input.teamName}: ${input.label}`,
     metadata,
   } as Parameters<PaseoApi['workspaces']['create']>[0]);
   await workspace.refresh();

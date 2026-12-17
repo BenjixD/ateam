@@ -142,7 +142,7 @@ describe('adopt', () => {
     expect(team.orchestrator).toEqual({ sessionId: SES, agentId: 'ag_1', serverId: 'srv_1', adoptedAt: '2026-12-15T00:00:00.000Z', boundarySeq: 7 });
     expect(team.directory).toBe(project);
     expect(team.members.map(m => m.label)).toEqual(['orchestrator']);
-    expect(paseo.agents.get('ag_1')!.metadata).toEqual({ team: expect.objectContaining({ project: ID, label: 'orchestrator' }) });
+    expect(paseo.agents.get('ag_1')!.metadata).toEqual({ team: expect.objectContaining({ id: ID, label: 'orchestrator' }) });
     expect(paseo.agents.get('ag_1')!.labels).toEqual({ 'agent-teams.team': ID, 'agent-teams.role': 'orchestrator', [LABEL_NONCE]: expect.stringMatching(/^[0-9a-f]{48}$/) });
     expect(readRequest(store, ID)?.nonce).toBeUndefined();
     expect(paseo.calls.filter(c => c.startsWith('reload'))).toEqual([]);

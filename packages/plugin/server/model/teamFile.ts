@@ -26,8 +26,8 @@ function rosterRow(member: RosterMember, charter?: Charter): string {
 function unseatedRows(team: Team): string[] {
   const seated = new Set(team.members.map(member => member.label));
   const charter = team.charter;
-  return (charter?.members ?? []).filter(member => !seated.has(member.id)).map(member =>
-    `| ${cell(member.id)} | ${cell(member.role)} | ${cell(member.model)} | ${member.state} | ${describeRetire(retireOf(charter!, member.id))} | ${describeLinks(charter!, member.id)} | ${cell(member.provider)} | ${member.serverId && member.agentId ? cell(`${member.serverId}/${member.agentId}`) : '—'} | — |`);
+  return (charter?.members ?? []).filter(member => !seated.has(member.label)).map(member =>
+    `| ${cell(member.label)} | ${cell(member.role)} | ${cell(member.model)} | ${member.state} | ${describeRetire(retireOf(charter!, member.label))} | ${describeLinks(charter!, member.label)} | ${cell(member.provider)} | ${member.serverId && member.agentId ? cell(`${member.serverId}/${member.agentId}`) : '—'} | — |`);
 }
 
 /** Who runs on another host, who works in their own worktree, and who retired (and can be resumed): what the roster table has no column for. */
@@ -37,7 +37,7 @@ function workspaceLines(team: Team): string[] {
     ...team.members.filter(m => m.worktree).map(m => `- ${m.label}: worktree ${m.worktree!.path}, branch ${m.worktree!.branch}`),
     ...(team.charter?.members ?? []).filter(m => m.state === 'retired').map(m => {
       const resume = m.resume;
-      return `- ${m.id}: retired${resume ? ` ${resume.retiredAt.slice(0, 16).replace('T', ' ')}` : ''}${resume?.summary ? `: ${resume.summary}` : ''}${resume?.branch ? ` (branch ${resume.branch})` : ''}; the orchestrator can resume it`;
+      return `- ${m.label}: retired${resume ? ` ${resume.retiredAt.slice(0, 16).replace('T', ' ')}` : ''}${resume?.summary ? `: ${resume.summary}` : ''}${resume?.branch ? ` (branch ${resume.branch})` : ''}; the orchestrator can resume it`;
     }),
   ];
   return lines.length ? ['## Worktrees and retired members', '', ...lines, ''] : [];

@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { adoptTeam } from '../../server/adopt/adopt';
 import { teamIdForSession } from '../../server/adopt/ids';
 import { teamOf } from '../../server/adopt/state';
-import { orchestratorOf } from '../../server/projects';
+import { orchestratorOf } from '../../server/model';
 import { projectDir } from '../../server/shared';
 import { TaskService, TaskStore } from '../../server/tasks';
 import { NoticeBox } from '../../server/tasks/NoticeBox';
@@ -58,7 +58,7 @@ beforeEach(async () => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const adopted = () => teamOf(store, ID)!;
-const meta = (label: string) => ({ team: { project: ID, label } });
+const meta = (label: string) => ({ team: { id: ID, label } });
 const context = (agent: ReturnType<typeof hookAgent>): AgentToolContext => ({ agent, paseo: paseo.api, signal: new AbortController().signal });
 const user = () => hookAgent({ id: AGENT, metadata: {} });
 const forged = (id = 'evil', label = 'orchestrator') => hookAgent({ id, metadata: meta(label) });

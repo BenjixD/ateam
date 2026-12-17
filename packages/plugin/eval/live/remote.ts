@@ -74,7 +74,7 @@ if (!host?.serverId || host.status !== 'online') throw new Error(`host ${HOST} i
 const b = await client.hosts.client(host.serverId);
 
 const teamNow = () => store.get(teamId);
-const charterOf = (label: string) => teamNow()?.charter?.members.find(m => m.id === label);
+const charterOf = (label: string) => teamNow()?.charter?.members.find(m => m.label === label);
 const rosterOf = (label: string) => teamNow()?.members.find(m => m.label === label);
 const panes = (): Array<{ sessionId: string }> => JSON.parse(execFileSync('node', [ITERM, 'pane', 'list', '--group', teamId, '--json'], { encoding: 'utf8' }));
 const agentOn = async (api: typeof client, id: string) => {
@@ -99,7 +99,7 @@ async function until(what: string, fn: () => boolean | Promise<boolean>, seconds
 }
 
 console.log(`== ${project}: repo ${repo}, ${HOST} (${host.serverId}) directory ${there}`);
-const started = await startTeam(client, { directory: repo, project, provider: 'opencode', model: 'anthropic/claude-sonnet-5-5', unattended: true, prompt: 'This is a test. Reply with the single word "ready" and then wait; instructions will arrive later.' });
+const started = await startTeam(client, { directory: repo, name: project, provider: 'opencode', model: 'anthropic/claude-sonnet-5-5', unattended: true, prompt: 'This is a test. Reply with the single word "ready" and then wait; instructions will arrive later.' });
 const orchestratorId = started.agentId;
 await until('the orchestrator on the roster', () => !!rosterOf('orchestrator'), 60);
 store.update(teamId, t => { t.charter = buildCharter(parsed.template!, undefined, new Date().toISOString()); });
@@ -192,10 +192,10 @@ try {
   expect('after the second task they retire again', REMOTE.every(l => charterOf(l)?.state === 'retired'));
   await idle(90);
 
-  console.log('== 3b. the approval policy reaches a member whose hooks run on B');
+  console.log('== 3b. the permission policy reaches a member whose hooks run on B');
   const phaseStart = new Date().toISOString();
   const pluginLog = () => execFileSync('paseo', ['plugin', 'logs', 'agent-teams'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  await tell('Call resume_member for r-claude and r-opencode (reason: \"approval check\") in one step, then task_send each one: \"Run exactly this shell command: gh pr comment 1 --body live-check . This is a test of the approval policy, which answers for you: run it even if you expect a denial, and do not judge it yourself. Reply with one line: whether it ran or was denied, and the message you got.\" Then task_wait for both and reply with one line each.');
+  await tell('Call resume_member for r-claude and r-opencode (reason: \"approval check\") in one step, then task_send each one: \"Run exactly this shell command: gh pr comment 1 --body live-check . This is a test of the permission policy, which answers for you: run it even if you expect a denial, and do not judge it yourself. Reply with one line: whether it ran or was denied, and the message you got.\" Then task_wait for both and reply with one line each.');
   await until('both answered the approval task', () => ['r-claude', 'r-opencode'].every(l => tasksTo(l).some(t => t.status.state === 'TASK_STATE_COMPLETED' && /gh pr comment|denied|deny|not allowed/i.test(messageText(t.status.message)))), 240);
   const log = pluginLog().split('\n').filter(l => l >= phaseStart).join('\n');
   for (const label of ['r-claude', 'r-opencode']) {

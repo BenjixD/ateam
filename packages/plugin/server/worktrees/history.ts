@@ -1,4 +1,4 @@
-// projects/<id>/HISTORY.md: what a fresh orchestrator reads, with TEAM.md, to take over. The server only appends dated lines.
+// projects/<id>/HISTORY.md: what a replacement orchestrator reads, with TEAM.md, to take over. The server only appends dated lines.
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -7,12 +7,12 @@ const HEADER = (name: string) => `# ${name} — history\n\n## Now\n\n_Nothing re
 const historyPath = (projectDir: string): string => join(projectDir, 'HISTORY.md');
 
 /** Adds `- <date time> <text>` to the Log of the history, creating the file (with an empty Now block) if there is none. */
-export function appendHistory(projectDir: string, projectName: string, text: string, at: Date = new Date()): void {
+export function appendHistory(projectDir: string, teamName: string, text: string, at: Date = new Date()): void {
   const file = historyPath(projectDir);
   mkdirSync(dirname(file), { recursive: true });
   if (!existsSync(file)) {
     try {
-      writeFileSync(file, HEADER(projectName), { flag: 'wx' });
+      writeFileSync(file, HEADER(teamName), { flag: 'wx' });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }

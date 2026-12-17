@@ -2,7 +2,7 @@
 // The user and the orchestrator may change it, so no yes is asked for (unlike the charter, amend_team).
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
-import { applyProjectUpdate, emptyProject, renderProjectFile } from '../projects';
+import { applyProjectUpdate, emptyProject, renderProjectFile } from '../model';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { PROJECT_TOOL } from './prompt';
 import type { TeamStore } from './store';

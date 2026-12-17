@@ -7,7 +7,7 @@ import { TeamStore } from '../../server/team/store';
 import { readTeamMeta } from '../../server/team/meta';
 import { afterAdoption } from '../../server/team/confirm';
 import { approveTeamTool } from '../../server/team/tools';
-import type { Team } from '../../server/projects';
+import type { Team } from '../../server/model';
 import { fakePaseo, hookAgent } from '../helpers/fakes';
 
 let root: string;
@@ -55,8 +55,8 @@ describe('approve_team', () => {
     expect(result.text).toContain('Charter "solo-review" approved with 2 members: coder (active), reviewer (planned)');
     const charter = store.get('big-change')!.charter!;
     expect(charter).toMatchObject({ template: 'solo-review', approvedAt: '2026-12-14T10:00:00.000Z' });
-    expect(charter.members.find(m => m.id === 'coder')).toMatchObject({ state: 'active', serverId: 'srv_1', agentId: 'c1' });
-    expect(charter.members.map(m => m.id)).not.toContain('orchestrator');
+    expect(charter.members.find(m => m.label === 'coder')).toMatchObject({ state: 'active', serverId: 'srv_1', agentId: 'c1' });
+    expect(charter.members.map(m => m.label)).not.toContain('orchestrator');
   });
 
   test('two overlapping approvals record one charter, once', async () => {
@@ -150,8 +150,8 @@ describe('approve_team', () => {
     });
 
     test('unattended is only set by `team start`: the orchestrator cannot give it to itself', () => {
-      expect(readTeamMeta({ team: { project: 'p', label: 'x', unattended: 'yes' } })?.unattended).toBeUndefined();
-      expect(readTeamMeta({ team: { project: 'p', label: 'x', unattended: true } })?.unattended).toBe(true);
+      expect(readTeamMeta({ team: { id: 'p', label: 'x', unattended: 'yes' } })?.unattended).toBeUndefined();
+      expect(readTeamMeta({ team: { id: 'p', label: 'x', unattended: true } })?.unattended).toBe(true);
     });
   });
 });

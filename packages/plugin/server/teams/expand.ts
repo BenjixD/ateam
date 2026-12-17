@@ -1,6 +1,6 @@
 // Fills a member launch entry from the charter member it names.
 import { readTextFile } from '../shared';
-import { type Provider, type ApprovalMode, type Charter, destinationsBrief, type ResumeInfo, type RoleKind, WORKERS_DONT_ORCHESTRATE } from '../projects';
+import { type Provider, type ApprovalMode, type Charter, destinationsBrief, type ResumeInfo, type RoleKind, WORKERS_DONT_ORCHESTRATE } from '../model';
 
 /** The fields of a launch entry that the team decides. */
 interface MemberSpec {
@@ -8,7 +8,7 @@ interface MemberSpec {
   member?: string;
   /** Wants its own git worktree. */
   worktree?: boolean;
-  projectId?: string;
+  teamId?: string;
   label?: string;
   role?: string;
   roleKind?: RoleKind;
@@ -31,11 +31,11 @@ export function expandMember<T extends MemberSpec>(entry: T, team?: { charter?: 
   const charter = team?.charter;
   if (!entry.member) return charter ? { ...entry, approval: entry.approval ?? charter.approval } : entry;
   if (!charter) throw new Error(`member "${entry.member}" needs a team with an approved charter.`);
-  const member = charter.members.find(m => m.id === entry.member);
-  if (!member) throw new Error(`Unknown team member "${entry.member}". The team ${charter.template} has: ${charter.members.map(m => m.id).join(', ')}.`);
+  const member = charter.members.find(m => m.label === entry.member);
+  if (!member) throw new Error(`Unknown team member "${entry.member}". The team ${charter.template} has: ${charter.members.map(m => m.label).join(', ')}.`);
 
   const resume = member.state === 'retired' ? member.resume : undefined;
-  const label = entry.label ?? member.id;
+  const label = entry.label ?? member.label;
   const role = entry.role ?? member.role;
   const expanded: T = {
     ...entry,
@@ -54,7 +54,7 @@ export function expandMember<T extends MemberSpec>(entry: T, team?: { charter?: 
     const given = entry.briefFile ? readTextFile(entry.briefFile, 'promptFile') : entry.brief?.trim();
     const parts = given
       ? [member.context, given]
-      : [`You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`, member.context];
+      : [`You are {{label}} on {{teamName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`, member.context];
     expanded.brief = [...parts, destinations].filter(Boolean).join('\n\n');
     expanded.briefFile = undefined;
   }

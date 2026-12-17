@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Task } from '../server/protocol';
 import type { LoggedEvent } from '../server/tasks/EventLog';
-import type { Team } from '../server/projects';
+import type { Team } from '../server/model';
 import type { AgentUsage } from './report';
 import type { TimelineItem } from './timeline';
 
@@ -33,7 +33,7 @@ export interface ReportedPlayer {
 }
 
 export interface RunResult {
-  projectId?: string;
+  teamId?: string;
   players?: ReportedPlayer[];
   notes?: string;
 }

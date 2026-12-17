@@ -4,23 +4,26 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { readTeamMeta, readWorkspaceTeam, teamMetaValue } from '../../server/team/meta';
 import { TeamStore } from '../../server/team/store';
-import type { Team } from '../../server/projects';
+import type { Team } from '../../server/model';
 
 describe('team metadata', () => {
   test('reads metadata.team and ignores anything malformed', () => {
-    expect(readTeamMeta({ team: { project: 'P', label: 'coder-1', paneSessionId: 'X' } })).toEqual({ project: 'P', label: 'coder-1', paneSessionId: 'X' });
-    expect(readTeamMeta({ team: { project: 'P', label: 'coder-1' } })).toEqual({ project: 'P', label: 'coder-1' });
-    for (const bad of [undefined, null, {}, { team: 'x' }, { team: [] }, { team: { project: 'P' } }, { team: { project: '', label: 'a' } }, { team: { project: 1, label: 'a' } }]) {
+    expect(readTeamMeta({ team: { id: 'P', label: 'coder-1', paneSessionId: 'X' } })).toEqual({ teamId: 'P', label: 'coder-1', paneSessionId: 'X' });
+    expect(readTeamMeta({ team: { id: 'P', label: 'coder-1' } })).toEqual({ teamId: 'P', label: 'coder-1' });
+    // Metadata written before the rename keyed the team as `project`.
+    expect(readTeamMeta({ team: { project: 'P', label: 'coder-1' } })).toEqual({ teamId: 'P', label: 'coder-1' });
+    for (const bad of [undefined, null, {}, { team: 'x' }, { team: [] }, { team: { id: 'P' } }, { team: { id: '', label: 'a' } }, { team: { id: 1, label: 'a' } }]) {
       expect(readTeamMeta(bad as never)).toBeUndefined();
     }
   });
 
   test('round-trips, leaving out an absent pane', () => {
-    expect(teamMetaValue({ project: 'P', label: 'a' })).toEqual({ project: 'P', label: 'a' });
-    expect(readTeamMeta({ team: teamMetaValue({ project: 'P', label: 'a', paneSessionId: 'Z' }) })).toMatchObject({ paneSessionId: 'Z' });
+    expect(teamMetaValue({ teamId: 'P', label: 'a' })).toEqual({ id: 'P', label: 'a' });
+    expect(readTeamMeta({ team: teamMetaValue({ teamId: 'P', label: 'a', paneSessionId: 'Z' }) })).toMatchObject({ paneSessionId: 'Z' });
   });
 
-  test('a workspace names its project', () => {
+  test('a workspace names its team', () => {
+    expect(readWorkspaceTeam({ team: { id: 'P' } })).toBe('P');
     expect(readWorkspaceTeam({ team: { project: 'P' } })).toBe('P');
     expect(readWorkspaceTeam({ team: {} })).toBeUndefined();
     expect(readWorkspaceTeam(undefined)).toBeUndefined();

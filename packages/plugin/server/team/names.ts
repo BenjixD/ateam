@@ -3,7 +3,7 @@
 // (whose title opencode's TUI shows as the iTerm pane's title); cosmetic, so nothing here ever throws.
 import type { PaseoApi } from '@getpaseo/client';
 import { execCommand } from '@getpaseo/plugin/server';
-import type { Team } from '../projects';
+import type { Team } from '../model';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { isOpencode } from './providers';
 

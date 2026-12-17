@@ -3,7 +3,7 @@ import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { ORCHESTRATOR_LABEL, truncate } from '../shared';
 import type { PaseoApi } from '@getpaseo/client';
-import type { Team } from '../projects';
+import type { Team } from '../model';
 import { buildCharter, markCharterMember } from '../teams';
 import { amendCharter, type Change, OPS } from '../teams/amend';
 import { basename } from 'node:path';
@@ -65,7 +65,7 @@ export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<st
           }
         });
         if (already) return { isError: true, text: `Team ${team.name} already has the charter "${already}".` };
-        const members = charter.members.map(member => `${member.id} (${member.state})`).join(', ');
+        const members = charter.members.map(member => `${member.label} (${member.state})`).join(', ');
         return { text: `Charter "${charter.template}" approved${byRequest ? ' on the user\'s own request' : ''} with ${charter.members.length} members: ${members}. TEAM.md: ${store.teamFilePath(id)}.${byRequest ? ' Launch the members now, then tell the user the team in one short table (member, role, model).' : ''}` };
       } catch (error) {
         return { isError: true, text: (error as Error).message };
@@ -75,7 +75,7 @@ export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<st
 }
 
 export interface AmendDeps {
-  /** Swaps a running member for a fresh worker with the charter's settings (Health.replaceNow). */
+  /** Replaces a running member's agent with a new one with the charter's settings (Health.replaceNow). */
   replace: (paseo: PaseoApi, team: Team, label: string, why: string, origin: ReplaceOrigin) => Promise<{ agentId: string; message: string }>;
   /** Why a member's agent is dead or silent, from the plugin's own look at it (Health.inspect); nothing when it is healthy or unknown. */
   verify?: (paseo: PaseoApi, team: Team, label: string) => Promise<string | undefined>;
@@ -99,7 +99,7 @@ const changeSchema = z.object({
   checks: z.array(z.string()).optional().describe('Member ids it reviews'),
   talksTo: z.array(z.string()).optional().describe('Member ids it may task_send directly'),
   start: z.enum(['now', 'on-demand']).optional(),
-  retire: z.enum(['close', 'keep']).optional(),
+  retire: z.enum(['auto', 'keep', 'close']).optional().describe('auto: retires on its own when done; keep: stays on call (close is the old name of auto)'),
   context: z.string().optional().describe('Text placed at the top of its brief'),
 });
 
@@ -117,7 +117,7 @@ async function recoveryProof(team: Team, changes: readonly Change[], deps: Amend
     if (change.op !== 'replace' && change.op !== 'change') return undefined;
     const settings = Object.entries(change).filter(([key, value]) => value !== undefined && key !== 'op' && key !== 'id');
     if (settings.length === 0 || settings.some(([key]) => key !== 'model' && key !== 'provider')) return undefined;
-    const member = team.charter.members.find(m => m.id === change.id);
+    const member = team.charter.members.find(m => m.label === change.id);
     if (!member) return undefined;
     if (team.members.some(m => m.label === change.id)) {
       if (change.op !== 'replace' || member.state !== 'active') return undefined;
@@ -136,7 +136,7 @@ async function recoveryProof(team: Team, changes: readonly Change[], deps: Amend
 }
 
 /**
- * The user's yes to a change of the approved team, recorded: members added, removed, changed, or swapped for a fresh worker. One yes,
+ * The user's yes to a change of the approved team, recorded: members added, removed, changed, or replaced with a new agent. One yes,
  * one message: the user's own explicit request for exactly these changes (`explicitAmendment`) or their yes to the orchestrator's
  * proposal of them, either one after the message that last approved the team or an amendment (`charter.approvedBy`). The team's approval
  * mode, outside posting and destinations are not part of it. Only a recovery the plugin has verified (`recoveryProof`) needs no yes.
@@ -146,7 +146,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
   return defineAgentTool({
     name: AMEND_TOOL,
     title: 'Amend the team',
-    description: 'Change the approved team: add a member (a communicator, another reviewer), remove one, change one that has not started, or replace one that has an agent with a fresh worker on a different model (a dead or silent member, or the user wants another model). Existing members, their tasks and worktrees are kept. All the changes of one request go in ONE call. Bringing back a member that is down needs no yes: replace a member whose agent the plugin finds dead or silent, or change the model of a member whose launch failed to start, giving only a new model or provider; the plugin checks it. Everything else (adding or removing a member, replacing a healthy or retired one, changing a role, its checks, who it talks to, its worktree or lifecycle) needs the user: if their own latest message already asks for exactly these changes (names the member or role and each model), call it at once and the plugin reads that message and approves it; otherwise put the change to the user in the conversation (name the members), end your turn, and call this after their yes. It refuses when neither happened, and says why. Then launch_member each added member and give it work.',
+    description: 'Change the approved team: add a member (a communicator, another reviewer), remove one, change one that has not started, or replace one that has an agent with a new agent on a different model (a dead or silent member, or the user wants another model). Existing members, their tasks and worktrees are kept. All the changes of one request go in ONE call. Bringing back a member that is down needs no yes: replace a member whose agent the plugin finds dead or silent, or change the model of a member whose launch failed to start, giving only a new model or provider; the plugin checks it. Everything else (adding or removing a member, replacing a healthy or retired one, changing a role, its checks, who it talks to, its worktree or lifecycle) needs the user: if their own latest message already asks for exactly these changes (names the member or role and each model), call it at once and the plugin reads that message and approves it; otherwise put the change to the user in the conversation (name the members), end your turn, and call this after their yes. It refuses when neither happened, and says why. Then launch_member each added member and give it work.',
     input: z.object({
       changes: z.array(changeSchema).min(1).describe('The changes, in order'),
       why: z.string().optional().describe('Why, in a few words: recorded with the change'),
@@ -162,7 +162,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
       try {
         // A dry run on a copy: nothing is asked of the user, or changed, for a change that cannot be made.
         amendCharter(structuredClone(team.charter), rosterOf(team), changes as Change[]);
-        const known = new Map(team.charter.members.map(m => [m.id, m.kind] as [string, string | undefined]));
+        const known = new Map(team.charter.members.map(m => [m.label, m.kind] as [string, string | undefined]));
         const unattended = team.orchestrator === undefined && readTeamMeta(agent.metadata)?.unattended;
         let anchor: string | undefined;
         let byRequest: { reply: string } | undefined;
@@ -194,7 +194,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
           }
           const record = `${result.summary.join('; ')}${byRequest ? ` on the user's own request (message ${anchor}): "${truncate(byRequest.reply.replace(/\s+/g, ' '), 120)}"` : anchor ? ` with the user's yes (message ${anchor})` : recovery ? ` by the orchestrator, recovery verified by the plugin (${recovery.join('; ')})` : ''}${why ? ` (${truncate(why, 80)})` : ''}`;
           for (const change of changes as Change[]) {
-            const member = copy.members.find(m => m.id === change.id);
+            const member = copy.members.find(m => m.label === change.id);
             if (member && (change.model !== undefined || change.provider !== undefined)) delete member.startFailure;
           }
           copy.changes = [...(copy.changes ?? []), record];

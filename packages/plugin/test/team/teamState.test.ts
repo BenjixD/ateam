@@ -36,7 +36,7 @@ afterEach(() => h?.cleanup());
 
 const snap = async () => state.snapshot(h.paseo.api, h.team());
 const view = async (label: string) => (await snap()).members.find(m => m.label === label)!;
-const orchestrator = hookAgent({ id: 'a-orchestrator', metadata: { team: { project: 'Guess', label: 'orchestrator' } } });
+const orchestrator = hookAgent({ id: 'a-orchestrator', metadata: { team: { id: 'Guess', label: 'orchestrator' } } });
 const context = (agent = orchestrator): AgentToolContext => ({ agent, paseo: h.paseo.api, signal: new AbortController().signal });
 
 describe('what the orchestrator records', () => {
@@ -73,7 +73,7 @@ describe('what the orchestrator records', () => {
 describe('the snapshot', () => {
   test('a member shows its agent status, task and state, worktree, branch, PR from its task and last activity', async () => {
     const [{ taskId }] = (await h.call('orchestrator', 'task_send', { to: 'coder', message: 'Build the team state\nwith details' })).json;
-    h.service.turnBefore({ id: 'a-coder', metadata: { team: { project: 'Guess', label: 'coder' } } });
+    h.service.turnBefore({ id: 'a-coder', metadata: { team: { id: 'Guess', label: 'coder' } } });
     await h.call('coder', 'task_update', { taskId, state: 'working', message: 'on it', artifacts: [{ name: 'pr', url: PR }] });
     h.paseo.agents.get('a-coder')!.status = 'running';
     expect(await view('coder')).toMatchObject({
@@ -93,8 +93,8 @@ describe('the snapshot', () => {
     expect((await view('coder')).pr).toBe('https://github.com/o/r/pull/99');
     const team = h.team();
     team.members = team.members.filter(m => m.label !== 'reviewer');
-    team.charter!.members.find(m => m.id === 'reviewer')!.state = 'retired';
-    team.charter!.members.find(m => m.id === 'reviewer')!.checkout = { path: '/wt/rev', branch: 'rev/x', repo: '/repo' };
+    team.charter!.members.find(m => m.label === 'reviewer')!.state = 'retired';
+    team.charter!.members.find(m => m.label === 'reviewer')!.checkout = { path: '/wt/rev', branch: 'rev/x', repo: '/repo' };
     h.store.save(team);
     expect(await view('reviewer')).toMatchObject({ state: 'retired', branch: 'rev/x', openTasks: 0 });
     expect(await view('communicator')).toMatchObject({ state: 'planned' });
@@ -107,8 +107,8 @@ describe('the snapshot', () => {
 
   test('the text is a few lines: members, decisions, merge order and follow-ups, with times relative only when asked', async () => {
     await h.call('orchestrator', 'task_send', { to: 'coder', message: 'Build it' });
-    h.service.turnBefore({ id: 'a-coder', metadata: { team: { project: 'Guess', label: 'coder' } } });
-    await h.service.turnAfter(h.paseo.api, { id: 'a-coder', metadata: { team: { project: 'Guess', label: 'coder' } } }, 'completed');
+    h.service.turnBefore({ id: 'a-coder', metadata: { team: { id: 'Guess', label: 'coder' } } });
+    await h.service.turnAfter(h.paseo.api, { id: 'a-coder', metadata: { team: { id: 'Guess', label: 'coder' } } }, 'completed');
     notes.apply('guess', { decisions: { add: ['model for the replacement'] }, mergeOrder: ['#28', '#27'], followUps: { add: [{ text: 'rebase', for: 'coder' }] }, member: { label: 'coder', keepOpen: true } });
     const snapshot = await snap();
     const plain = state.render(snapshot);
@@ -165,7 +165,7 @@ describe('team_state', () => {
     expect(recorded.text).toMatch(/^Recorded: D1 recorded, merge order set\./);
     expect(recorded.text).toContain('- D1: which model?');
     expect(timers).toHaveLength(1);
-    const refused = await run({}, hookAgent({ id: 'a-coder', metadata: { team: { project: 'Guess', label: 'coder' } } }));
+    const refused = await run({}, hookAgent({ id: 'a-coder', metadata: { team: { id: 'Guess', label: 'coder' } } }));
     expect(refused).toMatchObject({ isError: true, text: expect.stringContaining('Only the orchestrator') });
     expect(await run({ decisions: { resolve: ['D7'] } })).toMatchObject({ isError: true, text: expect.stringContaining('No open decision D7') });
   });

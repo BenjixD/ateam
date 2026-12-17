@@ -9,7 +9,7 @@ import { parseTemplate } from '../../server/teams/format';
 
 const plugin = join(__dirname, '../..');
 const read = (file: string) => readFileSync(join(plugin, file), 'utf8');
-const input = (label: string, extra = {}) => ({ meta: { project: 'big-change', label }, teamFile: '/t/team/TEAM.md', templatesDir: '/templates', ...extra });
+const input = (label: string, extra = {}) => ({ meta: { teamId: 'big-change', label }, teamFile: '/t/team/TEAM.md', templatesDir: '/templates', ...extra });
 
 describe('explicit requests are not asked about again', () => {
   test('the orchestrator agent never asks for a template, passes the message on whole, and starts at once on an explicit request', () => {

@@ -1,5 +1,5 @@
 // The approved team of a project (its charter): built from a template, and the state of its members.
-import { type Charter, type CharterMemberState, describeDestinationChanges, type ResumeInfo, type RosterMember } from '../projects';
+import { type Charter, type CharterMemberState, describeDestinationChanges, type ResumeInfo, type RosterMember } from '../model';
 import type { Template, TemplateMember } from './format';
 
 /** What a draft changed against the template it was copied from, one short phrase each. */
@@ -51,7 +51,7 @@ export function buildCharter(template: Template, base?: Template, approvedAt: st
     ...(changes.length ? { changes } : {}),
     approvedAt,
     members: template.members.map(m => ({
-      id: m.id,
+      label: m.label,
       role: m.role,
       ...(m.kind ? { kind: m.kind } : {}),
       ...(m.model ? { model: m.model } : {}),
@@ -78,7 +78,7 @@ export function buildCharter(template: Template, base?: Template, approvedAt: st
  * Changes `charter` in place; the caller saves it.
  */
 export function markCharterMember(charter: Charter, label: string, state: CharterMemberState, resume?: ResumeInfo, launched?: RosterMember): void {
-  const member = charter.members.find(m => m.id === label);
+  const member = charter.members.find(m => m.label === label);
   if (member) {
     member.state = state;
     if (state === 'active') delete member.startFailure;
@@ -97,7 +97,7 @@ export function markCharterMember(charter: Charter, label: string, state: Charte
     }
   } else if (launched && state === 'active') {
     charter.members.push({
-      id: label,
+      label: label,
       role: launched.role ?? '',
       ...(launched.roleKind ? { kind: launched.roleKind } : {}),
       ...(launched.model ? { model: launched.model } : {}),
@@ -118,7 +118,7 @@ const isProvider = (value: string): value is 'claude' | 'opencode' | 'codex' => 
 
 /** Records that a launch of a planned member did not start, with the model it was given and why. Changes `charter` in place. */
 export function recordStartFailure(charter: Charter, label: string, reason: string, at: string): void {
-  const member = charter.members.find(m => m.id === label);
+  const member = charter.members.find(m => m.label === label);
   if (!member || member.state !== 'planned') return;
   member.startFailure = { ...(member.model ? { model: member.model } : {}), ...(member.provider ? { provider: member.provider } : {}), reason: reason.slice(0, 300), at };
 }

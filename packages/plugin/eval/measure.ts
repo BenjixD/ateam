@@ -22,7 +22,7 @@ import { endTeamTool, resumeMemberTool, retireMemberTool } from '../server/team/
 import { approveTeamTool } from '../server/team/tools';
 import { buildCharter, markCharterMember } from '../server/teams';
 import { parseTemplate } from '../server/teams/format';
-import type { Team } from '../server/projects';
+import type { Team } from '../server/model';
 
 const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
 const tokens = (n: number) => Math.round(n / 4);
@@ -94,12 +94,12 @@ try {
   const parsed = parseTemplate(readFileSync(fileURLToPath(new URL('../eval/scenarios/guess-game/template.md', import.meta.url)), 'utf8'));
   if (!parsed.template) throw new Error(parsed.errors.join('; '));
   const charter = buildCharter(parsed.template, undefined, '2026-01-01T00:00:00.000Z');
-  charter.members.forEach(m => markCharterMember(charter, m.id, 'active', undefined, undefined));
+  charter.members.forEach(m => markCharterMember(charter, m.label, 'active', undefined, undefined));
   const team: Team = {
     id: 'guess', name: 'guess', workspaceId: 'w', directory: dir, serverId: 's', charter, createdAt: '', members: [],
   };
   const teamFile = join(dir, 'TEAM.md');
-  const prompt = (label: string, withCharter = true) => buildTeamPrompt({ meta: { project: 'guess', label }, team: withCharter ? team : undefined, teamFile, templatesDir: join(dir, 'templates') });
+  const prompt = (label: string, withCharter = true) => buildTeamPrompt({ meta: { teamId: 'guess', label }, team: withCharter ? team : undefined, teamFile, templatesDir: join(dir, 'templates') });
   add('every turn: system prompt', 'orchestrator, charter approved (guess-game)', prompt(ORCHESTRATOR_LABEL));
   add('every turn: system prompt', 'orchestrator, before approval', prompt(ORCHESTRATOR_LABEL, false));
   add('every turn: system prompt', 'member p1 (guess-game charter)', prompt('p1'));

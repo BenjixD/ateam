@@ -1,12 +1,13 @@
 // The team template file: a strict markdown subset (front matter, then one `## <id>` section per member), parsed and checked here.
-import { DEFAULT_EXTERNAL_TOOLS, type Destinations, inferRoleKind, isDestinationKey, readDestinations, type Retire, ROLE_KINDS, type RoleKind } from '../projects';
+import { DEFAULT_EXTERNAL_TOOLS, type Destinations, inferRoleKind, isDestinationKey, readDestinations, readRetire, type Retire, ROLE_KINDS, type RoleKind } from '../model';
 
 const APPROVALS = ['approve-all', 'orchestrator-only', 'everywhere'] as const;
 const PROVIDERS = ['claude', 'opencode', 'codex'] as const;
 
 /** A member of a template, after `x<N>` has been expanded. */
 export interface TemplateMember {
-  id: string;
+  /** Its label (`coder-1`). */
+  label: string;
   /** The section's id without `-<n>`; members of one `x<N>` section share it. */
   group: string;
   role: string;
@@ -127,7 +128,9 @@ export function parseTemplate(source: string): ParseResult {
   else if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name.value)) fail(name.line, `name must be letters, digits, ".", "_" or "-" (not "${name.value}")`);
   const approval = pick('approval', APPROVALS, 'everywhere');
   if (!get('approval')?.value) fail(front.fields.size ? close + 1 : at + 1, `approval is required: ${APPROVALS.join(', ')}`);
-  const retire = pick('retire', ['keep', 'close'] as const, 'close');
+  const retireField = get('retire');
+  const retire: Retire = readRetire(retireField?.value || 'auto') ?? 'auto';
+  if (retireField?.value && !readRetire(retireField.value)) fail(retireField.line, `retire must be auto or keep (not "${retireField.value}")`);
   const external = pick('external', ['ask', 'auto'] as const, 'ask');
   const destinations = readDestinations(front.fields, fail, message => warnings.push(message));
   const teamModel = get('model')?.value || undefined;
@@ -223,9 +226,9 @@ export function parseTemplate(source: string): ParseResult {
     const retireField = section.fields.get('retire');
     let memberRetire: Retire | undefined;
     if (retireField?.value) {
-      if (retireField.value !== 'close' && retireField.value !== 'keep') fail(retireField.line, `retire must be close or keep (not "${retireField.value}")`);
-      else memberRetire = retireField.value;
-      if (memberRetire === 'close' && retire === 'keep') warnings.push(`line ${retireField.line}: retire: close on ${id} is ignored: the team keeps everyone (retire: keep)`);
+      memberRetire = readRetire(retireField.value);
+      if (!memberRetire) fail(retireField.line, `retire must be auto or keep (not "${retireField.value}")`);
+      if (memberRetire === 'auto' && retire === 'keep') warnings.push(`line ${retireField.line}: retire: ${retireField.value} on ${id} is ignored: the team keeps everyone (retire: keep)`);
     }
     const checksField = section.fields.get('checks');
     const talksField = section.fields.get('talks-to');
@@ -237,7 +240,7 @@ export function parseTemplate(source: string): ParseResult {
       if (checksField) checkLines.set(memberId, checksField.line);
       if (talksField) talkLines.set(memberId, talksField.line);
       members.push({
-        id: memberId,
+        label: memberId,
         group: id,
         role: role?.value ?? '',
         ...(kind ? { kind } : {}),
@@ -256,13 +259,13 @@ export function parseTemplate(source: string): ParseResult {
     }
   }
   // `checks` and `talks-to` name members or whole groups.
-  const byId = new Set(members.map(m => m.id));
+  const byId = new Set(members.map(m => m.label));
   const expandIds = (member: TemplateMember, targets: string[], key: 'checks' | 'talks-to', lines: Map<string, number>): string[] => {
     const expanded: string[] = [];
     for (const target of targets) {
       const ids = byId.has(target) ? [target] : groups.get(target);
-      if (!ids) fail(lines.get(member.id) ?? 0, `${member.id} ${key} "${target}", which is not a member`);
-      else for (const id of ids) if (id !== member.id && !expanded.includes(id)) expanded.push(id);
+      if (!ids) fail(lines.get(member.label) ?? 0, `${member.label} ${key} "${target}", which is not a member`);
+      else for (const id of ids) if (id !== member.label && !expanded.includes(id)) expanded.push(id);
     }
     return expanded;
   };

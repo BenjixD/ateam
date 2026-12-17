@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs';
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
-import { charterMemberOf, isRemote, type RosterMember, type Team, type WorktreeInfo } from '../projects';
+import { charterMemberOf, isRemote, type RosterMember, type Team, type WorktreeInfo } from '../model';
 import { teamMeta, type Task } from '../protocol';
 import { ORCHESTRATOR_LABEL, sleep as defaultSleep } from '../shared';
 import type { TaskService } from '../tasks';
@@ -148,7 +148,7 @@ export class Health {
   onClosed(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>): void {
     const meta = readTeamMeta(agent.metadata);
     if (!meta || meta.label === ORCHESTRATOR_LABEL) return;
-    this.watch(paseo, this.deps.store.idOf(meta.project), 5_000);
+    this.watch(paseo, this.deps.store.idOf(meta.teamId), 5_000);
   }
 
   private async sweep(teamId: string): Promise<void> {
@@ -236,7 +236,7 @@ export class Health {
   }
 
   /**
-   * `amend_team`: swap a member for a fresh worker on request (a new model, a dead agent that should not be reloaded as it was). The same
+   * `amend_team`: replace a member's agent with a new one on request (a new model, a dead agent that should not be reloaded as it was). The same
    * replacement as for a dead member: the worktree and the open tasks move over, and the charter's settings (already amended) apply.
    * `strictModel`: the charter's model or nothing, never the provider's default instead. The orchestrator is not told: the caller reports.
    */
@@ -273,8 +273,8 @@ export class Health {
       const open = this.deps.tasks.openTasksOf(team.id, label).map(task => task.id);
       let worktree = planned.checkout;
       if (worktree && !existsSync(worktree.path) && !(planned.resume && isRemote(team, planned.resume))) {
-        const plan = await planWorktree({ directory: worktree.repo, label, project: team.name, branch: worktree.branch }, this.deps.git ?? runGit);
-        made = await createMemberWorktree(paseo, plan, { project: team.name, label, directory: worktree.repo });
+        const plan = await planWorktree({ directory: worktree.repo, label, teamName: team.name, branch: worktree.branch }, this.deps.git ?? runGit);
+        made = await createMemberWorktree(paseo, plan, { teamId: team.id, teamName: team.name, label, directory: worktree.repo });
         worktree = made;
       }
       const resume = planned.resume;

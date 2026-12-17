@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentToolContext, AgentToolDefinition } from '@getpaseo/plugin/server';
-import type { Charter, CharterMember, RosterMember, Team } from '../../server/projects';
+import type { Charter, CharterMember, RosterMember, Team } from '../../server/model';
 import { TaskService, type TaskServiceDeps, TaskStore } from '../../server/tasks';
 import { taskTools } from '../../server/team/taskTools';
 import { TeamStore } from '../../server/team/store';
@@ -11,7 +11,7 @@ import { fakePaseo, hookAgent, type FakePaseo } from './fakes';
 const PROJECT = 'Guess';
 
 export const member = (id: string, extra: Partial<CharterMember> = {}): CharterMember => ({
-  id, role: `${id} role`, worktree: false, checks: [], start: 'now', state: 'active', ...extra,
+  label: id, role: `${id} role`, worktree: false, checks: [], start: 'now', state: 'active', ...extra,
 });
 
 const roster = (label: string, provider = 'opencode'): RosterMember => ({
@@ -51,7 +51,7 @@ export function harness(labels: string[], members?: CharterMember[], options: { 
     async call(label, tool, input = {}) {
       const definition = tools.get(tool);
       if (!definition) throw new Error(`no tool ${tool}`);
-      const agent = hookAgent({ id: `a-${label}`, metadata: { team: { project: PROJECT, label } } });
+      const agent = hookAgent({ id: `a-${label}`, metadata: { team: { id: PROJECT, label } } });
       const context: AgentToolContext = { agent, paseo: paseo.api, signal: new AbortController().signal };
       const result = await definition.execute(definition.input.parse(input), context);
       let json: any;

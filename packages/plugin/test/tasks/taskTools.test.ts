@@ -117,6 +117,6 @@ describe('who may do what', () => {
 
   test('a caller that is not on a team gets an error, and the team must be recorded', async () => {
     await expect(h.service.caller(h.paseo.api, { id: 'x', metadata: {} })).rejects.toThrow('not a member of a team');
-    await expect(h.service.caller(h.paseo.api, { id: 'x', metadata: { team: { project: 'Other', label: 'p1' } } })).rejects.toThrow('not recorded');
+    await expect(h.service.caller(h.paseo.api, { id: 'x', metadata: { team: { id: 'Other', label: 'p1' } } })).rejects.toThrow('not recorded');
   });
 });

@@ -69,12 +69,17 @@ export function resolveRoleKind(explicit: RoleKind | undefined, label: string | 
   return explicit ?? inferRoleKind(label, role);
 }
 
-/** Whether a finished member's pane closes (`close`) or stays open for the next task (`keep`). */
-export type Retire = 'close' | 'keep';
+/** Whether a finished member retires on its own (`auto`) or stays on call for the next task (`keep`). */
+export type Retire = 'auto' | 'keep';
+
+/** A retire value as written: `close` is the old name of `auto`, still read. Undefined for anything else. */
+export function readRetire(value: string | undefined): Retire | undefined {
+  return value === 'auto' || value === 'close' ? 'auto' : value === 'keep' ? 'keep' : undefined;
+}
 
 /**
  * What a member does when its task is done: its own `retire` wins over its kind's default (developer and research
- * close; reviewer, watcher and communicator stay on call; any other follows the team's). A team that keeps
+ * retire on their own (`auto`); reviewer, watcher and communicator stay on call; any other follows the team's). A team that keeps
  * (`retire: keep`) keeps everyone.
  */
 export function resolveRetire(team: Retire, member: { retire?: Retire; kind?: RoleKind }): Retire {
@@ -83,7 +88,7 @@ export function resolveRetire(team: Retire, member: { retire?: Retire; kind?: Ro
   switch (member.kind) {
     case 'developer':
     case 'research':
-      return 'close';
+      return 'auto';
     case 'reviewer':
     case 'watcher':
     case 'communicator':

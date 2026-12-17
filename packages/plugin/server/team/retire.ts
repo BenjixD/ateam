@@ -7,7 +7,7 @@ import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { messageText } from '../protocol';
 import { agentName, type Namer, summarize } from './names';
-import { charterMemberOf, isRemote, linksOf, retireOf, type ResumeInfo, type RosterMember, type Team, type WorktreeInfo } from '../projects';
+import { charterMemberOf, isRemote, linksOf, retireOf, type ResumeInfo, type RosterMember, type Team, type WorktreeInfo } from '../model';
 import { ORCHESTRATOR_LABEL, oneSentence } from '../shared';
 import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
@@ -140,7 +140,7 @@ export class Retirer {
   /** A member's task became completed: if its team retires finished members, it retires at the end of its turn. */
   noteCompleted(team: Team, label: string, message: string): void {
     const roster = team.members.find(m => m.label === label);
-    if (!team.charter || !roster || retireOf(team.charter, label, roster.roleKind) !== 'close') return;
+    if (!team.charter || !roster || retireOf(team.charter, label, roster.roleKind) !== 'auto') return;
     const summary = oneSentence(message);
     const pr = PR_URL.exec(message)?.[0];
     this.pending.set(this.key(team.id, label), { ...(summary ? { summary } : {}), ...(pr ? { pr } : {}) });
@@ -154,7 +154,7 @@ export class Retirer {
   async onTurnEnd(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>): Promise<void> {
     const meta = readTeamMeta(agent.metadata);
     if (!meta || meta.label === ORCHESTRATOR_LABEL) return;
-    const teamId = this.deps.store.idOf(meta.project);
+    const teamId = this.deps.store.idOf(meta.teamId);
     if (!this.pending.has(this.key(teamId, meta.label))) return;
     const team = this.deps.store.get(teamId);
     if (!team?.members.some(m => m.label === meta.label && m.agentId === agent.id)) return;
@@ -168,7 +168,7 @@ export class Retirer {
     const pending = this.pending.get(key);
     const team = this.deps.store.get(teamId);
     const roster = team?.members.find(m => m.label === label);
-    if (!pending || !team || !roster || !team.charter || retireOf(team.charter, label, roster.roleKind) !== 'close') {
+    if (!pending || !team || !roster || !team.charter || retireOf(team.charter, label, roster.roleKind) !== 'auto') {
       this.pending.delete(key);
       return;
     }
@@ -206,7 +206,7 @@ export class Retirer {
   }
 
   /**
-   * Why a member that closes when done stays for now, when work may still reach it: the orchestrator marked it keep-open, a
+   * Why a member that retires when done stays for now, when work may still reach it: the orchestrator marked it keep-open, a
    * follow-up is recorded for it, or a member it checks, is checked by or talks to still holds open tasks (a reviewer gets the
    * fixes back, a coder gets the review). `retire_member` ignores all of this.
    */
@@ -366,7 +366,7 @@ export class Retirer {
   async onArchived(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>): Promise<void> {
     const meta = readTeamMeta(agent.metadata);
     if (!meta || meta.label === ORCHESTRATOR_LABEL) return;
-    const teamId = this.deps.store.idOf(meta.project);
+    const teamId = this.deps.store.idOf(meta.teamId);
     const team = this.deps.store.get(teamId);
     const entry = team?.members.find(m => m.label === meta.label && m.agentId === agent.id);
     const key = this.key(teamId, meta.label);
@@ -421,8 +421,8 @@ export class Retirer {
     try {
       let worktree = planned.checkout;
       if (worktree && !existsSync(worktree.path)) {
-        const plan = await planWorktree({ directory: worktree.repo, label, project: team.name, branch: worktree.branch }, this.git);
-        madeWorktree = await createMemberWorktree(paseo, plan, { project: team.name, label, directory: worktree.repo });
+        const plan = await planWorktree({ directory: worktree.repo, label, teamName: team.name, branch: worktree.branch }, this.git);
+        madeWorktree = await createMemberWorktree(paseo, plan, { teamId: team.id, teamName: team.name, label, directory: worktree.repo });
         worktree = madeWorktree;
       }
 
@@ -485,7 +485,7 @@ export class Retirer {
   /** The member's pane again (opencode only), recorded on the roster, the charter and the agent's metadata. */
   private async reopenPane(paseo: PaseoApi, team: Team, entry: RosterMember, cwd: string): Promise<string | undefined> {
     const label = entry.label;
-    const meta = { project: team.name, label };
+    const meta = { teamId: team.id, label };
     try {
       await paseo.agents.ref(entry.agentId).setMetadata({ team: teamMetaValue(meta) });
       if (!isOpencode(entry.provider) || !(await (this.deps.openPanes?.() ?? true))) return undefined;

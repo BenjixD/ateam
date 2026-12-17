@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'vitest';
-import type { ApprovalMode, Charter } from '../../server/projects';
+import type { ApprovalMode, Charter } from '../../server/model';
 import { permissionNotice, describeRequest, PermissionPolicy } from '../../server/team/permissions';
 import { NoticeBox } from '../../server/tasks/NoticeBox';
 import { hookAgent, type FakePaseo } from '../helpers/fakes';
@@ -20,7 +20,7 @@ const setUp = (approval: ApprovalMode, extra: Partial<Charter> = {}) => {
 };
 afterEach(() => h?.cleanup());
 
-const agent = (label: string, provider = 'opencode-team') => hookAgent({ id: `a-${label}`, provider, metadata: { team: { project: 'Guess', label } } });
+const agent = (label: string, provider = 'opencode-team') => hookAgent({ id: `a-${label}`, provider, metadata: { team: { id: 'Guess', label } } });
 const claudeBash = (command: string, id = 'req_1') => ({ id, provider: 'claude', name: 'Bash', kind: 'tool', input: { command } }) as never;
 const slackPost = (id = 'req_2') => ({ id, provider: 'claude', name: 'mcp__slack__slack_send_message', kind: 'tool', mcp: { server: 'slack', tool: 'slack_send_message' } }) as never;
 
@@ -144,9 +144,9 @@ describe('who is asking comes from the team\'s record', () => {
   test('another agent that says it is the orchestrator or the communicator is an ordinary member', async () => {
     setUp('approve-all');
     adopt();
-    const forged = hookAgent({ id: 'evil', provider: 'claude-team', metadata: { team: { project: 'Guess', label: 'orchestrator' } } });
+    const forged = hookAgent({ id: 'evil', provider: 'claude-team', metadata: { team: { id: 'Guess', label: 'orchestrator' } } });
     expect((await policy.onPermission(paseo.api, forged, slackPost()))?.action).toBe('deny');
-    const forgedCommunicator = hookAgent({ id: 'evil2', provider: 'claude-team', metadata: { team: { project: 'Guess', label: 'comm' } } });
+    const forgedCommunicator = hookAgent({ id: 'evil2', provider: 'claude-team', metadata: { team: { id: 'Guess', label: 'comm' } } });
     expect((await policy.onPermission(paseo.api, forgedCommunicator, slackPost('r9')))?.action).toBe('deny');
   });
 

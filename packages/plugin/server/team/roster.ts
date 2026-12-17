@@ -1,6 +1,6 @@
 // Adds or replaces a member's roster entry, and the charter member's state. Shared by the hook that records a local member and by
 // launch_member, which records a member on another host itself (its create hook runs on that host, not here).
-import type { RosterMember } from '../projects';
+import type { RosterMember } from '../model';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { markCharterMember } from '../teams/charter';
 import type { TeamStore } from './store';

@@ -7,7 +7,7 @@ import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { readTextFile, sleep as defaultSleep } from '../shared';
 import { agentName, summarize } from './names';
-import { orchestratorMember, type Provider, type CharterMember, destinationsBrief, type RosterMember, type Team, WORKERS_DONT_ORCHESTRATE, type WorktreeInfo } from '../projects';
+import { orchestratorMember, type Provider, type CharterMember, destinationsBrief, type RosterMember, type Team, WORKERS_DONT_ORCHESTRATE, type WorktreeInfo } from '../model';
 import type { TaskService } from '../tasks';
 import { createMemberWorktree, explainWorktreeError, planWorktree, type Git, runGit, worktreeSource } from '../worktrees';
 import { failed, Identity, orchestratorCaller } from './identity';
@@ -102,23 +102,23 @@ function memberName(planned: CharterMember, input: Pick<LaunchInput, 'brief' | '
       // The prompt reports an unreadable file; the name falls back to the role.
     }
   }
-  return agentName(planned.id, summarize(brief ?? '') || summarize(planned.role));
+  return agentName(planned.label, summarize(brief ?? '') || summarize(planned.role));
 }
 
 /** The first prompt of a member: who it is, the charter's brief for it, and the orchestrator's additions, with the placeholders filled in. */
 function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'brief' | 'briefFile'>, teamFile: string, worktree?: WorktreeInfo, remoteHost?: string): string {
-  const member = team.charter!.members.find(m => m.id === memberId)!;
+  const member = team.charter!.members.find(m => m.label === memberId)!;
   const given = input.briefFile ? readTextFile(input.briefFile, 'briefFile') : input.brief?.trim();
   const destinations = member.kind === 'communicator' ? destinationsBrief(team.charter!.destinations) : undefined;
   const text = [
-    remoteHost ? undefined : `You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`,
+    remoteHost ? undefined : `You are {{label}} on {{teamName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`,
     worktree ? `You work in your own git worktree ${worktree.path} on the branch ${worktree.branch}; stay in it. Commit your work and push the branch before you report a task done (and open a pull request when the repository is on GitHub): your worktree is only closed once everything is pushed.` : undefined,
     remoteHost ? undefined : `Finish every task with task_update completed: one sentence of result and, for a deliverable (review, findings, plan), the path of its file in ${dirname(teamFile)}/reports/ as an artifact. Never only in chat.${worktree ? ` Report your worktree (${worktree.path}) and branch as artifacts of your task_update as soon as you start, and the pull request url when you open it.` : ''}`,
     member.context,
     given,
     destinations,
   ].filter(Boolean).join('\n\n');
-  return render(text, { label: memberId, projectName: team.name, role: member.role, teamFile });
+  return render(text, { label: memberId, teamName: team.name, projectName: team.name /* the old name, still filled in */, role: member.role, teamFile });
 }
 
 /**
@@ -141,16 +141,16 @@ export interface LaunchResult {
 export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team, input: LaunchInput, options: LaunchOptions = {}): Promise<LaunchResult> {
   const charter = team.charter;
   if (!charter) throw new Error('The team has no approved charter yet: call approve_team first.');
-  const planned = charter.members.find(m => m.id === input.member);
-  if (!planned) throw new Error(`Unknown team member "${input.member}". The charter ${charter.template} has: ${charter.members.map(m => m.id).join(', ')}.`);
-  const running = team.members.find(m => m.label === planned.id);
+  const planned = charter.members.find(m => m.label === input.member);
+  if (!planned) throw new Error(`Unknown team member "${input.member}". The charter ${charter.template} has: ${charter.members.map(m => m.label).join(', ')}.`);
+  const running = team.members.find(m => m.label === planned.label);
   if (running) {
     // A roster entry whose agent is closed or errored is not "on the team": it is brought back, or replaced.
-    const revived = await deps.health?.revive(paseo, team, planned.id);
-    if (revived) return { agentId: revived.agentId, label: planned.id, provider: running.provider, note: revived.message };
-    throw new Error(`${planned.id} is already on the team (agent ${running.agentId}); give it work with task_send.`);
+    const revived = await deps.health?.revive(paseo, team, planned.label);
+    if (revived) return { agentId: revived.agentId, label: planned.label, provider: running.provider, note: revived.message };
+    throw new Error(`${planned.label} is already on the team (agent ${running.agentId}); give it work with task_send.`);
   }
-  if (planned.state === 'retired') throw new Error(`${planned.id} retired earlier${planned.resume?.branch ? ` (branch ${planned.resume.branch})` : ''}: bring it back with resume_member, which keeps its session and branch, or start a fresh agent on that branch with amend_team replace.`);
+  if (planned.state === 'retired') throw new Error(`${planned.label} retired earlier${planned.resume?.branch ? ` (branch ${planned.resume.branch})` : ''}: bring it back with resume_member, which keeps its session and branch, or start a fresh agent on that branch with amend_team replace.`);
 
   const orchestrator = orchestratorMember(team);
   const hostName = input.host ?? planned.host;
@@ -162,19 +162,19 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
   if (!worktree && (input.worktree ?? planned.worktree)) {
     // The repository is part of what the user approved (the charter's `repo`): the team's own folder is only one for a team started in a repo.
     const source = worktreeSource(planned, charter, team.directory);
-    const plan = await planWorktree({ directory: source, label: planned.id, project: team.name }, deps.git ?? runGit).catch(error => { throw explainWorktreeError(error, source, team.directory, planned.id); });
-    worktree = await createMemberWorktree(paseo, plan, { project: team.name, label: planned.id, directory: source });
+    const plan = await planWorktree({ directory: source, label: planned.label, teamName: team.name }, deps.git ?? runGit).catch(error => { throw explainWorktreeError(error, source, team.directory, planned.label); });
+    worktree = await createMemberWorktree(paseo, plan, { teamId: team.id, teamName: team.name, label: planned.label, directory: source });
   }
-  const prompt = firstPromptOf(team, planned.id, input, deps.store.teamFilePath(team.id), worktree);
+  const prompt = firstPromptOf(team, planned.label, input, deps.store.teamFilePath(team.id), worktree);
 
-  deps.tasks.expectLaunch(team.id, planned.id);
+  deps.tasks.expectLaunch(team.id, planned.label);
   const workspace = paseo.workspaces.ref(worktree?.workspaceId ?? team.workspaceId);
   let agent;
   try {
     agent = await workspace.agents.create({
       config: { provider },
       title: memberName(planned, input),
-      metadata: { team: teamMetaValue({ project: team.id, label: planned.id }) },
+      metadata: { team: teamMetaValue({ teamId: team.id, label: planned.label }) },
       prompt,
     });
   } catch (error) {
@@ -195,15 +195,15 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
     deps.store.update(team.id, current => {
       current.members = current.members.filter(m => m.agentId !== agent.id);
       if (current.charter) {
-        markCharterMember(current.charter, planned.id, 'planned');
-        recordStartFailure(current.charter, planned.id, refused, new Date().toISOString());
+        markCharterMember(current.charter, planned.label, 'planned');
+        recordStartFailure(current.charter, planned.label, refused, new Date().toISOString());
       }
     });
     if (worktree?.workspaceId && !options.reuseWorktree) await paseo.workspaces.archive(worktree.workspaceId).catch(() => undefined);
-    throw new Error(await startError(paseo, planned.id, provider, refused));
+    throw new Error(await startError(paseo, planned.label, provider, refused));
   }
-  if (planned.startFailure) deps.store.update(team.id, current => { const member = current.charter?.members.find(m => m.id === planned.id); if (member) delete member.startFailure; });
-  return { agentId: agent.id, label: planned.id, provider, ...(worktree ? { worktree } : {}) };
+  if (planned.startFailure) deps.store.update(team.id, current => { const member = current.charter?.members.find(m => m.label === planned.label); if (member) delete member.startFailure; });
+  return { agentId: agent.id, label: planned.label, provider, ...(worktree ? { worktree } : {}) };
 }
 
 /**
@@ -217,34 +217,34 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
   if (!remote) throw new Error('This plugin has no support for connected hosts.');
   const wanted = input.worktree ?? planned.worktree;
   if (wanted) {
-    throw new Error(`${planned.id} wants its own git worktree, which the plugin only makes and checks on this machine, not on host ${hostName}. Pass worktree: false to launch_member (the member then works in the directory you give on ${hostName}), or run it here.`);
+    throw new Error(`${planned.label} wants its own git worktree, which the plugin only makes and checks on this machine, not on host ${hostName}. Pass worktree: false to launch_member (the member then works in the directory you give on ${hostName}), or run it here.`);
   }
   const cwd = input.cwd ?? planned.cwd;
-  if (!cwd) throw new Error(`${planned.id} runs on ${hostName}, so launch_member needs cwd: the directory on ${hostName} it works in (this machine's directories are not there).`);
+  if (!cwd) throw new Error(`${planned.label} runs on ${hostName}, so launch_member needs cwd: the directory on ${hostName} it works in (this machine's directories are not there).`);
   const host = await remote.hosts.resolve(paseo, hostName);
-  if (host.serverId === (await remote.hosts.selfId(paseo))) throw new Error(`${hostName} is this machine's own daemon: leave host out to run ${planned.id} here.`);
+  if (host.serverId === (await remote.hosts.selfId(paseo))) throw new Error(`${hostName} is this machine's own daemon: leave host out to run ${planned.label} here.`);
   const api = await remote.hosts.apiFor(paseo, host.serverId);
 
   const provider = await withModel(api, memberProvider(planned, orchestratorProvider));
-  const meta: TeamMeta = { project: team.id, label: planned.id };
+  const meta: TeamMeta = { teamId: team.id, label: planned.label };
   const config = await remoteConfig(api, host.label, provider, team, meta);
   const roster = (agentId: string): RosterMember => ({
-    label: planned.id, serverId: host.serverId, agentId, provider: baseProvider(provider), host: host.label, cwd,
+    label: planned.label, serverId: host.serverId, agentId, provider: baseProvider(provider), host: host.label, cwd,
     role: planned.role, ...(planned.kind ? { roleKind: planned.kind } : {}), ...(planned.model ? { model: planned.model } : {}),
     addedAt: (deps.now?.() ?? new Date()).toISOString(),
   });
 
   let agent;
   try {
-    agent = await api.agents.create({ config, cwd, title: memberName(planned, input), metadata: { 'agent-teams-remote': { project: team.id, label: planned.id, origin: team.serverId } } });
+    agent = await api.agents.create({ config, cwd, title: memberName(planned, input), metadata: { 'agent-teams-remote': { project: team.id, label: planned.label, origin: team.serverId } } });
   } catch (error) {
-    throw new Error(`${planned.id} could not be started on ${host.label}: ${(error as Error).message}`);
+    throw new Error(`${planned.label} could not be started on ${host.label}: ${(error as Error).message}`);
   }
   const member = roster(agent.id);
   const refused = await startProblem(api, deps, agent.id);
   if (refused) {
     await api.agents.ref(agent.id).archive().catch(() => undefined);
-    throw new Error(await startError(api, planned.id, provider, refused, host.label));
+    throw new Error(await startError(api, planned.label, provider, refused, host.label));
   }
   try {
     await remote.watch(paseo, team, member);
@@ -255,25 +255,25 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
   recordMember(deps.store, team.id, member);
 
   const prompt = [
-    buildTeamPrompt({ meta: { ...meta, project: team.name }, team: deps.store.get(team.id), teamFile: deps.store.teamFilePath(team.id), templatesDir: (await deps.templatesDir?.()) ?? '', remoteHost: host.label }),
-    firstPromptOf(team, planned.id, input, deps.store.teamFilePath(team.id), undefined, host.label),
+    buildTeamPrompt({ meta: { ...meta, teamId: team.name }, team: deps.store.get(team.id), teamFile: deps.store.teamFilePath(team.id), templatesDir: (await deps.templatesDir?.()) ?? '', remoteHost: host.label }),
+    firstPromptOf(team, planned.label, input, deps.store.teamFilePath(team.id), undefined, host.label),
     'Reply with one line when you are ready; tasks follow as prompts.',
   ].join('\n\n');
-  deps.tasks.expectLaunch(team.id, planned.id);
+  deps.tasks.expectLaunch(team.id, planned.label);
   try {
     await api.agents.ref(agent.id).send(prompt, { activeTurnBehavior: 'queue' });
   } catch (error) {
     remote.stop(agent.id);
     deps.store.update(team.id, current => { current.members = current.members.filter(m => m.agentId !== agent.id); });
     await api.agents.ref(agent.id).archive().catch(() => undefined);
-    throw new Error(`${planned.id} started on ${host.label} but could not be sent its brief: ${(error as Error).message}`);
+    throw new Error(`${planned.label} started on ${host.label} but could not be sent its brief: ${(error as Error).message}`);
   }
-  return { agentId: agent.id, label: planned.id, provider, host: host.label, serverId: host.serverId, cwd };
+  return { agentId: agent.id, label: planned.label, provider, host: host.label, serverId: host.serverId, cwd };
 }
 
 /**
  * The session config for a member on `host`: its team provider (Paseo's orchestration tools off there too, so the member cannot
- * start agents on that host) and the settings the approval policy needs, exactly as for a local member (setup.ts). Both change
+ * start agents on that host) and the settings the permission policy needs, exactly as for a local member (setup.ts). Both change
  * the host's config or the session, and neither can be skipped: when the host refuses, the member is not started.
  */
 async function remoteConfig(api: PaseoApi, host: string, provider: string, team: Team, meta: TeamMeta) {

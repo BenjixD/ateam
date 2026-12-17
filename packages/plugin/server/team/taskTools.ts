@@ -23,7 +23,7 @@ const json = (value: unknown) => ({ text: JSON.stringify(value) });
 
 /**
  * What waits for the orchestrator (the user's own session is never sent a prompt for it), added to the result of any task tool
- * that returns an object: approvals members wait for, task news, members the user steered. task_wait puts it in `notes`.
+ * that returns an object: permission prompts members wait for, task updates, members the user steered. task_wait puts it in `notes`.
  */
 function withNotices(service: TaskService, caller: Caller, result: unknown): unknown {
   if (caller.label !== ORCHESTRATOR_LABEL || typeof result !== 'object' || result === null || Array.isArray(result) || 'notes' in result) return result;
@@ -112,6 +112,8 @@ export function taskTools(service: TaskService): AgentToolDefinition[] {
     }),
     defineAgentTool({
       name: 'task_wait',
+      // "news" is the old word for task updates (docs/glossary.md), kept here: a member tool's definition is bound by a running
+      // opencode server, and changing it needs an opencode restart (toolDefinitions.test.ts).
       title: 'Wait for task news',
       description: `Waits up to ${MAX_WAIT_SECONDS} s for news on your open tasks (orchestrator: all); returns when one changes or on timeout. Returns { changed: [{ id, from, to, state, lastMessage, artifacts }], timedOut?, cursor }; pass the cursor to the next call.`,
       input: z.object({

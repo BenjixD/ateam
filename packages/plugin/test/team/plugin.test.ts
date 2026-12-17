@@ -26,7 +26,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'agent-teams-plugin-'));
   store = new TeamStore(join(root, 'teams'));
   paseo = fakePaseo('srv_test');
-  paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Big change', directory: '/repo', metadata: { team: { project: 'Big change' } } });
+  paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Big change', directory: '/repo', metadata: { team: { id: 'Big change' } } });
   cli = [];
   cliFails = false;
   paneCount = 0;
@@ -51,7 +51,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-const teamMeta = (label: string, extra: object = {}) => ({ team: { project: 'Big change', label, ...extra } });
+const teamMeta = (label: string, extra: object = {}) => ({ team: { id: 'Big change', label, ...extra } });
 const member = (id: string, provider: string, label: string, extra: object = {}) => {
   paseo.addAgent(id);
   return hookAgent({ id, provider, metadata: teamMeta(label), ...extra });
@@ -235,16 +235,16 @@ describe('agent.create.after: pane for opencode members', () => {
     const template = parseTemplate(readFileSync(join(__dirname, '../../templates/solo-review.md'), 'utf8')).template!;
     store.update('big-change', team => { team.charter = buildCharter(template); });
     await plugin.onCreateAfter(member('c1', 'opencode', 'coder'), paseo.api);
-    const coder = store.get('big-change')!.charter!.members.find(m => m.id === 'coder')!;
+    const coder = store.get('big-change')!.charter!.members.find(m => m.label === 'coder')!;
     expect(coder).toMatchObject({ state: 'active', serverId: 'srv_test', agentId: 'c1', paneSessionId: 'PANE-2' });
-    expect(store.get('big-change')!.charter!.members.map(m => m.id)).not.toContain('orchestrator');
+    expect(store.get('big-change')!.charter!.members.map(m => m.label)).not.toContain('orchestrator');
   });
 });
 
 describe('agent.create.after: a member in its own worktree', () => {
   const worktreeWorkspace = () => paseo.workspaces.set('wks_wt', {
     id: 'wks_wt', name: 'coder-1', directory: '/wt/coder-1',
-    metadata: { team: { project: 'Big change', worktree: { label: 'coder-1', branch: 'feat/coder-1', repo: '/repo' } } },
+    metadata: { team: { id: 'Big change', worktree: { label: 'coder-1', branch: 'feat/coder-1', repo: '/repo' } } },
   });
 
   test('the worktree its workspace says it was made for is on the roster, and the pane opens in it', async () => {

@@ -5,7 +5,7 @@
 // Every step is safe to repeat. Nothing here reloads or archives the session it is running in: that interrupts the turn.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import type { RosterMember } from '../projects';
+import type { RosterMember } from '../model';
 import { ORCHESTRATOR_LABEL, projectDir, safeMessage } from '../shared';
 import type { TeamStore } from '../team/store';
 import { checkProjectDir, realish } from './dirs';
@@ -143,7 +143,7 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
       consumeNonce();
       try {
         await paseo.setMetadata(agent.id, adoptMetadata(teamId));
-        if (agent.workspaceId) await paseo.setWorkspaceMetadata(agent.workspaceId, { team: { project: teamId } });
+        if (agent.workspaceId) await paseo.setWorkspaceMetadata(agent.workspaceId, { team: { id: teamId } });
       } catch (error) {
         throw new Error(`the session is imported as agent ${agent.id} and recorded in team ${teamId}, but its team metadata could not be set (${safeMessage(error)}). Run \`agent-teams team attach\` to finish.`);
       }

@@ -5,7 +5,7 @@ import { harness, type Harness } from '../helpers/tasks';
 
 let h: Harness;
 afterEach(() => h?.cleanup());
-const agent = (label: string) => ({ id: `a-${label}`, metadata: { team: { project: 'Guess', label } } });
+const agent = (label: string) => ({ id: `a-${label}`, metadata: { team: { id: 'Guess', label } } });
 const toOrchestrator = () => h.paseo.sends.filter(s => s.agentId === 'a-orchestrator').map(s => s.text);
 const tick = (ms = 15) => new Promise(resolve => setTimeout(resolve, ms));
 

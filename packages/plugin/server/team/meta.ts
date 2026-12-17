@@ -3,10 +3,13 @@ import type { JsonValue } from '@getpaseo/protocol/agent-types';
 
 type Metadata = Readonly<Record<string, JsonValue>> | null | undefined;
 
-/** Agent `metadata.team`. */
+/**
+ * Agent `metadata.team`: `{ id, label, ... }`. Agents and workspaces from before the rename carry `project` instead of `id` (the
+ * team id, or for a team started before ids the team's name, whose slug is its id); both are read.
+ */
 export interface TeamMeta {
-  /** The project name; its slug is the team id and the pane group. */
-  project: string;
+  /** The team id (`TeamStore.idOf` also takes an older team's name). Also the pane group. */
+  teamId: string;
   /** The member's label (`orchestrator`, `coder-1`). */
   label: string;
   /** The iTerm pane showing it; opencode members only. */
@@ -17,12 +20,17 @@ export interface TeamMeta {
 
 const isRecord = (value: unknown): value is Record<string, JsonValue> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** The team id in a `metadata.team`: `id`, else `project`, its old name. */
+const idOf = (team: Record<string, JsonValue>): string | undefined =>
+  typeof team.id === 'string' && team.id ? team.id : typeof team.project === 'string' && team.project ? team.project : undefined;
+
 /** The agent's `metadata.team`, or undefined when it is not a team member. */
 export function readTeamMeta(metadata: Metadata): TeamMeta | undefined {
   const team = metadata?.team;
-  if (!isRecord(team) || typeof team.project !== 'string' || typeof team.label !== 'string' || !team.project || !team.label) return undefined;
+  const teamId = isRecord(team) ? idOf(team) : undefined;
+  if (!isRecord(team) || !teamId || typeof team.label !== 'string' || !team.label) return undefined;
   return {
-    project: team.project,
+    teamId,
     label: team.label,
     ...(typeof team.paneSessionId === 'string' && team.paneSessionId ? { paneSessionId: team.paneSessionId } : {}),
     ...(team.unattended === true ? { unattended: true } : {}),
@@ -30,11 +38,11 @@ export function readTeamMeta(metadata: Metadata): TeamMeta | undefined {
 }
 
 export function teamMetaValue(meta: TeamMeta): Record<string, JsonValue> {
-  return { project: meta.project, label: meta.label, ...(meta.paneSessionId ? { paneSessionId: meta.paneSessionId } : {}), ...(meta.unattended ? { unattended: true } : {}) };
+  return { id: meta.teamId, label: meta.label, ...(meta.paneSessionId ? { paneSessionId: meta.paneSessionId } : {}), ...(meta.unattended ? { unattended: true } : {}) };
 }
 
-/** A workspace's `metadata.team`, written by `team start`: the project the workspace belongs to. */
+/** A workspace's `metadata.team`, written by `team start`: the team the workspace belongs to. */
 export function readWorkspaceTeam(metadata: Metadata): string | undefined {
   const team = metadata?.team;
-  return isRecord(team) && typeof team.project === 'string' && team.project ? team.project : undefined;
+  return isRecord(team) ? idOf(team) : undefined;
 }

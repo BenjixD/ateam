@@ -5,8 +5,8 @@ import type { AgentToolContext, AgentToolDefinition, PluginSessionOpenRequest } 
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { z } from 'zod';
-import type { OrchestratorIdentity, Team } from '../../server/projects';
-import { orchestratorMember, orchestratorOf } from '../../server/projects';
+import type { OrchestratorIdentity, Team } from '../../server/model';
+import { orchestratorMember, orchestratorOf } from '../../server/model';
 import { Identity } from '../../server/team/identity';
 import { launchMemberTool } from '../../server/team/launch';
 import { TeamPlugin } from '../../server/team/plugin';
@@ -43,7 +43,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-const meta = (label: string, project = 'uuid-1') => ({ team: { project, label } });
+const meta = (label: string, project = 'uuid-1') => ({ team: { id: project, label } });
 const agentOf = (id: string, label: string, project?: string) => hookAgent({ id, metadata: meta(label, project) });
 
 describe('the resolver', () => {
@@ -248,7 +248,7 @@ describe('agent.open.before', () => {
   });
 
   test('creating an agent that claims orchestrator on an adopted team is refused; recording it too', async () => {
-    paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Big change', directory: '/repo', metadata: { team: { project: 'uuid-1' } } });
+    paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Big change', directory: '/repo', metadata: { team: { id: 'uuid-1' } } });
     await expect(plugin.onCreateBefore({ config: { provider: 'claude' }, workspaceId: 'wks_1', metadata: meta('orchestrator') } as never, paseo.api)).rejects.toThrow('user\'s own session');
     paseo.addAgent('evil');
     await plugin.onCreateAfter(hookAgent({ id: 'evil', provider: 'claude', metadata: meta('orchestrator') }), paseo.api);

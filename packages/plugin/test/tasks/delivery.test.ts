@@ -3,7 +3,7 @@ import { harness, type Harness } from '../helpers/tasks';
 
 let h: Harness;
 afterEach(() => h?.cleanup());
-const agent = (label: string) => ({ id: `a-${label}`, metadata: { team: { project: 'Guess', label } } });
+const agent = (label: string) => ({ id: `a-${label}`, metadata: { team: { id: 'Guess', label } } });
 const sendsTo = (label: string) => h.paseo.sends.filter(s => s.agentId === `a-${label}`);
 
 describe('completion reaches the sender', () => {

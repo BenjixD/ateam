@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { grantedServices, serverServices } from '../../server/projects';
+import { grantedServices, serverServices } from '../../server/model';
 import { buildCharter } from '../../server/teams';
 import { parseTemplate } from '../../server/teams/format';
 
@@ -20,10 +20,10 @@ describe('shipped templates', () => {
 
   test('full-team expands to nine members, with no model or provider pinned', () => {
     const { template } = parseTemplate(readFileSync(join(SHIPPED, 'full-team.md'), 'utf8'));
-    expect(template!.members.map(m => m.id)).toEqual([
+    expect(template!.members.map(m => m.label)).toEqual([
       'coder-1', 'coder-2', 'coder-3', 'researcher', 'research-adversary', 'communicator', 'reviewer-1', 'reviewer-2', 'watcher',
     ]);
-    const byId = Object.fromEntries(template!.members.map(m => [m.id, m]));
+    const byId = Object.fromEntries(template!.members.map(m => [m.label, m]));
     expect(byId['coder-2']).toMatchObject({ kind: 'developer', worktree: true, role: expect.stringContaining('work package') });
     expect(byId['coder-2'].provider).toBeUndefined();
     expect(byId['coder-2'].context).toContain('Own only the files your task lists');
@@ -31,29 +31,29 @@ describe('shipped templates', () => {
     expect(template!.members.filter(m => m.model || m.provider)).toEqual([]);
     expect(byId['research-adversary']).toMatchObject({ kind: 'research', checks: ['researcher'] });
     expect(byId['watcher']).toMatchObject({ kind: 'watcher' });
-    expect(template).toMatchObject({ approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
+    expect(template).toMatchObject({ approval: 'orchestrator-only', retire: 'auto', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
     expect(template!.rules).toContain('Only the communicator posts to Slack or Atlassian');
   });
 
   test('solo-review has an on-demand reviewer', () => {
     const { template } = parseTemplate(readFileSync(join(SHIPPED, 'solo-review.md'), 'utf8'));
-    expect(template!.members.find(m => m.id === 'reviewer')).toMatchObject({ start: 'on-demand', checks: ['coder'] });
+    expect(template!.members.find(m => m.label === 'reviewer')).toMatchObject({ start: 'on-demand', checks: ['coder'] });
   });
 });
 
 describe('parseTemplate', () => {
-  test('defaults: retire close, external ask, slack and atlassian, no provider (the launch default), no worktree', () => {
+  test('defaults: retire auto, external ask, slack and atlassian, no provider (the launch default), no worktree', () => {
     const { template, errors } = parseTemplate(`${head()}## a\nrole: does a\n`);
     expect(errors).toEqual([]);
-    expect(template).toMatchObject({ approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
-    expect(template!.members[0]).toMatchObject({ id: 'a', worktree: false, start: 'now', checks: [], context: '' });
+    expect(template).toMatchObject({ approval: 'orchestrator-only', retire: 'auto', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
+    expect(template!.members[0]).toMatchObject({ label: 'a', worktree: false, start: 'now', checks: [], context: '' });
     expect(template!.members[0].provider).toBeUndefined();
   });
 
   test('host and cwd put a member on a connected host; they reach the charter', () => {
     const { template, errors } = parseTemplate(`${head()}## a x2\nrole: x\nhost: laptop-2\ncwd: /srv/app\n\n## b\nrole: y\n`);
     expect(errors).toEqual([]);
-    expect(template!.members.map(m => [m.id, m.host, m.cwd])).toEqual([['a-1', 'laptop-2', '/srv/app'], ['a-2', 'laptop-2', '/srv/app'], ['b', undefined, undefined]]);
+    expect(template!.members.map(m => [m.label, m.host, m.cwd])).toEqual([['a-1', 'laptop-2', '/srv/app'], ['a-2', 'laptop-2', '/srv/app'], ['b', undefined, undefined]]);
     const [a, , b] = buildCharter(template!).members;
     expect(a).toMatchObject({ host: 'laptop-2', cwd: '/srv/app' });
     expect(b).not.toHaveProperty('host');
@@ -75,23 +75,23 @@ describe('parseTemplate', () => {
     expect(parseTemplate(`${head()}## a\nrole: x\nhost: h\ncwd: /srv\nworktree: yes\n`).errors.join('\n')).toContain('worktree: no');
   });
 
-  test('retire on a member: close or keep; absent stays absent (the kind decides later)', () => {
+  test('retire on a member: auto or keep (close is read as auto); absent stays absent (the kind decides later)', () => {
     const { template, errors } = parseTemplate(`${head()}## a\nrole: x\nretire: keep\n\n## b x2\nrole: y\nretire: close\n\n## c\nrole: z\n`);
     expect(errors).toEqual([]);
-    expect(template!.members.map(m => m.retire)).toEqual(['keep', 'close', 'close', undefined]);
+    expect(template!.members.map(m => m.retire)).toEqual(['keep', 'auto', 'auto', undefined]);
     expect('retire' in template!.members[3]).toBe(false);
   });
 
-  test('a member retire: close in a team that keeps warns that it is ignored', () => {
-    const { template, warnings } = parseTemplate(`${head('retire: keep\n')}## a\nrole: x\nretire: close\n\n## b\nrole: y\nretire: keep\n`);
-    expect(template!.members.map(m => m.retire)).toEqual(['close', 'keep']);
-    expect(warnings).toEqual(['line 10: retire: close on a is ignored: the team keeps everyone (retire: keep)']);
+  test('a member retire: auto in a team that keeps warns that it is ignored', () => {
+    const { template, warnings } = parseTemplate(`${head('retire: keep\n')}## a\nrole: x\nretire: auto\n\n## b\nrole: y\nretire: keep\n`);
+    expect(template!.members.map(m => m.retire)).toEqual(['auto', 'keep']);
+    expect(warnings).toEqual(['line 10: retire: auto on a is ignored: the team keeps everyone (retire: keep)']);
   });
 
-  test('a member retire other than close or keep is an error with its line', () => {
+  test('a member retire other than auto or keep is an error with its line', () => {
     const { errors, template } = parseTemplate(`${head()}## a\nrole: x\nretire: never\n`);
     expect(template).toBeUndefined();
-    expect(errors).toEqual(['line 9: retire must be close or keep (not "never")']);
+    expect(errors).toEqual(['line 9: retire must be auto or keep (not "never")']);
   });
 
   test('the team model is the default for members, and a member can override it', () => {
@@ -102,7 +102,7 @@ describe('parseTemplate', () => {
   test('keeps colons in values and splits the base context from the fields', () => {
     const { template } = parseTemplate(`${head()}## a x2\nrole: Does a: carefully\nworktree: yes\nFirst line of context.\n\nSecond paragraph: with a colon.\n`);
     expect(template!.members).toHaveLength(2);
-    expect(template!.members[1]).toMatchObject({ id: 'a-2', role: 'Does a: carefully', worktree: true });
+    expect(template!.members[1]).toMatchObject({ label: 'a-2', role: 'Does a: carefully', worktree: true });
     expect(template!.members[1].context).toBe('First line of context.\n\nSecond paragraph: with a colon.');
   });
 
@@ -121,7 +121,7 @@ describe('parseTemplate', () => {
 
   test('a checks entry may name a whole group', () => {
     const { template } = parseTemplate(`${head()}## coder x2\nrole: c\n\n## reviewer\nrole: r\nchecks: coder\n`);
-    expect(template!.members.find(m => m.id === 'reviewer')!.checks).toEqual(['coder-1', 'coder-2']);
+    expect(template!.members.find(m => m.label === 'reviewer')!.checks).toEqual(['coder-1', 'coder-2']);
   });
 
   test('infers the kind from the id unless the section says it', () => {
@@ -281,7 +281,7 @@ describe('talks-to', () => {
   test('lists ids, expands a group, leaves out the member itself and repeats', () => {
     const { template, errors } = parse('## coder x2\nrole: c\ntalks-to: designer, coder, designer\n\n## designer\nrole: d\n');
     expect(errors).toEqual([]);
-    const byId = Object.fromEntries(template!.members.map(m => [m.id, m]));
+    const byId = Object.fromEntries(template!.members.map(m => [m.label, m]));
     expect(byId['coder-1'].talksTo).toEqual(['designer', 'coder-2']);
     expect(byId['coder-2'].talksTo).toEqual(['designer', 'coder-1']);
     expect(byId['designer'].talksTo).toEqual([]);

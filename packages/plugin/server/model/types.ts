@@ -42,8 +42,8 @@ export interface WorktreeInfo {
 
 /** One member of the approved team, from its template. */
 export interface CharterMember {
-  /** The label the member launches under (`coder-1`). */
-  id: string;
+  /** The member's label (`coder-1`), which it launches under; saved teams from before the rename call it `id`. */
+  label: string;
   role: string;
   kind?: RoleKind;
   /** Absent: the default worker model. */
@@ -185,7 +185,7 @@ export interface Project {
   updatedAt?: string;
 }
 
-/** What the plugin keeps for one team. The id is the team's stable id (a UUID for an adopted team, else the slug of the project name), which also names the pane group; `name` is for display. */
+/** What the plugin keeps for one team. The id is the team's stable id (a UUID for an adopted team, else the slug of the team name), which also names the pane group; `name` is for display. */
 export interface Team {
   id: string;
   name: string;
