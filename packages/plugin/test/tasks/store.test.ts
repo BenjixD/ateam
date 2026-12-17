@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { TaskStore } from '../../server/tasks/TaskStore';
 import { UpdateBox, updatesText } from '../../server/tasks/UpdateBox';
 import { decodeCursor, encodeCursor } from '../../server/tasks/EventLog';
+import { teamMeta } from '../../server/protocol';
 
 let root: string;
 let store: TaskStore;
@@ -25,6 +26,19 @@ describe('TaskStore', () => {
     const task = store.update('t', 'T-1', { by: 'a', state: 'TASK_STATE_COMPLETED', message: 'yes' });
     expect(task.status).toMatchObject({ state: 'TASK_STATE_COMPLETED' });
     expect(task.history!.map(m => m.role)).toEqual(['ROLE_USER', 'ROLE_AGENT']);
+  });
+
+  test('a task file written before the rename, with projectId, still reads and updates', () => {
+    store.create('t', { from: 'orchestrator', to: 'a', message: 'q' });
+    const file = join(root, 't', 'tasks', 'T-1.json');
+    const raw = JSON.parse(readFileSync(file, 'utf8'));
+    const uri = Object.keys(raw.metadata)[0];
+    const { teamId, ...rest } = raw.metadata[uri];
+    raw.metadata[uri] = { ...rest, projectId: teamId };
+    writeFileSync(file, JSON.stringify(raw));
+    const task = store.update('t', 'T-1', { by: 'a', state: 'TASK_STATE_COMPLETED', message: 'yes' });
+    expect(teamMeta(task)).toMatchObject({ teamId: 't', from: 'orchestrator', to: 'a' });
+    expect(store.list('t', { to: 'a' }).map(t => t.id)).toEqual(['T-1']);
   });
 
   test('a finished task refuses changes; an unknown task and unsafe ids are errors or absent', () => {

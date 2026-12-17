@@ -148,7 +148,7 @@ export class Health {
   onClosed(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>): void {
     const meta = readTeamMeta(agent.metadata);
     if (!meta || meta.label === ORCHESTRATOR_LABEL) return;
-    this.watch(paseo, this.deps.store.idOf(meta.project), 5_000);
+    this.watch(paseo, this.deps.store.idOf(meta.teamId), 5_000);
   }
 
   private async sweep(teamId: string): Promise<void> {

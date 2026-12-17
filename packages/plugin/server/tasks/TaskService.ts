@@ -188,8 +188,8 @@ export class TaskService {
     if (principal) return { team: principal.team, label: principal.label, agentId: agent.id };
     const meta = readTeamMeta(agent.metadata);
     if (!meta) throw new Error('You are not a member of a team, so you can not use the team tools.');
-    if (!this.teams.get(this.teams.idOf(meta.project))) throw new Error(`Team ${meta.project} is not recorded yet; try again in a moment.`);
-    throw new Error(`You are not ${meta.label} on team ${meta.project}: the team has no agent with that label that is you, so you can not use the team tools.`);
+    if (!this.teams.get(this.teams.idOf(meta.teamId))) throw new Error(`Team ${meta.teamId} is not recorded yet; try again in a moment.`);
+    throw new Error(`You are not ${meta.label} on team ${meta.teamId}: the team has no agent with that label that is you, so you can not use the team tools.`);
   }
 
   /** The roster entry of a member; the orchestrator is found from the team's recorded identity, not from its label. */

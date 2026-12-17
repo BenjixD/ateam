@@ -16,8 +16,8 @@ export interface MemberRef {
 
 /** What the plugin keeps in `task.metadata[TEAM_EXTENSION_URI]`. */
 export interface TeamTaskMeta {
-  /** The team id (the slug of the project name). */
-  projectId: string;
+  /** The team id. Task files written before the rename carry it as `projectId`; {@link teamMeta} reads either. */
+  teamId: string;
   /** Sender's member label ('orchestrator', 'p1', …). */
   from: string;
   /** Assignee's member label. */
@@ -36,5 +36,10 @@ export interface TeamMessageMeta {
 }
 
 export function teamMeta(task: Task): TeamTaskMeta {
-  return task.metadata?.[TEAM_EXTENSION_URI] as TeamTaskMeta;
+  const meta = task.metadata?.[TEAM_EXTENSION_URI] as (TeamTaskMeta & { projectId?: string }) | undefined;
+  if (meta && meta.teamId === undefined && typeof meta.projectId === 'string') {
+    const { projectId, ...rest } = meta;
+    return { ...rest, teamId: projectId };
+  }
+  return meta as TeamTaskMeta;
 }

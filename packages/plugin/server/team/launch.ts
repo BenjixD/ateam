@@ -111,14 +111,14 @@ function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'b
   const given = input.briefFile ? readTextFile(input.briefFile, 'briefFile') : input.brief?.trim();
   const destinations = member.kind === 'communicator' ? destinationsBrief(team.charter!.destinations) : undefined;
   const text = [
-    remoteHost ? undefined : `You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`,
+    remoteHost ? undefined : `You are {{label}} on {{teamName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`,
     worktree ? `You work in your own git worktree ${worktree.path} on the branch ${worktree.branch}; stay in it. Commit your work and push the branch before you report a task done (and open a pull request when the repository is on GitHub): your worktree is only closed once everything is pushed.` : undefined,
     remoteHost ? undefined : `Finish every task with task_update completed: one sentence of result and, for a deliverable (review, findings, plan), the path of its file in ${dirname(teamFile)}/reports/ as an artifact. Never only in chat.${worktree ? ` Report your worktree (${worktree.path}) and branch as artifacts of your task_update as soon as you start, and the pull request url when you open it.` : ''}`,
     member.context,
     given,
     destinations,
   ].filter(Boolean).join('\n\n');
-  return render(text, { label: memberId, projectName: team.name, role: member.role, teamFile });
+  return render(text, { label: memberId, teamName: team.name, projectName: team.name /* the old name, still filled in */, role: member.role, teamFile });
 }
 
 /**
@@ -174,7 +174,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
     agent = await workspace.agents.create({
       config: { provider },
       title: memberName(planned, input),
-      metadata: { team: teamMetaValue({ project: team.id, label: planned.label }) },
+      metadata: { team: teamMetaValue({ teamId: team.id, label: planned.label }) },
       prompt,
     });
   } catch (error) {
@@ -226,7 +226,7 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
   const api = await remote.hosts.apiFor(paseo, host.serverId);
 
   const provider = await withModel(api, memberProvider(planned, orchestratorProvider));
-  const meta: TeamMeta = { project: team.id, label: planned.label };
+  const meta: TeamMeta = { teamId: team.id, label: planned.label };
   const config = await remoteConfig(api, host.label, provider, team, meta);
   const roster = (agentId: string): RosterMember => ({
     label: planned.label, serverId: host.serverId, agentId, provider: baseProvider(provider), host: host.label, cwd,
@@ -255,7 +255,7 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
   recordMember(deps.store, team.id, member);
 
   const prompt = [
-    buildTeamPrompt({ meta: { ...meta, project: team.name }, team: deps.store.get(team.id), teamFile: deps.store.teamFilePath(team.id), templatesDir: (await deps.templatesDir?.()) ?? '', remoteHost: host.label }),
+    buildTeamPrompt({ meta: { ...meta, teamId: team.name }, team: deps.store.get(team.id), teamFile: deps.store.teamFilePath(team.id), templatesDir: (await deps.templatesDir?.()) ?? '', remoteHost: host.label }),
     firstPromptOf(team, planned.label, input, deps.store.teamFilePath(team.id), undefined, host.label),
     'Reply with one line when you are ready; tasks follow as prompts.',
   ].join('\n\n');

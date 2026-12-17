@@ -79,7 +79,7 @@ export class PermissionPolicy {
     const provider = baseProvider(agent.provider);
     const principal = await this.identity.resolve(paseo, agent, { server: remote?.host, verifySession: true });
     if ((!meta && !principal) || !POLICY_PROVIDERS.includes(provider)) return undefined;
-    const team = principal?.team ?? this.deps.store.get(this.deps.store.idOf(meta!.project));
+    const team = principal?.team ?? this.deps.store.get(this.deps.store.idOf(meta!.teamId));
     const label = principal?.label ?? meta!.label;
     const policyClass = policyClassOf(team, principal);
     const verdict = decide(request, { provider: provider as PolicyProvider, policyClass }, rulesOf(team?.charter));

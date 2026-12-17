@@ -26,7 +26,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'agent-teams-plugin-'));
   store = new TeamStore(join(root, 'teams'));
   paseo = fakePaseo('srv_test');
-  paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Big change', directory: '/repo', metadata: { team: { project: 'Big change' } } });
+  paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Big change', directory: '/repo', metadata: { team: { id: 'Big change' } } });
   cli = [];
   cliFails = false;
   paneCount = 0;
@@ -51,7 +51,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-const teamMeta = (label: string, extra: object = {}) => ({ team: { project: 'Big change', label, ...extra } });
+const teamMeta = (label: string, extra: object = {}) => ({ team: { id: 'Big change', label, ...extra } });
 const member = (id: string, provider: string, label: string, extra: object = {}) => {
   paseo.addAgent(id);
   return hookAgent({ id, provider, metadata: teamMeta(label), ...extra });
@@ -244,7 +244,7 @@ describe('agent.create.after: pane for opencode members', () => {
 describe('agent.create.after: a member in its own worktree', () => {
   const worktreeWorkspace = () => paseo.workspaces.set('wks_wt', {
     id: 'wks_wt', name: 'coder-1', directory: '/wt/coder-1',
-    metadata: { team: { project: 'Big change', worktree: { label: 'coder-1', branch: 'feat/coder-1', repo: '/repo' } } },
+    metadata: { team: { id: 'Big change', worktree: { label: 'coder-1', branch: 'feat/coder-1', repo: '/repo' } } },
   });
 
   test('the worktree its workspace says it was made for is on the roster, and the pane opens in it', async () => {

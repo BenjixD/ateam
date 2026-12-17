@@ -64,7 +64,7 @@ describe('worktree naming', () => {
     expect(info).toMatchObject({ path: realPath(join(r.worktrees, 'coder')), branch: 'feat/coder', repo: r.repo, workspaceId: 'wks_1' });
     expect(paseo.calls.workspaceCreate[0]).toMatchObject({
       source: { kind: 'worktree', cwd: r.repo, action: 'branch-off', refName: plan.base, branchName: 'feat/coder', worktreeSlug: 'coder' },
-      metadata: { team: { project: 'Big change', worktree: { label: 'coder', branch: 'feat/coder', repo: r.repo } } },
+      metadata: { team: { id: 'Big change', worktree: { label: 'coder', branch: 'feat/coder', repo: r.repo } } },
     });
     expect(git(info.path, 'branch', '--show-current').trim()).toBe('feat/coder');
   });

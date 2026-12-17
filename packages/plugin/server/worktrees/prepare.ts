@@ -115,7 +115,7 @@ export async function worktreeProblems(charter: { repo?: string; members: Array<
  * the team's workspace, and `onCreateAfter` finds its worktree there.
  */
 export async function createMemberWorktree(paseo: PaseoApi, plan: WorktreePlan, input: { project: string; label: string; directory: string }): Promise<WorktreeInfo> {
-  const metadata: Record<string, JsonValue> = { team: { project: input.project, worktree: { label: input.label, branch: plan.branch, repo: plan.repo } } };
+  const metadata: Record<string, JsonValue> = { team: { id: input.project, worktree: { label: input.label, branch: plan.branch, repo: plan.repo } } };
   const workspace = await paseo.workspaces.create({
     source: plan.existing
       ? { kind: 'worktree', cwd: plan.repo, action: 'checkout', refName: plan.branch, worktreeSlug: plan.slug }

@@ -99,7 +99,7 @@ try {
     id: 'guess', name: 'guess', workspaceId: 'w', directory: dir, serverId: 's', charter, createdAt: '', members: [],
   };
   const teamFile = join(dir, 'TEAM.md');
-  const prompt = (label: string, withCharter = true) => buildTeamPrompt({ meta: { project: 'guess', label }, team: withCharter ? team : undefined, teamFile, templatesDir: join(dir, 'templates') });
+  const prompt = (label: string, withCharter = true) => buildTeamPrompt({ meta: { teamId: 'guess', label }, team: withCharter ? team : undefined, teamFile, templatesDir: join(dir, 'templates') });
   add('every turn: system prompt', 'orchestrator, charter approved (guess-game)', prompt(ORCHESTRATOR_LABEL));
   add('every turn: system prompt', 'orchestrator, before approval', prompt(ORCHESTRATOR_LABEL, false));
   add('every turn: system prompt', 'member p1 (guess-game charter)', prompt('p1'));

@@ -5,7 +5,7 @@ import { writeFileAtomic } from '../shared';
 import { EventLog, type TaskEventData } from './EventLog';
 import {
   type Artifact, isTerminalState, type MemberRef, type Message, messageText, type Part, PART_FIELDS, type Role, type Task, type TaskState,
-  TEAM_EXTENSION_URI, type TeamMessageMeta, type TeamTaskMeta, toTaskStateName,
+  TEAM_EXTENSION_URI, type TeamMessageMeta, type TeamTaskMeta, teamMeta, toTaskStateName,
 } from '../protocol';
 
 /**
@@ -107,52 +107,52 @@ export class TaskStore {
   /** `folderOf` gives the folder a team keeps its tasks in. */
   constructor(private readonly folderOf: (teamId: string) => string) {}
 
-  private projectDir(projectId: string): string {
-    if (!safeId(projectId)) throw new Error(`Invalid team id: ${JSON.stringify(projectId)}`);
-    return this.folderOf(projectId);
+  private projectDir(teamId: string): string {
+    if (!safeId(teamId)) throw new Error(`Invalid team id: ${JSON.stringify(teamId)}`);
+    return this.folderOf(teamId);
   }
 
-  private tasksDir(projectId: string): string {
-    return join(this.projectDir(projectId), 'tasks');
+  private tasksDir(teamId: string): string {
+    return join(this.projectDir(teamId), 'tasks');
   }
 
-  private taskFile(projectId: string, taskId: string): string {
-    return join(this.tasksDir(projectId), `${taskId}.json`);
+  private taskFile(teamId: string, taskId: string): string {
+    return join(this.tasksDir(teamId), `${taskId}.json`);
   }
 
   /** Path of the human-readable team log (for a `tail -f` pane). */
-  logPath(projectId: string): string {
-    return join(this.projectDir(projectId), 'a2a-log.md');
+  logPath(teamId: string): string {
+    return join(this.projectDir(teamId), 'a2a-log.md');
   }
 
   /** The team's event log. */
-  events(projectId: string): EventLog {
-    let log = this.logs.get(projectId);
+  events(teamId: string): EventLog {
+    let log = this.logs.get(teamId);
     if (!log) {
-      log = new EventLog(join(this.projectDir(projectId), 'events.jsonl'), projectId);
-      this.logs.set(projectId, log);
+      log = new EventLog(join(this.projectDir(teamId), 'events.jsonl'), teamId);
+      this.logs.set(teamId, log);
     }
     return log;
   }
 
-  private read(projectId: string, taskId: string): Task | undefined {
+  private read(teamId: string, taskId: string): Task | undefined {
     if (!safeId(taskId)) return undefined;
     try {
-      return JSON.parse(readFileSync(this.taskFile(projectId, taskId), 'utf8')) as Task;
+      return JSON.parse(readFileSync(this.taskFile(teamId, taskId), 'utf8')) as Task;
     } catch (e: any) {
       if (e?.code === 'ENOENT') return undefined;
       throw e;
     }
   }
 
-  private write(projectId: string, task: Task): void {
-    writeFileAtomic(this.taskFile(projectId, task.id), JSON.stringify(task, null, 2) + '\n');
+  private write(teamId: string, task: Task): void {
+    writeFileAtomic(this.taskFile(teamId, task.id), JSON.stringify(task, null, 2) + '\n');
   }
 
-  private nextId(projectId: string): string {
+  private nextId(teamId: string): string {
     let max = 0;
     try {
-      for (const name of readdirSync(this.tasksDir(projectId))) {
+      for (const name of readdirSync(this.tasksDir(teamId))) {
         const m = /^T-(\d+)\.json$/.exec(name);
         if (m) max = Math.max(max, Number(m[1]));
       }
@@ -178,13 +178,13 @@ export class TaskStore {
 
   /** The log line and the task.updated event. */
   private record(task: Task, by: string, label: string, arrowTo: string | undefined, text: string, now: Date, event: Partial<TaskEventData>): void {
-    const meta = task.metadata![TEAM_EXTENSION_URI] as TeamTaskMeta;
+    const meta = teamMeta(task);
     const who = arrowTo ? `${by} → ${arrowTo}` : by;
     const line = `${clockTime(now)}  ${who.padEnd(17)}  ${task.id} ${label.padEnd(14)}  ${text}`.trimEnd() + '\n';
-    mkdirSync(this.projectDir(meta.projectId), { recursive: true });
-    appendFileSync(this.logPath(meta.projectId), line);
+    mkdirSync(this.projectDir(meta.teamId), { recursive: true });
+    appendFileSync(this.logPath(meta.teamId), line);
     const data: TaskEventData = {
-      projectId: meta.projectId,
+      teamId: meta.teamId,
       taskId: task.id,
       contextId: task.contextId ?? '',
       status: { state: task.status.state, timestamp: task.status.timestamp ?? now.toISOString() },
@@ -193,19 +193,19 @@ export class TaskStore {
       by,
       ...event,
     };
-    this.events(meta.projectId).append('task.updated', data as unknown as Record<string, unknown>, now);
+    this.events(meta.teamId).append('task.updated', data as unknown as Record<string, unknown>, now);
   }
 
   /** Creates a task in TASK_STATE_SUBMITTED with the next free 'T-<n>' id. Writes the log line and a task.updated event. */
-  create(projectId: string, input: CreateTaskInput): Task {
-    mkdirSync(this.tasksDir(projectId), { recursive: true });
+  create(teamId: string, input: CreateTaskInput): Task {
+    mkdirSync(this.tasksDir(teamId), { recursive: true });
     const now = new Date();
     const stamp = now.toISOString();
-    const id = this.nextId(projectId);
+    const id = this.nextId(teamId);
     const contextId = input.contextId ?? randomUUID();
     const brief = this.message({ id, contextId }, 'ROLE_USER', input.from, input.message, input.referenceTaskIds);
     const meta: TeamTaskMeta = {
-      projectId,
+      teamId,
       from: input.from,
       to: input.to,
       ...(input.fromRef ? { fromRef: input.fromRef } : {}),
@@ -219,19 +219,19 @@ export class TaskStore {
       history: [brief],
       metadata: { [TEAM_EXTENSION_URI]: meta },
     };
-    this.write(projectId, task);
+    this.write(teamId, task);
     const text = summarize(messageText(brief));
     this.record(task, input.from, 'submitted', input.to, text, now, { summary: text || undefined });
     return task;
   }
 
-  get(projectId: string, taskId: string): Task | undefined {
-    return this.read(projectId, taskId);
+  get(teamId: string, taskId: string): Task | undefined {
+    return this.read(teamId, taskId);
   }
 
   /** Most recently updated first (A2A ListTasks order), unless the filter says `unordered`. */
-  list(projectId: string, filter: TaskFilter = {}): Task[] {
-    const dir = this.tasksDir(projectId);
+  list(teamId: string, filter: TaskFilter = {}): Task[] {
+    const dir = this.tasksDir(teamId);
     let names: string[];
     try {
       names = readdirSync(dir);
@@ -250,7 +250,7 @@ export class TaskStore {
       } catch {
         continue;
       }
-      const meta = task.metadata?.[TEAM_EXTENSION_URI] as TeamTaskMeta | undefined;
+      const meta = (task.metadata ? teamMeta(task) : undefined);
       if (filter.from !== undefined && meta?.from !== filter.from) continue;
       if (filter.to !== undefined && meta?.to !== filter.to) continue;
       if (filter.states && !filter.states.includes(task.status.state)) continue;
@@ -275,10 +275,10 @@ export class TaskStore {
    * Applies the change and writes the log line and a task.updated event. Naming a state, even the current one, is a new
    * status: new timestamp, and the message becomes status.message. Throws if the task doesn't exist, or is terminal.
    */
-  update(projectId: string, taskId: string, input: UpdateTaskInput): Task {
-    const task = this.read(projectId, taskId);
-    if (!task) throw new Error(`TaskNotFoundError: task ${taskId} not found in team ${projectId}`);
-    const meta = task.metadata![TEAM_EXTENSION_URI] as TeamTaskMeta;
+  update(teamId: string, taskId: string, input: UpdateTaskInput): Task {
+    const task = this.read(teamId, taskId);
+    if (!task) throw new Error(`TaskNotFoundError: task ${taskId} not found in team ${teamId}`);
+    const meta = teamMeta(task);
     if (isTerminalState(task.status.state)) {
       throw new Error(`UnsupportedOperationError: task ${taskId} is ${toTaskStateName(task.status.state)} and can't be changed`);
     }
@@ -304,7 +304,7 @@ export class TaskStore {
     const names = added.map(a => a.name ?? a.artifactId);
     const text = [summarize(messageText(message)), names.length ? `[${names.join(', ')}]` : ''].filter(Boolean).join(' ');
 
-    this.write(projectId, task);
+    this.write(teamId, task);
     const summary = message ? summarize(messageText(message)) : '';
     this.record(task, input.by, label, directed ? counterpart : undefined, text, now, {
       ...(summary ? { summary } : {}),

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { ADOPTED_RULES, buildTeamPrompt, PROJECT_RULES, projectFileOf, REPORTING_RULES, ROUTING_RULES } from '../../server/team/prompt';
 
-const input = (label: string, extra = {}) => ({ meta: { project: 'big-change', label }, teamFile: '/t/TEAM.md', templatesDir: '/templates', ...extra });
+const input = (label: string, extra = {}) => ({ meta: { teamId: 'big-change', label }, teamFile: '/t/TEAM.md', templatesDir: '/templates', ...extra });
 
 describe('what the prompts say about reporting', () => {
   test('the orchestrator reports outcomes only, in a sentence, and workers give a one-sentence result', () => {

@@ -303,8 +303,8 @@ describe('noticing', () => {
   });
 
   test('the close hook of a member looks again soon; the orchestrator is not looked at', () => {
-    health.onClosed(h.paseo.api, { id: 'a-coder', metadata: { team: { project: 'Guess', label: 'coder' } } } as never);
-    health.onClosed(h.paseo.api, { id: 'a-orchestrator', metadata: { team: { project: 'Guess', label: 'orchestrator' } } } as never);
+    health.onClosed(h.paseo.api, { id: 'a-coder', metadata: { team: { id: 'Guess', label: 'coder' } } } as never);
+    health.onClosed(h.paseo.api, { id: 'a-orchestrator', metadata: { team: { id: 'Guess', label: 'orchestrator' } } } as never);
     expect(timers.map(t => t.ms)).toEqual([5000]);
   });
 
@@ -321,7 +321,7 @@ describe('noticing', () => {
 });
 
 describe('a member that is working is not a dead one', () => {
-  const turnOf = (label: string) => ({ id: `a-${label}`, metadata: { team: { project: 'Guess', label } } });
+  const turnOf = (label: string) => ({ id: `a-${label}`, metadata: { team: { id: 'Guess', label } } });
   const stateOf = async (id: string) => (await h.call('orchestrator', 'task_get', { taskId: id })).json.state;
   beforeEach(() => setup());
 

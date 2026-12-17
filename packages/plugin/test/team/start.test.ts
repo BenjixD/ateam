@@ -24,12 +24,12 @@ describe('startTeam', () => {
     const paseo = fakePaseo();
     const started = await startTeam(paseo.api, { ...input, template: 'feature-team' });
     expect(paseo.calls.workspaceCreate).toEqual([{ source: { kind: 'directory', path: '/repo' }, title: 'Big change' }]);
-    expect(paseo.calls.workspaceMetadata).toEqual([{ team: { project: 'Big change' } }]);
+    expect(paseo.calls.workspaceMetadata).toEqual([{ team: { id: 'Big change' } }]);
     expect(paseo.calls.agentCreate).toEqual([expect.objectContaining({
       workspaceId: 'wks_1',
       config: { provider: 'opencode/anthropic/claude-opus-5-5', modeId: 'orchestrator', thinkingOptionId: 'medium' },
       title: 'Orchestrator: Big change',
-      metadata: { team: { project: 'Big change', label: 'orchestrator' } },
+      metadata: { team: { id: 'Big change', label: 'orchestrator' } },
       prompt: expect.stringContaining('template \"feature-team\"'),
     })]);
     expect(started).toEqual({ project: 'Big change', workspaceId: 'wks_1', agentId: 'agent-1', provider: 'opencode/anthropic/claude-opus-5-5' });
@@ -40,8 +40,8 @@ describe('startTeam', () => {
     await startTeam(paseo.api, input);
     await startTeam(paseo.api, { ...input, unattended: true });
     expect((paseo.calls.agentCreate as any[]).map(call => call.metadata)).toEqual([
-      { team: { project: 'Big change', label: 'orchestrator' } },
-      { team: { project: 'Big change', label: 'orchestrator', unattended: true } },
+      { team: { id: 'Big change', label: 'orchestrator' } },
+      { team: { id: 'Big change', label: 'orchestrator', unattended: true } },
     ]);
   });
 

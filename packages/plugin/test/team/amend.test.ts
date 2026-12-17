@@ -150,7 +150,7 @@ describe('amend_team', () => {
     const paseo = fakePaseo('srv_1');
     paseo.addAgent('o1').timeline = conversation;
     const label = options.label ?? 'orchestrator';
-    return tool.execute({ changes, ...(options.why ? { why: options.why } : {}) } as never, { agent: hookAgent({ id: label === 'orchestrator' ? 'o1' : 'r1', metadata: { team: { project: 'Big change', label } } }), paseo: paseo.api, signal: new AbortController().signal });
+    return tool.execute({ changes, ...(options.why ? { why: options.why } : {}) } as never, { agent: hookAgent({ id: label === 'orchestrator' ? 'o1' : 'r1', metadata: { team: { id: 'Big change', label } } }), paseo: paseo.api, signal: new AbortController().signal });
   };
   const charter = () => store.get('big-change')!.charter!;
   const approved = [{ type: 'user_message', text: 'Start solo-review', messageId: 'm-approved' }];
@@ -291,7 +291,7 @@ describe('amend_team', () => {
     const tool = amendTeamTool(store, { replace: async () => { throw new Error('openai/gpt-5.6 is not a model'); } });
     const paseo = fakePaseo('srv_1');
     paseo.addAgent('o1').timeline = [...approved, { type: 'user_message', text: 'Replace reviewer with a gpt 5.6 one', messageId: 'm-2' }];
-    const result = await tool.execute({ changes: [{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }] } as never, { agent: hookAgent({ id: 'o1', metadata: { team: { project: 'Big change', label: 'orchestrator' } } }), paseo: paseo.api, signal: new AbortController().signal });
+    const result = await tool.execute({ changes: [{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }] } as never, { agent: hookAgent({ id: 'o1', metadata: { team: { id: 'Big change', label: 'orchestrator' } } }), paseo: paseo.api, signal: new AbortController().signal });
     expect(result.text).toContain('reviewer could not be replaced: openai/gpt-5.6 is not a model');
     expect(charter().members.find(m => m.label === 'reviewer')!.model).toBe('openai/gpt-5.6');
   });

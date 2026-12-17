@@ -51,7 +51,7 @@ export function harness(labels: string[], members?: CharterMember[], options: { 
     async call(label, tool, input = {}) {
       const definition = tools.get(tool);
       if (!definition) throw new Error(`no tool ${tool}`);
-      const agent = hookAgent({ id: `a-${label}`, metadata: { team: { project: PROJECT, label } } });
+      const agent = hookAgent({ id: `a-${label}`, metadata: { team: { id: PROJECT, label } } });
       const context: AgentToolContext = { agent, paseo: paseo.api, signal: new AbortController().signal };
       const result = await definition.execute(definition.input.parse(input), context);
       let json: any;

@@ -62,7 +62,7 @@ report your best guess.
 5. When every number is found, write @@EVAL_DIR@@/result.json:
    ```json
    {
-     "projectId": "@@TEAM_ID@@",
+     "teamId": "@@TEAM_ID@@",
      "players": [
        { "label": "p1", "sessionId": "<the agent id launch_member returned>", "commitment": "<hex>", "number": 7, "questions": 3 }
      ],

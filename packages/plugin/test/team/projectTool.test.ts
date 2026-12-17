@@ -9,7 +9,7 @@ afterEach(() => h?.cleanup());
 
 const run = (label: string, input: Record<string, unknown>) => {
   const tool = projectUpdateTool(h.store, undefined, () => new Date('2026-12-17T10:00:00Z'));
-  const agent = hookAgent({ id: `a-${label}`, metadata: { team: { project: 'Guess', label } } });
+  const agent = hookAgent({ id: `a-${label}`, metadata: { team: { id: 'Guess', label } } });
   return tool.execute(tool.input.parse(input), { agent, paseo: h.paseo.api, signal: new AbortController().signal });
 };
 

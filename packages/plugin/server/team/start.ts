@@ -73,11 +73,11 @@ export async function startTeam(paseo: PaseoApi, input: StartTeamInput): Promise
   const prompt = input.prompt ?? firstPrompt(input.template, input.task);
 
   const workspace = await paseo.workspaces.create({ source: { kind: 'directory', path: input.directory }, title: input.project });
-  await workspace.setMetadata({ team: { project: input.project } });
+  await workspace.setMetadata({ team: { id: input.project } });
   const agent = await workspace.agents.create({
     config,
     title: agentName(ORCHESTRATOR_LABEL, orchestratorSummary(input.project, input.task)),
-    metadata: { team: teamMetaValue({ project: input.project, label: ORCHESTRATOR_LABEL, ...(input.unattended ? { unattended: true } : {}) }) },
+    metadata: { team: teamMetaValue({ teamId: input.project, label: ORCHESTRATOR_LABEL, ...(input.unattended ? { unattended: true } : {}) }) },
     ...(prompt ? { prompt } : {}),
   });
   return { project: input.project, workspaceId: workspace.id, agentId: agent.id, provider: config.provider };

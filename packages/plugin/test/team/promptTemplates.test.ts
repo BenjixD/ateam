@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { buildTeamPrompt, shellQuote } from '../../server/team/prompt';
 
-const prompt = (templatesDir: string) => buildTeamPrompt({ meta: { project: 'p', label: 'orchestrator' }, teamFile: '/t/TEAM.md', templatesDir });
+const prompt = (templatesDir: string) => buildTeamPrompt({ meta: { teamId: 'p', label: 'orchestrator' }, teamFile: '/t/TEAM.md', templatesDir });
 
 describe('the templates folder in the orchestrator\'s shell commands', () => {
   test('a plain path is left as it is', () => {

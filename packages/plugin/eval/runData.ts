@@ -33,7 +33,7 @@ export interface ReportedPlayer {
 }
 
 export interface RunResult {
-  projectId?: string;
+  teamId?: string;
   players?: ReportedPlayer[];
   notes?: string;
 }

@@ -36,7 +36,7 @@ export function buildAgentCard(team: Team, label: string, version = '0.1.0', sta
         description: 'agent-teams membership: team, orchestrator or worker, and the Paseo agent behind the label.',
         required: false,
         params: {
-          projectId: team.id,
+          teamId: team.id,
           member: teamRole(label),
           ...(rostered ? { provider: rostered.provider, serverId: rostered.serverId, agentId: rostered.agentId } : {}),
           ...(planned ? { state: planned.state } : {}),

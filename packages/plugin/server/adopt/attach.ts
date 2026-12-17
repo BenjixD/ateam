@@ -81,7 +81,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
       // Everything that can fail comes before team.json changes: it names the new agent only once that agent is set up.
       const boundarySeq = await paseo.timelineSeq(restored.id);
       await paseo.setMetadata(restored.id, adoptMetadata(team.id));
-      if (restored.workspaceId) await paseo.setWorkspaceMetadata(restored.workspaceId, { team: { project: team.id } });
+      if (restored.workspaceId) await paseo.setWorkspaceMetadata(restored.workspaceId, { team: { id: team.id } });
       current = writeTeam(deps, { teamId: team.id, request: requestOf(store, team, sessionId), agent: restored, serverId, boundarySeq, previous: team });
       action = team.orchestrator!.agentId === restored.id ? 'restored' : 'imported';
       return restored;

@@ -150,8 +150,8 @@ describe('approve_team', () => {
     });
 
     test('unattended is only set by `team start`: the orchestrator cannot give it to itself', () => {
-      expect(readTeamMeta({ team: { project: 'p', label: 'x', unattended: 'yes' } })?.unattended).toBeUndefined();
-      expect(readTeamMeta({ team: { project: 'p', label: 'x', unattended: true } })?.unattended).toBe(true);
+      expect(readTeamMeta({ team: { id: 'p', label: 'x', unattended: 'yes' } })?.unattended).toBeUndefined();
+      expect(readTeamMeta({ team: { id: 'p', label: 'x', unattended: true } })?.unattended).toBe(true);
     });
   });
 });

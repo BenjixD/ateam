@@ -40,7 +40,7 @@ const expand = (entry: Entry, project?: Project, orchestrator?: 'claude' | 'open
 
 describe('expandMember', () => {
   test('fills label, role, kind, model, agent, worktree and approval from the charter member', () => {
-    const out = expand({ member: 'reviewer', projectId: 'p', workingDirectory: '/r' }, projectOf());
+    const out = expand({ member: 'reviewer', teamId: 'p', workingDirectory: '/r' }, projectOf());
     expect(out).toMatchObject({ label: 'reviewer', role: 'Reviews', roleKind: 'reviewer', model: 'openai/gpt-5.6-sol', provider: 'opencode', worktree: false, approval: 'everywhere', workingDirectory: '/r' });
   });
 
@@ -56,7 +56,7 @@ describe('expandMember', () => {
   });
 
   test('what the entry says wins', () => {
-    const out = expand({ member: 'reviewer', projectId: 'p', model: 'claude-opus-4-5', provider: 'claude', role: 'Reviews only docs', worktree: true }, projectOf());
+    const out = expand({ member: 'reviewer', teamId: 'p', model: 'claude-opus-4-5', provider: 'claude', role: 'Reviews only docs', worktree: true }, projectOf());
     expect(out).toMatchObject({ model: 'claude-opus-4-5', provider: 'claude', role: 'Reviews only docs', worktree: true });
   });
 
@@ -64,7 +64,7 @@ describe('expandMember', () => {
     const withBrief = expand({ member: 'coder-1', brief: 'Task: do x.' }, projectOf());
     expect(withBrief.brief).toBe('Own only your files.\n\nTask: do x.');
     const alone = expand({ member: 'coder-2' }, projectOf());
-    expect(alone.brief).toBe('You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first. You do your task. You don\'t hand work to other agents; if you need something from another member, tell the orchestrator.\n\nOwn only your files.');
+    expect(alone.brief).toBe('You are {{label}} on {{teamName}}: {{role}}. Read {{teamFile}} first. You do your task. You don\'t hand work to other agents; if you need something from another member, tell the orchestrator.\n\nOwn only your files.');
     expect(alone.worktree).toBe(true);
   });
 

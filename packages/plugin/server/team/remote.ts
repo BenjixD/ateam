@@ -143,7 +143,7 @@ export class RemoteWatcher {
     if (this.watches.has(member.agentId)) return;
     const api = await this.deps.hosts.apiFor(paseo, member.serverId);
     const state: Watch = { stop: () => {}, chain: Promise.resolve() };
-    const followed: Followed = { id: member.agentId, provider: member.provider, metadata: { team: teamMetaValue({ project: team.id, label: member.label }) } };
+    const followed: Followed = { id: member.agentId, provider: member.provider, metadata: { team: teamMetaValue({ teamId: team.id, label: member.label }) } };
     const host = member.host ?? member.serverId;
     const subscription = api.agents.ref(member.agentId).timeline.subscribe(update => {
       const { event } = update as { event: StreamEvent };

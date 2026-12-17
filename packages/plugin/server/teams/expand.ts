@@ -8,7 +8,7 @@ interface MemberSpec {
   member?: string;
   /** Wants its own git worktree. */
   worktree?: boolean;
-  projectId?: string;
+  teamId?: string;
   label?: string;
   role?: string;
   roleKind?: RoleKind;
@@ -54,7 +54,7 @@ export function expandMember<T extends MemberSpec>(entry: T, team?: { charter?: 
     const given = entry.briefFile ? readTextFile(entry.briefFile, 'promptFile') : entry.brief?.trim();
     const parts = given
       ? [member.context, given]
-      : [`You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`, member.context];
+      : [`You are {{label}} on {{teamName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`, member.context];
     expanded.brief = [...parts, destinations].filter(Boolean).join('\n\n');
     expanded.briefFile = undefined;
   }

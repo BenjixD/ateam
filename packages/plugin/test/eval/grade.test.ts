@@ -46,7 +46,7 @@ function makeRun(options: Options = {}): string {
   writeFileSync(join(dir, 'meta.json'), JSON.stringify({ scenario: 'guess-game', players: 2, max: 10, outcome: options.outcome ?? 'finished', wallSeconds: 100, playerProviders: ['opencode', 'claude'] }));
   const players = labels.map(label => ({ label, number: SECRETS[label], salt: `salt-${label}` }));
   writeFileSync(join(dir, 'result.json'), JSON.stringify({
-    projectId: 'guess', notes: '',
+    teamId: 'guess', notes: '',
     players: players.map(p => ({ label: p.label, commitment: commitmentFor(p.label, p.number, p.salt), number: p.label === 'p2' && options.reportedP2 ? options.reportedP2 : p.number, questions: 1 })),
   }));
   for (const p of players) {
@@ -94,9 +94,9 @@ function makeRun(options: Options = {}): string {
 
   const archived = (label: string) => (options.notEnded || options.stayed?.includes(label) ? {} : { archivedAt: '2026-12-14T11:00:00.000Z' });
   const agents = [
-    { agentId: 'a-o', title: 'orchestrator', provider: 'opencode-team/x', metadata: { team: { project: 'guess', label: 'orchestrator', paneSessionId: 'pane-o' } } },
-    { agentId: 'a-p1', title: 'p1', provider: 'opencode-team/x', ...archived('p1'), metadata: { team: { project: 'guess', label: 'p1', paneSessionId: 'pane-1' } } },
-    { agentId: 'a-p2', title: 'p2', provider: options.p2Provider ?? 'claude-team/x', ...archived('p2'), metadata: { team: { project: 'guess', label: 'p2', ...(options.p2Pane === null || options.p2Pane === undefined ? {} : { paneSessionId: options.p2Pane }) } } },
+    { agentId: 'a-o', title: 'orchestrator', provider: 'opencode-team/x', metadata: { team: { id: 'guess', label: 'orchestrator', paneSessionId: 'pane-o' } } },
+    { agentId: 'a-p1', title: 'p1', provider: 'opencode-team/x', ...archived('p1'), metadata: { team: { id: 'guess', label: 'p1', paneSessionId: 'pane-1' } } },
+    { agentId: 'a-p2', title: 'p2', provider: options.p2Provider ?? 'claude-team/x', ...archived('p2'), metadata: { team: { id: 'guess', label: 'p2', ...(options.p2Pane === null || options.p2Pane === undefined ? {} : { paneSessionId: options.p2Pane }) } } },
   ];
   writeFileSync(join(dir, 'agents.json'), JSON.stringify(agents));
   mkdirSync(join(dir, 'timelines'));

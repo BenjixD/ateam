@@ -82,7 +82,7 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted }: Pro
   const charter = team?.charter;
   const dir = shellQuote(templatesDir);
   return [
-    `You are the orchestrator of the team "${meta.project}". The team file is ${teamFile}: read it for who is on the team and the charter.`,
+    `You are the orchestrator of the team "${team?.name ?? meta.teamId}". The team file is ${teamFile}: read it for who is on the team and the charter.`,
     ...(adopted ? [ADOPTED_RULES] : []),
     charter
       ? `The user approved the charter "${charter.template}" (in the team file). Keep the team within it. ${AMEND_RULES}`
@@ -111,8 +111,8 @@ function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string
   const communicator = planned ? resolveRoleKind(planned.kind, planned.label, planned.role) === 'communicator' : false;
   return [
     remoteHost
-      ? `You are ${meta.label} on the team "${meta.project}"${role ? `: ${role}` : ''}. You run on ${remoteHost}, not on the machine of the orchestrator and the rest of the team, so the team file is not available to you; what matters from it is below.`
-      : `You are ${meta.label} on the team "${meta.project}"${role ? `: ${role}` : ''}. Read ${teamFile} first, and ${projectFileOf(teamFile)} for the project your work moves forward.`,
+      ? `You are ${meta.label} on the team "${team?.name ?? meta.teamId}"${role ? `: ${role}` : ''}. You run on ${remoteHost}, not on the machine of the orchestrator and the rest of the team, so the team file is not available to you; what matters from it is below.`
+      : `You are ${meta.label} on the team "${team?.name ?? meta.teamId}"${role ? `: ${role}` : ''}. Read ${teamFile} first, and ${projectFileOf(teamFile)} for the project your work moves forward.`,
     ...(charter ? [renderCharter(charter).join('\n'), ...(remoteHost ? [] : [`You may message directly: ${describeLinks(charter, meta.label)}.`])] : []),
     ...(remoteHost && projectSummary(team?.project) ? [`The project your work moves forward:\n${projectSummary(team?.project)}`] : []),
     ...(planned?.context ? [`Your brief:\n${planned.context}`] : []),

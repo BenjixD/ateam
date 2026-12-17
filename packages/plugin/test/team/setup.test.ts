@@ -73,7 +73,7 @@ describe('agent.create.before applies the setup, and fails closed', () => {
     root = mkdtempSync(join(tmpdir(), 'agent-teams-setup-'));
     store = new TeamStore(join(root, 'teams'));
     paseo = fakePaseo('srv_test');
-    paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Big change', directory: '/repo', metadata: { team: { project: 'Big change' } } });
+    paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Big change', directory: '/repo', metadata: { team: { id: 'Big change' } } });
     plugin = new TeamPlugin({
       store, windows: new WindowManager({ run: async () => '', poll: { attempts: 1, intervalMs: 0 }, sleep: async () => {} }),
       settings: async () => ({ templatesFolder: '', openPanes: false }), templatesDir: async () => join(root, 't'), orchestratorTools: () => [],
@@ -82,7 +82,7 @@ describe('agent.create.before applies the setup, and fails closed', () => {
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
   const create = (config: object, label = 'coder-1') =>
-    plugin.onCreateBefore({ config, workspaceId: 'wks_1', metadata: { team: { project: 'Big change', label } } } as never, paseo.api) as Promise<{ config: any }>;
+    plugin.onCreateBefore({ config, workspaceId: 'wks_1', metadata: { team: { id: 'Big change', label } } } as never, paseo.api) as Promise<{ config: any }>;
 
   test.each([
     ['opencode', { permission: 'ask', auto_accept: false }, undefined],

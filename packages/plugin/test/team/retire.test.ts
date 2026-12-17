@@ -83,7 +83,7 @@ afterEach(() => {
   if (repoRoot) rmSync(repoRoot, { recursive: true, force: true });
 });
 
-const agentOf = (label: string) => hookAgent({ id: `a-${label}`, metadata: { team: { project: 'Guess', label } } });
+const agentOf = (label: string) => hookAgent({ id: `a-${label}`, metadata: { team: { id: 'Guess', label } } });
 const worktreeOf = (label: string) => h.store.get('guess')!.members.find(m => m.label === label)!.worktree!;
 const charterOf = (label: string) => h.store.get('guess')!.charter!.members.find(m => m.label === label)!;
 const toOrchestrator = () => [...h.paseo.sends.filter(s => s.agentId === 'a-orchestrator').map(s => s.text), ...notes()];
@@ -375,7 +375,7 @@ describe.each(['opencode', 'claude', 'codex'])('resume (%s)', provider => {
     expect(outcome.paneSessionId).toBe(provider === 'opencode' ? 'PANE-2' : undefined);
     expect(panes.opened).toHaveLength(provider === 'opencode' ? 1 : 0);
     if (provider === 'opencode') expect(panes.opened[0].cwd).toBe(wt.path);
-    expect(h.paseo.agents.get('a-coder')!.metadata.team).toMatchObject({ project: 'Guess', label: 'coder' });
+    expect(h.paseo.agents.get('a-coder')!.metadata.team).toMatchObject({ id: 'guess', label: 'coder' });
     expect(renamed).toEqual([{ target: { agentId: 'a-coder', provider }, name: 'coder: coder role' }]);
   });
 

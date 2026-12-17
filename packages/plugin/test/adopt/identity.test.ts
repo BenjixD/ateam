@@ -58,7 +58,7 @@ beforeEach(async () => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const adopted = () => teamOf(store, ID)!;
-const meta = (label: string) => ({ team: { project: ID, label } });
+const meta = (label: string) => ({ team: { id: ID, label } });
 const context = (agent: ReturnType<typeof hookAgent>): AgentToolContext => ({ agent, paseo: paseo.api, signal: new AbortController().signal });
 const user = () => hookAgent({ id: AGENT, metadata: {} });
 const forged = (id = 'evil', label = 'orchestrator') => hookAgent({ id, metadata: meta(label) });

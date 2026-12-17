@@ -154,7 +154,7 @@ export class Retirer {
   async onTurnEnd(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>): Promise<void> {
     const meta = readTeamMeta(agent.metadata);
     if (!meta || meta.label === ORCHESTRATOR_LABEL) return;
-    const teamId = this.deps.store.idOf(meta.project);
+    const teamId = this.deps.store.idOf(meta.teamId);
     if (!this.pending.has(this.key(teamId, meta.label))) return;
     const team = this.deps.store.get(teamId);
     if (!team?.members.some(m => m.label === meta.label && m.agentId === agent.id)) return;
@@ -366,7 +366,7 @@ export class Retirer {
   async onArchived(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>): Promise<void> {
     const meta = readTeamMeta(agent.metadata);
     if (!meta || meta.label === ORCHESTRATOR_LABEL) return;
-    const teamId = this.deps.store.idOf(meta.project);
+    const teamId = this.deps.store.idOf(meta.teamId);
     const team = this.deps.store.get(teamId);
     const entry = team?.members.find(m => m.label === meta.label && m.agentId === agent.id);
     const key = this.key(teamId, meta.label);
@@ -485,7 +485,7 @@ export class Retirer {
   /** The member's pane again (opencode only), recorded on the roster, the charter and the agent's metadata. */
   private async reopenPane(paseo: PaseoApi, team: Team, entry: RosterMember, cwd: string): Promise<string | undefined> {
     const label = entry.label;
-    const meta = { project: team.name, label };
+    const meta = { teamId: team.id, label };
     try {
       await paseo.agents.ref(entry.agentId).setMetadata({ team: teamMetaValue(meta) });
       if (!isOpencode(entry.provider) || !(await (this.deps.openPanes?.() ?? true))) return undefined;

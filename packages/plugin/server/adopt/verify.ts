@@ -37,7 +37,7 @@ export function verifyOrchestrator(args: { team: AdoptedTeam; agent: AgentInfo |
     { name: `the agent runs on ${ADOPT_PROVIDER}`, ok: agent.provider === ADOPT_PROVIDER, detail: agent.provider },
     { name: 'the agent is the session\'s', ok: agent.sessionId === sessionId && (agent.runtimeSessionId === undefined || agent.runtimeSessionId === sessionId), detail: `persisted ${agent.sessionId ?? 'none'}, running ${agent.runtimeSessionId ?? 'unknown'}` },
     { name: 'the agent works in the session\'s folder', ok: realish(agent.cwd) === realish(sessionDirectory), detail: `agent ${agent.cwd}, session ${sessionDirectory}` },
-    { name: 'the agent carries the team metadata', ok: meta?.label === ORCHESTRATOR_LABEL && meta.project === team.id, detail: meta ? `${meta.label} of ${meta.project}` : 'none' },
+    { name: 'the agent carries the team metadata', ok: meta?.label === ORCHESTRATOR_LABEL && meta.teamId === team.id, detail: meta ? `${meta.label} of ${meta.teamId}` : 'none' },
     { name: 'the agent is healthy', ok: agent.status !== 'error' && agent.status !== 'closed' && !agent.lastError, detail: agent.lastError ?? agent.status },
     BRIDGE_NOT_CHECKED,
   );
