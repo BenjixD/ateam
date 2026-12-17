@@ -134,7 +134,7 @@ export function reviewRounds(tasks: TaskLite[], reviewer = /^reviewer/i, baselin
 
 export type Verdict = 'met' | 'unmet' | 'unknown' | 'not checkable' | 'n/a';
 
-export interface CriteriaRow { goal: string; id: string; by?: string; check?: string; verdict: Verdict }
+export interface CriteriaRow { goal: string; id: string; by?: string; check?: string; verdict: Verdict; redGreen?: string }
 
 export function normaliseVerdict(text: string): Verdict | undefined {
   const t = text.toLowerCase();
@@ -162,12 +162,13 @@ export function parseCriteriaTables(report: string): CriteriaRow[] {
     if (idAt < 0 || verdictAt < 0) { while (i + 1 < lines.length && lines[i + 1]!.trim().startsWith('|')) i++; continue; }
     const byAt = at(/^by$/);
     const checkAt = at(/^check$/);
+    const redAt = at(/^red/);
     while (i + 1 < lines.length && lines[i + 1]!.trim().startsWith('|')) {
       const row = cells(lines[++i]!);
       const id = row[idAt]?.match(/\bC\d+\b/i)?.[0]?.toUpperCase();
       const verdict = normaliseVerdict(row[verdictAt] ?? '');
       if (!id || !verdict) continue;
-      rows.push({ goal, id, ...(byAt >= 0 && row[byAt] ? { by: row[byAt]!.toLowerCase() } : {}), ...(checkAt >= 0 && row[checkAt] ? { check: row[checkAt]!.toLowerCase() } : {}), verdict });
+      rows.push({ goal, id, ...(byAt >= 0 && row[byAt] ? { by: row[byAt]!.toLowerCase() } : {}), ...(checkAt >= 0 && row[checkAt] ? { check: row[checkAt]!.toLowerCase() } : {}), ...(redAt >= 0 && row[redAt] ? { redGreen: row[redAt]! } : {}), verdict });
     }
   }
   return rows;

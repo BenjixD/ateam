@@ -3,8 +3,10 @@
 import { canBlock, hasSignal, parseSpecs, type ParsedSpec } from './spec';
 import { PR30_ROUNDS, type PrRounds, type Reaction, type SpecAcceptance } from './audit';
 
+export interface Thresholds { minSpecs: number; minReaction: number; minBlocking: number; maxUnverifiable: number; maxRejected: number; minTagged: number; baselineRounds: number }
+
 /** The thresholds are judgement defaults set before running, not derived (design 10.3). */
-export const THRESHOLDS = {
+export const THRESHOLDS: Thresholds = {
   /** Specs to collect before the rule is applied. */
   minSpecs: 10,
   /** (a) Fewer than this share of specs got a reaction (ok, edit or answer). */
@@ -19,7 +21,7 @@ export const THRESHOLDS = {
   minTagged: 5,
   /** Harm: review rounds per PR above PR #30's. */
   baselineRounds: PR30_ROUNDS,
-} as const;
+};
 
 export interface TallyInput {
   /** Every spec text found (PROJECT.md, HISTORY.md, the timeline): the latest version of each goal is the one counted. */
@@ -87,7 +89,7 @@ export function taggedFindings(texts: string[]): { accepted: number; rejected: n
 const share = (part: number, whole: number) => (whole === 0 ? undefined : part / whole);
 const pct = (value: number | undefined) => (value === undefined ? 'no data' : `${Math.round(value * 100)}%`);
 
-export function tally(input: TallyInput, t: typeof THRESHOLDS = THRESHOLDS): Tally {
+export function tally(input: TallyInput, t: Thresholds = THRESHOLDS): Tally {
   const specs = latestSpecs(input.specs);
   const n = specs.length;
   const gaps: string[] = [];
@@ -134,7 +136,7 @@ export function tally(input: TallyInput, t: typeof THRESHOLDS = THRESHOLDS): Tal
 /** Specs from texts in any of the places that hold them. */
 export const specsFrom = (...texts: Array<string | undefined>): ParsedSpec[] => texts.flatMap(text => parseSpecs(text));
 
-export function renderTally(result: Tally, t: typeof THRESHOLDS = THRESHOLDS): string {
+export function renderTally(result: Tally, t: Thresholds = THRESHOLDS): string {
   const lines = [
     `Stop rule (design 10.3): ${result.specs} specs${result.goals.length ? ` (${result.goals.join(', ')})` : ''}; applied from ${t.minSpecs}.`,
     `Climb misses: ${result.climbMisses}.`,
