@@ -35,13 +35,21 @@ Some names in the code still use an older word: the **Today** column lists them.
 
 | Term | Meaning | Today | Not |
 | --- | --- | --- | --- |
-| **Team** | The unit: an orchestrator, a charter, its members and its tasks. Identified by a UUID, the **team id**. | "project" (`metadata.team.project`, `projectId`, `--project`) | Not "project". |
+| **Team** | The unit: an orchestrator, a charter, its members and its tasks. Identified by a UUID, the **team id**. | "project" (`metadata.team.project`, `projectId`, `--project`) | Not the project. |
 | **Team name** | A team's human-readable name. | `--project <name>`, `project` | |
 | **Team folder** | `~/.agent-teams/projects/<team id>`: where the adopted orchestrator works. | "the project folder", "the team's directory" | |
 | **State folder** | `~/.agent-teams/teams/<team id>/`: the team's durable record (`team.json`, `TEAM.md`, `HISTORY.md`, `tasks/`, `events.jsonl`, `reports/`). Teams from before adoption are still read from `~/.local/state/agent-teams/teams/<team>/`. | "the team folder" | |
 | **Team state** | What the state folder holds about the team: the charter, the roster, the orchestrator's record and the wait cursor. Read and recorded with the `team_state` tool. | | |
 | **Roster** | Which agent runs which member right now. | | Not the charter. |
-| **Goal** | What the user wants the team to do, as given at the start (`--task-file`). | "the task" | Not a task. |
+
+## The project
+
+| Term | Meaning | Today | Not |
+| --- | --- | --- | --- |
+| **Project** | The full context behind the work to be done, and the core history of what has been done. It has goals and outcomes, and both can change over time. | Not modelled yet: the user's `--task-file` and the conversation hold part of it. | Not the team, and not a repository. |
+| **Goal** | Something the project is aiming for. What a goal is, exactly, is loose for now. A project has a set of them. | "the task" (`--task-file`) | Not a task. |
+| **Outcome** | A result the project expects to achieve: what it would look like if the goals were met. A project has a set of them, and they can change as the work shows more. | | Not a task's result. |
+| **Project history** | The core record of what has been done for the project: the parts later work needs to know, not every event. | `HISTORY.md` holds part of it, per team | Not the task log (`events.jsonl`). |
 
 ## The charter and its lifecycle
 
@@ -50,14 +58,14 @@ Some names in the code still use an older word: the **Today** column lists them.
 | Term | Meaning | Today | Not |
 | --- | --- | --- | --- |
 | **Template** | A team recipe: settings, team rules and members. Owned by the user and never edited by the orchestrator. Built-ins are in `packages/plugin/templates/`; the user's own in `~/.config/agent-teams/templates/` override them. | | |
-| **Draft** | The orchestrator's copy of a template, adapted to the goal. | | |
+| **Draft** | The orchestrator's copy of a template, adapted to the project. | | |
 | **Proposal** | The draft shown to the user, with what it changed from the template. | | |
 | **Team approval** | The user's yes to a proposal, or the user's own explicit request for the team. Recorded by `approve_team`. | "approval", "approve" | Not a permission prompt. |
 | **Charter** | The approved team: the team settings and the members, with each member's state. Rendered as `TEAM.md`. | | Not the roster. |
 | **Amendment** | A change to an approved charter with `amend_team`: **add**, **remove** or **change** a member, or **replace** one. Needs the user's yes or explicit request, except a plugin-verified recovery. | | |
 | **Team rules** | The template's text before its first member. | `rules` | |
 | **Member context** | The template's text for one member. | `context` | |
-| **Brief** | A member's first prompt: its member context, the team rules, the charter and its first work. | | |
+| **Brief** | A member's first prompt, sent once by `launch_member`: who it is, its worktree and how to finish a task, its member context, the orchestrator's additions, and for the communicator where it may post. A brief must push the project forward in some way. Later work arrives as tasks. | | Not the system prompt, which carries the team rules and the charter on every turn. |
 
 ## Links
 
@@ -71,7 +79,7 @@ Some names in the code still use an older word: the **Today** column lists them.
 
 | Term | Meaning | Today | Not |
 | --- | --- | --- | --- |
-| **Task** | An A2A task between two agents of the team, with an id `T-n`, a state, messages and artifacts. Stored in `tasks/T-n.json`. | | Not the goal. |
+| **Task** | An A2A task between two agents of the team, with an id `T-n`, a state, messages and artifacts. Stored in `tasks/T-n.json`. | | Not a goal. |
 | **Task state** | The A2A states: `submitted`, `working`, `input-required`, `auth-required`, `completed`, `failed`, `rejected`, `canceled`. A task is **open** until it is completed, failed, rejected or canceled. | | |
 | **Artifact** | A file or result attached to a task, such as `reports/T-3-reviewer.md`. | | |
 | **Task update** | A change to a task: a new state or message. Written to `events.jsonl` and returned by `task_wait`. | "task news", "news", "mail", "unread" | |
@@ -123,7 +131,7 @@ These words are agreed; the code, prompts and formats in the table below still u
 
 | # | From | To | Where |
 | --- | --- | --- | --- |
-| 1 | "project" for the team | team, team id, team name, team folder, state folder | `metadata.team.project`, `projectId`, `--project`, docs |
+| 1 | "project" for the team | team, team id, team name, team folder, state folder; "project" is then kept for the project | `metadata.team.project`, `projectId`, `--project`, `{{projectName}}`, docs |
 | 2 | "news", "mail", "unread" | task update | `server/tasks/`, tool descriptions, prompts |
 | 3 | `CharterMember.id` | label | `server/projects/types.ts`, charter format |
 | 4 | `retire: close` | `retire: auto` (`close` still read) | template format, `server/projects/roleKind.ts` |
