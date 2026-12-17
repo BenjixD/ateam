@@ -43,9 +43,10 @@ export function localDay(ms: number): string {
 
 /**
  * What the team's agents cost on `day` (a local `YYYY-MM-DD`): the `tokens.cost` of each turn the journal records that began that
- * day, each turn counted once. A turn with no tokens (a provider that is not measured) adds nothing, so this is a lower bound.
+ * day, each turn counted once. Turns before `since` (when the team became always-on) are not the always-on team's and are left out. A turn with no tokens (a provider that is not measured) adds nothing, so this is a lower bound.
  */
-export function spentOn(metricsText: string, day: string): number {
+export function spentOn(metricsText: string, day: string, since?: string): number {
+  const from = since ? Date.parse(since) : Number.NaN;
   const seen = new Set<string>();
   let usd = 0;
   for (const line of metricsText.split('\n')) {
@@ -56,7 +57,7 @@ export function spentOn(metricsText: string, day: string): number {
     seen.add(record.key);
     const at = Date.parse(record.at);
     const cost = record.tokens?.cost;
-    if (Number.isFinite(at) && localDay(at) === day && typeof cost === 'number' && Number.isFinite(cost) && cost > 0) usd += cost;
+    if (Number.isFinite(at) && localDay(at) === day && !(Number.isFinite(from) && at < from) && typeof cost === 'number' && Number.isFinite(cost) && cost > 0) usd += cost;
   }
   return usd;
 }
@@ -177,7 +178,7 @@ export class BudgetGuard {
     const day = localDay(this.now());
     let metrics = '';
     try { metrics = readFileSync(join(this.deps.store.folder(team.id), METRICS_FILE), 'utf8'); } catch { /* no journal yet: nothing spent */ }
-    const spentUsd = spentOn(metrics, day);
+    const spentUsd = spentOn(metrics, day, team.alwaysOn?.since);
     const state = this.readState(team);
     const base = { team: team.id, spentUsd, capUsd };
 

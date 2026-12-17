@@ -60,6 +60,12 @@ describe('spentOn', () => {
     expect(spentOn(text, localDay(NOW + 5 * DAY))).toBe(0);
     expect(spentOn('', today)).toBe(0);
   });
+
+  test('turns before `since` (before the team became always-on) are left out', () => {
+    expect(spentOn(text, today, new Date(NOW + DAY).toISOString())).toBe(0);
+    expect(spentOn(text, today, new Date(NOW - 10 * DAY).toISOString())).toBeCloseTo(5.25, 6);
+    expect(spentOn(text, today, 'not a date')).toBeCloseTo(5.25, 6);
+  });
 });
 
 describe('belongsTo', () => {
