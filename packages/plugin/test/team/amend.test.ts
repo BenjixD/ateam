@@ -123,7 +123,7 @@ describe('explicitAmendment', () => {
 describe('amend_team', () => {
   let root: string;
   let store: TeamStore;
-  let replaced: Array<{ label: string; why: string }>;
+  let replaced: Array<{ label: string; why: string; origin: string }>;
   const stored = (extra: Partial<Team['charter'] & object> = {}): Team => ({
     id: 'big-change', name: 'Big change', workspaceId: 'wks_1', directory: '/repo', serverId: 'srv_1', createdAt: 'now',
     members: [
@@ -143,7 +143,7 @@ describe('amend_team', () => {
 
   const call = (changes: Change[], conversation: Array<{ type: string; text: string; messageId?: string }>, options: { label?: string; implied?: boolean; why?: string; verify?: string } = {}) => {
     const tool = amendTeamTool(store, {
-      replace: async (_paseo, _team, label, why) => { replaced.push({ label, why }); return { agentId: 'r2', message: `${label} was replaced with a new worker (agent r2).` }; },
+      replace: async (_paseo, _team, label, why, origin) => { replaced.push({ label, why, origin }); return { agentId: 'r2', message: `${label} was replaced with a new worker (agent r2).` }; },
       verify: async () => options.verify,
       impliedApproval: async () => options.implied ?? true,
     }, undefined, () => new Date('2026-12-16T10:00:00Z'));
@@ -199,7 +199,7 @@ describe('amend_team', () => {
   test('replacing a dead member with another model changes the charter, swaps the agent, and keeps the rest', async () => {
     const result = await call([{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }], [...approved, { type: 'user_message', text: 'The reviewer is dead; replace it with a gpt 5.6 one', messageId: 'm-2' }], { why: 'reviewer stopped responding' });
     expect(result.isError).toBeUndefined();
-    expect(replaced).toEqual([{ label: 'reviewer', why: expect.stringContaining('reviewer stopped responding') }]);
+    expect(replaced).toEqual([{ label: 'reviewer', why: expect.stringContaining('reviewer stopped responding'), origin: 'user' }]);
     expect(result.text).toContain('reviewer was replaced with a new worker');
     expect(charter().members.find(m => m.id === 'reviewer')).toMatchObject({ model: 'openai/gpt-5.6', agent: 'opencode' });
     expect(ids(charter())).toEqual(['coder', 'reviewer']);
@@ -214,7 +214,9 @@ describe('amend_team', () => {
     test('a member whose agent the plugin finds dead is replaced with a new model; recorded, and the user\'s approval is untouched', async () => {
       const result = await call([swap], approved, { verify: 'its agent is closed', why: 'reviewer stopped' });
       expect(result.isError).toBeUndefined();
-      expect(replaced).toHaveLength(1);
+      expect(replaced).toEqual([{ label: 'reviewer', why: expect.stringContaining('replaced by the orchestrator, recovery verified by the plugin'), origin: 'recovery' }]);
+      expect(replaced[0].why).not.toContain('user');
+      expect(charter().changes!.at(-1)).not.toContain('user');
       expect(charter().changes!.at(-1)).toContain('recovery verified by the plugin (reviewer: its agent is closed)');
       expect(charter().approvedBy).toBe('m-approved');
     });
