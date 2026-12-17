@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { AMEND_RULES, buildTeamPrompt, PEER_RULE, PROGRESS_RULE, RECOVERY_RULES, REPORTING_RULES, STATUS_RULES } from '../../server/team/prompt';
+import { AMEND_RULES, buildTeamPrompt, OPERATIONS_RULES, STATE_RULES, STATE_TOOL, PEER_RULE, PROGRESS_RULE, RECOVERY_RULES, REPORTING_RULES, STATUS_RULES } from '../../server/team/prompt';
 import { firstPrompt } from '../../server/team/start';
 import { BUILTIN_TEMPLATES } from '../../server/teams/builtin';
 import { buildCharter } from '../../server/teams';
@@ -120,8 +120,24 @@ describe('progress is visible without inspecting git', () => {
     for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(STATUS_RULES);
     expect(read('agents/orchestrator.md')).toContain(STATUS_RULES);
     expect(read('skills/team-status/SKILL.md')).toContain(STATUS_RULES);
-    expect(STATUS_RULES).toContain('do not run git or gh');
+    expect(STATUS_RULES).toContain('never from git, gh, a worktree or a subagent');
     expect(STATUS_RULES).toContain('working, not dead');
+  });
+});
+
+describe('operations need no approval', () => {
+  test('the orchestrator does them itself and reports one line, in the prompt, the agent and the skill', () => {
+    for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(OPERATIONS_RULES);
+    expect(read('agents/orchestrator.md')).toContain(OPERATIONS_RULES);
+    expect(read('skills/team-status/SKILL.md')).toContain(OPERATIONS_RULES);
+    for (const word of ['replacing a member that is dead, silent or never started', '`opencode models`', 'closest match', 'reloading the plugin', 're-sending work', 'one line']) expect(OPERATIONS_RULES).toContain(word);
+    expect(OPERATIONS_RULES).toContain('Ask the user only about scope');
+    expect(OPERATIONS_RULES).toContain('posted outside the team');
+    expect(AMEND_RULES).toContain('Bringing back a member that is down needs no yes');
+    expect(AMEND_RULES).toContain('replacing a healthy or retired one');
+  });
+  test('members are not told about it', () => {
+    expect(buildTeamPrompt(input('coder-1'))).not.toContain('Operations are yours');
   });
 });
 
@@ -134,5 +150,33 @@ describe('the approved team can be changed', () => {
     expect(AMEND_RULES).toContain('`amend_team`');
     expect(AMEND_RULES).toContain('Never tell the user the charter cannot be changed');
     expect(RECOVERY_RULES).toContain('`amend_team`');
+  });
+});
+
+describe('the team state', () => {
+  test('the orchestrator reads it for status and next steps, never git or a subagent, records into it, and does not re-ask what it holds', () => {
+    for (const adopted of [false, true]) {
+      const text = buildTeamPrompt(input('orchestrator', { adopted }));
+      expect(text).toContain(STATUS_RULES);
+      expect(text).toContain(STATE_RULES);
+    }
+    expect(read('agents/orchestrator.md')).toContain(STATE_RULES);
+    expect(read('skills/team-status/SKILL.md')).toContain(STATE_RULES);
+    expect(read('agents/orchestrator.md')).toContain(STATUS_RULES);
+    expect(STATUS_RULES).toContain('`team_state`');
+    expect(STATUS_RULES).toContain('never from git, gh, a worktree or a subagent');
+    expect(STATE_RULES).toContain('`team_state` with what changed');
+    for (const word of ['decision', 'merge order', 'follow-up', 'keep-open']) expect(STATE_RULES).toContain(word);
+    expect(STATE_RULES).toContain('Never ask the user something the state already records');
+    expect(STATE_RULES).toContain('is a commitment: record it in the state in that turn and carry it out as soon as nothing blocks it, without asking again');
+    expect(STATE_RULES).toContain('never carried out is carried out now');
+  });
+
+  test('members are not told about it', () => {
+    expect(buildTeamPrompt(input('coder-1'))).not.toContain('team_state');
+  });
+
+  test('the tool names are constants', () => {
+    expect(STATE_TOOL).toBe('team_state');
   });
 });

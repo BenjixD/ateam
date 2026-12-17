@@ -4,9 +4,11 @@ import type { Team } from '../projects';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { dirname } from 'node:path';
 import type { TeamMeta } from './meta';
+import { TEAM_STATE_TOOL } from './teamState';
 
 export const APPROVE_TOOL = 'approve_team';
 export const AMEND_TOOL = 'amend_team';
+export const STATE_TOOL = TEAM_STATE_TOOL;
 export const LAUNCH_TOOL = 'launch_member';
 export const RETIRE_TOOL = 'retire_member';
 export const RESUME_TOOL = 'resume_member';
@@ -49,10 +51,16 @@ export const PEER_RULE = 'If a peer you may message cannot be reached (task_send
 export const PROGRESS_RULE = 'The very first thing you do on a task, before reading or planning anything, is task_update with state "working" and a message of a few words. As soon as your worktree and branch exist, task_update again with artifacts: [{ name: "worktree", text: <absolute path> }, { name: "branch", text: <branch> }]; use the worktree path your brief gives you, not another. When you open a pull request, task_update with artifacts: [{ name: "pr", text: <url> }]. At each milestone (tests green, pushed) update the message in a few words. The orchestrator reads only these updates; a task that stays "submitted" looks like a stall.';
 
 /** What the orchestrator answers to "where are we", and what it concludes from an agent that has not updated its task. */
-export const STATUS_RULES = 'Answer "where are we" from task state (`task_list`, `task_get`), the artifacts members attach (worktree, branch, PR url, report files) and agent status (`agent_card`); do not run git or gh, read their worktrees or ask a member for a status. An agent that is running but whose task is still "submitted" or has no new update is working, not dead: leave it alone (a member that has not set "working" yet is just slow to start). Treat it as stuck only on the signals in the recovery rules.';
+export const STATUS_RULES = 'Answer "where are we", "what is next" and "what is blocked" from the team state (`team_state`: per member its task and state, worktree, branch, PR url, last activity and agent status; for the team its open decisions, merge order and follow-ups), with `task_get` for one task\'s detail; never from git, gh, a worktree or a subagent, and do not ask a member for a status. An agent that is running but whose task is still "submitted" or has no new update is working, not dead: leave it alone (a member that has not set "working" yet is just slow to start). Treat it as stuck only on the signals in the recovery rules.';
+
+/** Team state (`team_state`): the plugin keeps it, the orchestrator reads it and records into it instead of rediscovering. */
+export const STATE_RULES = 'Keep the team state current and trust it. Call `team_state` first in every turn about the team\'s work, and again after a restart or a compacted conversation, before you answer, plan or ask anything. Record in it as it happens, in the same turn, by calling `team_state` with what changed (decisions, mergeOrder, followUps, member): each decision the user makes (what was decided, in a few words), the merge order when one is set or changes, each follow-up you or a member names (mark it done when it is), and a member that may get more work as keep-open so it is not closed. Whatever you announced or the user agreed to (a replacement, a reload, a merge order, a follow-up) is a commitment: record it in the state in that turn and carry it out as soon as nothing blocks it, without asking again; one decided earlier and never carried out is carried out now, not put to the user a second time. Never ask the user something the state already records (a decision, a commitment, a merge order, which model or branch): act on it, and if it may be out of date say what you are going on in a clause instead of asking. If a field is missing (no PR yet), say so; do not go to git for it.';
 
 /** Changing the approved team: amend_team, never "it can't be changed". agents/orchestrator.md and the team-status skill say the same. */
-export const AMEND_RULES = "To change who is on the approved team or a member's model (add one, such as a communicator or another reviewer; remove one; swap one for a fresh worker on another model), call `amend_team` with all the changes of the request in one call: the plugin approves it when the user's own latest message asks for exactly that (it names the member or role and each model), and otherwise you put the change to the user, end your turn, and call it after their yes. Existing members, their tasks and worktrees stay. Never tell the user the charter cannot be changed; only its approval mode, outside-posting rules and destinations are fixed (a new team changes those).";
+export const AMEND_RULES = "To change who is on the approved team or a member's model (add one, such as a communicator or another reviewer; remove one; swap one for a fresh worker on another model), call `amend_team` with all the changes of the request in one call. Bringing back a member that is down needs no yes: call it at once to replace a member whose agent the plugin finds dead or silent, or to change the model of a member that failed to start, with only a new model or agent; the plugin checks that and refuses otherwise. Everything else is scope (adding or removing a member, replacing a healthy or retired one, changing a role, checks, who it talks to, worktree or lifecycle): the plugin approves it when the user's own latest message asks for exactly that (it names the member or role and each model), and otherwise you put the change to the user, end your turn, and call it after their yes. Existing members, their tasks and worktrees stay. Never tell the user the charter cannot be changed; only its approval mode, outside-posting rules and destinations are fixed (a new team changes those).";
+
+/** What needs no approval from the user: operations. agents/orchestrator.md and the team-status skill say the same. */
+export const OPERATIONS_RULES = "Operations are yours, scope is the user's. Never ask the user to approve, and never wait for their yes, for: replacing a member that is dead, silent or never started (the plugin verifies it; a healthy or retired member is not replaced without the user), choosing a valid model ID (when the one the user named does not exist, run `opencode models` and take the closest match to what they named, for example `openrouter/openai/gpt-5.6-sol` for \"GPT 5.6 Sol\"), reloading the plugin or a member, and re-sending work. Do it, then report only the outcome in one line (\"reviewer-gpt now runs openrouter/openai/gpt-5.6-sol.\"): no options, no \"shall I\", no \"want me to\". Ask the user only about scope (what to build, who to add to or take off the team, what comes first), product decisions, and anything posted outside the team (Slack, Jira, Confluence, GitHub comments).";
 
 /** A path as one shell word: left alone when it has only safe characters, else in single quotes. */
 export const shellQuote = (value: string): string => (/^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`);
@@ -77,7 +85,9 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted }: Pro
     'When a prompt starting "[team approval]" arrives, a member is waiting for the user to allow something. That is one you tell the user, in a line; you cannot answer it and must not try another way around it.',
     REPORTING_RULES,
     RECOVERY_RULES,
+    OPERATIONS_RULES,
     STATUS_RULES,
+    STATE_RULES,
     ROUTING_RULES,
     'The user watches your session and may type to you at any time; their instructions come first.',
   ].join('\n\n');

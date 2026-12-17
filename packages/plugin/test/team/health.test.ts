@@ -134,6 +134,14 @@ describe('replacing a retired member', () => {
     expect(history()).toContain('retired, replaced');
   });
 
+  test('a retired member replaced by the orchestrator is not called the user\'s decision', async () => {
+    const id = await retire(h.root);
+    await health.replaceNow(h.paseo.api, h.team(), 'coder', 'x', { origin: 'recovery' });
+    expect((launches[0].input as { brief: string }).brief).not.toContain('user');
+    expect(sendsTo('a-new-1').find(text => text.includes('You replace') && text.includes(id))).not.toContain('user');
+    expect(history()).toContain('replaced by the orchestrator');
+  });
+
   test('a worktree that is gone is made again from the kept branch, and the new agent starts in it', async () => {
     const root = realPath(mkdtempSync(join(tmpdir(), 'agent-teams-replace-')));
     try {
@@ -208,6 +216,29 @@ describe('healing', () => {
     expect(told).toContain('Replacing coder with a new worker');
     expect(told).not.toContain('bad model');
     expect(history()).toContain('bad model');
+  });
+
+  test('a swap the user asked for and one the orchestrator made on a verified failure are worded truthfully: brief, hand-over, history', async () => {
+    for (const origin of ['user', 'recovery'] as const) {
+      setup();
+      const id = await sendTask();
+      coder().status = 'error';
+      coder().lastError = 'bad model';
+      launches.length = 0;
+      await health.replaceNow(h.paseo.api, h.team(), 'coder', 'bad model', { origin });
+      const brief = (launches[0].input as { brief: string }).brief;
+      const handOver = sendsTo('a-new-1').find(text => text.includes('You replace an earlier coder') && text.includes(id))!;
+      if (origin === 'user') {
+        expect(brief).toContain('that the user had replaced');
+        expect(handOver).toContain("at the user's request");
+        expect(history()).not.toContain('by the orchestrator');
+      } else {
+        expect(brief).not.toContain('the user');
+        expect(handOver).not.toContain('user');
+        expect(history()).toContain('replaced by the orchestrator after the plugin verified it');
+        expect(notes()).toBe('');
+      }
+    }
   });
 
   test('when the charter model is what failed, the second start uses the provider default', async () => {
@@ -428,6 +459,7 @@ describe('launch_member surfaces a start that fails', () => {
     expect(h.paseo.calls.archive).toEqual(['agent-x']);
     expect(h.team().members.map(m => m.label)).toEqual(['orchestrator']);
     expect(h.team().charter!.members[0].state).toBe('planned');
+    expect(h.team().charter!.members[0].startFailure).toMatchObject({ reason: 'ProviderModelNotFoundError: nope' });
   });
 
   test('an agent that is closed straight away fails the same way; one that runs is fine', async () => {
@@ -435,6 +467,7 @@ describe('launch_member surfaces a start that fails', () => {
     await expect(launchMember(h.paseo.api, deps, h.team(), { member: 'coder' })).rejects.toThrow(/its agent is closed/);
     h.paseo.api.workspaces.ref = ((id: string) => ({ id, agents: { create: async () => { h.paseo.addAgent('agent-z').status = 'running'; return { id: 'agent-z' }; } } })) as never;
     expect(await launchMember(h.paseo.api, deps, h.team(), { member: 'coder' })).toMatchObject({ agentId: 'agent-z' });
+    expect(h.team().charter!.members[0].startFailure).toBeUndefined();
   });
 
   test('a member on the roster whose agent is dead is revived by launch_member instead of refused', async () => {

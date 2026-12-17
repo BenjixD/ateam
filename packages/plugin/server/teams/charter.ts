@@ -81,6 +81,7 @@ export function markCharterMember(charter: Charter, label: string, state: Charte
   const member = charter.members.find(m => m.id === label);
   if (member) {
     member.state = state;
+    if (state === 'active') delete member.startFailure;
     if (state === 'retired') {
       if (resume) member.resume = resume;
       delete member.paneSessionId;
@@ -114,3 +115,10 @@ export function markCharterMember(charter: Charter, label: string, state: Charte
 }
 
 const isProvider = (value: string): value is 'claude' | 'opencode' | 'codex' => value === 'claude' || value === 'opencode' || value === 'codex';
+
+/** Records that a launch of a planned member did not start, with the model it was given and why. Changes `charter` in place. */
+export function recordStartFailure(charter: Charter, label: string, reason: string, at: string): void {
+  const member = charter.members.find(m => m.id === label);
+  if (!member || member.state !== 'planned') return;
+  member.startFailure = { ...(member.model ? { model: member.model } : {}), ...(member.agent ? { agent: member.agent } : {}), reason: reason.slice(0, 300), at };
+}
