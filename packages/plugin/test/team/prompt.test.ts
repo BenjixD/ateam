@@ -147,6 +147,8 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain('Nothing else holds work back, and work starts in your first turn');
     expect(GOAL_RULES).toContain('send the task on the target you assume (say so) or tell the member to find it read-only, and ask in the same message');
     expect(GOAL_RULES).toContain('never ask whether to do what they asked: send it');
+    expect(GOAL_RULES).toContain('The first turn always starts work: the directive itself is the task');
+    expect(GOAL_RULES).toContain('questions, which ride along and never hold work back');
   });
 
   test('the team-start skill states the same question cap and the same directive rule as the goal rules', () => {
