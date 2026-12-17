@@ -3,5 +3,5 @@ export { notify, type Notification, type NotifyResult } from './notify';
 export { isNoReply, NO_REPLY, Teller, type TellResult } from './tell';
 export { clearTerminalAttached, isTerminalAttached, markTerminalAttached } from './attached';
 export { RoutedNoticeBox } from './RoutedNoticeBox';
-export { BudgetGuard, belongsTo, localDay, spentOn, type BudgetOutcome, type BudgetState } from './budget';
+export { BudgetGuard, scheduleOverDaemon, belongsTo, localDay, spentOn, type BudgetOutcome, type BudgetState } from './budget';
 export { TELL_TOOL, tellUserTool } from './tellTool';

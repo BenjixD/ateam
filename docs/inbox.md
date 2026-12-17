@@ -16,7 +16,7 @@ One JSON line per entry: exactly `{at, team, kind, title, text?, url?, read?}` (
 
 ## Schedules, pauses and the daily budget
 
-`BudgetGuard.run()` (every 5 minutes while the daemon runs, first at one minute) takes each live always-on team (`listAlwaysOnTeams`) and keeps its Paseo schedules in line with its pause flag. `aoo pause` and `aoo resume` only set the flag (`pauseAlwaysOn`, `resumeAlwaysOn`); the guard does the schedules. It only runs `paseo schedule ls --all --json`, `pause` and `resume`.
+`BudgetGuard.run()` (every 5 minutes while the daemon runs, first at one minute) takes each live always-on team (`listAlwaysOnTeams`) and keeps its Paseo schedules in line with its pause flag. `aoo pause` and `aoo resume` only set the flag (`pauseAlwaysOn`, `resumeAlwaysOn`); the guard does the schedules. It runs `paseo schedule ls --all --json`, `pause` and `resume`; the `paseo schedule` command refuses a schedule that targets an existing agent ("Schedule not found"), so for those the guard asks the daemon directly (`schedule/pause`, `schedule/resume`).
 
 - **Paused team** (by the user or the budget): its active schedules and heartbeats are paused (those targeting one of its agents, or named `aoo-<first 8 characters of the team id>...` or `aoo-<team name>...`). The ids it paused, and whether the inbox has been told of a budget pause, are kept in `budget.json` in the team's folder, so a resume resumes exactly those, never one the user paused.
 - **Resumed team:** the guard resumes the schedules it paused.
@@ -24,3 +24,10 @@ One JSON line per entry: exactly `{at, team, kind, title, text?, url?, read?}` (
 - PR subscriptions are not touched: an event still wakes the team, and its cost counts.
 
 A budget pause is recorded before Paseo is asked for the schedules, and the inbox is told once they are handled: if Paseo is down on that pass, the next pass pauses the schedules and tells then, once.
+
+## The PR gate (`server/gate/prGate.ts`)
+
+A model-free watch for an always-on team that reviews pull requests. It runs every 5 minutes inside the daemon (first at 90 s), for each live, unpaused always-on team whose folder holds a `gate.json` (`{ "repos": [], "titlePattern": "", "ignoreAuthors": [...] }`, all optional; the file may be `{}`). It reads GitHub with `gh` only (`gh api user`, `gh search prs --review-requested/--reviewed-by @me`, `gh pr view`, the PR's inline comments) and posts nothing.
+
+- The first run records the open PRs the user reviews in `pr-gate.json` and tells nothing. After that, a new PR, new commits, a newly failing check, a new review, new comments (bots and the user excluded) or a merge/close each give one inbox entry (kind `pr`, with the PR url) and one notification through `Teller`. A run with nothing new writes nothing and costs nothing.
+- Six failed runs in a row (`gh` not logged in, offline) give one entry, "PR watch cannot read GitHub".

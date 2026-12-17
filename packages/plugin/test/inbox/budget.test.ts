@@ -44,7 +44,7 @@ function world(options: { alwaysOn?: Record<string, unknown> | null; metrics?: b
   const notifications = fakeExec();
   const teller = new Teller({ inbox, now: () => clock, notify: { exec: notifications.exec, platform: 'darwin', env: { PATH: '/nowhere' }, extraDirs: [] } });
   const paseo = fakePaseo();
-  const guardWith = (exec: Exec, at: () => number = () => clock) => new BudgetGuard({ teller, store, exec, paseo: 'paseo', now: at });
+  const guardWith = (exec: Exec, at: () => number = () => clock) => new BudgetGuard({ teller, store, exec, paseo: 'paseo', now: at, daemonSchedule: async () => { throw new Error('no daemon in tests'); } });
   const guard = guardWith(paseo.exec);
   const alwaysOn = () => store.get(team.id)!.alwaysOn;
   return { root, team, store, inbox, notifications, paseo, guard, guardWith, alwaysOn, tick: (ms: number) => { clock += ms; }, statePath: join(store.folder(team.id), 'budget.json') };
@@ -251,6 +251,20 @@ describe('BudgetGuard and `aoo pause` / `aoo resume`', () => {
     expect(await w.guard.run()).toMatchObject([{ action: 'still-paused' }]);
     expect(w.inbox.list()).toHaveLength(1);
     expect(w.notifications.calls).toHaveLength(1);
+  });
+
+  test('a schedule the CLI refuses (it targets an existing agent) is paused and resumed through the daemon', async () => {
+    const w = world();
+    const viaDaemon: string[] = [];
+    const refusing: Exec = async (f, args, o) => (args[0] === 'schedule' && (args[1] === 'pause' || args[1] === 'resume') && args[2] === 'ff1cf7c1' ? fail(1, 'Schedule not found: ff1cf7c1') : w.paseo.exec(f, args, o));
+    const guard = new BudgetGuard({ teller: w.guard['deps'].teller, store: w.store, exec: refusing, paseo: 'paseo', now: () => NOW, daemonSchedule: async (verb, id) => { viaDaemon.push(`${verb} ${id}`); w.paseo.schedules.find(r => r.id === id)!.status = verb === 'pause' ? 'paused' : 'active'; } });
+    expect(await guard.run()).toMatchObject([{ action: 'paused', paused: ['ff1cf7c1', 'aa000001'] }]);
+    expect(viaDaemon).toEqual(['pause ff1cf7c1']);
+    expect(w.paseo.status('ff1cf7c1')).toBe('paused');
+    const later = new BudgetGuard({ teller: w.guard['deps'].teller, store: w.store, exec: refusing, paseo: 'paseo', now: () => NOW + DAY, daemonSchedule: async (verb, id) => { viaDaemon.push(`${verb} ${id}`); w.paseo.schedules.find(r => r.id === id)!.status = 'active'; } });
+    expect(await later.run()).toMatchObject([{ action: 'resumed' }]);
+    expect(viaDaemon).toEqual(['pause ff1cf7c1', 'resume ff1cf7c1']);
+    expect(w.paseo.status('ff1cf7c1')).toBe('active');
   });
 
   test('a pause pass that fails after the state is written and before the tell is finished by the next, which tells', async () => {
