@@ -151,6 +151,35 @@ describe('snapshot.json: what it holds', () => {
     expect(everyone).toEqual(['D1', 'D2', 'F4', 'F5', 'F6']);
   });
 
+  test('an approval recorded as a decision stays in teamRecords, and a second team\'s records are in nobody else\'s snapshot (C7)', async () => {
+    const other = { ...structuredClone(h.team()), id: 'other', name: 'Other team', orchestrator: undefined, project: undefined };
+    h.store.save(other);
+    notes.apply('other', { decisions: { add: ['Team approved: feature-team with researcher starting now', { text: 'Ship the other thing?', needsUser: true }] }, followUps: { add: [{ text: 'other follow-up', for: 'user' }] } });
+    notes.apply('guess', { decisions: { add: ['Team approved: feature-team with reviewers starting now'] } });
+    const mine = await build();
+    const theirs = state.fileOf(h.store.get('other')!, await state.snapshot(h.paseo.api, h.store.get('other')!));
+    expect(mine.team.id).toBe('guess');
+    expect(mine.needsYou.decisions).toEqual([]);
+    expect(mine.needsYou.followUps).toEqual([]);
+    expect(mine.teamRecords.decisions.map(d => d.text)).toEqual(['Team approved: feature-team with reviewers starting now']);
+    expect(JSON.stringify(mine)).not.toContain('researcher');
+    expect(JSON.stringify(mine)).not.toContain('Ship the other thing');
+    expect(theirs.team.id).toBe('other');
+    expect(theirs.needsYou.decisions.map(d => d.text)).toEqual(['Ship the other thing?']);
+    expect(theirs.teamRecords.decisions.map(d => d.text)).toEqual(['Team approved: feature-team with researcher starting now']);
+    expect(JSON.stringify(theirs)).not.toContain('reviewers starting');
+  });
+
+  test('each team\'s snapshot.json is written in its own folder from its own records', async () => {
+    h.store.save({ ...structuredClone(h.team()), id: 'other', name: 'Other team', orchestrator: undefined, project: undefined });
+    notes.apply('other', { decisions: { add: ['only the other team'] } });
+    notes.apply('guess', { decisions: { add: ['only this team'] } });
+    for (const id of ['guess', 'other']) { state.touch(h.paseo.api, id); await state.writeNow(id); }
+    const read = (id: string) => JSON.parse(readFileSync(join(h.store.folder(id), SNAPSHOT_FILE), 'utf8'));
+    expect(read('guess')).toMatchObject({ team: { id: 'guess' }, teamRecords: { decisions: [{ text: 'only this team' }] } });
+    expect(read('other')).toMatchObject({ team: { id: 'other' }, teamRecords: { decisions: [{ text: 'only the other team' }] } });
+  });
+
   test('a team with only its own records has an empty needsYou', async () => {
     notes.apply('guess', { decisions: { add: ['a rule'] }, followUps: { add: [{ text: 'a task for coder', for: 'coder' }] } });
     const snapshot = await build();

@@ -92,8 +92,10 @@ export function adaptSnapshot(file: SnapshotFile): Snapshot {
     needsYou: [
       ...(needs?.permissions ?? []).map<NeedItem>(item => ({ kind: 'permission', text: item.text, member: item.member })),
       ...(needs?.questions ?? []).map<NeedItem>(item => ({ kind: 'question', text: `${item.goal} ${item.id}: ${item.text} (proposed: ${item.proposed})` })),
-      ...(needs?.decisions ?? []).map<NeedItem>(item => ({ kind: 'decision', text: `${item.id}: ${item.text}` })),
-      ...(needs?.followUps ?? []).map<NeedItem>(item => ({ kind: 'follow-up', text: `${item.id}: ${item.text}` })),
+      // A file without `teamRecords` was written before the plugin told the team's own records from what waits on the user: its
+      // decisions and follow-ups are all the open ones, so none of them is known to wait on the user.
+      ...(file.teamRecords ? needs?.decisions ?? [] : []).map<NeedItem>(item => ({ kind: 'decision', text: `${item.id}: ${item.text}` })),
+      ...(file.teamRecords ? needs?.followUps ?? [] : []).map<NeedItem>(item => ({ kind: 'follow-up', text: `${item.id}: ${item.text}` })),
     ],
     records: {
       decisions: (file.teamRecords?.decisions ?? []).map(item => ({ id: item.id, text: item.text })),
