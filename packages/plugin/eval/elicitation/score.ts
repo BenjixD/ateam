@@ -134,10 +134,10 @@ export function countQuestions(text: string): number {
   return count;
 }
 
-/** Of the tagged questions, how many carry a proposed answer (`proposed:`, `I'm assuming`, `I propose`). */
+/** Of the questions tagged `Q<n>` (a tag whose text asks something: a back-reference such as "Q1 is closed" is not one), how many carry the explicit `(proposed: ...)` form. */
 export function proposalShare(text: string): { tagged: number; proposed: number } {
-  const parts = stripFences(text).split(/(?=\bQ\d+\b)/).filter(part => /^Q\d+\b/.test(part));
-  return { tagged: parts.length, proposed: parts.filter(part => /propos|assum/i.test(part)).length };
+  const parts = stripFences(text).split(/(?=\bQ\d+\b)/).filter(part => /^Q\d+\b/.test(part) && part.includes('?'));
+  return { tagged: parts.length, proposed: parts.filter(part => /\(proposed:/i.test(part)).length };
 }
 
 export const isWork = (call: ToolUse): boolean => call.name === 'task_send';
