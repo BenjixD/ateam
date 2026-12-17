@@ -14,6 +14,7 @@ import { markCharterMember } from '../teams/charter';
 import { appendHistory, type CleanupOptions, createMemberWorktree, type Git, planWorktree, removeWorktree, runGit, worktreeBlocker } from '../worktrees';
 import { readTeamMeta, teamMetaValue } from './meta';
 import { baseProvider, isOpencode } from './providers';
+import { Panes } from './panes';
 import type { RemoteSupport } from './remote';
 import type { TeamStore } from './store';
 import type { WindowManager } from './windows';
@@ -66,6 +67,8 @@ export interface RetirerDeps {
   namer?: Namer;
   /** Whether opencode members get a pane (the plugin's setting). */
   openPanes?: () => Promise<boolean>;
+  /** Opens the panes; shared with the health check (default: made from `windows` and `openPanes`). */
+  panes?: Panes;
   git?: Git;
   now?: () => Date;
   log?: (message: string) => void;
@@ -95,6 +98,7 @@ const defaultSchedule = (fn: () => void, ms: number) => {
 
 export class Retirer {
   private readonly git: Git;
+  private readonly panes: Panes;
   private readonly log: (message: string) => void;
   private readonly schedule: NonNullable<RetirerDeps['schedule']>;
   /** Members whose task completed and who retire at the end of their turn (`<team>/<label>`). */
@@ -108,6 +112,7 @@ export class Retirer {
   constructor(private readonly deps: RetirerDeps) {
     this.git = deps.git ?? runGit;
     this.log = deps.log ?? (() => {});
+    this.panes = deps.panes ?? new Panes({ store: deps.store, windows: deps.windows, openPanes: deps.openPanes, log: this.log });
     this.schedule = deps.schedule ?? defaultSchedule;
   }
 
@@ -482,27 +487,9 @@ export class Retirer {
     }
   }
 
-  /** The member's pane again (opencode only), recorded on the roster, the charter and the agent's metadata. */
+  /** The member's pane again (opencode only), recorded on the roster, the charter and the agent's metadata: always opened, its old one was closed with it. */
   private async reopenPane(paseo: PaseoApi, team: Team, entry: RosterMember, cwd: string): Promise<string | undefined> {
-    const label = entry.label;
-    const meta = { teamId: team.id, label };
-    try {
-      await paseo.agents.ref(entry.agentId).setMetadata({ team: teamMetaValue(meta) });
-      if (!isOpencode(entry.provider) || !(await (this.deps.openPanes?.() ?? true))) return undefined;
-      const paneId = await this.deps.windows.open(paseo, { agentId: entry.agentId, group: team.id, title: label, cwd });
-      if (!paneId) return undefined;
-      this.deps.store.update(team.id, current => {
-        const onRoster = current.members.find(m => m.label === label);
-        if (onRoster) onRoster.paneSessionId = paneId;
-        const onCharter = charterMemberOf(current.charter, label);
-        if (onCharter) onCharter.paneSessionId = paneId;
-      });
-      await paseo.agents.ref(entry.agentId).setMetadata({ team: teamMetaValue({ ...meta, paneSessionId: paneId }) });
-      return paneId;
-    } catch (error) {
-      this.log(`${label}: could not reopen its pane: ${(error as Error).message}`);
-      return undefined;
-    }
+    return (await this.panes.ensure(paseo, team, entry, { cwd, force: true }))?.paneId;
   }
 
   /* ---- team end ---- */

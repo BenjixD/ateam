@@ -86,6 +86,18 @@ export class WindowManager {
     }
   }
 
+  /** The ids of the panes iTerm has now, or undefined when the CLI cannot say (iTerm not running, a CLI that does not know `pane list`). */
+  async list(): Promise<Set<string> | undefined> {
+    try {
+      const parsed: unknown = JSON.parse(await this.options.run(['pane', 'list', '--json']));
+      if (!Array.isArray(parsed)) return undefined;
+      return new Set(parsed.flatMap(pane => (pane && typeof (pane as { sessionId?: unknown }).sessionId === 'string' ? [(pane as { sessionId: string }).sessionId] : [])));
+    } catch (error) {
+      this.log(`could not list the panes: ${(error as Error).message}`);
+      return undefined;
+    }
+  }
+
   /** Closes a pane. The CLI treats a pane that is already gone as done, so this is safe to repeat. */
   async close(agentId: string, paneId: string | undefined): Promise<void> {
     if (!paneId) {
