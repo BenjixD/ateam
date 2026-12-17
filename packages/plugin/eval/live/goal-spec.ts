@@ -21,6 +21,7 @@ import { baseFixture } from '../audit/calibration/build';
 import { toolName, type TimelineLike } from '../audit/audit';
 import { loadTeam, loadTimeline } from '../audit/data';
 import { gradeGoalSpec, passed, renderChecks } from '../scenarios/goal-spec/grade';
+import { renderSpend, summariseSpend } from './spend';
 
 const run = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -155,11 +156,11 @@ const checks = gradeGoalSpec({
   ...(replay ? { replay } : {}), ...(correction ? { correction } : {}), ...(values.cap ? { cap: true } : {}), blockedBeforeLaunch,
 });
 const ok = passed(checks);
-const usage: Array<{ title: string; model?: string; costUsd?: number; inputTokens?: number; cachedTokens?: number; outputTokens?: number }> = everyone.map((agent: any) => ({ title: agent.title as string, model: agent.model ?? agent.provider, costUsd: (agent.lastUsage?.totalCostUsd ?? agent.lastUsage?.costUsd) as number | undefined, inputTokens: agent.lastUsage?.inputTokens as number | undefined, cachedTokens: agent.lastUsage?.cachedInputTokens ?? agent.lastUsage?.cachedTokens as number | undefined, outputTokens: agent.lastUsage?.outputTokens as number | undefined }));
-const costUsd = usage.reduce((sum, entry) => sum + (entry.costUsd ?? 0), 0);
+const money = summariseSpend(everyone.map((agent: any) => ({ model: String(agent.model ?? agent.provider ?? agent.title), ...(agent.lastUsage ? { usage: agent.lastUsage } : {}) })));
+const costUsd = money.totalCostUsd;
 const seconds = Math.round((Date.now() - began) / 1000);
-writeFileSync(join(dir, 'report.json'), `${JSON.stringify({ passed: ok, seconds, costUsd, usage, replay, ...(correction ? { correction } : {}), blockedBeforeLaunch, checks }, null, 2)}\n`);
-console.log(`${renderChecks(checks)}\n== ${ok ? 'PASSED' : 'FAILED'} (${dir}): ${seconds} s, $${costUsd.toFixed(2)} over ${usage.length} agents`);
+writeFileSync(join(dir, 'report.json'), `${JSON.stringify({ passed: ok, seconds, ...money, replay, ...(correction ? { correction } : {}), blockedBeforeLaunch, checks }, null, 2)}\n`);
+console.log(`${renderChecks(checks)}\n== ${ok ? 'PASSED' : 'FAILED'} (${dir}): ${seconds} s, ${renderSpend(money)} over ${everyone.length} agents`);
 
 if (!values.keep) {
   for (const agent of everyone) await run('paseo', ['delete', agent.id]).catch(() => undefined);
