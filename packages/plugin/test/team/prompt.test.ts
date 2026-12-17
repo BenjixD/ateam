@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
-import { ADOPTED_RULES, buildTeamPrompt, GOAL_RULES, PROJECT_RULES, projectFileOf, REPORTING_RULES, ROUTING_RULES } from '../../server/team/prompt';
+import { ADOPTED_RULES, ALWAYS_ON_RULES, buildTeamPrompt, GOAL_RULES, PROJECT_RULES, projectFileOf, REPORTING_RULES, ROUTING_RULES } from '../../server/team/prompt';
 
 const plugin = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const read = (file: string) => readFileSync(join(plugin, file), 'utf8');
@@ -251,5 +251,28 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(start).toContain('a drafted signal too');
     expect(read('agents/orchestrator.md')).toContain(GOAL_RULES);
     expect(read('skills/team-status/SKILL.md')).toContain(GOAL_RULES);
+  });
+});
+
+describe('an always-on orchestrator\'s rules (G7, C3, C6)', () => {
+  const team = (alwaysOn?: { dailyBudget: number; since: string }) => ({ id: 'big-change', name: 'big-change', directory: '/d', workspaceId: 'w', serverId: 's', createdAt: 'x', members: [], ...(alwaysOn ? { alwaysOn } : {}) });
+
+  test('are in its prompt only when the team is always-on, with its budget: tell_user for what needs the user, NO_REPLY when nothing is new, nothing posted outside, nothing deleted', () => {
+    for (const adopted of [false, true]) {
+      const on = buildTeamPrompt(input('orchestrator', { adopted, team: team({ dailyBudget: 3.5, since: 'x' }) }));
+      expect(on).toContain('You are an always-on orchestrator');
+      expect(on).toContain('call `tell_user`');
+      expect(on).toContain('end the turn with exactly NO_REPLY');
+      expect(on).toMatch(/Post nothing outside the team .* without the user's yes/);
+      expect(on).toContain('Delete nothing');
+      expect(on).toContain('daily budget is $3.5');
+      expect(on).not.toContain('BUDGET');
+      expect(buildTeamPrompt(input('orchestrator', { adopted, team: team() }))).not.toContain('always-on');
+    }
+    expect(ALWAYS_ON_RULES).toContain('tell_user');
+  });
+
+  test('a member\'s prompt does not carry them', () => {
+    expect(buildTeamPrompt(input('coder-1', { team: team({ dailyBudget: 5, since: 'x' }) }))).not.toContain('always-on orchestrator');
   });
 });
