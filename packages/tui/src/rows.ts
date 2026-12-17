@@ -27,3 +27,6 @@ export function prRight(view: PrView): string {
   return parts.join(' ');
 }
 
+
+/** The footer's lines: the run health as before (when there is one), then this session's id. */
+export const footerLines = (health: string | undefined, sessionID: string): string[] => [...(health ? [health] : []), sessionID];

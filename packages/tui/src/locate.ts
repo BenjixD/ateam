@@ -10,6 +10,8 @@ export interface TeamRef {
   folder: string;
   directory: string;
   orchestratorSessionId: string;
+  /** The Paseo agent that is the orchestrator, when team.json names one. */
+  orchestratorAgentId?: string;
 }
 
 export const defaultTeamsDir = (): string => path.join(process.env.AGENT_TEAMS_HOME ?? path.join(os.homedir(), '.agent-teams'), 'teams');
@@ -29,7 +31,7 @@ export function loadTeams(teamsDir: string): TeamRef[] {
       const raw = JSON.parse(fs.readFileSync(path.join(folder, 'team.json'), 'utf8'));
       const sessionId = raw?.orchestrator?.sessionId;
       if (typeof sessionId !== 'string' || !sessionId) continue;
-      teams.push({ id: String(raw.id ?? entry), name: String(raw.name ?? entry), folder, directory: String(raw.directory ?? ''), orchestratorSessionId: sessionId });
+      teams.push({ id: String(raw.id ?? entry), name: String(raw.name ?? entry), folder, directory: String(raw.directory ?? ''), orchestratorSessionId: sessionId, ...(typeof raw.orchestrator.agentId === 'string' && raw.orchestrator.agentId ? { orchestratorAgentId: raw.orchestrator.agentId } : {}) });
     } catch {
       /* not a team folder, or half-written: the next rescan sees it */
     }

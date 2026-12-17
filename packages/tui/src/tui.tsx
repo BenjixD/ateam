@@ -7,6 +7,7 @@ import { needsYou, prViews } from './derive';
 import { needsGroups, notesGroups, toggled, toggledAll } from './groups';
 import { Core, DEFAULT_GH_INTERVAL_MS, type PollCache } from './core';
 import { GoalDialog } from './goalDialog';
+import { PaseoMonitor } from './paseo';
 import { SidebarContent, SidebarFooter, type Sections } from './view';
 
 const sectionsOf = (options: Readonly<Record<string, any>>): Sections => {
@@ -36,6 +37,8 @@ export default Plugin.define({
     const [version, setVersion] = createSignal(0);
     core.onChange(() => setVersion(value => value + 1));
     core.start();
+    const paseo = new PaseoMonitor({ paseo: typeof options.paseoBin === 'string' ? options.paseoBin : undefined, cli: typeof options.agentTeamsCli === 'string' ? options.agentTeamsCli : undefined });
+    paseo.onChange(() => setVersion(value => value + 1));
     const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
     const toggleGroup = (key: string) => setExpanded(current => toggled(current, key));
 
@@ -63,6 +66,29 @@ export default Plugin.define({
       if (!goal) return toast('That goal is no longer in the snapshot', 'info');
       context.ui.dialog.show(() => <GoalDialog context={context} goal={goal} />);
       context.ui.dialog.set({ size: 'xlarge' });
+    };
+
+    const reconnect = async (sessionID: string) => {
+      const link = paseo.get(sessionID);
+      if (link.busy) return toast('Already reconnecting', 'info');
+      const yes = await context.ui.dialog.confirm({
+        title: 'Reconnect to Paseo',
+        message: link.state?.ok
+          ? 'Paseo looks connected. Run `agent-teams team attach` for this session anyway?'
+          : `${link.state?.detail ?? 'Paseo state unknown'}\n\nRun \`agent-teams team attach --session ${sessionID}\`?`,
+        label: { confirm: 'Reconnect', cancel: 'Cancel' },
+      });
+      if (!yes) return;
+      const result = await paseo.reconnect(sessionID, why => context.ui.dialog.confirm({
+        title: 'Recover the orchestrator?',
+        message: `${why}\n\n--recover archives this orchestrator's Paseo record and imports the session again. Do it?`,
+        label: { confirm: 'Recover', cancel: 'Leave it' },
+      }).then(answer => !!answer));
+      if (result) toast(result.ok ? 'Reconnected to Paseo' : `Reconnect failed: ${result.text}`, result.ok ? 'success' : 'error');
+    };
+    const copyId = (sessionID: string) => {
+      const copied = context.renderer.copyToClipboardOSC52(sessionID);
+      toast(copied ? `Copied ${sessionID}` : sessionID, copied ? 'success' : 'info');
     };
 
     const groupsOf = (sessionID: string) => {
@@ -157,6 +183,28 @@ export default Plugin.define({
           },
         },
         {
+          id: 'agent-teams.paseo-reconnect',
+          title: 'Team: reconnect to Paseo',
+          group: 'Team',
+          palette: true,
+          enabled: () => !!session(),
+          run: async () => {
+            const id = session();
+            if (id) await reconnect(id);
+          },
+        },
+        {
+          id: 'agent-teams.copy-session-id',
+          title: 'Team: copy session id',
+          group: 'Team',
+          palette: true,
+          enabled: () => !!session(),
+          run: async () => {
+            const id = session();
+            if (id) copyId(id);
+          },
+        },
+        {
           id: 'agent-teams.refresh',
           title: 'Team: refresh PRs now',
           group: 'Team',
@@ -170,7 +218,7 @@ export default Plugin.define({
       ],
     }));
 
-    const shared = { context, core, version, actions, sections, expanded, toggleGroup, openGoal };
+    const shared = { context, core, version, actions, paseo, reconnect: (id: string) => void reconnect(id), copyId, sections, expanded, toggleGroup, openGoal };
     const releases = [
       context.ui.slot({ append: 'sidebar.content', render: ({ sessionID }) => <SidebarContent {...shared} sessionID={sessionID} /> }),
       ...(sections.footer ? [context.ui.slot({ append: 'sidebar.footer', render: ({ sessionID }) => <SidebarFooter {...shared} sessionID={sessionID} /> })] : []),
