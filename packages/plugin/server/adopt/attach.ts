@@ -69,7 +69,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
     if (agent && !agent.archived && agent.id !== team.orchestrator.agentId) throw new Error(`session ${sessionId} is the Paseo agent ${agent.id}, but team.json names ${team.orchestrator.agentId}: left as it is. Archive the one that should not be the orchestrator.`);
 
     // Importing the session again restores an archived record (same agent id) or creates the agent.
-    const restore = async (from: AgentInfo | undefined): Promise<AgentInfo> => {
+    const restore = async (from: AgentInfo | undefined, imported?: AgentInfo[]): Promise<AgentInfo> => {
       if (from && from.provider !== ADOPT_PROVIDER) throw new Error(`the archived Paseo agent of session ${sessionId} runs on ${from.provider}: it cannot be restored as ${ADOPT_PROVIDER}.`);
       let restored: AgentInfo;
       try {
@@ -77,6 +77,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
       } catch (error) {
         throw explainImportError(error as Error, sessionId);
       }
+      imported?.push(restored);
       // Everything that can fail comes before team.json changes: it names the new agent only once that agent is set up.
       const boundarySeq = await paseo.timelineSeq(restored.id);
       await paseo.setMetadata(restored.id, adoptMetadata(team.id));
@@ -90,18 +91,37 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
     // record is imported again (the same operation), and team.json is rewritten from the copy taken before.
     const recover = async (old: AgentInfo, reloadError: unknown): Promise<AgentInfo> => {
       const before = structuredClone(team);
+      const reload = `reload failed (${safeMessage(reloadError)})`;
       try {
         await paseo.archive(old.id);
-        return await restore({ ...old, archived: true });
+      } catch (archiveError) {
+        throw new Error(`the orchestrator ${old.id} is ${old.status} and could not be reopened: ${reload}; it could not be archived either (${safeMessage(archiveError)}). Nothing was changed.`);
+      }
+      const imported: AgentInfo[] = [];
+      try {
+        return await restore({ ...old, archived: true }, imported);
       } catch (restoreError) {
         store.save(before);
-        let rollback = 'its record was put back as it was';
-        try {
-          await paseo.importSession({ sessionId, cwd: session.directory, labels: adoptLabels(team.id) });
-        } catch (importError) {
-          rollback = `it could not be put back either (${safeMessage(importError)}); run \`agent-teams team attach\` again to restore the archived record`;
+        // Roll back the Paseo side: no record but the old one may stay active. An import that made another agent is archived, then the
+        // old record is asked for once more; only an answer that is the old agent counts as put back.
+        const left: string[] = [];
+        const archiveStray = async (agentId: string) => { try { await paseo.archive(agentId); } catch (error) { left.push(`${agentId} (${safeMessage(error)})`); } };
+        for (const stray of imported.filter(a => a.id !== old.id)) await archiveStray(stray.id);
+        let back = imported.some(a => a.id === old.id);
+        let why = '';
+        if (!back) {
+          try {
+            const again = await paseo.importSession({ sessionId, cwd: session.directory, labels: adoptLabels(team.id) });
+            if (again.id === old.id) back = true;
+            else { await archiveStray(again.id); why = `Paseo imported the session as another agent (${again.id}) instead of restoring ${old.id}`; }
+          } catch (error) {
+            why = safeMessage(error);
+          }
         }
-        throw new Error(`the orchestrator ${old.id} is ${old.status} and could not be reopened: reload failed (${safeMessage(reloadError)}); restoring it failed too (${safeMessage(restoreError)}); ${rollback}. If the bridge cannot bind, the opencode server may still hold an old Paseo tool definition: see "Recovery" in the README.`);
+        const outcome = back && !left.length
+          ? `${old.id} is active again and team.json is as it was`
+          : `recovery is only partial: team.json is as it was, but ${back ? `${old.id} is active again` : `${old.id} stays archived`}${why ? ` (${why})` : ''}${left.length ? `, and these agents could not be archived: ${left.join(', ')}` : ''}. Run \`agent-teams team attach\` to repair it`;
+        throw new Error(`the orchestrator ${old.id} is ${old.status} and could not be reopened: ${reload}; restoring it failed too (${safeMessage(restoreError)}); ${outcome}. If the bridge cannot bind, the opencode server may still hold an old Paseo tool definition: see "Recovery" in the README.`);
       }
     };
 

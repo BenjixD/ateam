@@ -1,6 +1,7 @@
 // The team's durable state: what the orchestrator records survives a restart, the members' tasks, worktrees, branches, PRs, activity
 // and agent status are read live, and team_state shows it in a few lines.
-import { existsSync, mkdirSync, readFileSync, utimesSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -203,7 +204,7 @@ describe('the wait cursor', () => {
     expect(next.changed.map(t => t.id)).not.toContain(third);
     const nothing = await restarted.wait(await asOrchestrator(restarted), { timeoutSeconds: 0 });
     expect(nothing.changed).toEqual([]);
-    expect(JSON.parse(readFileSync(join(h.store.folder('guess'), 'cursors.json'), 'utf8')).orchestrator).toBeGreaterThan(0);
+    expect(new CursorStore(id => h.store.folder(id)).get('guess', 'orchestrator')).toBeGreaterThan(0);
   });
 
   test('a wait on named tasks does not move the cursor past news about the others', async () => {
@@ -220,49 +221,62 @@ describe('the wait cursor', () => {
   });
 
   describe('the persisted cursors', () => {
-    const file = () => join(h.store.folder('guess'), 'cursors.json');
-    const kept = () => JSON.parse(readFileSync(file(), 'utf8')) as Record<string, number>;
+    const folder = () => h.store.folder('guess');
+    const store = () => new CursorStore(id => h.store.folder(id));
 
     test('a cursor only moves forward: an older or overlapping wait does not take it back', () => {
-      const cursors = new CursorStore(id => h.store.folder(id));
+      const cursors = store();
       cursors.set('guess', 'orchestrator', 10);
       cursors.set('guess', 'orchestrator', 8);
       expect(cursors.get('guess', 'orchestrator')).toBe(10);
-      expect(kept()).toEqual({ orchestrator: 10 });
       cursors.set('guess', 'orchestrator', 12);
-      expect(kept()).toEqual({ orchestrator: 12 });
-      expect(new CursorStore(id => h.store.folder(id)).get('guess', 'orchestrator')).toBe(12);
+      expect(store().get('guess', 'orchestrator')).toBe(12);
     });
 
     test('two stores that interleave writes for different labels keep both places', () => {
-      const a = new CursorStore(id => h.store.folder(id));
-      const b = new CursorStore(id => h.store.folder(id));
+      const a = store();
+      const b = store();
       expect(a.get('guess', 'orchestrator')).toBeUndefined();
       expect(b.get('guess', 'watcher')).toBeUndefined();
       a.set('guess', 'orchestrator', 5);
       b.set('guess', 'watcher', 3);
       a.set('guess', 'orchestrator', 6);
-      expect(kept()).toEqual({ orchestrator: 6, watcher: 3 });
+      expect(store().get('guess', 'watcher')).toBe(3);
       expect(b.get('guess', 'orchestrator')).toBe(6);
     });
 
-    test('a stale store cannot take back what another one wrote', () => {
-      const a = new CursorStore(id => h.store.folder(id));
-      const b = new CursorStore(id => h.store.folder(id));
+    test('a stale store, or an append from a process that does not know the others, cannot take back what was written', () => {
+      const a = store();
       a.set('guess', 'orchestrator', 4);
-      b.set('guess', 'orchestrator', 9);
+      store().set('guess', 'orchestrator', 9);
       a.set('guess', 'orchestrator', 5);
-      expect(kept()).toEqual({ orchestrator: 9 });
+      appendFileSync(join(folder(), 'cursors.log'), '\n' + JSON.stringify({ l: 'orchestrator', s: 2 }));
+      expect(store().get('guess', 'orchestrator')).toBe(9);
     });
 
-    test('a lock left by a process that died is taken over, and none is left behind', () => {
-      const cursors = new CursorStore(id => h.store.folder(id));
-      cursors.set('guess', 'orchestrator', 1);
-      mkdirSync(join(h.store.folder('guess'), 'cursors.lock'));
-      utimesSync(join(h.store.folder('guess'), 'cursors.lock'), new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
-      cursors.set('guess', 'orchestrator', 2);
-      expect(kept()).toEqual({ orchestrator: 2 });
-      expect(existsSync(join(h.store.folder('guess'), 'cursors.lock'))).toBe(false);
+    test('writers in many processes at once: every append lands and the highest number wins', async () => {
+      const script = `const fs=require('fs');const [dir,label,from]=process.argv.slice(1);for(let i=0;i<200;i++)fs.appendFileSync(dir+'/cursors.log',JSON.stringify({l:label,s:Number(from)+i})+'\\n');`;
+      mkdirSync(folder(), { recursive: true });
+      await Promise.all([['a', 0], ['b', 100], ['a', 50], ['c', 0]].map(([label, from]) => new Promise<void>((resolve, reject) => {
+        const child = spawn(process.execPath, ['-e', script, folder(), String(label), String(from)]);
+        child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`writer exited ${code}`))));
+      })));
+      const lines = readFileSync(join(folder(), 'cursors.log'), 'utf8').split('\n').filter(Boolean);
+      expect(lines).toHaveLength(800);
+      expect(lines.every(line => JSON.parse(line).l)).toBe(true);
+      const cursors = store();
+      expect([cursors.get('guess', 'a'), cursors.get('guess', 'b'), cursors.get('guess', 'c')]).toEqual([249, 299, 199]);
+    });
+
+    test('a torn last line is skipped, and a cursors.json from the earlier version is a starting point', () => {
+      mkdirSync(folder(), { recursive: true });
+      writeFileSync(join(folder(), 'cursors.json'), JSON.stringify({ orchestrator: 7, watcher: 2 }));
+      writeFileSync(join(folder(), 'cursors.log'), JSON.stringify({ l: 'watcher', s: 5 }) + '\n{"l":"orches');
+      const cursors = store();
+      expect(cursors.get('guess', 'orchestrator')).toBe(7);
+      expect(cursors.get('guess', 'watcher')).toBe(5);
+      cursors.set('guess', 'orchestrator', 8);
+      expect(store().get('guess', 'orchestrator')).toBe(8);
     });
 
     test('in memory only, it also only moves forward', () => {

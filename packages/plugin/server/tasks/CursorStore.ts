@@ -1,15 +1,14 @@
 // Where each member's task_wait left off, kept by the plugin: a task_wait that comes without a cursor (after a compaction, a restart,
-// or a watcher that started over) resumes from here, so news is neither missed nor handed on by hand. A cursor only moves forward
-// (an older or overlapping wait never takes it back), and every write re-reads the file under a lock, so a second plugin process
-// (or a stale one) keeps the other labels' places instead of writing its own copy over them.
-import { mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+// or a watcher that started over) resumes from here, so news is neither missed nor handed on by hand.
+//
+// The places are an append-only journal (`cursors.log`, one JSON line per advance, each starting on a new line so that a torn last line never swallows the next) and a cursor is the highest number written for its
+// label. Nothing is read, changed and written back, so there is no lock to hold or to steal: appends of a short line are atomic, any
+// number of processes can write at once, a stale or out-of-order writer cannot take a place back, and a torn last line is skipped.
+// `cursors.json`, the file an earlier version wrote, is still read as a starting point and never written.
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { writeFileAtomic } from '../shared';
 
-const LOCK_STALE_MS = 5_000;
-const LOCK_WAIT_MS = 2_000;
-
-const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const valid = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
 
 export class CursorStore {
   private readonly memory = new Map<string, Record<string, number>>();
@@ -19,59 +18,38 @@ export class CursorStore {
 
   private load(teamId: string): Record<string, number> {
     if (!this.folder) return this.memory.get(teamId) ?? {};
+    const cursors: Record<string, number> = {};
+    const raise = (label: string, seq: unknown) => { if (valid(seq) && !(cursors[label] >= seq)) cursors[label] = seq; };
+    const read = (file: string): string => { try { return readFileSync(join(this.folder!(teamId), file), 'utf8'); } catch { return ''; } };
     try {
-      const parsed: unknown = JSON.parse(readFileSync(join(this.folder(teamId), 'cursors.json'), 'utf8'));
-      if (parsed && typeof parsed === 'object') {
-        return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, number] => Number.isInteger(entry[1]) && (entry[1] as number) >= 0));
-      }
+      const legacy: unknown = JSON.parse(read('cursors.json') || '{}');
+      if (legacy && typeof legacy === 'object') for (const [label, seq] of Object.entries(legacy)) raise(label, seq);
     } catch {
-      // no file yet, or unreadable: nobody has waited
+      // unreadable: nobody has waited
     }
-    return {};
-  }
-
-  /** Runs `change` while holding the team's lock; a lock left by a process that died is taken over. */
-  private locked<T>(teamId: string, change: () => T): T {
-    const folder = this.folder!(teamId);
-    mkdirSync(folder, { recursive: true });
-    const lock = join(folder, 'cursors.lock');
-    const until = Date.now() + LOCK_WAIT_MS;
-    for (;;) {
+    for (const line of read('cursors.log').split('\n')) {
       try {
-        mkdirSync(lock);
-        break;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-        const age = (() => { try { return Date.now() - statSync(lock).mtimeMs; } catch { return 0; } })();
-        if (age > LOCK_STALE_MS || Date.now() > until) rmSync(lock, { recursive: true, force: true });
-        else sleepSync(5);
+        const entry = JSON.parse(line) as { l?: unknown; s?: unknown };
+        if (typeof entry.l === 'string') raise(entry.l, entry.s);
+      } catch {
+        // an empty or torn line
       }
     }
-    try {
-      return change();
-    } finally {
-      rmSync(lock, { recursive: true, force: true });
-    }
+    return cursors;
   }
 
   get(teamId: string, label: string): number | undefined {
     return this.load(teamId)[label];
   }
 
-  /** Moves the cursor forward to `seq`; a smaller number than the one kept changes nothing. */
+  /** Moves the cursor forward to `seq`; a number that is not higher than the one kept writes nothing. */
   set(teamId: string, label: string, seq: number): void {
+    if (!valid(seq) || (this.load(teamId)[label] ?? -1) >= seq) return;
     if (!this.folder) {
-      const cursors = this.memory.get(teamId) ?? {};
-      if (cursors[label] !== undefined && cursors[label] >= seq) return;
-      this.memory.set(teamId, { ...cursors, [label]: seq });
+      this.memory.set(teamId, { ...this.memory.get(teamId), [label]: seq });
       return;
     }
-    if ((this.load(teamId)[label] ?? -1) >= seq) return;
-    this.locked(teamId, () => {
-      const cursors = this.load(teamId);
-      if ((cursors[label] ?? -1) >= seq) return;
-      cursors[label] = seq;
-      writeFileAtomic(join(this.folder!(teamId), 'cursors.json'), JSON.stringify(cursors) + '\n');
-    });
+    mkdirSync(this.folder(teamId), { recursive: true });
+    appendFileSync(join(this.folder(teamId), 'cursors.log'), '\n' + JSON.stringify({ l: label, s: seq }));
   }
 }

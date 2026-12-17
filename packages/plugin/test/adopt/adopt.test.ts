@@ -41,6 +41,8 @@ class FakePaseo implements AdoptPaseo {
   metadataError?: string;
   /** The import makes a new agent instead of restoring the old one. */
   importNewAgent = false;
+  /** Only the next import makes a new agent; the one after restores the archived record. */
+  importNewAgentOnce = false;
   server = 'srv_1';
   next = 1;
   async serverId() { return this.server; }
@@ -55,7 +57,9 @@ class FakePaseo implements AdoptPaseo {
     this.calls.push('import');
     if (this.importError) throw new Error(this.importError);
     if (this.importErrorOnce) { const message = this.importErrorOnce; this.importErrorOnce = undefined; throw new Error(message); }
-    const old = this.importNewAgent ? undefined : [...this.agents.values()].find(a => a.sessionId === input.sessionId);
+    const makeNew = this.importNewAgent || this.importNewAgentOnce;
+    this.importNewAgentOnce = false;
+    const old = makeNew ? undefined : [...this.agents.values()].find(a => a.sessionId === input.sessionId);
     const agent: AgentInfo = { ...(old ?? { id: `ag_${this.next++}`, metadata: {} }), provider: ADOPT_PROVIDER, cwd: input.cwd, workspaceId: 'ws_1', status: 'idle', archived: false, sessionId: input.sessionId, labels: input.labels };
     this.agents.set(agent.id, agent);
     if (this.importThenFail) throw new Error(this.importThenFail);
@@ -389,7 +393,7 @@ describe('attach', () => {
     const paseo = await closedWithBrokenBridge();
     const before = recordBefore();
     paseo.importErrorOnce = 'import refused';
-    await expect(recovering(paseo)).rejects.toThrow(/reload failed.*restoring it failed too \(import refused\).*put back as it was/s);
+    await expect(recovering(paseo)).rejects.toThrow(/reload failed.*restoring it failed too \(import refused\).*ag_1 is active again and team.json is as it was/s);
     expect(paseo.calls.filter(c => /^(archive|import)/.test(c))).toEqual(['archive ag_1', 'import', 'import']);
     expect(paseo.agents.get('ag_1')!.archived).toBe(false);
     expect(recordBefore()).toBe(before);
@@ -404,14 +408,36 @@ describe('attach', () => {
     expect(paseo.agents.get('ag_1')!.archived).toBe(false);
   });
 
-  test('an import that returns a different agent changes team.json only after that agent is set up', async () => {
+  test('an import that returns a different agent whose setup fails is archived, the old record is active again and team.json names it', async () => {
+    const paseo = await closedWithBrokenBridge();
+    const before = recordBefore();
+    paseo.importNewAgentOnce = true;
+    paseo.metadataError = 'metadata refused';
+    await expect(recovering(paseo)).rejects.toThrow(/metadata refused.*ag_1 is active again and team.json is as it was/s);
+    expect(recordBefore()).toBe(before);
+    expect(teamOf(store, ID)!.orchestrator!.agentId).toBe('ag_1');
+    expect(paseo.agents.get('ag_1')!.archived).toBe(false);
+    expect(paseo.agents.get('ag_2')!.archived).toBe(true);
+    expect(paseo.agents.has('ag_3')).toBe(false);
+  });
+
+  test('when Paseo keeps importing the session as new agents, every stray is archived and the error says the old record stays archived', async () => {
     const paseo = await closedWithBrokenBridge();
     const before = recordBefore();
     paseo.importNewAgent = true;
     paseo.metadataError = 'metadata refused';
-    await expect(recovering(paseo)).rejects.toThrow(/metadata refused/);
+    await expect(recovering(paseo)).rejects.toThrow(/metadata refused.*recovery is only partial.*ag_1 stays archived.*another agent \(ag_3\).*attach/s);
     expect(recordBefore()).toBe(before);
     expect(teamOf(store, ID)!.orchestrator!.agentId).toBe('ag_1');
+    expect([...paseo.agents.values()].filter(a => !a.archived).map(a => a.id)).toEqual([]);
+    expect(paseo.agents.size).toBe(3);
+  });
+
+  test('a recovery that cannot archive the old record changes nothing', async () => {
+    const paseo = await closedWithBrokenBridge();
+    paseo.archive = async () => { throw new Error('archive refused'); };
+    await expect(recovering(paseo)).rejects.toThrow(/could not be archived either \(archive refused\)\. Nothing was changed/);
+    expect(paseo.calls.filter(c => c === 'import')).toEqual([]);
   });
 
   test('an import that returns a different agent, set up fully, becomes the orchestrator', async () => {
