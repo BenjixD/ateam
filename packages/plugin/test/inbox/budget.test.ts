@@ -89,7 +89,7 @@ describe('BudgetGuard (C4)', () => {
     expect(w.paseo.status('dd000004')).toBe('completed');
     const entries = w.inbox.list();
     expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({ team: w.team.id, kind: 'budget', read: false });
+    expect(entries[0]).toMatchObject({ team: w.team.id, kind: 'budget' });
     expect(entries[0]!.title).toBe('Daily budget reached: $5.25 of $5.00');
     expect(entries[0]!.text).toContain('ff1cf7c1');
     expect(w.notifications.calls).toHaveLength(1);
@@ -232,11 +232,44 @@ describe('BudgetGuard and `aoo pause` / `aoo resume`', () => {
     expect(w.inbox.list()).toHaveLength(1);
   });
 
+  test('paseo failing on the pass that pauses the team: the next pass pauses the schedules and tells the inbox, once', async () => {
+    const w = world();
+    const down = w.guardWith(async () => fail(1, 'daemon down'));
+    expect(await down.run()).toMatchObject([{ action: 'error' }]);
+    expect(w.alwaysOn()).toMatchObject({ pausedBy: 'budget' });
+    expect(w.inbox.list()).toEqual([]);
+    expect(w.notifications.calls).toEqual([]);
+
+    w.tick(300_000);
+    expect(await w.guard.run()).toMatchObject([{ action: 'paused', paused: ['ff1cf7c1', 'aa000001'] }]);
+    expect(w.paseo.status('ff1cf7c1')).toBe('paused');
+    expect(w.inbox.list().map(e => [e.kind, e.title])).toEqual([['budget', 'Daily budget reached: $5.25 of $5.00']]);
+    expect(w.notifications.calls).toHaveLength(1);
+    expect(JSON.parse(readFileSync(w.statePath, 'utf8'))).not.toHaveProperty('told');
+
+    w.tick(300_000);
+    expect(await w.guard.run()).toMatchObject([{ action: 'still-paused' }]);
+    expect(w.inbox.list()).toHaveLength(1);
+    expect(w.notifications.calls).toHaveLength(1);
+  });
+
+  test('a pause pass that fails after the state is written and before the tell is finished by the next, which tells', async () => {
+    const w = world();
+    const flaky = w.guardWith(async (f, args, o) => (args[1] === 'pause' ? fail(1, 'busy') : w.paseo.exec(f, args, o)));
+    // The schedules could not be paused, but the budget pause itself stands and the user is told.
+    expect(await flaky.run()).toMatchObject([{ action: 'paused', paused: [] }]);
+    expect(w.inbox.list()).toHaveLength(1);
+    w.tick(300_000);
+    expect(await w.guard.run()).toMatchObject([{ action: 'still-paused', paused: ['ff1cf7c1', 'aa000001'] }]);
+    expect(w.inbox.list()).toHaveLength(1);
+  });
+
   test('a team paused by the budget whose pause was recorded but whose schedules were not yet paused (a crash between) is finished by the next pass', async () => {
     const w = world();
     pauseAlwaysOn(w.store, w.team.id, { by: 'budget', reason: 'daily budget', now: new Date(NOW) });
-    expect(await w.guard.run()).toMatchObject([{ action: 'still-paused', paused: ['ff1cf7c1', 'aa000001'] }]);
+    expect(await w.guard.run()).toMatchObject([{ action: 'paused', paused: ['ff1cf7c1', 'aa000001'] }]);
     expect(JSON.parse(readFileSync(w.statePath, 'utf8'))).toMatchObject({ by: 'budget', day: localDay(NOW) });
+    expect(w.inbox.list().map(e => e.title)).toEqual(['Daily budget reached: $5.25 of $5.00']);
     w.tick(DAY);
     expect(await w.guard.run()).toMatchObject([{ action: 'resumed' }]);
   });

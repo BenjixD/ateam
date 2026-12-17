@@ -30,6 +30,8 @@ export interface BudgetState {
   scheduleIds: string[];
   /** The user resumed the team on this day after the budget paused it: the budget does not pause it again that day. */
   overriddenDay?: string;
+  /** False from the moment a budget pause is recorded until the inbox has been told; a state without it was told. */
+  told?: boolean;
 }
 
 /** `YYYY-MM-DD` in the local time zone. */
@@ -112,7 +114,7 @@ export class BudgetGuard {
     try {
       const s = JSON.parse(readFileSync(this.statePath(team), 'utf8')) as Partial<BudgetState>;
       if (typeof s.day !== 'string' || !Array.isArray(s.scheduleIds)) return undefined;
-      return { day: s.day, pausedAt: s.pausedAt ?? '', by: s.by === 'user' ? 'user' : 'budget', spentUsd: s.spentUsd ?? 0, capUsd: s.capUsd ?? 0, scheduleIds: s.scheduleIds.filter((id): id is string => typeof id === 'string'), ...(typeof s.overriddenDay === 'string' ? { overriddenDay: s.overriddenDay } : {}) };
+      return { day: s.day, pausedAt: s.pausedAt ?? '', by: s.by === 'user' ? 'user' : 'budget', spentUsd: s.spentUsd ?? 0, capUsd: s.capUsd ?? 0, scheduleIds: s.scheduleIds.filter((id): id is string => typeof id === 'string'), ...(typeof s.overriddenDay === 'string' ? { overriddenDay: s.overriddenDay } : {}), ...(s.told === false ? { told: false } : {}) };
     } catch {
       return undefined;
     }
@@ -168,8 +170,8 @@ export class BudgetGuard {
         if (fresh && spentUsd >= capUsd) return this.pauseForBudget(fresh, base, day);
         return { ...base, action: 'resumed', resumed };
       }
-      const paused = await this.pauseSchedules(team, state, by, day, base);
-      return { ...base, action: 'still-paused', paused };
+      const { ids, told } = await this.holdPause(team, state, by, day, base);
+      return told ? { ...base, action: 'paused', paused: ids } : { ...base, action: 'still-paused', paused: ids };
     }
 
     // Not paused. Schedules the guard paused for an earlier pause are resumed: the user resumed the team.
@@ -191,26 +193,44 @@ export class BudgetGuard {
     return this.pauseForBudget(team, base, day);
   }
 
-  /** Over the budget: pause the team, its schedules, and tell the inbox. The team is paused first: a crash after that is finished by the next pass. */
+  /** Over the budget: pause the team, then its schedules, and tell the inbox. The team is paused first: a crash after that is finished by the next pass, which tells too. */
   private async pauseForBudget(team: Team, base: { team: string; spentUsd: number; capUsd: number }, day: string): Promise<BudgetOutcome> {
     const reason = `daily budget: ${usd(base.spentUsd)} of ${usd(base.capUsd)}`;
     const paused = pauseAlwaysOn(this.deps.store, team.id, { by: 'budget', reason, now: new Date(this.now()) });
-    const ids = await this.pauseSchedules(paused, undefined, 'budget', day, base);
+    const { ids } = await this.holdPause(paused, undefined, 'budget', day, base);
+    return { ...base, action: 'paused', paused: ids };
+  }
+
+  /**
+   * Keeps the paused team's schedules paused and, for a budget pause, tells the inbox once: the state is written (untold) before the
+   * schedules are asked for, so a pass that failed half way is finished, and told, by the next one, and a pass after that tells nothing.
+   */
+  private async holdPause(team: Team, state: BudgetState | undefined, by: 'user' | 'budget', day: string, base: { spentUsd: number; capUsd: number }): Promise<{ ids: string[]; told: boolean }> {
+    let current = state;
+    if (!current) {
+      const pausedAt = team.alwaysOn?.pausedAt || new Date(this.now()).toISOString();
+      current = { day: team.alwaysOn?.pausedAt ? localDay(Date.parse(team.alwaysOn.pausedAt)) : day, pausedAt, by, spentUsd: base.spentUsd, capUsd: base.capUsd, scheduleIds: [], ...(by === 'budget' ? { told: false } : {}) };
+      this.writeState(team, current);
+    }
+    const ids = await this.pauseSchedules(team, current);
+    if (by !== 'budget' || current.told !== false) return { ids, told: false };
     await this.deps.teller.tell({
       team: team.id,
       name: team.name,
       kind: 'budget',
-      title: `Daily budget reached: ${usd(base.spentUsd)} of ${usd(base.capUsd)}`,
+      title: `Daily budget reached: ${usd(current.spentUsd)} of ${usd(current.capUsd)}`,
       text: ids.length
         ? `Paused ${team.name} and ${plural(ids.length)} (${ids.join(', ')}). It resumes tomorrow; resume sooner with agent-teams aoo resume ${team.name}.`
         : `Paused ${team.name}. It has no active schedule to pause; events from PR subscriptions still wake it. It resumes tomorrow, or sooner with agent-teams aoo resume ${team.name}.`,
     });
-    return { ...base, action: 'paused', paused: ids };
+    const { told: _told, ...rest } = this.readState(team) ?? current;
+    this.writeState(team, rest);
+    return { ids, told: true };
   }
 
   /** Pauses the team's active schedules that are not paused yet, and keeps the list in budget.json. Returns all the ids the guard holds paused. */
-  private async pauseSchedules(team: Team, state: BudgetState | undefined, by: 'user' | 'budget', day: string, base: { spentUsd: number; capUsd: number }): Promise<string[]> {
-    const held = new Set(state?.scheduleIds ?? []);
+  private async pauseSchedules(team: Team, state: BudgetState): Promise<string[]> {
+    const held = new Set(state.scheduleIds);
     const rows = (await this.schedules()).filter(row => belongsTo(team, row) && row.status === 'active' && !held.has(row.id));
     const added: string[] = [];
     for (const row of rows) {
@@ -219,10 +239,7 @@ export class BudgetGuard {
       else this.deps.log?.(`budget guard: could not pause schedule ${row.id}: ${result.stderr.trim().slice(0, 200)}`);
     }
     const ids = [...held, ...added];
-    if (!state || added.length) {
-      const pausedAt = state?.pausedAt || team.alwaysOn?.pausedAt || new Date(this.now()).toISOString();
-      this.writeState(team, { day: state?.day ?? (team.alwaysOn?.pausedAt ? localDay(Date.parse(team.alwaysOn.pausedAt)) : day), pausedAt, by: state?.by ?? by, spentUsd: state?.spentUsd ?? base.spentUsd, capUsd: state?.capUsd ?? base.capUsd, scheduleIds: ids, ...(state?.overriddenDay ? { overriddenDay: state.overriddenDay } : {}) });
-    }
+    if (added.length) this.writeState(team, { ...state, scheduleIds: ids });
     return ids;
   }
 

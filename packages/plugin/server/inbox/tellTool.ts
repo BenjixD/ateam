@@ -31,7 +31,7 @@ export function tellUserTool(identity: Identity, teller: Pick<Teller, 'tell'>) {
       if (!principal) return { isError: true, text: `${TELL_TOOL} is for the agents of a team.` };
       const who = principal.team;
       const result = await teller.tell({ team: who.id, name: who.name, kind: input.kind ?? 'notice', title: input.title, text: input.text, url: input.url });
-      if (result.written) return { text: `Told the user (inbox entry ${result.entry?.id}${result.notified && result.notified !== 'failed' ? `, notification ${result.notified === 'off' ? 'off' : 'shown'}` : ''}).` };
+      if (result.written) return { text: `Told the user (inbox entry written${result.notified && result.notified !== 'failed' ? `, notification ${result.notified === 'off' ? 'off' : 'shown'}` : ''}).` };
       return { text: result.skipped === 'no-reply' ? 'NO_REPLY: nothing written.' : result.skipped === 'duplicate' ? 'The same entry is still unread in the inbox: not written again.' : 'Nothing to tell: the title and text are empty.' };
     },
   });

@@ -43,7 +43,7 @@ export class Teller {
     const now = (this.deps.now ?? Date.now)();
     const since = now - (this.deps.dedupeMs ?? 10 * 60_000);
     const same = this.inbox.list({ team: input.team, unread: true, since }).find(e => e.kind === input.kind.toLowerCase()
-      && e.title === entryInput.title.replace(/\s+/g, ' ').trim() && e.text === (input.text ?? '').replace(/\s+/g, ' ').trim() && (e.url ?? '') === (input.url ?? ''));
+      && e.title === entryInput.title.replace(/\s+/g, ' ').trim() && (e.text ?? '') === (input.text ?? '').replace(/\s+/g, ' ').trim() && (e.url ?? '') === (input.url ?? ''));
     if (same) return { written: false, skipped: 'duplicate', entry: same };
     const entry = await this.inbox.append(entryInput);
     let notified: NotifyResult | undefined;

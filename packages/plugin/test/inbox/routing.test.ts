@@ -42,8 +42,9 @@ describe('RoutedNoticeBox (C3)', () => {
     await settle();
     expect(w.notices.pending(w.team.id)).toEqual([permission]);
     const [entry] = w.inbox.list();
-    expect(entry).toMatchObject({ team: w.team.id, kind: 'permission', title: 'A member is waiting for your yes or no', read: false });
+    expect(entry).toMatchObject({ team: w.team.id, kind: 'permission', title: 'A member is waiting for your yes or no' });
     expect(entry!.text).toContain('reviewer is waiting for your yes or no');
+    expect(entry).not.toHaveProperty('read');
     expect(w.notifications.calls).toHaveLength(1);
   });
 

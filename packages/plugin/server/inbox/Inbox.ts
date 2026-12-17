@@ -1,6 +1,5 @@
 // The local inbox, ~/.agent-teams/inbox.jsonl: what an always-on team has to tell the user, one JSON line each, kept until it is read.
 // Append-only apart from `markRead`, which rewrites the file under a lock. A reader skips a line it cannot parse.
-import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { acquireLock } from '../adopt/lock';
@@ -8,9 +7,8 @@ import { inboxFile } from '../aoo/inbox';
 import { sleep, truncate, writeFileAtomic } from '../shared';
 import { redactSecrets } from '../shared/redact';
 
-/** One line of the file, with the names `aoo attach` reads: `at`, `team`, `kind`, `title`, `text`, `url`, `read`. `id` is for `markRead`. */
+/** One line of the file, exactly: `{at, team, kind, title, text?, url?, read?}`. `text` and `url` are left out when empty; `read` is there once true. */
 export interface InboxEntry {
-  id: string;
   /** When it was written (ISO 8601). */
   at: string;
   /** The team's id. */
@@ -18,9 +16,9 @@ export interface InboxEntry {
   /** What it is about, one lowercase word: `pr`, `budget`, `permission`, `watch`, `notice`. */
   kind: string;
   title: string;
-  text: string;
+  text?: string;
   url?: string;
-  read: boolean;
+  read?: true;
 }
 
 export type InboxInput = Pick<InboxEntry, 'team' | 'kind' | 'title'> & Partial<Pick<InboxEntry, 'text' | 'url'>>;
@@ -35,7 +33,6 @@ export interface InboxQuery {
 }
 
 export interface MarkRead {
-  ids?: string[];
   team?: string;
   /** Everything written up to and including this time. */
   upTo?: Date | string | number;
@@ -60,8 +57,8 @@ const millis = (when: Date | string | number): number => (when instanceof Date ?
 function parse(line: string): InboxEntry | undefined {
   try {
     const value = JSON.parse(line) as Partial<InboxEntry>;
-    if (typeof value?.id !== 'string' || typeof value.at !== 'string' || typeof value.team !== 'string' || typeof value.title !== 'string') return undefined;
-    return { ...value, kind: value.kind ?? 'notice', text: value.text ?? '', read: value.read === true } as InboxEntry;
+    if (typeof value?.at !== 'string' || typeof value.team !== 'string' || typeof value.title !== 'string') return undefined;
+    return { at: value.at, team: value.team, kind: value.kind ?? 'notice', title: value.title, ...(value.text ? { text: value.text } : {}), ...(value.url ? { url: value.url } : {}), ...(value.read === true ? { read: true } : {}) };
   } catch {
     return undefined;
   }
@@ -94,18 +91,17 @@ export class Inbox {
     }
   }
 
-  /** Writes one entry, unread. The text is cleaned: secrets masked, control characters and newlines dropped, lengths capped. */
+  /** Writes one entry, unread (no `read`). The text is cleaned: secrets masked, control characters and newlines dropped, lengths capped. */
   async append(input: InboxInput): Promise<InboxEntry> {
     const url = cleanUrl(input.url);
+    const text = clean(input.text ?? '', TEXT_MAX);
     const entry: InboxEntry = {
-      id: `inb_${randomUUID().slice(0, 12)}`,
       at: new Date(this.now()).toISOString(),
       team: input.team,
       kind: input.kind.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').slice(0, 30) || 'notice',
       title: clean(input.title, TITLE_MAX),
-      text: clean(input.text ?? '', TEXT_MAX),
+      ...(text ? { text } : {}),
       ...(url ? { url } : {}),
-      read: false,
     };
     return this.locked(() => {
       appendFileSync(this.file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
@@ -140,20 +136,18 @@ export class Inbox {
 
   /** Marks entries read (the file is rewritten whole, atomically); nothing selected marks nothing. Returns how many changed. */
   async markRead(which: MarkRead): Promise<number> {
-    if (!which.ids?.length && which.team === undefined && which.upTo === undefined) return 0;
-    const ids = new Set(which.ids ?? []);
+    if (which.team === undefined && which.upTo === undefined) return 0;
     const upTo = which.upTo === undefined ? undefined : millis(which.upTo);
     return this.locked(() => {
       const all = this.readAll();
       let changed = 0;
       const next = all.map(entry => {
         const picked = !entry.read
-          && (!which.ids?.length || ids.has(entry.id))
           && (which.team === undefined || entry.team === which.team)
           && (upTo === undefined || Date.parse(entry.at) <= upTo);
         if (!picked) return entry;
         changed++;
-        return { ...entry, read: true };
+        return { ...entry, read: true as const };
       });
       if (changed) writeFileAtomic(this.file, next.map(entry => JSON.stringify(entry)).join('\n') + '\n', { mode: 0o600 });
       return changed;
