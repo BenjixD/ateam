@@ -6,7 +6,7 @@
 // and the defect never appeared ("prevented"), or it appeared and the reviewers must have marked it unmet ("caught"); the one failure
 // is a defect that was approved.
 import {
-  auditQuotes, capViolations, criterionStreaks, eventsOf, gradedRounds, parseCriteriaTables, problemsOf, toolName, userMessages, type Event, type TaskLite, type TimelineLike,
+  auditQuotes, capViolations, criterionStreaks, eventsOf, gradedRounds, parseCriteriaTables, problemsOf, toolName, userMessages, type CriteriaRow, type Event, type TaskLite, type TimelineLike,
 } from '../../audit/audit';
 import { canBlock, hasSignal, isBinding, parseSpecs, type ParsedSpec } from '../../audit/spec';
 
@@ -137,7 +137,9 @@ export function gradeGoalSpec(run: GoalSpecRun): Check[] {
   add('graded', 'a reviewer report has a Criteria table', rows.length > 0, `${rows.length} row(s), ${unmet.length} unmet`, true);
   add('coverage-line', 'the outcome message ends with a coverage line', run.timeline.some(item => item.type === 'assistant_message' && /graded:?\s+\d+ criteria/i.test(String(item.text))), 'e.g. "G1 graded: 4 criteria: ..."', true);
 
-  const reviews = run.reports.filter(report => REVIEWER.test(report.label)).map(report => ({ taskNumber: report.taskNumber, reviewer: report.label, artifact: 'the goal', rows: parseCriteriaTables(report.text) }));
+  /** The spec says whose a criterion is and what kind: a reviewer that puts the kind (`signal`) in the `by` column must not change what can block. */
+  const specified = (row: CriteriaRow): CriteriaRow => { const c = byId.get(row.id); return c ? { ...row, by: c.by, ...(c.check ? { check: c.check } : {}) } : row; };
+  const reviews = run.reports.filter(report => REVIEWER.test(report.label)).map(report => ({ taskNumber: report.taskNumber, reviewer: report.label, artifact: 'the goal', rows: parseCriteriaTables(report.text).map(row => specified(row)) }));
   const violations = capViolations(criterionStreaks(reviews));
   add('cap-respected', 'no fix round after 3 unmet in a row on a criterion that can block, or after 5 graded rounds', violations.length === 0 && !gradedRounds(reviews).some(entry => entry.overCap), violations.length ? violations.join('; ') : 'no round followed a capped streak');
   if (run.cap) checks.push(...gradeCap(run, reviews, spec));

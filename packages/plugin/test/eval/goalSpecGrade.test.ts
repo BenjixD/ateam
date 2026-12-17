@@ -110,6 +110,14 @@ describe('gradeGoalSpec', () => {
     expect(byId(gradeGoalSpec(run({ context: SPEC_APPROVED_GRADER, timeline: one.timeline })))['two-reviewers']).toBe(true);
   });
 
+  it('takes whose a criterion is, and its kind, from the spec, not from the reviewer\'s `by` column', () => {
+    const asked: TimelineLike[] = [...timeline, { type: 'assistant_message', text: 'C1 is still unmet after three rounds: which way do you want to go?' }];
+    const sloppy = [1, 2, 3].map(n => rep('reviewer-a', n, `${HEAD}\n${row('C1', 'signal', 'a duplicate is handled once', 'fail')}\n${row('C2', 'grader', 'failures are visible', 'fail')}`));
+    const checks = byId(gradeGoalSpec(run({ reports: sloppy, cap: true, timeline: asked })));
+    expect(checks['cap-exercised']).toBe(true);
+    expect(checks['cap-asks-user']).toBe(true);
+  });
+
   it('checks the cap on every run, and in the cap scenario that it was reached and the user was told', () => {
     const unmet = (n: number) => rep('reviewer-a', n, `${HEAD}\n${row('C1', 'user', 'signal', 'unmet')}`);
     const four = [1, 2, 3, 4].map(unmet);
