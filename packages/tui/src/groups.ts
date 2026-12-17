@@ -16,7 +16,7 @@ export interface GroupItem {
 export interface Group {
   /** Stable across polls: the expanded state is kept under it. */
   key: string;
-  section: 'needs' | 'notes' | 'goals';
+  section: 'needs' | 'notes';
   tone: GroupTone;
   label: string;
   items: GroupItem[];
@@ -66,17 +66,9 @@ export function goalLabel(goal: Goal): string {
   return `${goal.id} ${fit(title, Math.max(0, ROW_WIDTH - 2 - goal.id.length - 1 - suffix.length))}${suffix}`.replace(/ +(v\d)/, ' $1');
 }
 
-/** The active goals, one group each; its items are its criteria, a line each (the file has no verdicts). Done goals are not listed. */
-export function goalsGroups(snapshot: Snapshot): Group[] {
-  return snapshot.goals
-    .filter(goal => goal.status === 'active')
-    .map<Group>(goal => ({
-      key: `goals:${goal.id}`,
-      section: 'goals',
-      tone: 'base',
-      label: goalLabel(goal),
-      items: goal.criteria.map(criterion => ({ text: fit(`${criterion.id} ${criterion.text}`, ROW_WIDTH - 2) })),
-    }));
+/** The active goals, one row each: a click opens the whole goal in a dialog (`goalDetail`), so a row has no list under it. Done goals are not listed. */
+export function goalRows(snapshot: Snapshot): GroupLine[] {
+  return snapshot.goals.filter(goal => goal.status === 'active').map<GroupLine>(goal => ({ kind: 'summary', key: `goals:${goal.id}`, tone: 'base', text: `› ${goalLabel(goal)}` }));
 }
 
 /** The lines of a section: a summary line per group, and under an expanded one its full list (wrapped by the view, cut at 4 lines of text). */

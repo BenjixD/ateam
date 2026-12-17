@@ -3,7 +3,7 @@ import type { Plugin } from '@opencode/plugin/tui';
 import { createEffect, createMemo, For, onCleanup, Show, type JSX } from 'solid-js';
 import type { Core } from './core';
 import { isStale, memberRows, memberSummary, needsYou, prViews, runHealth, spendView, type PrView } from './derive';
-import { goalsGroups, groupLines, needsGroups, notesGroups, type GroupLine } from './groups';
+import { goalRows, groupLines, needsGroups, notesGroups, type GroupLine } from './groups';
 import { memberRight, prRight } from './rows';
 import { ago, fit, ROW_WIDTH } from './format';
 import type { Actions } from './actions';
@@ -26,6 +26,8 @@ interface Props {
   /** The summary rows that are open: kept for the session by the plugin, not persisted. */
   expanded: () => ReadonlySet<string>;
   toggleGroup: (key: string) => void;
+  /** A click on a goal row: opens the goal's dialog. */
+  openGoal: (sessionID: string, id: string) => void;
   actions: Actions;
   sections: Sections;
   sessionID: string;
@@ -144,7 +146,7 @@ export function SidebarContent(props: Props) {
   const needs = createMemo(() => (ok() ? needsYou(ok()!.snapshot, prs().open) : []));
   const spend = createMemo(() => (ok() ? spendView(ok()!.snapshot) : undefined));
   const needLines = createMemo(() => groupLines(needsGroups(needs()), props.expanded()));
-  const goalLines = createMemo(() => (ok() ? groupLines(goalsGroups(ok()!.snapshot), props.expanded()) : []));
+  const goalLines = createMemo(() => (ok() ? goalRows(ok()!.snapshot) : []));
   const noteLines = createMemo(() => (ok() ? groupLines(notesGroups(ok()!.snapshot), props.expanded()) : []));
   const stuck = createMemo(() => rows().some(row => row.stuck));
   const note = createMemo(() => {
@@ -198,7 +200,7 @@ export function SidebarContent(props: Props) {
         </Show>
         <Show when={props.sections.goals && goalLines().length > 0}>
           <Section context={context} title="Goals" count={1} open summary="" toggle={() => {}}>
-            <Lines context={context} lines={goalLines()} actions={props.actions} toggleGroup={props.toggleGroup} />
+            <Lines context={context} lines={goalLines()} actions={props.actions} toggleGroup={key => props.openGoal(props.sessionID, key.slice('goals:'.length))} />
           </Section>
         </Show>
         <Show when={props.sections.prs && (prs().open.length > 0 || prs().done > 0)}>
