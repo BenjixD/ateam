@@ -1,6 +1,6 @@
 // The phase 1a audit: what the model attested in prose, checked after the fact by code (docs/goals.md, "Audit"). Pure functions over
 // what data.ts loads: the specs, the user's messages, the task store and the review reports. No file access, no daemon.
-import { blocksAt, hedgeWords, parseSpecs, type ParsedSpec } from './spec';
+import { blocksAt, hedgeWords, parseSpecs, unitsOf, type ParsedSpec } from './spec';
 
 /** At this many unmet verdicts in a row on one criterion and one PR, the orchestrator stops sending fix rounds and asks the user. */
 export const STREAK_CAP = 3;
@@ -265,6 +265,10 @@ export type Reaction = 'ok' | 'edit' | 'answer' | 'ignore';
 
 export interface SpecAcceptance {
   goal: string;
+  /** The spec'd directive this presentation is (`unitsOf`). Absent: a goal-level entry (a label, or a hand-made one), which stands for every directive of the goal. */
+  unit?: string;
+  /** The spec as it stood for this presentation: the latest version of the goal before the next directive was attached to it. */
+  spec?: ParsedSpec;
   versions: number[];
   reaction: Reaction;
   /** From a counted label in HISTORY.md or PROJECT.md (`Spec G5 reaction: ok`) rather than inferred from the timeline. */
@@ -307,29 +311,44 @@ export function loggedClimbMisses(text: string): Array<{ goal?: string; field: s
   return out;
 }
 
+/**
+ * What the user did with each presentation of a spec: one per spec'd directive, not per goal, since a directive attached to an existing
+ * goal is presented (and answered) on its own. A presentation is the first project_update that carries its directive; its window runs
+ * from the end of that update to the next update that presents a new directive. Within it, the first user message is the reaction: an
+ * edit when a later version of the goal followed it, a plain yes is ok, anything else an answer, none is ignore. A label for the goal
+ * (`Spec G5 reaction: ok`) overrides the inference for all its presentations.
+ */
 export function specAcceptance(events: Event[], labels = new Map<string, Reaction>()): SpecAcceptance[] {
-  const goals: string[] = [];
-  for (const event of events) if (event.kind === 'spec' && !goals.includes(event.spec.goal)) goals.push(event.spec.goal);
-  return goals.map(goal => {
-    const firstAt = events.findIndex(event => event.kind === 'spec' && event.spec.goal === goal);
-    const first = events[firstAt] as Extract<Event, { kind: 'spec' }>;
-    const nextNewAt = events.findIndex((event, i) => i > firstAt && event.kind === 'spec' && !goals.slice(0, goals.indexOf(goal) + 1).includes(event.spec.goal));
-    const window = events.slice(firstAt + 1, nextNewAt < 0 ? undefined : nextNewAt);
-    const versions = [first.spec.version];
+  type Presentation = { goal: string; unit: string; at: number; spec: ParsedSpec };
+  const presentations: Presentation[] = [];
+  const seen = new Set<string>();
+  events.forEach((event, at) => {
+    if (event.kind !== 'spec') return;
+    for (const unit of unitsOf(event.spec)) if (!seen.has(unit)) { seen.add(unit); presentations.push({ goal: event.spec.goal, unit, at, spec: event.spec }); }
+  });
+  const sourceAt = (index: number) => { const event = events[index]; return event?.kind === 'spec' ? event.source : undefined; };
+  return presentations.map((p, n) => {
+    let batchEnd = p.at;
+    while (sourceAt(batchEnd + 1) !== undefined && sourceAt(batchEnd + 1) === sourceAt(p.at)) batchEnd++;
+    const nextAny = presentations.slice(n + 1).find(q => q.at > batchEnd);
+    const nextSameGoal = presentations.slice(n + 1).find(q => q.goal === p.goal && q.at > p.at);
+    const window = events.slice(batchEnd + 1, nextAny ? nextAny.at : undefined);
+    const period = events.slice(p.at + 1, nextSameGoal ? nextSameGoal.at : undefined);
+    const versions = [p.spec.version];
     const climbMisses: string[] = [];
-    let last = first.spec;
-    for (const event of events.slice(firstAt + 1)) {
-      if (event.kind !== 'spec' || event.spec.goal !== goal || event.spec.version <= last.version) continue;
+    let last = p.spec;
+    for (const event of period) {
+      if (event.kind !== 'spec' || event.spec.goal !== p.goal || event.spec.version <= last.version) continue;
       for (const field of climbMissesBetween(last, event.spec)) if (!climbMisses.includes(field)) climbMisses.push(field);
       versions.push(event.spec.version);
       last = event.spec;
     }
     const userAt = window.findIndex(event => event.kind === 'user');
-    const edited = userAt >= 0 && window.slice(userAt).some(event => event.kind === 'spec' && event.spec.goal === goal && event.spec.version > first.spec.version);
+    const edited = userAt >= 0 && window.slice(userAt).some(event => event.kind === 'spec' && event.spec.goal === p.goal && event.spec.version > p.spec.version);
     const firstUser = userAt >= 0 ? (window[userAt] as { text: string }).text : undefined;
     const inferred: Reaction = edited ? 'edit' : firstUser === undefined ? 'ignore' : isPlainYes(firstUser) ? 'ok' : 'answer';
-    const label = labels.get(goal);
-    return { goal, versions, reaction: label ?? inferred, labelled: label !== undefined, climbMisses, uncertain: label === undefined && inferred === 'answer' };
+    const label = labels.get(p.goal);
+    return { goal: p.goal, unit: p.unit, spec: last, versions, reaction: label ?? inferred, labelled: label !== undefined, climbMisses, uncertain: label === undefined && inferred === 'answer' };
   });
 }
 

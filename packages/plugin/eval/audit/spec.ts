@@ -211,3 +211,11 @@ export const isBinding = (criterion: ParsedCriterion): boolean => criterion.by =
 
 /** Whether a criterion carries an executable check. */
 export const hasSignal = (spec: ParsedSpec): boolean => spec.criteria.some(criterion => criterion.check === 'signal');
+
+const normalDirective = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * The units a spec stands for in the stop rule: each distinct directive quote it carries, per goal (a directive attached to an existing goal is
+ * a spec of its own), or the goal itself when it has none.
+ */
+export const unitsOf = (spec: ParsedSpec): string[] => (spec.directives.length ? spec.directives.map(directive => `${spec.goal} ${normalDirective(directive)}`) : [spec.goal]);

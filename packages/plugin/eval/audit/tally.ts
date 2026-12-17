@@ -1,6 +1,6 @@
 // The phase 1a stop-rule tally (goals-engineering design 10.3 and the adversary's round 2): after about 10 specs, fall back to the
 // checklist plus the coverage line (B0) if the specs are not worth reading, or if they do harm. Pure: data.ts loads the inputs.
-import { canBlock, hasSignal, parseSpecs, type ParsedSpec } from './spec';
+import { canBlock, hasSignal, parseSpecs, unitsOf, type ParsedSpec } from './spec';
 import { PR30_ROUNDS, type PrRounds, type Reaction, type SpecAcceptance } from './audit';
 
 export interface Thresholds { minSpecs: number; minReaction: number; minBlocking: number; maxUnverifiable: number; maxRejected: number; baselineRounds: number }
@@ -46,7 +46,7 @@ export interface RuleResult {
 export interface Tally {
   /** Spec'd directives: the unit the "about 10 specs" of the stop rule counts (a goal can take many). */
   specs: number;
-  /** Goals those specs make up: the unit of rules (a), (b) and (c), at each goal's latest version. */
+  /** Goals those specs make up: the unit of rule (c) alone, at each goal's latest version. Rules (a) and (b) use the directives, like `specs`. */
   goalCount: number;
   enough: boolean;
   goals: string[];
@@ -66,19 +66,12 @@ export function latestSpecs(specs: ParsedSpec[]): ParsedSpec[] {
   return [...by.values()].sort((a, b) => Number(a.goal.slice(1)) - Number(b.goal.slice(1)));
 }
 
-const normal = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
-
 /**
- * The spec'd directives in everything the orchestrator wrote: each distinct directive quote once, whatever the goal and however often
- * `project_update` rewrote the same context. A directive attached to an existing goal counts; an amended version of the same does not.
+ * The spec'd directives in everything the orchestrator wrote: each distinct directive quote once per goal, however often `project_update`
+ * rewrote the same context. A directive attached to an existing goal counts; an amended version of the same does not.
  */
 export function specdDirectives(specs: ParsedSpec[]): number {
-  const seen = new Set<string>();
-  for (const spec of specs) {
-    if (!spec.directives.length) seen.add(`${spec.goal} v${spec.version}`);
-    for (const directive of spec.directives) seen.add(normal(directive));
-  }
-  return seen.size;
+  return new Set(specs.flatMap(unitsOf)).size;
 }
 
 /** Goals that the history says ended unverifiable. */
@@ -108,16 +101,26 @@ const pct = (value: number | undefined) => (value === undefined ? 'no data' : `$
 export function tally(input: TallyInput, t: Thresholds = THRESHOLDS): Tally {
   const specs = latestSpecs(input.specs);
   const n = specs.length;
-  const directives = specdDirectives(input.specs);
   const gaps: string[] = [];
+  // The unit of the readiness count and of rules (a) and (b) is the same: a spec'd directive. Each is judged on the spec as it stood
+  // for it (the presentation's own entry), else on the goal's label or its latest version.
+  const units = new Map<string, { goal: string; spec: ParsedSpec }>();
+  for (const spec of input.specs) for (const unit of unitsOf(spec)) if (!units.has(unit) || spec.version >= units.get(unit)!.spec.version) units.set(unit, { goal: spec.goal, spec });
+  const directives = units.size;
+  const entryFor = (unit: string, goal: string) => input.acceptance.find(entry => entry.unit === unit) ?? input.acceptance.find(entry => entry.unit === undefined && entry.goal === goal);
   const reactions: Tally['reactions'] = { ok: 0, edit: 0, answer: 0, ignore: 0, unknown: 0 };
-  for (const spec of specs) reactions[input.acceptance.find(entry => entry.goal === spec.goal)?.reaction ?? 'unknown']++;
-  const known = n - reactions.unknown;
-  if (n > 0 && reactions.unknown) gaps.push(`${reactions.unknown} of ${n} specs have no known reaction: pass the orchestrator's timeline (--agent) or label them (\`Spec G5 reaction: ok|edit|answer|ignore\` in HISTORY.md)`);
-  const inferred = input.acceptance.filter(entry => specs.some(spec => spec.goal === entry.goal) && entry.uncertain).length;
+  let inferred = 0;
+  let blocking = 0;
+  for (const [unit, { goal, spec }] of units) {
+    const entry = entryFor(unit, goal);
+    reactions[entry?.reaction ?? 'unknown']++;
+    if (entry?.uncertain) inferred++;
+    if ((entry?.spec ?? latestSpecs(input.specs).find(latest => latest.goal === goal) ?? spec).criteria.some(canBlock)) blocking++;
+  }
+  const known = directives - reactions.unknown;
+  if (directives > 0 && reactions.unknown) gaps.push(`${reactions.unknown} of ${directives} specs have no known reaction: pass the orchestrator's timeline (--agent) or label them (\`Spec G5 reaction: ok|edit|answer|ignore\` in HISTORY.md)`);
   if (inferred) gaps.push(`${inferred} specs count as "answer" only because the user wrote something that was not a yes and no amend followed: label them if it was chatter`);
 
-  const blocking = specs.filter(spec => spec.criteria.some(canBlock)).length;
   const unverifiableHistory = new Set(unverifiableGoals(input.history));
   const noSignal = specs.filter(spec => !hasSignal(spec));
   const unverifiable = specs.filter(spec => !hasSignal(spec) || unverifiableHistory.has(spec.goal)).length;
@@ -129,8 +132,8 @@ export function tally(input: TallyInput, t: Thresholds = THRESHOLDS): Tally {
   const rules: RuleResult[] = [
     { id: 'a', name: 'user reaction', value: share(reacted, known), threshold: `< ${pct(t.minReaction)} of specs`, tripped: known ? reacted / known < t.minReaction : undefined,
       detail: `${reacted} of ${known} specs got ok, an edit or an answer (ok ${reactions.ok}, edit ${reactions.edit}, answer ${reactions.answer}, ignore ${reactions.ignore})` },
-    { id: 'b', name: 'blocking criterion beyond the directive', value: share(blocking, n), threshold: `< ${pct(t.minBlocking)} of specs`, tripped: n ? blocking / n < t.minBlocking : undefined,
-      detail: `${blocking} of ${n} specs have a criterion that can block (by user, or approved with a signal check)` },
+    { id: 'b', name: 'blocking criterion beyond the directive', value: share(blocking, directives), threshold: `< ${pct(t.minBlocking)} of specs`, tripped: directives ? blocking / directives < t.minBlocking : undefined,
+      detail: `${blocking} of ${directives} specs have a criterion that can block (by user, or approved with a signal check)` },
     { id: 'c', name: 'ended unverifiable', value: share(unverifiable, n), threshold: `> ${pct(t.maxUnverifiable)} of goals`, tripped: n ? unverifiable / n > t.maxUnverifiable : undefined,
       detail: `${unverifiable} of ${n} goals have no signal criterion (${noSignal.length}) or are said to end unverifiable in the history (${unverifiableHistory.size})` },
     { id: 'harm-findings', name: 'findings rejected as irrelevant', ...(tagged ? { value: findings.rejected / tagged } : {}), threshold: `> ${pct(t.maxRejected)} of tagged findings`,

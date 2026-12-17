@@ -53,7 +53,7 @@ Also reported: review tasks per PR against PR #30's four, unmet-in-a-row streaks
 
 ## The stop rule
 
-After about ten specs, `tally` reports whether to continue or fall back to the baseline (the checklist, B0, plus the coverage line). The unit of "a spec" is a spec'd directive: each distinct directive quote counts once, whichever goal it attached to and however many times `project_update` rewrote the context or a goal was amended. Rules (a) to (c) read each goal at its latest version. It falls back if:
+After about ten specs, `tally` reports whether to continue or fall back to the baseline (the checklist, B0, plus the coverage line). The unit of "a spec" is a spec'd directive: each distinct directive quote counts once per goal, however many times `project_update` rewrote the context or a goal was amended, and a directive attached to an existing goal is a spec of its own. The same unit is the count for "about ten" and the denominator of rules (a) and (b); each directive is judged on the spec as it stood for it. Rule (c) is about goals, at their latest version. It falls back if:
 
 - (a) fewer than 30% of specs got a user reaction (ok, edit or answer);
 - (b) fewer than 30% of specs had a criterion that can block beyond the directive (`user`, or `approved` signal);

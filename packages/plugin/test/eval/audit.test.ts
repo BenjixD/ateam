@@ -216,6 +216,22 @@ describe('the stop-rule tally', () => {
     expect(tally({ ...base, specs: rewritten }).enough).toBe(false);
   });
 
+  it('uses the directive as the unit of readiness and of rules (a) and (b): ten directives on one goal, one answered, trip the reaction rule', () => {
+    const attached = (n: number, criterion: string) => `Spec G1 v1 (proposed)\nDirective: "directive ${n}". Signal: s.\nCriteria: C1 [${criterion}] c`;
+    const run = (criterion: string) => {
+      const texts = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => attached(n, criterion));
+      const items = texts.flatMap((text, i) => [write(text), ...(i === 0 ? [user('ok')] : [])]);
+      const specs = texts.flatMap(text => parseSpecs(text));
+      return tally({ ...base, specs, acceptance: specAcceptance(eventsOf(items)) });
+    };
+    const drafted = run('grader; draft');
+    expect(drafted).toMatchObject({ specs: 10, goalCount: 1, reactions: { ok: 1, ignore: 9, unknown: 0 }, enough: true, verdict: 'fall back to B0 + coverage line' });
+    expect(drafted.rules.find(r => r.id === 'a')).toMatchObject({ tripped: true, value: 0.1, detail: expect.stringContaining('1 of 10 specs') });
+    expect(drafted.rules.find(r => r.id === 'b')).toMatchObject({ tripped: true, value: 0, detail: expect.stringContaining('0 of 10 specs') });
+    const blocking = run('signal; user "q"');
+    expect(blocking.rules.find(r => r.id === 'b')).toMatchObject({ tripped: false, value: 1, detail: expect.stringContaining('10 of 10 specs') });
+  });
+
   it('trips the findings harm rule on four of four rejected, with no minimum count', () => {
     const specs = many(10);
     const acceptance = specs.map(s => reaction(s.goal, 'ok'));
