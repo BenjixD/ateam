@@ -24,6 +24,7 @@
     "test": "vitest run",
     "build": "npm run gen:templates && npm run typecheck && esbuild bin/agent-teams.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/agent-teams.mjs",
     "eval:guess-game": "esbuild eval/run.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/run.mjs && node eval-dist/run.mjs",
+    "eval:elicitation": "esbuild eval/elicitation/run.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/elicitation.mjs && node eval-dist/elicitation.mjs",
     "eval:routing": "esbuild eval/routing/run.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/routing.mjs && node eval-dist/routing.mjs",
     "live:approvals": "esbuild eval/live/approvals.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/live-approvals.mjs && node eval-dist/live-approvals.mjs",
     "live:approve-team": "esbuild eval/live/approve-team.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/live-approve-team.mjs && node eval-dist/live-approve-team.mjs",
