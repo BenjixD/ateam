@@ -65,8 +65,9 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
     let action: AttachOutcome['action'] = 'none';
     let current: AdoptedTeam = team;
     let reopened = true;
-    // Set just before attach writes team.json: until then there is nothing of attach's own to put back.
-    let writing = false;
+    // The record attach built under the lock to write: set only once the builder ran, so a failure before it (a lock that stays held)
+    // leaves nothing to put back. Whether it was written is told by the fields themselves (see rollBackTeam).
+    let built: AdoptedTeam | undefined;
 
     if (agent && !agent.archived && agent.provider !== ADOPT_PROVIDER) throw new Error(`session ${sessionId} is the Paseo agent ${agent.id} on provider ${agent.provider}: not this team's orchestrator, left as it is.`);
     if (agent && !agent.archived && agent.id !== team.orchestrator.agentId) throw new Error(`session ${sessionId} is the Paseo agent ${agent.id}, but team.json names ${team.orchestrator.agentId}: left as it is. Archive the one that should not be the orchestrator.`);
@@ -85,8 +86,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
       const boundarySeq = await paseo.timelineSeq(restored.id);
       await paseo.setMetadata(restored.id, adoptMetadata(team.id));
       if (restored.workspaceId) await paseo.setWorkspaceMetadata(restored.workspaceId, { team: { id: team.id } });
-      writing = true;
-      current = writeTeam(deps, { teamId: team.id, request: requestOf(store, team, sessionId), agent: restored, serverId, boundarySeq, previous: team });
+      current = writeTeam(deps, { teamId: team.id, request: requestOf(store, team, sessionId), agent: restored, serverId, boundarySeq, previous: team, onBuilt: record => { built = record; } });
       action = team.orchestrator!.agentId === restored.id ? 'restored' : 'imported';
       return restored;
     };
@@ -95,7 +95,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
     // record is imported again (the same operation), and the fields attach wrote in team.json are put back from the copy taken before (nothing else in it is touched).
     const recover = async (old: AgentInfo, reloadError: unknown): Promise<AgentInfo> => {
       const before = structuredClone(team);
-      writing = false;
+      built = undefined;
       const reload = `reload failed (${safeMessage(reloadError)})`;
       try {
         await paseo.archive(old.id);
@@ -106,7 +106,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
       try {
         return await restore({ ...old, archived: true }, imported);
       } catch (restoreError) {
-        const teamJson = rollBackTeam(store, before, writing);
+        const teamJson = rollBackTeam(store, before, built);
         // Roll back the Paseo side: no record but the old one may stay active. An import that made another agent is archived, then the
         // old record is asked for once more; only an answer that is the old agent counts as put back.
         const left: string[] = [];
@@ -172,22 +172,29 @@ function requestOf(store: TeamStore, team: AdoptedTeam, sessionId: string) {
 }
 
 /**
- * Puts back what attach itself changed in team.json (the team's name, workspace, directory, server, ended mark, orchestrator and its
- * roster entry), read from the record as it is now under the team's lock: whatever else was written since the copy was taken (the
- * project, members, health, panes) stays. Returns how team.json is described in the error. Nothing is written when attach had not
- * started to write it.
+ * Puts back what attach itself wrote in team.json (the team's name, workspace, directory, server, ended mark, orchestrator and its
+ * roster entry), field by field, from the record as it is now under the team's lock, and only a field that still holds exactly what
+ * attach wrote: a later change to it stays. Whatever else was written since (the project, members, health, panes) stays too.
+ * `wrote` is the record attach built to write; without it (attach failed before it got there) nothing is touched, not even read.
+ * Returns how team.json is described in the error.
  */
-export function rollBackTeam(store: TeamStore, before: AdoptedTeam, writing: boolean): string {
-  if (!writing) return 'is as it was';
+export function rollBackTeam(store: TeamStore, before: AdoptedTeam, wrote: AdoptedTeam | undefined): string {
+  if (!wrote) return 'is as it was';
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   store.update(before.id, now => {
-    now.name = before.name;
-    now.workspaceId = before.workspaceId;
-    now.directory = before.directory;
-    now.serverId = before.serverId;
-    if (before.endedAt === undefined) delete now.endedAt; else now.endedAt = before.endedAt;
-    if (before.orchestrator) now.orchestrator = structuredClone(before.orchestrator); else delete now.orchestrator;
-    const was = before.members.find(m => m.label === ORCHESTRATOR_LABEL);
-    const others = now.members.filter(m => m.label !== ORCHESTRATOR_LABEL);
+    const put = <K extends 'name' | 'workspaceId' | 'directory' | 'serverId' | 'endedAt' | 'orchestrator'>(key: K) => {
+      if (same(now[key], before[key])) return;
+      if (!same(now[key], wrote[key])) return;
+      if (before[key] === undefined) delete now[key]; else now[key] = structuredClone(before[key]) as AdoptedTeam[K];
+    };
+    for (const key of ['name', 'workspaceId', 'directory', 'serverId', 'endedAt', 'orchestrator'] as const) put(key);
+    const is = (m: { label: string }) => m.label === ORCHESTRATOR_LABEL;
+    const was = before.members.find(is);
+    const mine = wrote.members.find(is);
+    const there = now.members.find(is);
+    if (same(there, was)) return;
+    if (!same(there, mine)) return;
+    const others = now.members.filter(m => !is(m));
     if (was) others.splice(Math.min(before.members.indexOf(was), others.length), 0, structuredClone(was));
     now.members = others;
   });
