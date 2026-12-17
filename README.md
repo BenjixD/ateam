@@ -17,6 +17,7 @@ Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchest
 | [`docs/design.md`](docs/design.md) | The design: target shape, why a Paseo plugin, panes, tasks, permissions, remote members, what moves out of iterm-mcp, phases, open decisions |
 | [`docs/spikes.md`](docs/spikes.md) | The questions to answer on a Mac before building, with steps and a results table; how to set up a second daemon for the remote spikes and the live check |
 | [`packages/plugin/`](packages/plugin) | The Paseo plugin: charter and templates (ported from iterm-mcp), `team adopt`, `team attach`, `team migrate`, `team start --spawn` and `team end`, `autostart`, `templates`, pane hooks, charter in prompts, tasks (A2A data model) and the task tools, `launch_member`, worktrees, retire and resume, members on connected hosts |
+| [`packages/tui/`](packages/tui) | The sidebar: an OpenCode TUI plugin that shows the orchestrator session's team (needs you, members, tracked PRs, spend, run health); see "The sidebar" below |
 | [`packages/plugin/skills/`](packages/plugin/skills) | `team-start`, `team-status` and `team-end`, the skills `agent-teams skills install` installs |
 | [`packages/plugin/agents/orchestrator.md`](packages/plugin/agents/orchestrator.md) | The `orchestrator` opencode agent, installed by `agent-teams agent install` |
 | [`docs/orchestrator-agent.md`](docs/orchestrator-agent.md) | Why the orchestrator agent says what it says |
@@ -300,6 +301,24 @@ agent-teams autostart status [--json]
 3. Only if it started one of them: `paseo agent reload <orchestrator>` for each live (not ended) team in `~/.agent-teams/teams` and the old `~/.local/state/agent-teams/teams`, because the Paseo bridge loses its bindings on a restart.
 
 When both are up the job only looks and does nothing else. It never stops, restarts or re-ports either one. There is no `KeepAlive`: `paseo daemon start` leaves Paseo's own supervisor running, and that supervisor restarts the worker when it crashes, so launchd supervising it as well would be two supervisors (`AbandonProcessGroup` keeps launchd from killing it when the job exits). The log is `~/.agent-teams/logs/autostart.log` (every line is redacted; launchd's own output is in `autostart.launchd.log` next to it). `install` is idempotent: when the plist is current and loaded it changes nothing and does not run the job again. `uninstall` unloads the job and removes the plist, and leaves Paseo and opencode as they are. `status` shows installed / loaded and the last exit code, the last run from the log, and the health of the daemon and the server. `AGENT_TEAMS_PASEO_BIN` and `AGENT_TEAMS_OPENCODE_BIN` point the job at other binaries (the tests use stubs).
+
+### The sidebar (OpenCode TUI plugin)
+
+`packages/tui` is a TUI plugin for OpenCode (2.5 or later) that adds the team to the right sidebar of the orchestrator's session: **Needs you** (hidden when empty), **Members** (state, task and time in state; a member idle over 10 minutes with an open task is marked stuck), **PRs** (only the PRs the team tracks, with checks and reviews; ready to merge is highlighted), **Spend** against the cap, and a one-line run health footer. It draws nothing in any other session: it looks for the team whose `team.json` names the session as its orchestrator.
+
+```sh
+cd packages/tui
+npm install
+npm run build              # typecheck, then one file: dist/tui.js
+npm run install:plugin     # copies it to ~/.config/opencode/plugins/agent-teams/tui.js
+```
+
+Start OpenCode again (a plugin is loaded when the TUI starts). OpenCode shows the sidebar when the terminal is wider than 120 columns, and otherwise on its sidebar toggle. To remove it, delete `~/.config/opencode/plugins/agent-teams/`.
+
+- **What it reads.** The team's `snapshot.json` (next to `STATE.md`, written by the Paseo plugin), watched with `fs.watch` and a 3 second check. It never parses `STATE.md`. A snapshot with a schema it does not know shows "unsupported team data".
+- **GitHub.** At most one poll every 30 minutes, one `gh api graphql` call per repo, asking only for the tracked PRs by number, so another PR in the same repo is never fetched. A render never calls `gh`; the last poll is kept in the plugin's storage, so a restart inside the interval does not poll again. A PR that was not tracked at the last poll shows "not polled" until the next poll or `Team: refresh PRs now`.
+- **Commands** (palette, `ctrl+p`; only in a team session): `Team: open PR` (a click on a PR row does the same), `Team: focus member pane` (a click on a member row does the same; it runs `iterm-mcp pane focus`, and falls back to `osascript` when the CLI has no such command), `Team: refresh PRs now`.
+- **Options.** None are needed. To set one, list the plugin in object form in `cli.json` (OpenCode's "CLI plugins" page) with `options`: `ghIntervalMinutes` (default 30), `itermCli` (the iterm-mcp CLI; default as in the plugin's `itermCli` setting), `hide` (any of `needs`, `members`, `prs`, `spend`, `footer`), `teamsDir`. The environment variable `AGENT_TEAMS_HOME` moves the teams folder (the checks use it).
 
 ### Evals
 
