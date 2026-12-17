@@ -12,7 +12,7 @@ import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared';
 import type { TaskService } from '../tasks';
 import { describeUsage, type Metrics } from '../metrics';
 import type { TeamStore } from './store';
-import { buildSnapshotFile, PR_URL } from './snapshotBuild';
+import { buildSnapshotFile, FOR_USER, PR_URL } from './snapshotBuild';
 import { SNAPSHOT_FILE, type SnapshotFile } from './snapshotFile';
 
 export const TEAM_STATE_TOOL = 'team_state';
@@ -21,7 +21,8 @@ const AGENT_STATUS_WAIT_MS = 3_000;
 const WRITE_DEBOUNCE_MS = 3_000;
 const RESOLVED_KEPT = 8;
 
-export interface Decision { id: string; text: string; at: string }
+/** `needsUser`: the decision waits on the user's answer. One without it is the team's own record (a standing rule, a choice made). */
+export interface Decision { id: string; text: string; at: string; needsUser?: true }
 export interface FollowUp { id: string; text: string; for?: string; at: string }
 export interface MemberNotes {
   /** A PR the orchestrator recorded; else the latest PR URL in the member's tasks is shown. */
@@ -43,7 +44,7 @@ interface Records {
 
 /** What the orchestrator records through team_state; every field is optional. */
 export interface StateUpdate {
-  decisions?: { add?: string[]; resolve?: string[] };
+  decisions?: { add?: Array<string | { text: string; needsUser?: boolean }>; resolve?: string[] };
   mergeOrder?: string[];
   followUps?: { add?: Array<{ text: string; for?: string }>; done?: string[] };
   member?: { label: string; pr?: string | null; keepOpen?: boolean; note?: string | null };
@@ -107,9 +108,10 @@ export class TeamNotes {
       }
     };
     const at = this.now();
-    for (const text of update.decisions?.add ?? []) {
+    for (const item of update.decisions?.add ?? []) {
+      const { text, needsUser } = typeof item === 'string' ? { text: item, needsUser: false } : item;
       const id = `D${++records.seq}`;
-      records.decisions.push({ id, text, at });
+      records.decisions.push({ id, text, at, ...(needsUser ? { needsUser: true as const } : {}) });
       did.push(`${id} recorded`);
     }
     close(records.decisions, 'decision', update.decisions?.resolve);
@@ -118,7 +120,7 @@ export class TeamNotes {
       did.push('merge order set');
     }
     for (const item of update.followUps?.add ?? []) {
-      if (item.for && !validMember(item.for)) throw new Error(`${item.for} is not a member of this team.`);
+      if (item.for && item.for !== FOR_USER && !validMember(item.for)) throw new Error(`${item.for} is not a member of this team.`);
       const id = `F${++records.seq}`;
       records.followUps.push({ id, text: item.text, ...(item.for ? { for: item.for } : {}), at });
       did.push(`${id} recorded`);
@@ -329,7 +331,7 @@ export class TeamState {
       if (m.task?.usage) lines.push(`    ${m.task.id} used: ${m.task.usage}`);
       if (m.usage) lines.push(`    total used: ${m.usage}`);
     }
-    lines.push('', '## Open decisions', ...(snapshot.decisions.length ? snapshot.decisions.map(d => `- ${d.id}: ${d.text}`) : ['- none']));
+    lines.push('', '## Open decisions', ...(snapshot.decisions.length ? snapshot.decisions.map(d => `- ${d.id}${d.needsUser ? ' [needs the user]' : ''}: ${d.text}`) : ['- none']));
     lines.push('', '## Merge order', snapshot.mergeOrder.length ? snapshot.mergeOrder.map((item, i) => `${i + 1}. ${item}`).join('  ') : 'not set');
     lines.push('', '## Follow-ups', ...(snapshot.followUps.length ? snapshot.followUps.map(f => `- ${f.id}${f.for ? ` [for ${f.for}]` : ''}: ${f.text}`) : ['- none']));
     if (snapshot.resolved.length) lines.push('', `Recently closed: ${snapshot.resolved.join(' | ')}`);

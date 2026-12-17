@@ -55,6 +55,18 @@ describe('what the orchestrator records', () => {
     expect(again.keepOpen('guess', 'coder')).toBe(true);
   });
 
+  test('a decision can be marked as waiting on the user and a follow-up can be for the user (who is not a member); both show in STATE.md, the others do not', async () => {
+    expect(notes.apply('guess', { decisions: { add: ['a rule', { text: 'ship it?', needsUser: true }] }, followUps: { add: [{ text: 'answer me', for: 'user' }, { text: 'rebase', for: 'coder' }] } }))
+      .toEqual(['D1 recorded', 'D2 recorded', 'F3 recorded', 'F4 recorded']);
+    expect(notes.read('guess').decisions).toEqual([{ id: 'D1', text: 'a rule', at: expect.any(String) }, { id: 'D2', text: 'ship it?', at: expect.any(String), needsUser: true }]);
+    expect(() => notes.apply('guess', { followUps: { add: [{ text: 'x', for: 'nobody' }] } }, () => false)).toThrow(/not a member/);
+    expect(notes.followUpsFor('guess', 'coder').map(f => f.id)).toEqual(['F4']);
+    const text = state.render(await snap());
+    expect(text).toContain('- D1: a rule');
+    expect(text).toContain('- D2 [needs the user]: ship it?');
+    expect(text).toContain('- F3 [for user]: answer me');
+  });
+
   test('a decision that is not open, or a member that does not exist, is refused and nothing is recorded', () => {
     notes.apply('guess', { decisions: { add: ['one'] } });
     expect(() => notes.apply('guess', { decisions: { resolve: ['D9'] }, mergeOrder: ['x'] })).toThrow(/No open decision D9. Open: D1/);

@@ -5,8 +5,11 @@ import { goalFileOf, type Team } from '../model';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import type { AgentUsage } from '../metrics';
 import { addTokens } from '../metrics/tokens';
-import type { Snapshot } from './teamState';
+import type { Decision, FollowUp, Snapshot } from './teamState';
 import { SNAPSHOT_SCHEMA, type SnapshotBudget, type SnapshotFile, type SnapshotPr, type SnapshotUsage } from './snapshotFile';
+
+/** `for` of a follow-up that waits on the user's answer or action, not on a member: the user's "Needs you" lists it. */
+export const FOR_USER = 'user';
 
 export const PR_URL = /https?:\/\/[^\s)>\]"]+\/pull\/\d+/;
 const PR_PARTS = /^https?:\/\/[^/]+\/(.+)\/pull\/(\d+)$/;
@@ -69,6 +72,9 @@ const budgetOf = (team: Team): SnapshotBudget | undefined => {
   return undefined;
 };
 
+const decisionOf = (d: Decision) => ({ id: d.id, text: d.text, at: d.at });
+const followUpOf = (f: FollowUp) => ({ id: f.id, text: f.text, ...(f.for ? { for: f.for } : {}), at: f.at });
+
 export interface SnapshotSources {
   team: Team;
   /** What STATE.md is made from: the members, the decisions, the follow-ups, the merge order. */
@@ -124,9 +130,13 @@ export function buildSnapshotFile(from: SnapshotSources): SnapshotFile {
     trackedPRs: trackedPrs(labels.map(label => prLinks(label, from.recordedPr(label), from.tasksOf(label)))),
     needsYou: {
       permissions,
-      decisions: view.decisions.map(d => ({ id: d.id, text: d.text, at: d.at })),
+      decisions: view.decisions.filter(d => d.needsUser).map(decisionOf),
       questions,
-      followUps: view.followUps.map(f => ({ id: f.id, text: f.text, ...(f.for ? { for: f.for } : {}), at: f.at })),
+      followUps: view.followUps.filter(f => f.for === FOR_USER).map(followUpOf),
+    },
+    teamRecords: {
+      decisions: view.decisions.filter(d => !d.needsUser).map(decisionOf),
+      followUps: view.followUps.filter(f => f.for !== FOR_USER).map(followUpOf),
     },
     goals: (team.project?.goals ?? []).map(g => ({ id: g.id, text: g.text })),
     mergeOrder: view.mergeOrder,
