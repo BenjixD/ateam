@@ -175,6 +175,9 @@ export async function watchAlwaysOn(deps: WatchDeps, teams: AlwaysOnTeam[], opti
     return since === undefined || Date.parse(record.at) >= since;
   };
 
+  // After a restart of the server by this pass every orchestrator behind it lost its binding too: the rest are reopened whatever they look like.
+  let force = options.force;
+  let forcedBy = 'Paseo or opencode was started';
   for (const team of teams) {
     const state = await agentState(deps.exec, deps.paseo, team.agentId, limits.inspectMs);
     if (state === 'unknown') {
@@ -184,13 +187,13 @@ export async function watchAlwaysOn(deps: WatchDeps, teams: AlwaysOnTeam[], opti
     }
     const down = state === 'closed' || state === 'error' || state === 'archived' || state === 'missing';
     const toolless = !down && !hasTools(team);
-    if (!options.force && !down && !toolless) {
+    if (!force && !down && !toolless) {
       outcome.healthy.push(team.team);
       continue;
     }
-    const why = options.force ? 'Paseo or opencode was started' : down ? `the orchestrator is ${state}` : 'no record that it has the team tools';
+    const why = force ? forcedBy : down ? `the orchestrator is ${state}` : 'no record that it has the team tools';
     const lastFailure = memory.get(team.team);
-    if (!options.force && lastFailure !== undefined && deps.now() - lastFailure < limits.cooldownMs) {
+    if (!force && lastFailure !== undefined && deps.now() - lastFailure < limits.cooldownMs) {
       deps.log(`always-on ${team.team}: ${why}, but the last repair did not verify ${Math.round((deps.now() - lastFailure) / 1000)}s ago; waiting`);
       outcome.failed.push(team.team);
       continue;
@@ -219,6 +222,8 @@ export async function watchAlwaysOn(deps: WatchDeps, teams: AlwaysOnTeam[], opti
       if (deps.restartServer && !outcome.restarted) {
         deps.log(`always-on ${team.team}: the Paseo tool bridge could not connect to OpenCode; restarting the opencode server once`);
         outcome.restarted = true;
+        force = true;
+        forcedBy = 'the opencode server was restarted for another team';
         outcome.beforeRestart = [...outcome.healthy, ...outcome.repaired, ...outcome.failed];
         const up = await deps.restartServer();
         deps.log(`always-on ${team.team}: opencode server ${up ? 'restarted, retrying the reopen' : 'did not come back; retrying anyway'}`);

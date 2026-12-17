@@ -244,6 +244,22 @@ describe('the watchdog: the Paseo tool bridge cannot connect', () => {
     expect(outcome.ok).toBe(true);
   });
 
+  test('a sick team triggers the restart, a team after it looks healthy (idle, stale tools record): it is reloaded and attached too, once', async () => {
+    const sick = teamAt(root, 'sick', 'ag_s');
+    const later = teamAt(root, 'later', 'ag_l');
+    giveTools(later, T0 - 1);
+    const w = bridgeWorld({ ag_s: 'closed', ag_l: 'idle' }, { restart: true }, [sick, later]);
+    const attach = async (t: string, o?: { recover?: boolean }) => { const r = await w.attach(t, o); if (r.ok) giveTools(t === 'sick' ? sick : later, w.m.tick.now + 1); return r; };
+    const outcome = await runAutostart(base(w.m, [sick, later], { exec: w.exec, attach }));
+    expect(steps(w.m.calls)).toEqual([
+      'paseo agent reload ag_s', 'opencode service restart', 'paseo agent reload ag_s', 'team attach sick',
+      'paseo agent reload ag_l', 'team attach later',
+    ]);
+    expect(outcome.alwaysOn.repaired.sort()).toEqual(['later', 'sick']);
+    expect(outcome.alwaysOn.healthy).toEqual([]);
+    expect(w.restarts()).toBe(1);
+  });
+
   test('a silent server with only paused always-on teams is not restarted', async () => {
     const hung = machine({ opencode: true, agents: { ag_p: 'closed' }, hung: true });
     const paused = { ...teamAt(root, 'paused', 'ag_p'), paused: true };
