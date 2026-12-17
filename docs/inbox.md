@@ -12,7 +12,7 @@ One JSON line per entry: exactly `{at, team, kind, title, text?, url?, read?}` (
 
 - **`tell_user`** is a tool for the agents of a team: `title`, `text`, `url`, `kind`. A PR event on a subscribed PR reaches the user this way: the agent Paseo wakes calls it.
 - **NO_REPLY.** A run that finds nothing new calls nothing and ends its turn with `NO_REPLY`; a `tell_user` whose title or text is `NO_REPLY` writes nothing.
-- **Notices.** For an always-on team (`team.alwaysOn`), a notice meant for the user (`[permission] ...`, `[team ...]`) also goes to the inbox while no terminal is attached. The orchestrator still reads it as before. A terminal that attaches calls `markTerminalAttached(teamFolder)`, which writes `attached.json` with its pid, and `clearTerminalAttached` on quitting; a marker whose process is gone does not count.
+- **Notices.** For an always-on team (`team.alwaysOn`), a notice meant for the user (`[permission] ...`, `[team ...]`) also goes to the inbox while no terminal is attached. The orchestrator still reads it as before. A terminal that attaches calls `markTerminalAttached(teamFolder)`, which writes `attached.json` with its pid, and `clearTerminalAttached` on quitting; a marker whose process is gone does not count. The same marker governs `tell_user`: while a terminal is attached, the orchestrator's own call is on that terminal's screen and counts as the delivery (nothing written, no notification); a member's call is not, so it always writes. After the terminal detaches the orchestrator's calls write again.
 
 ## Schedules, pauses and the daily budget
 

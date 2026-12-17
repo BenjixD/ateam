@@ -3,7 +3,8 @@
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import type { Identity } from '../team/identity';
-import { NO_REPLY, type Teller } from './tell';
+import { isTerminalAttached } from './attached';
+import { isNoReply, NO_REPLY, type Teller } from './tell';
 
 export const TELL_TOOL = 'tell_user';
 
@@ -20,7 +21,13 @@ export const tellInput = z.object({
   kind: z.string().optional().describe('One word: pr, watch, budget, notice (default)'),
 });
 
-export function tellUserTool(identity: Identity, teller: Pick<Teller, 'tell'>) {
+/** Where a team's terminal marker is, to tell whether the user is looking at its orchestrator. */
+export interface TellTerminal {
+  folder: (teamId: string) => string;
+  attached?: (folder: string) => boolean;
+}
+
+export function tellUserTool(identity: Identity, teller: Pick<Teller, 'tell'>, terminal?: TellTerminal) {
   return defineAgentTool({
     name: TELL_TOOL,
     title: 'Tell the user',
@@ -30,6 +37,10 @@ export function tellUserTool(identity: Identity, teller: Pick<Teller, 'tell'>) {
       const principal = await identity.resolve(context.paseo, context.agent);
       if (!principal) return { isError: true, text: `${TELL_TOOL} is for the agents of a team.` };
       const who = principal.team;
+      // The orchestrator's own call is on the screen of the terminal attached to it: that is the delivery. A member's is not.
+      if (principal.kind === 'orchestrator' && terminal && !isNoReply(input.title) && !isNoReply(input.text) && (terminal.attached ?? isTerminalAttached)(terminal.folder(who.id))) {
+        return { text: 'Shown to the user in the attached terminal: no inbox entry or notification written.' };
+      }
       const result = await teller.tell({ team: who.id, name: who.name, kind: input.kind ?? 'notice', title: input.title, text: input.text, url: input.url });
       if (result.written) return { text: `Told the user (inbox entry written${result.notified && result.notified !== 'failed' ? `, notification ${result.notified === 'off' ? 'off' : 'shown'}` : ''}).` };
       return { text: result.skipped === 'no-reply' ? 'NO_REPLY: nothing written.' : result.skipped === 'duplicate' ? 'The same entry is still unread in the inbox: not written again.' : 'Nothing to tell: the title and text are empty.' };

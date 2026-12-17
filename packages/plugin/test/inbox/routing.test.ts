@@ -89,7 +89,7 @@ describe('RoutedNoticeBox (C3)', () => {
 describe('tell_user', () => {
   const call = async (w: ReturnType<typeof world>, input: Record<string, unknown>, principal: unknown = { kind: 'orchestrator', team: w.team, label: 'orchestrator' }) => {
     const identity = { resolve: async () => principal } as unknown as Identity;
-    const tool = tellUserTool(identity, w.teller);
+    const tool = tellUserTool(identity, w.teller, { folder: () => w.folder });
     return tool.execute(input as never, { agent: { id: 'a', metadata: {} }, paseo: {} } as never) as Promise<{ text: string; isError?: boolean }>;
   };
 
@@ -100,6 +100,28 @@ describe('tell_user', () => {
     expect(result.text).toMatch(/^Told the user/);
     expect(w.inbox.list()).toMatchObject([{ team: w.team.id, kind: 'pr', title: 'PR 12: a check failed', url: 'https://github.com/o/r/pull/12' }]);
     expect(w.notifications.calls).toHaveLength(1);
+  });
+
+  test('with a terminal attached to the orchestrator its call is the delivery: nothing written; once detached it writes again; a member\'s call always writes', async () => {
+    const w = world();
+    markTerminalAttached(w.folder);
+    expect((await call(w, { title: 'PR 12: a check failed' })).text).toMatch(/^Shown to the user in the attached terminal/);
+    expect(w.inbox.list()).toEqual([]);
+    expect(w.notifications.calls).toEqual([]);
+
+    await call(w, { title: 'Member finding' }, { kind: 'member', team: w.team, label: 'reviewer' });
+    expect(w.inbox.list().map(e => e.title)).toEqual(['Member finding']);
+
+    clearTerminalAttached(w.folder);
+    expect((await call(w, { title: 'PR 12: a check failed' })).text).toMatch(/^Told the user/);
+    expect(w.inbox.list().map(e => e.title)).toEqual(['Member finding', 'PR 12: a check failed']);
+    expect(w.notifications.calls).toHaveLength(2);
+  });
+
+  test('a marker whose process is gone does not count as a terminal', async () => {
+    const w = world();
+    markTerminalAttached(w.folder, 2_147_483_000);
+    expect((await call(w, { title: 'x' })).text).toMatch(/^Told the user/);
   });
 
   test('a member of the team may tell the user too', async () => {
