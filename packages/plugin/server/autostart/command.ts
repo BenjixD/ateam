@@ -6,6 +6,7 @@ import { runCommand, type Exec } from './exec';
 import { describeStatus, installAutostart, statusAutostart, uninstallAutostart, type InstallEnv } from './install';
 import { fileLogger, logFile } from './log';
 import { httpAnswers, liveOrchestrators, runAutostart } from './run';
+import { alwaysOnTeams, fileMemory, WATCH_LIMITS, type AttachResult } from './watchdog';
 
 export interface CommandContext {
   env: NodeJS.ProcessEnv;
@@ -42,6 +43,23 @@ function which(name: string, env: NodeJS.ProcessEnv = process.env): string | und
   return undefined;
 }
 
+/** `team attach <team> --json` of this same bundle, run as a child so its own Paseo connection and timeouts stay its own. */
+function attachVia(exec: Exec, node: string, bundle: string, env: NodeJS.ProcessEnv): (team: string, options?: { recover?: boolean }) => Promise<AttachResult> {
+  return async (team, options) => {
+    const result = await exec(node, [bundle, 'team', 'attach', team, ...(options?.recover ? ['--recover'] : []), '--json'], { timeoutMs: WATCH_LIMITS.attachMs, env });
+    if (result.timedOut) return { ok: false, detail: 'timed out' };
+    let failed = '';
+    try {
+      const checks = (JSON.parse(result.stdout) as { checks?: Array<{ name: string; ok: boolean }> }).checks ?? [];
+      failed = checks.filter(c => !c.ok).map(c => c.name).join('; ');
+    } catch {
+      // the text below says what there is
+    }
+    const text = (result.stderr || result.stdout).split('\n').map(l => l.trim()).find(Boolean) ?? '';
+    return { ok: result.code === 0, detail: result.code === 0 ? 'checks passed' : (failed ? `failed checks: ${failed}` : text).slice(0, 600) || `exit ${result.code}` };
+  };
+}
+
 export const ACTIONS = ['install', 'uninstall', 'status', 'run'] as const;
 export type AutostartAction = (typeof ACTIONS)[number];
 
@@ -58,6 +76,9 @@ export async function runAutostartCommand(action: AutostartAction, options: { dr
       const outcome = await runAutostart({
         exec, answers, log, sleep: context.sleep ?? sleep,
         orchestrators: () => liveOrchestrators(env),
+        alwaysOn: () => alwaysOnTeams(env),
+        attach: attachVia(exec, which('node', env) ?? process.execPath, context.bundle, env),
+        memory: fileMemory(env),
         paseo: paseo ?? 'paseo', opencode: opencode ?? 'opencode',
       });
       return { code: outcome.ok ? 0 : 1 };

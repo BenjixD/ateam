@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { buildPlist, jobPath, LABEL, plistPath } from '../../server/autostart/plist';
+import { buildPlist, jobPath, LABEL, plistPath, START_INTERVAL_SECONDS } from '../../server/autostart/plist';
 
 const options = { node: '/opt/homebrew/bin/node', bundle: '/Users/me/agent-teams/packages/plugin/dist/agent-teams.mjs', path: '/opt/homebrew/bin:/usr/bin:/bin', home: '/Users/me', logsDir: '/Users/me/.agent-teams/logs' };
 
@@ -12,6 +12,11 @@ describe('the launchd plist', () => {
     expect(plist).toMatch(/<key>PATH<\/key>\s*<string>\/opt\/homebrew\/bin:\/usr\/bin:\/bin<\/string>/);
     expect(plist).toMatch(/<key>HOME<\/key>\s*<string>\/Users\/me<\/string>/);
     expect(plist).toContain('/Users/me/.agent-teams/logs/autostart.launchd.log');
+  });
+
+  test('also runs every 2 minutes (StartInterval), which is what makes the job a watchdog', () => {
+    expect(START_INTERVAL_SECONDS).toBe(120);
+    expect(buildPlist(options)).toMatch(/<key>StartInterval<\/key>\s*<integer>120<\/integer>/);
   });
 
   test('has no KeepAlive (Paseo\'s own supervisor restarts the worker) and keeps the supervisor alive when the job exits', () => {

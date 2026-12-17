@@ -83,8 +83,9 @@ aoo:   always-on orchestrators: teams that run like daemons on this machine (G7)
   Without <team>, the only always-on team is meant.
 
 autostart: macOS only. install writes ~/Library/LaunchAgents/io.github.benjixd.agent-teams.paseo.plist and loads it (launchctl bootstrap), so
-        at every login a small job makes sure the Paseo daemon and the opencode server are up, and, only if it had to start one of them,
-        reopens each live team's orchestrator (the bridge loses its bindings on a restart). It never stops, restarts or moves either one:
+        at every login and then every 2 minutes a small job makes sure the Paseo daemon and the opencode server are up, and, only if it had to start one of them,
+        reopens each live team's orchestrator (the bridge loses its bindings on a restart). It never stops or moves either one (it restarts a
+        listed-but-silent opencode server only for an always-on team, which it also reopens and checks when closed or without its tools):
         when both are up it does nothing. Log: ~/.agent-teams/logs/autostart.log. uninstall unloads it and removes the plist; status shows
         whether it is installed and loaded, its last run, and the health of the daemon and the server. (\`autostart run\` is the job itself.)
 

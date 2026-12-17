@@ -15,6 +15,7 @@ import type { PolicyProvider } from './policy';
 import { baseProvider, ensureTeamProviders, isOpencode, toTeamProvider } from './providers';
 import { approvalSetup, needsStrictSetup } from './setup';
 import type { Retirer } from './retire';
+import { writeToolsRecord } from '../autostart/watchdog';
 import type { WindowManager } from './windows';
 
 export interface PluginSettingsValues {
@@ -284,6 +285,8 @@ export class TeamPlugin {
       ...(this.deps.memberTools?.() ?? []),
       ...(isOrchestrator ? this.deps.orchestratorTools({ templatesDir: this.deps.templatesDir }) : []),
     ];
+    // The autostart watchdog reads this to know an always-on orchestrator has its team tools after a reopen.
+    if (isOrchestrator && team) writeToolsRecord(this.deps.store.folder(team.id), request.agentId, tools.map(t => t.name));
     return {
       ...request,
       appendSystemPrompt: [...(request.appendSystemPrompt ?? []), prompt],
