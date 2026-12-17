@@ -1,7 +1,7 @@
 // The team's durable state: what the orchestrator records survives a restart, the members' tasks, worktrees, branches, PRs, activity
 // and agent status are read live, and team_state shows it in a few lines.
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -369,6 +369,88 @@ describe('the wait cursor', () => {
         rmSync(join(folder(), 'cursors.json'));
         for (let i = 61; i <= 300; i++) small().set('guess', 'coder-1', i);
         expect([read().get('guess', 'orchestrator'), read().get('guess', 'watcher'), read().get('guess', 'old'), read().get('guess', 'coder-1')]).toEqual([7, 5, 4, 300]);
+      });
+
+      describe('an append that was confirmed is never lost', () => {
+        /** A writer that picked epoch 0 long ago and appends only now. */
+        const stale = (hooks: Hooks = {}) => new CursorStore(id => h.store.folder(id), { maxSegmentBytes: 300, hooks: { ...hooks, epoch: () => 0 } });
+        const advanceTo = (epoch: number) => {
+          const cursors = store();
+          let dir = '';
+          cursors.set('guess', 'orchestrator', 1);
+          dir = folder();
+          for (let i = 0; i < epoch; i++) cursors.compact(dir);
+          return { cursors, dir };
+        };
+
+        test('the compactor read its state before the late append, the writer confirms it, and the compactor reclaims the old segment', () => {
+          const { cursors, dir } = advanceTo(1);
+          expect(files()).toContain('cursors.0.log');
+          let confirmed: number | undefined;
+          const compactor = new CursorStore(id => h.store.folder(id), { hooks: { beforeSnapshot: () => {
+            stale().set('guess', 'late', 999);
+            confirmed = read().get('guess', 'late');
+          } } });
+          compactor.compact(dir);
+          expect(confirmed).toBe(999);
+          expect(files()).not.toContain('cursors.0.log');
+          expect(read().get('guess', 'late')).toBe(999);
+          cursors.compact(dir);
+          cursors.compact(dir);
+          expect(read().get('guess', 'late')).toBe(999);
+          expect(read().get('guess', 'orchestrator')).toBe(1);
+        });
+
+        test('a late writer does not bring back a segment that was reclaimed: it appends on the newest epoch', () => {
+          const { cursors, dir } = advanceTo(3);
+          expect(files()).not.toContain('cursors.0.log');
+          stale().set('guess', 'late', 999);
+          expect(files()).not.toContain('cursors.0.log');
+          expect(read().get('guess', 'late')).toBe(999);
+          cursors.compact(dir);
+          cursors.compact(dir);
+          expect(read().get('guess', 'late')).toBe(999);
+          expect(files().length).toBeLessThanOrEqual(7);
+        });
+
+        test('an append that lands in the segment after it was renamed away is read by the compactor, and one after that is never confirmed', () => {
+          const { cursors, dir } = advanceTo(1);
+          const held = openSync(join(dir, 'cursors.0.log'), 'a');
+          let confirmedAfterRead: number | undefined;
+          const compactor = new CursorStore(id => h.store.folder(id), { hooks: {
+            afterRename: () => { writeSync(held, '\n' + JSON.stringify({ l: 'between', s: 41 })); },
+            beforeDelete: () => {
+              writeSync(held, '\n' + JSON.stringify({ l: 'after', s: 42 }));
+              confirmedAfterRead = read().get('guess', 'after');
+            },
+          } });
+          compactor.compact(dir);
+          closeSync(held);
+          expect(read().get('guess', 'between')).toBe(41);
+          expect(confirmedAfterRead).toBeUndefined();
+          expect(read().get('guess', 'after')).toBeUndefined();
+          cursors.compact(dir);
+          expect(read().get('guess', 'between')).toBe(41);
+        });
+
+        test('a compactor that dies between the rename and the delete: what the file holds comes back when its leftover is a minute old', () => {
+          const { cursors, dir } = advanceTo(1);
+          stale().set('guess', 'late', 999);
+          let crashed = false;
+          const dying = new CursorStore(id => h.store.folder(id), { hooks: { afterRename: () => { if (!crashed) { crashed = true; throw new Error('crash'); } } } });
+          expect(() => dying.compact(dir)).toThrow('crash');
+          expect(files().some(name => name.endsWith('.dead'))).toBe(true);
+          let clock = Date.now();
+          const later = new CursorStore(id => h.store.folder(id), { now: () => clock });
+          later.compact(dir);
+          expect(files().some(name => name.endsWith('.dead'))).toBe(true);
+          clock += 120_000;
+          later.compact(dir);
+          expect(files().some(name => name.endsWith('.dead'))).toBe(false);
+          expect(read().get('guess', 'late')).toBe(999);
+          cursors.compact(dir);
+          expect(read().get('guess', 'late')).toBe(999);
+        });
       });
 
       test('a writer whose segment was reclaimed under it appends again, so its number can be read back', () => {
