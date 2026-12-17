@@ -455,6 +455,23 @@ describe('attach', () => {
     expect(teamOf(store, ID)).toMatchObject({ name: 'renamed meanwhile', directory: '/moved/meanwhile', project: { goals: [{ id: 'G1', text: 'Kept' }] } });
   });
 
+  test('recovery that fails after its write restores what the write read under the lock, so a field committed while attach worked is not put back to its old value', async () => {
+    const paseo = await closedWithBrokenBridge();
+    const other = new TeamStore((store as unknown as { dir: string }).dir);
+    const old = teamOf(store, ID)!;
+    const setMetadata = paseo.setMetadata.bind(paseo);
+    paseo.setMetadata = async (...args: Parameters<typeof setMetadata>) => {
+      other.update(ID, t => { t.name = 'committed-before-builder'; t.directory = '/committed-before-builder'; });
+      return setMetadata(...args);
+    };
+    const write = store.upsert.bind(store);
+    store.upsert = ((...args: Parameters<typeof write>) => { write(...args); throw new Error('disk full after the write'); }) as typeof store.upsert;
+    await expect(recovering(paseo)).rejects.toThrow(/disk full after the write/);
+    const now = teamOf(store, ID)!;
+    expect(old.directory).not.toBe('/committed-before-builder');
+    expect(now).toMatchObject({ name: 'committed-before-builder', directory: '/committed-before-builder' });
+  });
+
   test('rollBackTeam puts back a field only while it still holds what attach wrote, and touches nothing when attach built no record', async () => {
     await adopted(new FakePaseo());
     const base = structuredClone(teamOf(store, ID)!) as AdoptedTeam;
