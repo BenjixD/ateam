@@ -22,7 +22,7 @@ const questionLine = (q: GoalQuestion): string => {
   const tags = [q.status === 'open' ? 'queued' : q.status === 'asked' ? `asked ${day(q.askedAt)}` : `${q.auto ? 'assumed automatically' : q.forgotten ? 'answered, forgotten' : q.status} ${day(q.closedAt)}`, q.cost, ...(q.needAt ? [`needed at: ${q.needAt}`] : [])];
   return [
     `- ${q.id} [${tags.join(', ')}] ${q.key}: ${q.text} (proposed: ${q.proposed})`,
-    ...(q.status === 'answered' ? [`  Answer: ${q.answer}${q.quote ? ` - the user: "${q.quote}"` : ''}`] : []),
+    ...(q.status === 'answered' && q.answer !== undefined ? [`  Answer: ${q.answer}${q.quote ? ` - the user: "${q.quote}"` : ''}`] : []),
   ].join('\n');
 };
 

@@ -159,6 +159,7 @@ function addEntry(project: Project, entry: Omit<MemoryEntry, 'id' | 'usedGoal' |
   const same = entries.find(e => e.section === entry.section && e.text.toLowerCase() === entry.text.toLowerCase() && (e.goal ?? '') === (entry.goal ?? ''));
   if (same) {
     same.usedGoal = latestGoal(project);
+    if (entry.links?.length) same.links = [...new Set([...(same.links ?? []), ...entry.links])];
     did.push(`${same.id} already noted`);
     return;
   }
@@ -271,7 +272,7 @@ function closeQuestions(project: Project, ops: CloseOp[], at: string, added: str
     if (op.status === 'answered') {
       q.answer = cap(op.answer, `close ${goal} ${q.id} answer`, LIMITS.chars.answers);
       q.quote = cap(op.quote, `close ${goal} ${q.id} quote (the user's own words)`, LIMITS.quote);
-      addEntry(project, { section: 'answers', text: q.answer, quote: q.quote, goal, key: q.key, qid: q.qid, question: q.text, scope: op.scope ?? 'project' }, at, did);
+      addEntry(project, { section: 'answers', text: q.answer, quote: q.quote, goal, key: q.key, qid: q.qid, question: q.text, links: [`${goal}/${q.id}`], scope: op.scope ?? 'project' }, at, did);
     }
     q.status = op.status;
     q.closedAt = at;
@@ -293,16 +294,15 @@ function addNotes(project: Project, ops: NoteOp[], at: string, added: string[], 
   }
 }
 
-/** An answer is stored twice, as a memory entry and on the question it closed: forgetting it removes both, so no copy of the user's words stays. */
+/** An answer is stored twice, as a memory entry and on the question it closed (named by the entry's links): forgetting it removes both, and only those. */
 function purgeAnswer(project: Project, gone: MemoryEntry): void {
-  for (const file of Object.values(project.goalFiles ?? {})) {
-    for (const q of file.questions) {
-      const linked = q.status === 'answered' && q.answer !== undefined && (gone.qid === undefined || q.qid === gone.qid) && (q.answer === gone.text || (gone.quote !== undefined && q.quote === gone.quote));
-      if (!linked) continue;
-      delete q.answer;
-      delete q.quote;
-      q.forgotten = true;
-    }
+  for (const link of gone.links ?? []) {
+    const [goal, id] = link.split('/');
+    const q = project.goalFiles?.[goal]?.questions.find(x => x.id === id);
+    if (!q || q.status !== 'answered') continue;
+    delete q.answer;
+    delete q.quote;
+    q.forgotten = true;
   }
 }
 

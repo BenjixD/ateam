@@ -67,8 +67,8 @@ export class TeamStore {
     private readonly options: StoreOptions = {},
   ) {}
 
-  /** The teams this instance is inside an `update` of: a change that updates the same team again does not wait for itself. */
-  private readonly updating = new Set<string>();
+  /** The teams this instance is inside an `update` of, with the team the update is changing. */
+  private readonly transactions = new Map<string, Team>();
 
   /** The team id for a team name. A team id (a UUID, or an old slug) is its own key, so a name and an id both find the team. */
   idOf(nameOrId: string): string {
@@ -136,7 +136,56 @@ export class TeamStore {
     return hits.length === 1 ? hits[0] : undefined;
   }
 
+  /**
+   * Writes the whole record, under the team's lock: a rollback to a copy taken before, or a first record. A change to a team that
+   * exists is made with `update` (or `upsert`), which reads the current record under the lock; a `save` of an object read earlier
+   * replaces whatever was written since, so it is for those two cases only. Inside an `update` of the same team the only object
+   * it takes is the one `update` is changing (it is written when the change ends).
+   */
   save(team: Team): void {
+    const inside = this.transactions.get(team.id);
+    if (inside) {
+      if (inside === team) return;
+      throw new Error(`Team ${team.id} is being updated: change the team the update was given, do not save another copy of it.`);
+    }
+    this.under(team.id, () => this.write(team));
+  }
+
+  /** Changes a team in place and saves it; does nothing for an unknown team. */
+  update(id: string, change: (team: Team) => void): Team | undefined {
+    const inside = this.transactions.get(id);
+    // An update inside an update changes the outer one's team, so what the inner change did is written with it, not lost.
+    if (inside) {
+      change(inside);
+      return inside;
+    }
+    if (!this.get(id)) return undefined;
+    return this.under(id, () => {
+      const team = this.get(id);
+      if (!team) return undefined;
+      this.transactions.set(id, team);
+      try {
+        change(team);
+      } finally {
+        this.transactions.delete(id);
+      }
+      this.write(team);
+      return team;
+    });
+  }
+
+  /** The record `build` makes from the current one (undefined when there is none yet), written under the lock: a team that may be new. */
+  upsert(id: string, build: (current: Team | undefined) => Team): Team {
+    if (this.transactions.has(id)) throw new Error(`Team ${id} is being updated: use the update's own team.`);
+    return this.under(id, () => {
+      const team = build(this.get(id));
+      if (team.id !== id) throw new Error(`upsert of ${id} built the team ${team.id}.`);
+      this.write(team);
+      return team;
+    });
+  }
+
+  private write(team: Team): void {
     mkdirSync(this.folder(team.id), { recursive: true });
     writeFileAtomic(join(this.folder(team.id), 'team.json'), JSON.stringify(team, null, 2) + '\n');
     writeFileAtomic(this.teamFilePath(team.id), renderTeamFile(team, this.teamFilePath(team.id)));
@@ -144,28 +193,15 @@ export class TeamStore {
     writeProjectFiles(this.folder(team.id), team);
   }
 
-  /** Changes a team in place and saves it; does nothing for an unknown team. */
-  update(id: string, change: (team: Team) => void): Team | undefined {
-    if (this.updating.has(id)) return this.updateLocked(id, change);
-    if (!this.get(id)) return undefined;
+  /** `run` with the team's lock held (the folder is made for it, so a team that is new can be locked too). */
+  private under<T>(id: string, run: () => T): T {
     mkdirSync(this.folder(id), { recursive: true });
     const lock = this.lock(id);
-    this.updating.add(id);
     try {
-      return this.updateLocked(id, change);
+      return run();
     } finally {
-      this.updating.delete(id);
       lock.release();
     }
-  }
-
-  /** The team read afresh under the lock, so a check in `change` (a spec version, a queue size) is made against the current record. */
-  private updateLocked(id: string, change: (team: Team) => void): Team | undefined {
-    const team = this.get(id);
-    if (!team) return undefined;
-    change(team);
-    this.save(team);
-    return team;
   }
 
   private lock(id: string): { release(): void } {

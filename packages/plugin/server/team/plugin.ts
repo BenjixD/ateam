@@ -194,8 +194,8 @@ export class TeamPlugin {
       createdAt: this.now(),
       members: [],
     };
-    this.deps.store.save(team);
-    return team;
+    // A team another hook made meanwhile is kept, not replaced.
+    return this.deps.store.upsert(id, current => current ?? team);
   }
 
   private record(teamId: string, member: RosterMember): void {

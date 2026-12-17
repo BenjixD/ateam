@@ -171,20 +171,23 @@ export function writeTeam(deps: Pick<AdoptDeps, 'store' | 'now'>, args: { teamId
   const { teamId, request, agent, serverId, previous } = args;
   const same = previous?.orchestrator?.sessionId === request.sessionId && previous.orchestrator.agentId === agent.id;
   const member: RosterMember = { label: ORCHESTRATOR_LABEL, serverId, agentId: agent.id, provider: 'opencode', addedAt: previous?.members.find(m => m.label === ORCHESTRATOR_LABEL)?.addedAt ?? at };
-  const team: AdoptedTeam = {
-    ...(previous ?? { createdAt: at, members: [] }),
-    id: teamId,
-    name: request.name ?? previous?.name ?? args.title ?? teamId,
-    workspaceId: agent.workspaceId,
-    directory: request.directory,
-    serverId,
-    members: [...(previous?.members ?? []).filter(m => m.label !== ORCHESTRATOR_LABEL), member],
-    // The same agent keeps its adoption time and boundary (its sequence numbers only grow); another agent for the session starts over.
-    orchestrator: { sessionId: request.sessionId, agentId: agent.id, serverId, adoptedAt: same ? previous.orchestrator!.adoptedAt : at, boundarySeq: same && previous.orchestrator!.boundarySeq !== undefined ? previous.orchestrator!.boundarySeq : args.boundarySeq },
-  };
-  delete team.endedAt;
-  deps.store.save(team);
-  return team;
+  // Built from the record as it is under the team's lock, when there is an old one: a change made since the caller read it is kept.
+  return deps.store.upsert(teamId, found => {
+    const from = previous ? ((found as AdoptedTeam | undefined) ?? previous) : undefined;
+    const team: AdoptedTeam = {
+      ...(from ?? { createdAt: at, members: [] }),
+      id: teamId,
+      name: request.name ?? from?.name ?? args.title ?? teamId,
+      workspaceId: agent.workspaceId,
+      directory: request.directory,
+      serverId,
+      members: [...(from?.members ?? []).filter(m => m.label !== ORCHESTRATOR_LABEL), member],
+      // The same agent keeps its adoption time and boundary (its sequence numbers only grow); another agent for the session starts over.
+      orchestrator: { sessionId: request.sessionId, agentId: agent.id, serverId, adoptedAt: same ? previous.orchestrator!.adoptedAt : at, boundarySeq: same && previous.orchestrator!.boundarySeq !== undefined ? previous.orchestrator!.boundarySeq : args.boundarySeq },
+    };
+    delete team.endedAt;
+    return team;
+  }) as AdoptedTeam;
 }
 
 /**

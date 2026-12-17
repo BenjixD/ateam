@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { Team } from '../../server/model';
+import { writeTeam } from '../../server/adopt/adopt';
 import { TeamBusyError, TeamStore } from '../../server/team/store';
 
 let root: string;
@@ -40,10 +41,19 @@ describe('TeamStore.update under the team lock', () => {
     expect(existsSync(join(root, 'ghost'))).toBe(false);
   });
 
-  test('a change that updates the same team again does not wait for itself', () => {
+  test('a change that updates the same team again changes the same team: the inner change is written with the outer one, not lost', () => {
     const store = new TeamStore(root);
-    store.update('t1', () => { store.update('t1', t => { t.name = 'inner'; }); });
-    expect(store.get('t1')!.name).toBe('T1');
+    store.update('t1', t => { t.name = 'outer'; store.update('t1', inner => { inner.description = 'inner'; inner.name += '+'; }); });
+    expect(store.get('t1')).toMatchObject({ name: 'outer+', description: 'inner' });
+    expect(existsSync(lockFile())).toBe(false);
+  });
+
+  test('inside an update, saving another copy of the same team is refused, saving the update\'s own team is a no-op', () => {
+    const store = new TeamStore(root);
+    expect(() => store.update('t1', () => store.save({ ...team, name: 'copy' }))).toThrow('do not save another copy');
+    store.update('t1', t => { t.name = 'own'; store.save(t); });
+    expect(store.get('t1')!.name).toBe('own');
+    expect(() => store.update('t1', () => store.upsert('t1', c => c!))).toThrow('use the update\'s own team');
   });
 
   test('a second store instance that updates while the first holds the lock is told to try again, and loses nothing of the first', () => {
@@ -87,5 +97,65 @@ describe('TeamStore.update under the team lock', () => {
     const store = new TeamStore(root, undefined, { lockWaitMs: 1000, sleep: () => { if (++sleeps === 3) rmSync(lockFile()); } });
     expect(store.update('t1', t => { t.name = 'got in'; })!.name).toBe('got in');
     expect(sleeps).toBe(3);
+  });
+
+  test('a second store instance updating a team that the first keeps changing reads the current record each time', () => {
+    const first = new TeamStore(root);
+    const second = new TeamStore(root);
+    first.update('t1', t => { t.description = 'one'; });
+    second.update('t1', t => { t.name = `${t.name}/${t.description}`; });
+    first.update('t1', t => { t.description += ' two'; });
+    expect(second.get('t1')).toMatchObject({ name: 'T1/one', description: 'one two' });
+  });
+});
+
+/** A lock held by a live process other than this one: every writer must stop at it. */
+describe('every writer of a team takes the lock', () => {
+  const hold = () => writeFileSync(lockFile(), JSON.stringify({ pid: process.ppid, at: Date.now() }));
+  const unchanged = () => expect(new TeamStore(root).get('t1')).toEqual(team);
+
+  test('save', () => {
+    hold();
+    expect(() => impatient().save({ ...team, name: 'saved' })).toThrow(TeamBusyError);
+    unchanged();
+  });
+
+  test('update', () => {
+    hold();
+    expect(() => impatient().update('t1', t => { t.name = 'updated'; })).toThrow(TeamBusyError);
+    unchanged();
+  });
+
+  test('upsert, for an existing team and for a new one', () => {
+    hold();
+    expect(() => impatient().upsert('t1', c => ({ ...c!, name: 'upserted' }))).toThrow(TeamBusyError);
+    unchanged();
+  });
+
+  test('upsert builds from the current record, and saves a team that is new', () => {
+    const store = new TeamStore(root);
+    new TeamStore(root).update('t1', t => { t.description = 'written meanwhile'; });
+    expect(store.upsert('t1', c => ({ ...c!, name: 'built' }))).toMatchObject({ name: 'built', description: 'written meanwhile' });
+    expect(() => store.upsert('t1', () => ({ ...team, id: 't2' }))).toThrow('built the team t2');
+    expect(store.upsert('t3', c => c ?? { ...team, id: 't3' }).id).toBe('t3');
+    expect(existsSync(join(root, 't3', 'update.lock'))).toBe(false);
+  });
+
+  test('writeTeam (team adopt and attach): stops at the lock, and keeps what was written since the record it was given was read', () => {
+    const request = { sessionId: 'ses_1', directory: '/repo', name: 'Adopted' } as never;
+    const agent = { id: 'ag_1', workspaceId: 'w' } as never;
+    const previous = new TeamStore(root).get('t1')!;
+    new TeamStore(root).update('t1', t => { t.description = 'written after previous was read'; });
+    hold();
+    expect(() => writeTeam({ store: impatient() }, { teamId: 't1', request, agent, serverId: 's', boundarySeq: 0, previous })).toThrow(TeamBusyError);
+    expect(new TeamStore(root).get('t1')!.name).toBe('T1');
+    rmSync(lockFile());
+    writeTeam({ store: new TeamStore(root) }, { teamId: 't1', request, agent, serverId: 's', boundarySeq: 0, previous });
+    expect(new TeamStore(root).get('t1')).toMatchObject({ name: 'Adopted', description: 'written after previous was read', orchestrator: { agentId: 'ag_1' } });
+  });
+
+  test('the attach rollback (a save of the copy taken before) stops at the lock too', () => {
+    hold();
+    expect(() => impatient().save(structuredClone(team))).toThrow(TeamBusyError);
   });
 });

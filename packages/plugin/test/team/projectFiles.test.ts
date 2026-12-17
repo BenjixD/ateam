@@ -243,6 +243,45 @@ describe('forgetting an answer', () => {
   });
 });
 
+describe('forgetting one of two identical answers', () => {
+  const both = async () => {
+    h = harness(['p1'], [member('p1')]);
+    await run({ add: [{ kind: 'goal', text: 'One' }, { kind: 'goal', text: 'Two' }] });
+    for (const goal of ['G1', 'G2']) {
+      await run({ ask: [{ goal, key: 'scale', text: 'How many users?', proposed: 'a few', cost: 'med' }] });
+      await run({ close: [{ goal, key: 'scale', status: 'answered', answer: '1000 users', quote: 'about a thousand', scope: 'goal' }] });
+    }
+  };
+
+  test('only the goal whose entry is forgotten loses its answer and quote, and its file shows no answer line and no "undefined"', async () => {
+    await both();
+    expect(h.team().project!.memory!.entries.map(e => [e.id, e.links])).toEqual([['A1', ['G1/Q1']], ['A2', ['G2/Q1']]]);
+    await run({ forget: [{ section: 'answers', id: 'A1' }] });
+    const g1 = read('goals/G1.md');
+    const g2 = read('goals/G2.md');
+    expect(g1).toContain('- Q1 [answered, forgotten 2026-12-17, med] scale: How many users? (proposed: a few)');
+    expect(g1).not.toMatch(/undefined|Answer:|a thousand|1000/);
+    expect(g2).toContain('  Answer: 1000 users - the user: "about a thousand"');
+    expect(h.team().project!.goalFiles!.G1.questions[0]).toMatchObject({ forgotten: true, status: 'answered' });
+    expect(h.team().project!.goalFiles!.G2.questions[0]).toMatchObject({ answer: '1000 users', quote: 'about a thousand' });
+    expect(h.team().project!.goalFiles!.G2.questions[0].forgotten).toBeUndefined();
+    expect(read('project/memory.md')).toContain('A2');
+    expect(read('project/memory.md')).not.toContain('A1 ');
+    await run({ forget: [{ section: 'answers', id: 'A2' }] });
+    expect(read('goals/G2.md') + read('project/memory.md') + read('team.json')).not.toMatch(/1000 users|about a thousand/);
+  });
+
+  test('two questions of one goal with the same answer text share one entry, and forgetting it forgets both', async () => {
+    h = harness(['p1'], [member('p1')]);
+    await run({ add: [{ kind: 'goal', text: 'One' }] });
+    await run({ ask: [{ goal: 'G1', key: 'other', text: 'First thing?', proposed: 'x', cost: 'low' }, { goal: 'G1', key: 'other', text: 'Second thing?', proposed: 'x', cost: 'low' }] });
+    await run({ close: [{ goal: 'G1', key: 'Q1', status: 'answered', answer: 'same text', quote: 'q one' }, { goal: 'G1', key: 'Q2', status: 'answered', answer: 'same text', quote: 'q two' }] });
+    expect(h.team().project!.memory!.entries).toHaveLength(1);
+    await run({ forget: [{ section: 'answers', id: 'A1' }] });
+    expect(read('goals/G1.md') + read('team.json')).not.toMatch(/same text|q one|q two/);
+  });
+});
+
 describe('two writers of one team', () => {
   test('a project_update that finds the team held by someone else changes nothing and says to try again; after that it goes through', async () => {
     h = harness(['p1'], [member('p1')]);

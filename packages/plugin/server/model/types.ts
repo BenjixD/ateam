@@ -245,6 +245,8 @@ export interface MemoryEntry {
   key?: string;
   qid?: string;
   question?: string;
+  /** Answers: the questions whose answer this is, as `G1/Q2`; forgetting the entry forgets the answer on exactly these. */
+  links?: string[];
   scope: 'goal' | 'project';
   at: string;
   /** The number of the latest goal when it was written or last carried: an answer unused for 5 goals leaves the always-read set. */

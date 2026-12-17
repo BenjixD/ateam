@@ -216,7 +216,7 @@ describe('answers and the memory', () => {
     expect(() => up(project, { close: [{ goal: 'G1', key: 'scale', status: 'answered', answer: '1k' }] })).toThrow('quote (the user\'s own words): give some text');
     expect(() => up(project, { close: [{ goal: 'G1', key: 'scale', status: 'answered', quote: 'a thousand' }] })).toThrow('answer: give some text');
     up(project, { close: [{ goal: 'G1', key: 'scale', status: 'answered', answer: '1k', quote: 'a thousand' }] });
-    expect(project.memory!.entries).toEqual([{ id: 'A1', section: 'answers', text: '1k', quote: 'a thousand', goal: 'G1', key: 'scale', qid: 'scale', question: 'Question about scale?', scope: 'project', at: AT, usedGoal: 1 }]);
+    expect(project.memory!.entries).toEqual([{ id: 'A1', section: 'answers', text: '1k', quote: 'a thousand', goal: 'G1', key: 'scale', qid: 'scale', question: 'Question about scale?', links: ['G1/Q1'], scope: 'project', at: AT, usedGoal: 1 }]);
     expect(() => up(project, { close: [{ goal: 'G1', key: 'scale', status: 'dropped' }] })).toThrow('answered already');
   });
 
