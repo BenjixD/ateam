@@ -94,7 +94,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
   test('when a spec is written, and when not', () => {
     expect(GOAL_RULES).toContain('two or more members');
     expect(GOAL_RULES).toContain('non-functional side');
-    expect(GOAL_RULES).toContain('A small single-member ask (a typo, a one-file fix with a failing test, a lookup) gets no spec, no goal and no question');
+    expect(GOAL_RULES).toContain('A small single-member ask (a one-line fix, a one-file fix with a failing test, a lookup) gets no spec, no goal and no question');
   });
 
   test('the climb: so that, stop at an observable signal judged at a glance, no invented metric', () => {
@@ -146,10 +146,17 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain('adds a case, a channel or a part to what an existing goal already builds, for the same users');
   });
 
+  test('an acknowledgement alone is never the answer to a directive; a mixed one is split clause by clause; the first task carries the directive', () => {
+    expect(GOAL_RULES).toContain('a reply that only acknowledges ("Noted", "I\'ll do that") with no task sent is never the answer to a directive');
+    expect(GOAL_RULES).toContain('Take a mixed directive clause by clause');
+    expect(GOAL_RULES).toContain('that change is the task: send it to a member');
+    expect(GOAL_RULES).toContain('the first task for a directive carries it');
+  });
+
   test('work starts in the first turn: a missing target is assumed or found, never a reason to hold all work back', () => {
     expect(GOAL_RULES).toContain('Nothing else holds work back, and work starts in your first turn');
     expect(GOAL_RULES).toContain('send the task on the target you assume (say so) or tell the member to find it read-only, and ask in the same message');
-    expect(GOAL_RULES).toContain('never ask whether to do what they asked: send it');
+    expect(GOAL_RULES).toContain('Never ask whether to do what they asked: send it');
   });
 
   test('the team-start skill states the same question cap and the same directive rule as the goal rules', () => {
@@ -165,7 +172,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
   test('read the project before asking: answers and preferences live in the memory with note, a directive phrased as a wish is still work, a product wish too', () => {
     expect(GOAL_RULES).toContain('Read before you ask.');
     expect(GOAL_RULES).toContain('read the project (`project_update` with no input)');
-    expect(GOAL_RULES).toContain('`note` {section: answers|preferences|lessons|glossary, text, quote}');
+    expect(GOAL_RULES).toContain('`note` {section: answers|preferences|lessons|glossary, text, quote, scope: goal|project}');
     expect(GOAL_RULES).toContain('a fact is only what they said, never your assumption');
     expect(GOAL_RULES).toContain('A question the project already answers is refused with the answer: use it');
     expect(GOAL_RULES).toContain('only where the situation matches');
