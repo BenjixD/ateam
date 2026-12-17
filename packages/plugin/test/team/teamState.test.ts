@@ -1,6 +1,6 @@
 // The team's durable state: what the orchestrator records survives a restart, the members' tasks, worktrees, branches, PRs, activity
 // and agent status are read live, and team_state shows it in a few lines.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -217,5 +217,59 @@ describe('the wait cursor', () => {
     expect(cursors.get('guess', 'orchestrator')).toBeUndefined();
     const all = await service.wait(caller, { timeoutSeconds: 0 });
     expect(all.changed.map(t => t.id)).toEqual([b.taskId]);
+  });
+
+  describe('the persisted cursors', () => {
+    const file = () => join(h.store.folder('guess'), 'cursors.json');
+    const kept = () => JSON.parse(readFileSync(file(), 'utf8')) as Record<string, number>;
+
+    test('a cursor only moves forward: an older or overlapping wait does not take it back', () => {
+      const cursors = new CursorStore(id => h.store.folder(id));
+      cursors.set('guess', 'orchestrator', 10);
+      cursors.set('guess', 'orchestrator', 8);
+      expect(cursors.get('guess', 'orchestrator')).toBe(10);
+      expect(kept()).toEqual({ orchestrator: 10 });
+      cursors.set('guess', 'orchestrator', 12);
+      expect(kept()).toEqual({ orchestrator: 12 });
+      expect(new CursorStore(id => h.store.folder(id)).get('guess', 'orchestrator')).toBe(12);
+    });
+
+    test('two stores that interleave writes for different labels keep both places', () => {
+      const a = new CursorStore(id => h.store.folder(id));
+      const b = new CursorStore(id => h.store.folder(id));
+      expect(a.get('guess', 'orchestrator')).toBeUndefined();
+      expect(b.get('guess', 'watcher')).toBeUndefined();
+      a.set('guess', 'orchestrator', 5);
+      b.set('guess', 'watcher', 3);
+      a.set('guess', 'orchestrator', 6);
+      expect(kept()).toEqual({ orchestrator: 6, watcher: 3 });
+      expect(b.get('guess', 'orchestrator')).toBe(6);
+    });
+
+    test('a stale store cannot take back what another one wrote', () => {
+      const a = new CursorStore(id => h.store.folder(id));
+      const b = new CursorStore(id => h.store.folder(id));
+      a.set('guess', 'orchestrator', 4);
+      b.set('guess', 'orchestrator', 9);
+      a.set('guess', 'orchestrator', 5);
+      expect(kept()).toEqual({ orchestrator: 9 });
+    });
+
+    test('a lock left by a process that died is taken over, and none is left behind', () => {
+      const cursors = new CursorStore(id => h.store.folder(id));
+      cursors.set('guess', 'orchestrator', 1);
+      mkdirSync(join(h.store.folder('guess'), 'cursors.lock'));
+      utimesSync(join(h.store.folder('guess'), 'cursors.lock'), new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+      cursors.set('guess', 'orchestrator', 2);
+      expect(kept()).toEqual({ orchestrator: 2 });
+      expect(existsSync(join(h.store.folder('guess'), 'cursors.lock'))).toBe(false);
+    });
+
+    test('in memory only, it also only moves forward', () => {
+      const cursors = new CursorStore();
+      cursors.set('guess', 'orchestrator', 7);
+      cursors.set('guess', 'orchestrator', 3);
+      expect(cursors.get('guess', 'orchestrator')).toBe(7);
+    });
   });
 });
