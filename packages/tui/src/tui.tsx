@@ -12,7 +12,7 @@ const sectionsOf = (options: Readonly<Record<string, any>>): Sections => {
   return { needs: !off.has('needs'), members: !off.has('members'), prs: !off.has('prs'), spend: !off.has('spend'), footer: !off.has('footer') };
 };
 
-const minutes = (value: unknown): number => (typeof value === 'number' && value > 0 ? value * 60_000 : DEFAULT_GH_INTERVAL_MS);
+const minutes = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value * 60_000 : DEFAULT_GH_INTERVAL_MS);
 
 export default Plugin.define({
   id: 'agent-teams.sidebar',

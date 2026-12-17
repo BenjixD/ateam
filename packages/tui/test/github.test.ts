@@ -17,8 +17,8 @@ function fakeGh(repos: Record<string, Record<string, unknown>>) {
   const calls: string[][] = [];
   const run: GhRunner = async args => {
     calls.push(args);
-    const owner = args[args.indexOf('-F') + 1].replace('owner=', '');
-    const name = args[args.indexOf('-F', args.indexOf('-F') + 1) + 1].replace('name=', '');
+    const owner = args[args.indexOf('-f') + 1].replace('owner=', '');
+    const name = args[args.indexOf('-f', args.indexOf('-f') + 1) + 1].replace('name=', '');
     const repository = repos[`${owner}/${name}`];
     if (!repository) throw new Error('Could not resolve to a Repository');
     return JSON.stringify({ data: { repository } });
@@ -62,6 +62,22 @@ describe('pollPrs', () => {
     expect(calls).toHaveLength(2);
     expect(Object.keys(result.prs)).toHaveLength(2);
     expect(result.errors).toEqual(['x/y: Could not resolve to a Repository']);
+  });
+
+  it('passes owner and name as strings (-f), so a numeric repo name or a leading @ is not converted', async () => {
+    const { run, calls } = fakeGh({ 'o/r': { pr46: node(46), pr47: node(47) } });
+    await pollPrs(tracked, run);
+    expect(calls[0]).not.toContain('-F');
+    expect(calls[0].filter(arg => arg === '-f')).toHaveLength(3);
+  });
+
+  it('reports a repo GitHub cannot resolve instead of showing its PRs as not polled for ever', async () => {
+    const run: GhRunner = async () => JSON.stringify({ data: { repository: null }, errors: [{ message: 'Could not resolve to a Repository with the name o/r.' }] });
+    const result = await pollPrs(tracked, run);
+    expect(result.prs).toEqual({});
+    expect(result.errors).toEqual(['o/r: Could not resolve to a Repository with the name o/r.']);
+    const bare: GhRunner = async () => JSON.stringify({ data: { repository: null } });
+    expect((await pollPrs(tracked, bare)).errors).toEqual(['o/r: GitHub returned no repository']);
   });
 
   it('makes no call for nothing tracked', async () => {

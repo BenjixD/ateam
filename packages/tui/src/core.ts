@@ -8,6 +8,8 @@ import { defaultTeamsDir, loadTeams, teamForSession, type TeamRef } from './loca
 import { parseSnapshot, type SnapshotRead } from './snapshot';
 
 export const DEFAULT_GH_INTERVAL_MS = 30 * 60_000;
+/** A shorter interval in the options is raised to this: a typo must not turn the poll into a flood. */
+export const MIN_GH_INTERVAL_MS = 5 * 60_000;
 const TICK_MS = 3_000;
 const CLOCK_MS = 30_000;
 const DEBOUNCE_MS = 300;
@@ -76,7 +78,7 @@ export class Core {
 
   constructor(private readonly options: CoreOptions = {}) {
     this.teamsDir = options.teamsDir ?? defaultTeamsDir();
-    this.ghIntervalMs = options.ghIntervalMs && options.ghIntervalMs > 0 ? options.ghIntervalMs : DEFAULT_GH_INTERVAL_MS;
+    this.ghIntervalMs = Number.isFinite(options.ghIntervalMs) && options.ghIntervalMs! > 0 ? Math.max(options.ghIntervalMs!, MIN_GH_INTERVAL_MS) : DEFAULT_GH_INTERVAL_MS;
     this.run = options.runGh ?? runGh;
     this.clock = options.now ?? Date.now;
     this.background = options.background !== false;

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Core, DEFAULT_GH_INTERVAL_MS, type PollCache } from '../src/core';
+import { Core, DEFAULT_GH_INTERVAL_MS, MIN_GH_INTERVAL_MS, type PollCache } from '../src/core';
 import type { GhRunner } from '../src/github';
 import { member, NOW, rawSnapshot, tmpTeams } from './fixtures';
 
@@ -97,6 +97,20 @@ describe('the GitHub poll cadence', () => {
     advance(MIN + 1);
     core.tick();
     await vi.waitFor(() => expect(calls).toHaveLength(2));
+  });
+
+  it('has a floor: a tiny or invalid interval is raised or ignored', async () => {
+    const { core, calls, advance } = track(setup({ ghIntervalMs: 600 }));
+    core.attach('ses_orch');
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    advance(MIN_GH_INTERVAL_MS - 1000);
+    core.tick();
+    await settle();
+    expect(calls).toHaveLength(1);
+    advance(1000);
+    core.tick();
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    for (const bad of [NaN, -5, 0, Infinity]) expect(setup({ ghIntervalMs: bad }).core['ghIntervalMs']).toBe(DEFAULT_GH_INTERVAL_MS);
   });
 
   it('is configurable', async () => {

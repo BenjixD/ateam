@@ -57,8 +57,10 @@ export async function pollPrs(tracked: readonly TrackedPR[], run: GhRunner = run
     [...byRepo].map(async ([repo, prs]) => {
       const [owner, name] = repo.split('/');
       try {
-        const out = await run(['api', 'graphql', '-F', `owner=${owner}`, '-F', `name=${name}`, '-f', `query=${repoQuery(prs.map(pr => pr.number))}`]);
-        const repository = JSON.parse(out)?.data?.repository ?? {};
+        const out = await run(['api', 'graphql', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `query=${repoQuery(prs.map(pr => pr.number))}`]);
+        const answer = JSON.parse(out);
+        const repository = answer?.data?.repository;
+        if (!repository) throw new Error(answer?.errors?.[0]?.message ?? 'GitHub returned no repository');
         for (const pr of prs) {
           const parsed = parsePr(repository[`pr${pr.number}`]);
           if (parsed) result.prs[pr.url] = parsed;
