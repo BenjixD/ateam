@@ -40,16 +40,25 @@ export const focusScript = (paneId: string): string =>
   error "iTerm session not found"
 end tell`;
 
-/** `iterm-mcp pane focus <id>`; when the CLI is not there or does not know `pane focus`, the same through osascript. */
+/** The command that runs an iterm-mcp CLI: a `.js` file goes through node, anything else is a binary. */
+const command = (cli: string): [string, string[]] => (/\.m?js$/.test(cli) ? ['node', [cli]] : [cli, []]);
+
+/**
+ * `iterm-mcp pane focus <id> --json`: the configured CLI (default: the build on this machine), then `iterm-mcp` on PATH, then the same
+ * through osascript. A pane that is not open ends it at once: no other way finds it either.
+ */
 export async function focusPane(paneId: string, cli: string = DEFAULT_ITERM_CLI, run: Exec = exec): Promise<void> {
   if (!/^[\w-]+$/.test(paneId)) throw new Error(`not an iTerm session id: ${paneId}`);
-  const script = /\.m?js$/.test(cli);
-  try {
-    await run(script ? 'node' : cli, [...(script ? [cli] : []), 'pane', 'focus', paneId]);
-  } catch (error) {
-    if (/not found/i.test((error as Error).message)) throw error;
-    await run('osascript', ['-e', focusScript(paneId)]);
+  for (const candidate of cli === 'iterm-mcp' ? [cli] : [cli, 'iterm-mcp']) {
+    const [file, lead] = command(candidate);
+    try {
+      await run(file, [...lead, 'pane', 'focus', paneId, '--json']);
+      return;
+    } catch (error) {
+      if (/not found/i.test((error as Error).message) && !/command not found|no such file|cannot find module/i.test((error as Error).message)) throw error;
+    }
   }
+  await run('osascript', ['-e', focusScript(paneId)]);
 }
 
 /** What a click or a palette command calls; failures are shown by the caller, never thrown. */

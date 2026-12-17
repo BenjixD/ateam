@@ -18,7 +18,7 @@ export interface SnapshotMember {
 }
 
 export interface NeedItem {
-  kind: 'permission' | 'decision' | 'question' | 'merge';
+  kind: 'permission' | 'question' | 'decision' | 'follow-up' | 'merge';
   text: string;
   member?: string;
   pr?: string;
@@ -73,6 +73,9 @@ function adaptMember(member: SnapshotFile['members'][number]): SnapshotMember {
   };
 }
 
+/** The orchestrator's own notes can run long: they are one line each, a count, where permissions and questions are listed. */
+const counted = (kind: NeedItem['kind'], noun: string, count = 0): NeedItem[] => (count ? [{ kind, text: `${count} open ${noun}${count > 1 ? 's' : ''}` }] : []);
+
 export function adaptSnapshot(file: SnapshotFile): Snapshot {
   const needs = file.needsYou;
   const cost = file.cost;
@@ -82,8 +85,9 @@ export function adaptSnapshot(file: SnapshotFile): Snapshot {
     members: (file.members ?? []).filter(member => member.state === 'active').map(adaptMember),
     needsYou: [
       ...(needs?.permissions ?? []).map<NeedItem>(item => ({ kind: 'permission', text: item.text, member: item.member })),
-      ...(needs?.decisions ?? []).map<NeedItem>(item => ({ kind: 'decision', text: `${item.id}: ${item.text}` })),
       ...(needs?.questions ?? []).map<NeedItem>(item => ({ kind: 'question', text: `${item.goal} ${item.id}: ${item.text} (proposed: ${item.proposed})` })),
+      ...counted('decision', 'decision', needs?.decisions?.length),
+      ...counted('follow-up', 'follow-up', needs?.followUps?.length),
     ],
     trackedPRs: (file.trackedPRs ?? []).map(pr => ({ url: pr.url, repo: pr.repo, number: pr.number, member: pr.member })),
     spend: cost?.totalUsd === undefined ? undefined : { total: cost.totalUsd, cap: cost.budget?.usd },

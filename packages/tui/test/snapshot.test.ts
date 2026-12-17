@@ -15,9 +15,10 @@ describe('parseSnapshot', () => {
     expect(s.spend).toEqual({ total: 82.4, cap: 100 });
   });
 
-  it('lists the decisions and the goals\' questions after the permissions', () => {
-    const s = snapshot({ needsYou: { permissions: [], decisions: [{ id: 'D1', text: 'pick', at: 'x' }], questions: [{ goal: 'G1', id: 'Q1', text: 'which?', proposed: 'a', cost: 'low', status: 'open' }], followUps: [] } });
-    expect(s.needsYou.map(n => [n.kind, n.text])).toEqual([['decision', 'D1: pick'], ['question', 'G1 Q1: which? (proposed: a)']]);
+  it('lists permissions and the goals\' questions, and counts the decisions and follow-ups', () => {
+    const decision = { id: 'D1', text: 'pick', at: 'x' };
+    const s = snapshot({ needsYou: { permissions: [{ text: 'rm' }], decisions: [decision, { ...decision, id: 'D2' }], questions: [{ goal: 'G1', id: 'Q1', text: 'which?', proposed: 'a', cost: 'low', status: 'open' }], followUps: [{ id: 'F1', text: 'x', at: 'x' }] } });
+    expect(s.needsYou.map(n => [n.kind, n.text])).toEqual([['permission', 'rm'], ['question', 'G1 Q1: which? (proposed: a)'], ['decision', '2 open decisions'], ['follow-up', '1 open follow-up']]);
   });
 
   it('keeps only active members, and has no spend when nothing was measured', () => {

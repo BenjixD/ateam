@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { focusPane, openPr, type Exec } from '../src/actions';
+import { DEFAULT_ITERM_CLI, focusPane, openPr, type Exec } from '../src/actions';
 
 const recorder = (fail?: (file: string, args: string[]) => Error | undefined) => {
   const calls: [string, string[]][] = [];
@@ -27,16 +27,27 @@ describe('open PR', () => {
 });
 
 describe('focus pane', () => {
-  it('runs iterm-mcp pane focus', async () => {
+  it('runs the configured iterm-mcp CLI: pane focus <id> --json', async () => {
     const { run, calls } = recorder();
     await focusPane('AB-12', '/cli/index.js', run);
-    expect(calls).toEqual([['node', ['/cli/index.js', 'pane', 'focus', 'AB-12']]]);
+    expect(calls).toEqual([['node', ['/cli/index.js', 'pane', 'focus', 'AB-12', '--json']]]);
   });
-  it('falls back to osascript when the CLI cannot', async () => {
-    const { run, calls } = recorder(file => (file === 'node' ? new Error('Usage: iterm-mcp pane ...') : undefined));
+  it('defaults to the iterm-mcp build on this machine', async () => {
+    const { run, calls } = recorder();
+    await focusPane('AB-12', undefined, run);
+    expect(calls[0]).toEqual(['node', [DEFAULT_ITERM_CLI, 'pane', 'focus', 'AB-12', '--json']]);
+  });
+  it('falls back to iterm-mcp on PATH when the configured CLI is not there', async () => {
+    const { run, calls } = recorder(file => (file === 'node' ? new Error("Cannot find module '/cli/index.js'") : undefined));
     await focusPane('AB-12', '/cli/index.js', run);
-    expect(calls.map(([file]) => file)).toEqual(['node', 'osascript']);
-    expect(calls[1][1][1]).toContain('"AB-12"');
+    expect(calls.map(([file]) => file)).toEqual(['node', 'iterm-mcp']);
+    expect(calls[1][1]).toEqual(['pane', 'focus', 'AB-12', '--json']);
+  });
+  it('falls back to osascript when neither CLI knows pane focus', async () => {
+    const { run, calls } = recorder(file => (file === 'osascript' ? undefined : new Error('Usage: iterm-mcp pane ...')));
+    await focusPane('AB-12', '/cli/index.js', run);
+    expect(calls.map(([file]) => file)).toEqual(['node', 'iterm-mcp', 'osascript']);
+    expect(calls[2][1][1]).toContain('"AB-12"');
   });
   it('reports a pane that is not open instead of trying again', async () => {
     const { run, calls } = recorder(() => new Error('iterm-mcp: iTerm session not found: AB-12'));
