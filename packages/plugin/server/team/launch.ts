@@ -147,7 +147,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
     if (revived) return { agentId: revived.agentId, label: planned.id, provider: running.provider, note: revived.message };
     throw new Error(`${planned.id} is already on the team (agent ${running.agentId}); give it work with task_send.`);
   }
-  if (planned.state === 'retired') throw new Error(`${planned.id} retired earlier${planned.resume?.branch ? ` (branch ${planned.resume.branch})` : ''}: bring it back with resume_member, which keeps its session and branch.`);
+  if (planned.state === 'retired') throw new Error(`${planned.id} retired earlier${planned.resume?.branch ? ` (branch ${planned.resume.branch})` : ''}: bring it back with resume_member, which keeps its session and branch, or start a fresh agent on that branch with amend_team replace.`);
 
   const orchestrator = orchestratorMember(team);
   const hostName = input.host ?? planned.host;

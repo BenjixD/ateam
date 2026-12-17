@@ -6,12 +6,12 @@
 import { existsSync } from 'node:fs';
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
-import { isRemote, type RosterMember, type Team } from '../projects';
+import { charterMemberOf, isRemote, type RosterMember, type Team, type WorktreeInfo } from '../projects';
 import { teamMeta, type Task } from '../protocol';
 import { ORCHESTRATOR_LABEL, sleep as defaultSleep } from '../shared';
 import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
-import { appendHistory } from '../worktrees';
+import { appendHistory, createMemberWorktree, type Git, planWorktree, runGit } from '../worktrees';
 import type { LaunchInput, LaunchOptions, LaunchResult } from './launch';
 import { readTeamMeta } from './meta';
 import type { RemoteSupport } from './remote';
@@ -47,6 +47,8 @@ export interface HealthDeps {
   remote?: RemoteSupport;
   /** Starts the member again (launchMember, with the deps of launch_member). */
   launch: (paseo: PaseoApi, team: Team, input: LaunchInput, options: LaunchOptions) => Promise<LaunchResult>;
+  /** git for restoring a retired member's worktree (default: the real one). */
+  git?: Git;
   /** The member is being retired or resumed right now: leave it alone. */
   busy?: (teamId: string, label: string) => boolean;
   now?: () => number;
@@ -238,6 +240,7 @@ export class Health {
   async replaceNow(paseo: PaseoApi, team: Team, label: string, why: string, options: { strictModel?: boolean } = {}): Promise<Revived> {
     this.paseo = paseo;
     const entry = team.members.find(m => m.label === label);
+    if (!entry && label !== ORCHESTRATOR_LABEL && charterMemberOf(team.charter, label)?.state === 'retired') return this.replaceRetired(paseo, team, label, why, options);
     if (!entry || label === ORCHESTRATOR_LABEL) throw new Error(`${label} has no agent on the team.`);
     if (this.deps.busy?.(team.id, label)) throw new Error(`${label} is being retired or resumed right now.`);
     const key = this.key(team.id, label);
@@ -246,6 +249,55 @@ export class Health {
     try {
       return await this.replace(paseo, team, entry, { kind: 'dead', reason: why }, { requested: true, strictModel: options.strictModel });
     } finally {
+      this.healing.delete(key);
+    }
+  }
+
+  /**
+   * A retired member replaced: it has no agent on the roster, only its charter entry (kept branch, saved session). A fresh agent
+   * starts with the charter's settings (already amended), in the member's worktree (made again from its branch if the directory is
+   * gone), and the open tasks move over. If it cannot start, the member is retired as it was, so resume_member still works.
+   */
+  private async replaceRetired(paseo: PaseoApi, team: Team, label: string, why: string, options: { strictModel?: boolean }): Promise<Revived> {
+    const planned = charterMemberOf(team.charter, label)!;
+    if (this.deps.busy?.(team.id, label)) throw new Error(`${label} is being retired or resumed right now.`);
+    const key = this.key(team.id, label);
+    if (this.healing.has(key)) throw new Error(`${label} is being brought back already.`);
+    this.healing.add(key);
+    let made: WorktreeInfo | undefined;
+    try {
+      const open = this.deps.tasks.openTasksOf(team.id, label).map(task => task.id);
+      let worktree = planned.checkout;
+      if (worktree && !existsSync(worktree.path) && !(planned.resume && isRemote(team, planned.resume))) {
+        const plan = await planWorktree({ directory: worktree.repo, label, project: team.name, branch: worktree.branch }, this.deps.git ?? runGit);
+        made = await createMemberWorktree(paseo, plan, { project: team.name, label, directory: worktree.repo });
+        worktree = made;
+      }
+      const resume = planned.resume;
+      this.deps.store.update(team.id, current => { if (current.charter) markCharterMember(current.charter, label, 'planned'); });
+      const brief = `You take over as ${label} from an earlier ${label} that the user had replaced.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} Your open tasks follow as a prompt; answer them with task_update.`;
+      let launched: LaunchResult;
+      try {
+        launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false });
+      } catch (error) {
+        this.deps.store.update(team.id, current => { if (current.charter) markCharterMember(current.charter, label, 'retired', resume); });
+        throw error;
+      }
+      made = undefined;
+      let handed: string[] = [];
+      if (open.length) {
+        try {
+          handed = await this.deps.tasks.welcomeBack(paseo, this.deps.store.get(team.id)!, label, `[team] You replace an earlier ${label} at the user's request. Carry on with the tasks below.`);
+        } catch (error) {
+          this.log(`${label}: could not hand over its tasks: ${(error as Error).message}`);
+        }
+      }
+      const detail = `${label}: retired, replaced (${why}); ${launched.agentId} started${worktree ? ` in ${worktree.path} on ${worktree.branch}` : ''}${handed.length ? `; tasks handed over: ${handed.join(', ')}` : ''}`;
+      this.history(team, detail);
+      this.log(detail);
+      return { agentId: launched.agentId, message: `${label} was retired and now runs as a new worker (agent ${launched.agentId})${worktree ? `, working in ${worktree.path} on ${worktree.branch}` : ''}${handed.length ? `; its open tasks were handed over: ${handed.join(', ')}` : ''}.`, openTasks: handed, replaced: true };
+    } finally {
+      if (made?.workspaceId) await paseo.workspaces.archive(made.workspaceId).catch(() => undefined);
       this.healing.delete(key);
     }
   }

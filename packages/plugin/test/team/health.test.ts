@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { Health, type HealthDeps } from '../../server/team/health';
@@ -6,6 +7,8 @@ import { launchMember, type LaunchDeps } from '../../server/team/launch';
 import { Retirer } from '../../server/team/retire';
 import { recordMember } from '../../server/team/roster';
 import type { WindowManager } from '../../server/team/windows';
+import { realPath } from '../../server/worktrees';
+import { git, makeRepo } from '../helpers/repo';
 import { harness, member, type Harness } from '../helpers/tasks';
 
 let h: Harness;
@@ -103,6 +106,68 @@ describe('what counts as a dead or silent member', () => {
     h.paseo.api.agents.ref = (() => { throw new Error('Agent not found'); }) as never;
     expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead' });
     h.paseo.api.agents.ref = ref;
+  });
+});
+
+describe('replacing a retired member', () => {
+  beforeEach(() => setup());
+
+  /** The coder retires with a task still open: off the roster, marked retired on the charter with its kept branch and session. */
+  const retire = async (path: string) => {
+    const id = await sendTask();
+    const team = h.team();
+    team.members = team.members.filter(m => m.label !== 'coder');
+    Object.assign(team.charter!.members[0], { state: 'retired', checkout: { path, branch: 'feat/coder', repo: '/repo' }, resume: { serverId: 'srv_1', agentId: 'a-coder', branch: 'feat/coder', retiredAt: 'now' } });
+    h.store.save(team);
+    return id;
+  };
+
+  test('a fresh agent starts in its worktree with the charter\'s settings and takes the open tasks; the old session is left alone', async () => {
+    const id = await retire(h.root);
+    const result = await health.replaceNow(h.paseo.api, h.team(), 'coder', 'new model');
+    expect(result).toMatchObject({ agentId: 'a-new-1', replaced: true, openTasks: [id] });
+    expect(launches).toEqual([{ input: expect.objectContaining({ member: 'coder', brief: expect.stringContaining('take over') }), options: { reuseWorktree: { path: h.root, branch: 'feat/coder', repo: '/repo' }, defaultModel: false } }]);
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(h.team().members.find(m => m.label === 'coder')!.agentId).toBe('a-new-1');
+    expect(h.team().charter!.members[0].state).toBe('active');
+    expect(sendsTo('a-new-1').some(text => text.includes('You replace') && text.includes(id))).toBe(true);
+    expect(history()).toContain('retired, replaced');
+  });
+
+  test('a worktree that is gone is made again from the kept branch, and the new agent starts in it', async () => {
+    const root = realPath(mkdtempSync(join(tmpdir(), 'agent-teams-replace-')));
+    try {
+      const r = makeRepo(root);
+      git(r.repo, 'branch', 'feat/coder');
+      h.paseo.worktreeRoot = r.worktrees;
+      h.paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Guess', directory: r.repo, metadata: {} });
+      const team = h.team();
+      team.directory = r.repo;
+      h.store.save(team);
+      await retire(join(r.worktrees, 'gone'));
+      const team2 = h.team();
+      team2.charter!.members[0].checkout = { path: join(r.worktrees, 'gone'), branch: 'feat/coder', repo: r.repo };
+      h.store.save(team2);
+      const result = await health.replaceNow(h.paseo.api, h.team(), 'coder', 'x');
+      expect(result.replaced).toBe(true);
+      const used = (launches[0].options as { reuseWorktree: { path: string; branch: string } }).reuseWorktree;
+      expect(used.branch).toBe('feat/coder');
+      expect(existsSync(used.path)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('a start that fails leaves the member retired as it was, so resume_member still works', async () => {
+    await retire(h.root);
+    launchFails = () => 'no such model';
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'x', { strictModel: true })).rejects.toThrow('no such model');
+    expect(h.team().charter!.members[0]).toMatchObject({ state: 'retired', resume: { agentId: 'a-coder' } });
+    expect(h.team().members.map(m => m.label)).toEqual(['orchestrator']);
+  });
+
+  test('a member that is neither on the roster nor retired is still refused', async () => {
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'ghost', 'x')).rejects.toThrow('has no agent on the team');
   });
 });
 
