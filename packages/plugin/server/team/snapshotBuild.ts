@@ -2,12 +2,12 @@
 // of its own, so what the file holds is what the callers passed in.
 import { messageText, type Task } from '../protocol';
 import { goalFileOf, type ProjectItem, type Team } from '../model';
-import { parseSpecs } from '../model/specParse';
+import { parseSpecs, type ParsedSpec } from '../model/specParse';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import type { AgentUsage } from '../metrics';
 import { addTokens } from '../metrics/tokens';
 import type { Decision, FollowUp, Snapshot } from './teamState';
-import { SNAPSHOT_SCHEMA, type SnapshotBudget, type SnapshotFile, type SnapshotGoal, type SnapshotPr, type SnapshotUsage } from './snapshotFile';
+import { SNAPSHOT_SCHEMA, type SnapshotBudget, type SnapshotFile, type SnapshotGoal, type SnapshotGoalSpec, type SnapshotPr, type SnapshotUsage } from './snapshotFile';
 
 /** `for` of a follow-up that waits on the user's answer or action, not on a member: the user's "Needs you" lists it. */
 export const FOR_USER = 'user';
@@ -74,7 +74,6 @@ const budgetOf = (team: Team): SnapshotBudget | undefined => {
 };
 
 const TITLE_MAX = 80;
-const CRITERION_MAX = 120;
 const cut = (text: string, max: number): string => {
   const one = text.replace(/\s+/g, ' ').trim();
   if (one.length <= max) return one;
@@ -85,6 +84,18 @@ const cut = (text: string, max: number): string => {
 
 /** A short title from a goal's text: without a leading `G6:`, up to its first sentence, cut to 80 characters. */
 export const goalTitle = (text: string): string => cut(text.replace(/^\s*G\d+\s*[:.\u2014-]\s*/i, '').split(/(?<=[.!?])\s|\n/)[0] ?? text, TITLE_MAX);
+
+const specOf = (s: ParsedSpec): SnapshotGoalSpec => ({
+  ...(s.directive ? { directive: s.directive } : {}),
+  ...(s.why.length ? { why: s.why } : {}),
+  ...(s.outcome ? { outcome: s.outcome } : {}),
+  ...(s.signal ? { signal: s.signal } : {}),
+  ...(s.nonGoals.length ? { not: s.nonGoals } : {}),
+  ...(s.assumed ? { assumed: s.assumed } : {}),
+  ...(s.horizon ? { horizon: s.horizon } : {}),
+  ...(s.review ? { review: s.review } : {}),
+  ...(s.alternatives.length ? { alternatives: s.alternatives } : {}),
+});
 
 const goalOf = (team: Team, goal: ProjectItem): SnapshotGoal => {
   const project = team.project!;
@@ -99,7 +110,12 @@ const goalOf = (team: Team, goal: ProjectItem): SnapshotGoal => {
     ...(goal.status === 'done' && goal.doneAt ? { doneAt: goal.doneAt } : {}),
     ...(spec ? { specVersion: spec.version } : {}),
     ...(state === 'proposed' || state === 'approved' ? { specState: state } : {}),
-    criteria: (parsed?.criteria ?? []).map(c => ({ id: c.id, ...(c.check ? { kind: c.check } : {}), by: c.by, text: cut(c.text, CRITERION_MAX) })),
+    criteria: (parsed?.criteria ?? []).map(c => ({ id: c.id, ...(c.check ? { kind: c.check } : {}), by: c.by, text: c.text, ...(c.how ? { how: c.how } : {}), ...(c.quote ? { quote: c.quote } : {}) })),
+    ...(parsed ? { spec: specOf(parsed) } : {}),
+    questions: (goalFileOf(project, goal.id)?.questions ?? []).map(q => ({
+      id: q.id, key: q.key, text: q.text, proposed: q.proposed, status: q.status,
+      ...(q.status === 'answered' && q.answer && !q.forgotten ? { answer: q.answer } : {}),
+    })),
   };
 };
 

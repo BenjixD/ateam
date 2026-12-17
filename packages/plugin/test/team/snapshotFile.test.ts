@@ -25,12 +25,16 @@ const DOC = join(__dirname, '../../../../docs/snapshot.md');
 
 const SPEC = [
   'Spec G1 v2 (approved; C2 user)',
-  'Directive: "Show me goals". Outcome: a Goals section. Signal: open the sidebar.',
+  'Directive: "Show me goals', '', 'and a popup for each" then: "in the dialog"',
+  'Why: see the team without asking -> know what it aims at.',
+  'Outcome: a Goals section. Signal: open the sidebar.',
   'Criteria:',
   'C1 [signal; approved] the snapshot lists the goals with a status; how: the drift test.',
   'C2 [human; user "a list of goals"] a Goals section lists them, and a click expands one to its criteria with a very long sentence that goes on and on past the cap of one hundred and twenty characters.',
   'C3 [grader | draft] only this team.',
   'C4 the sidebar reads goals from snapshot.json only.',
+  'Not: no goal editing; no PROJECT.md parsing. Horizon: ongoing. Review: PRs. Alternatives: (a) a dropdown; (b) a tab.',
+  'Assumed: a goal stays on record when done.',
 ].join('\n');
 const tokens = { input: 5000, output: 80000, reasoning: 10, cacheRead: 1_100_000, cacheWrite: 40_000, cost: 3.2 };
 
@@ -58,7 +62,7 @@ beforeEach(() => {
         questions: [
           { id: 'Q1', key: 'other', qid: 'other:a', text: 'Can a failed run lose work?', proposed: 'No', cost: 'high', needAt: 'T-12', status: 'asked', createdAt: '2026-12-17T08:00:00.000Z' },
           { id: 'Q2', key: 'other', qid: 'other:b', text: 'Who uses it?', proposed: 'Us', cost: 'low', status: 'open', createdAt: '2026-12-17T08:00:00.000Z' },
-          { id: 'Q3', key: 'other', qid: 'other:c', text: 'Settled', proposed: 'x', cost: 'low', status: 'answered', createdAt: '2026-12-17T08:00:00.000Z' },
+          { id: 'Q3', key: 'other', qid: 'other:c', text: 'Settled', proposed: 'x', cost: 'low', status: 'answered', answer: 'x it is', createdAt: '2026-12-17T08:00:00.000Z' },
         ],
       },
     },
@@ -195,21 +199,52 @@ describe('snapshot.json: what it holds', () => {
     expect(goals[0]).toMatchObject({ id: 'G1', title: 'Ship the sidebar.', specVersion: 2, specState: 'approved' });
     expect(goals[0].doneAt).toBeUndefined();
     expect(goals[0].criteria.map(c => [c.id, c.kind, c.by])).toEqual([['C1', 'signal', 'approved'], ['C2', 'human', 'user'], ['C3', 'grader', 'draft']]);
-    expect(goals[0].criteria[0].text).toBe('the snapshot lists the goals with a status');
-    expect(goals[0].criteria[1].text.length).toBeLessThanOrEqual(120);
-    expect(goals[0].criteria[1].text.endsWith('…')).toBe(true);
-    expect(goals[1]).toEqual({ id: 'G2', text: 'Later', title: 'Later', status: 'active', criteria: [] });
+    expect(goals[0].criteria[0]).toEqual({ id: 'C1', kind: 'signal', by: 'approved', text: 'the snapshot lists the goals with a status', how: 'the drift test' });
+    expect(goals[0].criteria[1].text).toMatch(/^a Goals section lists them, .* one hundred and twenty characters$/);
+    expect(goals[0].criteria[1].quote).toBe('a list of goals');
+    expect(goals[1]).toEqual({ id: 'G2', text: 'Later', title: 'Later', status: 'active', criteria: [], questions: [] });
     expect(goals[2]).toMatchObject({ id: 'G3', title: 'Old clean-up of the panes, finished last week.', status: 'done', doneAt: '2026-12-16T10:00:00.000Z', criteria: [] });
+    expect(goals[2].spec).toBeUndefined();
   });
 
-  test('goals: the real spec of G6 (a directive of several messages, 7 criteria) gives its 7 criteria, version and state (C6)', async () => {
+  test('goals: the spec\'s sections and the question queue are there for the goal\'s dialog (C6)', async () => {
+    const [g1] = (await build()).goals;
+    expect(g1!.spec).toEqual({
+      directive: '"Show me goals\n\nand a popup for each" then: "in the dialog"',
+      why: ['see the team without asking', 'know what it aims at'],
+      outcome: 'a Goals section',
+      signal: 'open the sidebar',
+      not: ['no goal editing', 'no PROJECT.md parsing'],
+      horizon: 'ongoing',
+      review: 'PRs',
+      alternatives: ['(a) a dropdown', '(b) a tab'],
+      assumed: 'a goal stays on record when done',
+    });
+    expect(g1!.questions.map(q => `${q.id} ${q.status}${q.answer ? ` ${q.answer}` : ''}`)).toEqual(['Q1 asked', 'Q2 open', 'Q3 answered x it is']);
+    expect(g1!.questions[0]).toEqual({ id: 'Q1', key: 'other', text: 'Can a failed run lose work?', proposed: 'No', status: 'asked' });
+  });
+
+  test('goals: the real spec of G6 (v7: a directive of several messages with blank lines, 7 criteria) is whole in the snapshot, which stays small (C6)', async () => {
     const team = h.team();
+    const text = readFileSync(join(__dirname, '../fixtures/specs/G6-sidebar-v7.txt'), 'utf8');
     team.project!.goals[0] = { id: 'G6', text: 'G6: an agent-teams sidebar' };
-    team.project!.goalFiles = { G6: { spec: { text: readFileSync(join(__dirname, '../fixtures/specs/G6-sidebar-v6.txt'), 'utf8'), version: 6, updatedAt: '2026-12-17T08:00:00.000Z', log: [] }, questions: [] } };
+    team.project!.goalFiles = { G6: { spec: { text, version: 7, updatedAt: '2026-12-17T08:00:00.000Z', log: [] }, questions: [{ id: 'Q1', key: 'scale', qid: 'scale', text: 'How big?', proposed: 'small', cost: 'low', status: 'answered', answer: 'small', createdAt: '2026-12-17T08:00:00.000Z' }] } };
     h.store.save(team);
     const g6 = (await build()).goals[0]!;
-    expect(g6).toMatchObject({ id: 'G6', specVersion: 6, specState: 'approved' });
+    expect(g6).toMatchObject({ id: 'G6', specVersion: 7, specState: 'approved' });
     expect(g6.criteria.map(c => `${c.id} ${c.kind}/${c.by}`)).toEqual(['C1 human/user', 'C2 human/user', 'C3 grader/approved', 'C4 grader/approved', 'C5 grader/approved', 'C6 human/user', 'C7 human/user']);
+    const directive = g6.spec!.directive!;
+    expect(directive).toContain('I wonder if its possible to augment it');
+    expect(directive).toContain('"D1: Team approved: feature-team with researcher starting now"');
+    expect(directive).toContain('"itd be great if we have a list of "goals" as well in the sidebar.');
+    expect(directive).toContain('instead of a dropdown for goals, can I click on each goal and it opens like a popup window in opencode that fully describes the goal?');
+    expect(directive.length).toBeLessThan(4000);
+    expect(g6.spec).toMatchObject({ horizon: 'ongoing', review: expect.stringMatching(/^PRs, approved by both reviewers/), assumed: expect.stringMatching(/^the OpenCode TUI plugin API offers a dialog/) });
+    expect(g6.spec!.why).toHaveLength(3);
+    expect(g6.spec!.not![0]).toBe('no posting outside the team');
+    expect(g6.criteria[5]).toMatchObject({ quote: expect.stringMatching(/^click on each goal and it opens like a popup window/), how: 'render test of the dialog, then the user\'s look' });
+    expect(g6.questions).toEqual([{ id: 'Q1', key: 'scale', text: 'How big?', proposed: 'small', status: 'answered', answer: 'small' }]);
+    expect(JSON.stringify(g6).length).toBeLessThan(9000);
   });
 
   test('the questions of a done goal do not wait on the user, and its budget is not the budget', async () => {

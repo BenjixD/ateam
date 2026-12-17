@@ -26,6 +26,8 @@ export interface ParsedSpec {
   goal: string;
   version: number;
   status?: string;
+  /** The directive as the spec has it: the user's whole words, every message of it. */
+  directive?: string;
   directives: string[];
   why: string[];
   outcome?: string;
@@ -34,6 +36,7 @@ export interface ParsedSpec {
   nonGoals: string[];
   horizon?: string;
   review?: string;
+  assumed?: string;
   alternatives: string[];
   questions: ParsedQuestion[];
   /** Only the directive and the signal, no criteria: the one-line form used after two specs got no reaction. */
@@ -50,7 +53,7 @@ export function hedgeWords(text: string): string[] {
 
 const STATUSES = ['proposed', 'approved', 'met', 'dropped'];
 const HEADER = /^[\s>*-]*(?:#{1,6}\s*)?\**\s*Spec\s+(G\d+)\s+v(\d+)\s*\**\s*[([]?\s*(proposed|approved|met|dropped)?\s*[)\]]?/i;
-const LABELS = 'Directives?|Why|Outcome|Signal|Criteria|Not|Horizon|Review|Alternatives|Questions';
+const LABELS = 'Directives?|Why|Outcome|Signal|Criteria|Not|Horizon|Review|Alternatives|Assumed|Questions';
 /** A quote may wrap over lines (the directive is the user's whole message) but not over a blank line: a section ends there. */
 const QUOTE = /"(?:[^"\n]|\n(?!\s*\n))*"|\u201c(?:[^\u201d\n]|\n(?!\s*\n))*\u201d/g;
 
@@ -207,6 +210,7 @@ export function parseSpec(section: { header: RegExpMatchArray; body: string }): 
     goal: header[1]!.toUpperCase(),
     version: Number(header[2]),
     ...(status ? { status } : {}),
+    ...(directiveText.trim() ? { directive: directiveText.trim() } : {}),
     directives: directiveQuotes.length ? directiveQuotes : directiveText ? [trimEnd(directiveText)] : [],
     why: split(f.get('why') ?? '', /\s*(?:->|\u2192)\s*/),
     ...(get('outcome') ? { outcome: get('outcome')! } : {}),
@@ -215,6 +219,7 @@ export function parseSpec(section: { header: RegExpMatchArray; body: string }): 
     nonGoals: split(f.get('not') ?? '', /;/),
     ...(get('horizon') ? { horizon: get('horizon')! } : {}),
     ...(get('review') ? { review: get('review')! } : {}),
+    ...(get('assumed') ? { assumed: get('assumed')! } : {}),
     alternatives: split(f.get('alternatives') ?? '', /;/),
     questions: parseQuestions(f.get('questions') ?? ''),
     oneLine: criteria.length === 0 && directiveText !== '' && signal !== undefined,
