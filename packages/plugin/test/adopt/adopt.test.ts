@@ -408,6 +408,41 @@ describe('attach', () => {
     expect(paseo.agents.get('ag_1')!.archived).toBe(false);
   });
 
+  test('recovery that fails before it wrote team.json writes nothing back: an update committed meanwhile survives', async () => {
+    const paseo = await closedWithBrokenBridge();
+    const other = new TeamStore((store as unknown as { dir: string }).dir);
+    paseo.metadataError = 'metadata refused';
+    const refuse = paseo.setMetadata.bind(paseo);
+    paseo.setMetadata = async (...args: Parameters<typeof refuse>) => {
+      other.update(ID, t => { t.description = 'committed during recovery'; t.project = { goals: [{ id: 'G1', text: 'Kept' }], outcomes: [], changes: [] }; });
+      return refuse(...args);
+    };
+    await expect(recovering(paseo)).rejects.toThrow(/metadata refused.*ag_1 is active again and team.json is as it was/s);
+    expect(teamOf(store, ID)).toMatchObject({ description: 'committed during recovery', project: { goals: [{ id: 'G1', text: 'Kept' }] } });
+  });
+
+  test('recovery that fails after it wrote team.json puts back only what attach wrote: the project, members and other updates committed meanwhile stay', async () => {
+    const paseo = await closedWithBrokenBridge();
+    const other = new TeamStore((store as unknown as { dir: string }).dir);
+    const orchestratorBefore = structuredClone(teamOf(store, ID)!.orchestrator);
+    const write = store.upsert.bind(store);
+    store.upsert = ((...args: Parameters<typeof write>) => {
+      const written = write(...args);
+      other.update(ID, t => {
+        t.description = 'committed after the write';
+        t.project = { goals: [{ id: 'G1', text: 'Kept' }], outcomes: [], changes: [] };
+        t.members.push({ label: 'coder-1', serverId: 'srv_test', agentId: 'w1', provider: 'opencode', addedAt: 'now' } as never);
+        t.orchestrator = { ...t.orchestrator!, agentId: 'ag_other', adoptedAt: 'changed by attach' };
+      });
+      throw new Error('disk full after the write');
+    }) as typeof store.upsert;
+    await expect(recovering(paseo)).rejects.toThrow(/disk full after the write.*team.json is as it was, apart from what was written to it since/s);
+    const now = teamOf(store, ID)!;
+    expect(now.orchestrator).toEqual(orchestratorBefore);
+    expect(now).toMatchObject({ description: 'committed after the write', project: { goals: [{ id: 'G1', text: 'Kept' }] } });
+    expect(now.members.map(m => m.label).sort()).toEqual(['coder-1', 'orchestrator']);
+  });
+
   test('an import that returns a different agent whose setup fails is archived, the old record is active again and team.json names it', async () => {
     const paseo = await closedWithBrokenBridge();
     const before = recordBefore();

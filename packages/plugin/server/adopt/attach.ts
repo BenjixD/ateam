@@ -6,6 +6,7 @@ import { safeMessage } from '../shared/redact';
 import { teamIdForSession } from './ids';
 import { waitIdle } from './activate';
 import { explainImportError } from './adopt';
+import { ORCHESTRATOR_LABEL } from '../shared';
 import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from './paseo';
 import type { SessionReader } from './session';
 import { adoptLabels, adoptMetadata, type AdoptedTeam, readRequest, teamOf } from './state';
@@ -64,6 +65,8 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
     let action: AttachOutcome['action'] = 'none';
     let current: AdoptedTeam = team;
     let reopened = true;
+    // Set just before attach writes team.json: until then there is nothing of attach's own to put back.
+    let writing = false;
 
     if (agent && !agent.archived && agent.provider !== ADOPT_PROVIDER) throw new Error(`session ${sessionId} is the Paseo agent ${agent.id} on provider ${agent.provider}: not this team's orchestrator, left as it is.`);
     if (agent && !agent.archived && agent.id !== team.orchestrator.agentId) throw new Error(`session ${sessionId} is the Paseo agent ${agent.id}, but team.json names ${team.orchestrator.agentId}: left as it is. Archive the one that should not be the orchestrator.`);
@@ -82,15 +85,17 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
       const boundarySeq = await paseo.timelineSeq(restored.id);
       await paseo.setMetadata(restored.id, adoptMetadata(team.id));
       if (restored.workspaceId) await paseo.setWorkspaceMetadata(restored.workspaceId, { team: { id: team.id } });
+      writing = true;
       current = writeTeam(deps, { teamId: team.id, request: requestOf(store, team, sessionId), agent: restored, serverId, boundarySeq, previous: team });
       action = team.orchestrator!.agentId === restored.id ? 'restored' : 'imported';
       return restored;
     };
 
     // Archive, then import again, which binds the session from scratch. If that fails the team is put back as it was: the archived
-    // record is imported again (the same operation), and team.json is rewritten from the copy taken before.
+    // record is imported again (the same operation), and the fields attach wrote in team.json are put back from the copy taken before (nothing else in it is touched).
     const recover = async (old: AgentInfo, reloadError: unknown): Promise<AgentInfo> => {
       const before = structuredClone(team);
+      writing = false;
       const reload = `reload failed (${safeMessage(reloadError)})`;
       try {
         await paseo.archive(old.id);
@@ -101,7 +106,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
       try {
         return await restore({ ...old, archived: true }, imported);
       } catch (restoreError) {
-        store.save(before);
+        const teamJson = rollBackTeam(store, before, writing);
         // Roll back the Paseo side: no record but the old one may stay active. An import that made another agent is archived, then the
         // old record is asked for once more; only an answer that is the old agent counts as put back.
         const left: string[] = [];
@@ -119,8 +124,8 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
           }
         }
         const outcome = back && !left.length
-          ? `${old.id} is active again and team.json is as it was`
-          : `recovery is only partial: team.json is as it was, but ${back ? `${old.id} is active again` : `${old.id} stays archived`}${why ? ` (${why})` : ''}${left.length ? `, and these agents could not be archived: ${left.join(', ')}` : ''}. Run \`agent-teams team attach\` to repair it`;
+          ? `${old.id} is active again and team.json ${teamJson}`
+          : `recovery is only partial: team.json ${teamJson}, but ${back ? `${old.id} is active again` : `${old.id} stays archived`}${why ? ` (${why})` : ''}${left.length ? `, and these agents could not be archived: ${left.join(', ')}` : ''}. Run \`agent-teams team attach\` to repair it`;
         throw new Error(`the orchestrator ${old.id} is ${old.status} and could not be reopened: ${reload}; restoring it failed too (${safeMessage(restoreError)}); ${outcome}. If the bridge cannot bind, the opencode server may still hold an old Paseo tool definition: see "Recovery" in the README.`);
       }
     };
@@ -164,4 +169,27 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
 
 function requestOf(store: TeamStore, team: AdoptedTeam, sessionId: string) {
   return readRequest(store, team.id) ?? { sessionId, directory: team.directory, name: team.name, createdAt: team.createdAt };
+}
+
+/**
+ * Puts back what attach itself changed in team.json (the team's name, workspace, directory, server, ended mark, orchestrator and its
+ * roster entry), read from the record as it is now under the team's lock: whatever else was written since the copy was taken (the
+ * project, members, health, panes) stays. Returns how team.json is described in the error. Nothing is written when attach had not
+ * started to write it.
+ */
+export function rollBackTeam(store: TeamStore, before: AdoptedTeam, writing: boolean): string {
+  if (!writing) return 'is as it was';
+  store.update(before.id, now => {
+    now.name = before.name;
+    now.workspaceId = before.workspaceId;
+    now.directory = before.directory;
+    now.serverId = before.serverId;
+    if (before.endedAt === undefined) delete now.endedAt; else now.endedAt = before.endedAt;
+    if (before.orchestrator) now.orchestrator = structuredClone(before.orchestrator); else delete now.orchestrator;
+    const was = before.members.find(m => m.label === ORCHESTRATOR_LABEL);
+    const others = now.members.filter(m => m.label !== ORCHESTRATOR_LABEL);
+    if (was) others.splice(Math.min(before.members.indexOf(was), others.length), 0, structuredClone(was));
+    now.members = others;
+  });
+  return 'is as it was, apart from what was written to it since';
 }
