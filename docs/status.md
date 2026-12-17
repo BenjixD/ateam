@@ -23,7 +23,7 @@ Where the move from iterm-mcp orchestration to agent-teams on Paseo stands, and 
 | 13 `autostart install`, `uninstall` and `status` (launchd), and the README setup guide | #17, #18 |
 | 14 Resume restores the bound `task_update`; a member Paseo re-archives during resume is not counted as back | #19 |
 | 15 Glossary (`docs/glossary.md`); the project record (`project_update`, `PROJECT.md`) and the brief check; the renames (`[permission]`, `provider:`, team, task update, `label`, `retire: auto`, permission policy, replace and resume, policy class) | #34, #35 |
-| 16 `launch_member` continues an existing branch (`branch`), fetched from `origin` when it is not local | this branch |
+| 16 `launch_member` continues an existing branch (`branch`), fetched from `origin` when it is not local | #36 |
 
 Results: `docs/results/baseline-v1.2.6-2026-12-14.md` (routing 178/180, guess-game 5/12 under heavy load), `docs/results/routing-agent-teams-2026-12-15.md` (Claude 90/90, opencode 90/90, Codex 24/30).
 
