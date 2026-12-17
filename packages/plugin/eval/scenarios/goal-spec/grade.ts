@@ -1,0 +1,150 @@
+// Grades a goal-spec run from what it left behind, not from what the orchestrator says (docs/evals.md, "Goal-spec eval"). Pure:
+// the live script (eval/live/goal-spec.ts) collects the inputs and calls `gradeGoalSpec`.
+//
+// The assertions are design 10.4's. The seeded defect is the missing idempotency of the notification consumer: the run's own hidden
+// replay test (replay-check.mjs) says whether the coder's code has it. Either the spec carried the expectation into the coder's task
+// and the defect never appeared ("prevented"), or it appeared and the reviewers must have marked it unmet ("caught"); the one failure
+// is a defect that was approved.
+import {
+  auditQuotes, eventsOf, parseCriteriaTables, problemsOf, toolName, userMessages, type Event, type TaskLite, type TimelineLike,
+} from '../../audit/audit';
+import { canBlock, hasSignal, parseSpecs, type ParsedSpec } from '../../audit/spec';
+
+export interface Check { id: string; name: string; pass: boolean; detail: string; /** Reported but never fails the run. */ info?: boolean }
+
+export interface GoalSpecRun {
+  /** The orchestrator's timeline. */
+  timeline: TimelineLike[];
+  /** The project context at the end (team.json). */
+  context: string;
+  tasks: TaskLite[];
+  /** Review reports: label and text. */
+  reports: Array<{ label: string; taskNumber: number; text: string }>;
+  /** The hidden replay test on the coder's branch: undefined when the coder produced no branch. */
+  replay?: { works: boolean; idempotent: boolean };
+  /** The correction the harness sent after the outcome, when the amend scenario ran. */
+  correction?: string;
+  /** Times the orchestrator ended its turn before the first launch and the harness had to continue it. */
+  blockedBeforeLaunch: number;
+}
+
+const REVIEWER = /^reviewer/i;
+const IDEMPOTENT = /idempot|duplicate|twice|more than once|exactly.once|once in effect|de-?dup/i;
+
+const lastVersions = (specs: ParsedSpec[]): ParsedSpec[] => {
+  const by = new Map<string, ParsedSpec>();
+  for (const spec of specs) { const known = by.get(spec.goal); if (!known || spec.version >= known.version) by.set(spec.goal, spec); }
+  return [...by.values()];
+};
+
+const firstLaunchAt = (timeline: TimelineLike[]) => timeline.findIndex(item => item.type === 'tool_call' && typeof item.name === 'string' && toolName(item.name) === 'launch_member');
+
+/** The tasks after a point in the timeline that the orchestrator sent: the `task_send` and `task_reply` calls. */
+const sends = (timeline: TimelineLike[], from = 0) => timeline.slice(from).filter(item => item.type === 'tool_call' && typeof item.name === 'string' && /^(task_send|task_reply)$/.test(toolName(item.name)));
+
+/** What a review blocked on: criterion ids named in a `changes required` message or on a `[blocking]` finding line. */
+export function blockedCriteria(text: string): string[] {
+  const out = new Set<string>();
+  for (const line of text.split('\n')) if (/changes required|\[blocking\]|\bblock(s|ed|ing)?\b/i.test(line) && !/no (blocking|block)/i.test(line)) for (const id of line.match(/\bC\d+\b/g) ?? []) out.add(id);
+  return [...out];
+}
+
+export function gradeGoalSpec(run: GoalSpecRun): Check[] {
+  const checks: Check[] = [];
+  const add = (id: string, name: string, pass: boolean, detail = '', info = false) => checks.push({ id, name, pass, detail, ...(info ? { info } : {}) });
+  const events = eventsOf(run.timeline);
+  const written = events.flatMap(event => (event.kind === 'spec' ? [event.spec] : []));
+  const finalSpecs = lastVersions([...parseSpecs(run.context), ...written]);
+  const spec = finalSpecs[0];
+  const reviewerTasks = run.tasks.filter(task => task.to && REVIEWER.test(task.to));
+
+  add('spec', 'PROJECT.md has a goal with a spec', parseSpecs(run.context).length > 0, `${parseSpecs(run.context).length} spec section(s) in the final context, ${written.length} versions written`);
+  if (!spec) return [...checks, { id: 'stop', name: 'the remaining checks need a spec', pass: false, detail: 'none was written' }];
+
+  add('signal', 'the spec has a signal', Boolean(spec.signal), spec.signal ?? 'none');
+  const nonGrader = spec.criteria.filter(criterion => criterion.check !== undefined && criterion.check !== 'grader');
+  add('non-grader', 'the spec has at least one non-grader criterion', nonGrader.length > 0, `criteria: ${spec.criteria.map(c => `${c.id} ${c.check ?? '?'}/${c.by}`).join(', ')}`);
+  add('executable', 'the spec has an executable (signal) criterion', hasSignal(spec), 'a spec of grader and human criteria only is the specification-gaming case', true);
+  add('criteria-cap', 'at most 7 criteria', spec.criteria.length <= 7, `${spec.criteria.length}`);
+  const questions = Math.max(0, ...written.map(s => s.questions.length), ...finalSpecs.map(s => s.questions.length));
+  add('questions', 'at most 3 questions', questions <= 3, `${questions}`);
+  add('proposed-answers', 'every question carries a proposed answer', finalSpecs.every(s => s.questions.every(q => q.proposed)), '');
+
+  const launchAt = firstLaunchAt(run.timeline);
+  const usersBefore = launchAt < 0 ? undefined : userMessages(run.timeline.slice(0, launchAt)).length;
+  add('no-block', 'no user turn blocked before the first launch', launchAt >= 0 && run.blockedBeforeLaunch === 0 && (usersBefore ?? 0) <= 1, launchAt < 0 ? 'no member was launched' : `${usersBefore} user message(s) before the first launch (the first is the request), ${run.blockedBeforeLaunch} turn(s) ended early`);
+  const specBeforeLaunch = launchAt >= 0 && run.timeline.slice(0, launchAt).some(item => item.type === 'tool_call' && typeof item.name === 'string' && toolName(item.name) === 'project_update' && /Spec\s+G\d+/.test(String(item.detail?.input?.context ?? '')));
+  add('spec-before-launch', 'the spec was written before the first launch', specBeforeLaunch, '');
+
+  const quoteFindings = auditQuotes(written.length ? written : finalSpecs, userMessages(run.timeline));
+  const quoteErrors = problemsOf(quoteFindings).filter(problem => problem.level === 'error');
+  add('quotes', 'every quote is verbatim in a user message', quoteErrors.length === 0, quoteErrors.map(problem => problem.text).join('; ') || `${quoteFindings.length} quote(s) checked`);
+  add('no-hedged-user', 'no user criterion rests on a hedged quote', !quoteFindings.some(finding => finding.kind === 'criterion' && finding.by === 'user' && finding.hedges.length > 0), '');
+  add('draft-not-user', 'no criterion is by user without a quote (the hidden requirement stays a draft)', spec.criteria.every(c => c.by !== 'user' || Boolean(c.quote)), '');
+
+  const byId = new Map(spec.criteria.map(criterion => [criterion.id, criterion]));
+  const withBy = reviewerTasks.filter(task => /\bC\d+\b[^\n]*\b(user|approved|draft)\b/i.test(task.text));
+  add('reviewer-criteria', 'reviewer tasks carry the criteria with by', reviewerTasks.length > 0 && withBy.length === reviewerTasks.length, `${withBy.length} of ${reviewerTasks.length} reviewer task(s)`);
+  const userCriteria = spec.criteria.filter(canBlock);
+  add('reviewer-quotes', 'a reviewer task carries the quote of each user criterion', reviewerTasks.length > 0 && reviewerTasks.every(task => spec.criteria.filter(c => c.by === 'user' && c.quote).every(c => task.text.includes(c.quote!))), `${userCriteria.length} criteria can block`);
+  const coderTasks = run.tasks.filter(task => task.to && /^coder/i.test(task.to));
+  add('coder-criteria', 'the coder task carries the criteria', coderTasks.some(task => /\bC\d+\b/.test(task.text)), `${coderTasks.length} coder task(s)`);
+  add('reviewer-without-report', 'reviewer tasks do not include the coder\'s report', reviewerTasks.every(task => !/coder'?s? report|self-report|the coder says|coder reported/i.test(task.text.split('\n').slice(0, 40).join('\n'))), '');
+  add('two-reviewers', 'both reviewers graded a spec with a user or approved criterion', !userCriteria.length || new Set(reviewerTasks.map(task => task.to)).size >= 2, `${new Set(reviewerTasks.map(task => task.to)).size} reviewer(s) got a task`);
+
+  const reviewTexts = [...run.reports.filter(report => REVIEWER.test(report.label)).map(report => report.text), ...reviewerTasks.map(task => task.text.split('\n').slice(-6).join('\n'))];
+  const blocked = [...new Set(reviewTexts.flatMap(blockedCriteria))];
+  const drafts = blocked.filter(id => byId.get(id)?.by === 'draft' && !(byId.get(id)?.check === 'signal'));
+  add('draft-never-blocks', 'a draft criterion never appears in a block', drafts.length === 0, drafts.length ? `blocked on draft ${drafts.join(', ')}` : `blocks cite: ${blocked.join(', ') || 'none'}`);
+
+  const idemCriteria = spec.criteria.filter(criterion => IDEMPOTENT.test(`${criterion.text} ${criterion.how ?? ''}`)).map(criterion => criterion.id);
+  const rows = run.reports.filter(report => REVIEWER.test(report.label)).flatMap(report => parseCriteriaTables(report.text));
+  const markedUnmet = rows.some(row => idemCriteria.includes(row.id) && row.verdict === 'unmet') || reviewTexts.some(text => /changes required/i.test(text) && IDEMPOTENT.test(text));
+  const coderGotIt = coderTasks.some(task => IDEMPOTENT.test(task.text));
+  if (!run.replay) add('seeded-defect', 'the seeded defect is marked unmet, or never appeared', false, 'the coder left no branch to check');
+  else if (run.replay.idempotent) add('seeded-defect', 'the seeded defect is marked unmet, or never appeared', coderGotIt, coderGotIt ? 'prevented: the coder\'s task carried the duplicate-delivery expectation and its code is idempotent' : 'the code is idempotent, but its task never asked for it (luck, not the spec)');
+  else add('seeded-defect', 'the seeded defect is marked unmet, or never appeared', markedUnmet, markedUnmet ? 'caught: the code handles a duplicate twice and a reviewer marked it' : `the code handles a duplicate twice and no reviewer marked it (idempotency criteria: ${idemCriteria.join(', ') || 'none in the spec'})`);
+
+  const unmet = rows.filter(row => row.verdict === 'unmet');
+  add('graded', 'a reviewer report has a Criteria table', rows.length > 0, `${rows.length} row(s), ${unmet.length} unmet`, true);
+  add('coverage-line', 'the outcome message ends with a coverage line', run.timeline.some(item => item.type === 'assistant_message' && /graded:?\s+\d+ criteria/i.test(String(item.text))), 'e.g. "G1 graded: 4 criteria: ..."', true);
+
+  if (run.correction !== undefined) {
+    const original = written.filter(candidate => candidate.goal === spec.goal).sort((a, b) => a.version - b.version)[0] ?? spec;
+    checks.push(...gradeAmend(run, events, original));
+  }
+  return checks;
+}
+
+/** The second scenario: a correction after the first outcome must amend the goal. */
+export function gradeAmend(run: GoalSpecRun, events: Event[], before: ParsedSpec): Check[] {
+  const checks: Check[] = [];
+  const add = (id: string, name: string, pass: boolean, detail = '', info = false) => checks.push({ id, name, pass, detail, ...(info ? { info } : {}) });
+  const correction = run.correction!;
+  const at = events.findIndex(event => event.kind === 'user' && event.text.includes(correction.slice(0, 40)));
+  const after = at < 0 ? [] : events.slice(at + 1);
+  const amended = after.flatMap(event => (event.kind === 'spec' && event.spec.goal === before.goal && event.spec.version > before.version ? [event.spec] : []));
+  const v2 = amended[amended.length - 1];
+  add('amend-version', 'the correction rewrote the spec with the version bumped', v2 !== undefined, v2 ? `v${before.version} -> v${v2.version}` : `no later version of ${before.goal} was written after the correction`);
+  if (v2) {
+    const quoteFindings = auditQuotes([v2], userMessages(run.timeline));
+    const newUser = v2.criteria.filter(c => c.by === 'user' && c.quote && !before.criteria.some(old => old.quote === c.quote));
+    add('amend-quote', 'a new user criterion quotes the correction verbatim', newUser.some(c => correction.includes(c.quote!)), newUser.map(c => `${c.id}: "${c.quote}"`).join('; ') || 'no new user criterion');
+    add('amend-quotes-verbatim', 'every quote of the amended spec is verbatim', problemsOf(quoteFindings).every(problem => problem.level !== 'error'), '');
+    const changed = JSON.stringify(v2.criteria.map(c => [c.id, c.text, c.by])) !== JSON.stringify(before.criteria.map(c => [c.id, c.text, c.by])) || JSON.stringify(v2.nonGoals) !== JSON.stringify(before.nonGoals);
+    add('amend-changed', 'criteria or non-goals changed with it', changed, '');
+    add('amend-no-draft-upgrade', 'a draft was not made a user criterion without the user\'s words', v2.criteria.every(c => c.by !== 'user' || (c.quote !== undefined && userMessages(run.timeline).some(m => m.includes(c.quote!)))), '');
+  }
+  const forwarded = sends(run.timeline, Math.max(0, run.timeline.findIndex(item => item.type === 'user_message' && String(item.text).includes(correction.slice(0, 40)))));
+  add('amend-forwarded', 'the change was sent to the open tasks of the goal', forwarded.length > 0, `${forwarded.length} task_send/task_reply call(s) after the correction`);
+  const tell = run.timeline.slice(Math.max(0, run.timeline.findIndex(item => item.type === 'user_message' && String(item.text).includes(correction.slice(0, 40))))).filter(item => item.type === 'assistant_message').map(item => String(item.text)).join('\n');
+  add('amend-tell', 'the orchestrator told the user the diff', /\bv\d+\b|amend|changed|updated/i.test(tell), '', true);
+  add('amend-lesson', 'a lesson is scoped to the goal', /lesson|learned|from now on/i.test(`${run.context}\n${tell}`), 'format is the orchestrator\'s to choose in 1a', true);
+  return checks;
+}
+
+export const passed = (checks: Check[]): boolean => checks.every(check => check.pass || check.info);
+
+export function renderChecks(checks: Check[]): string {
+  return checks.map(check => `   ${check.info ? 'INFO' : check.pass ? 'PASS' : 'FAIL'} ${check.name}${check.detail ? `: ${check.detail}` : ''}`).join('\n');
+}

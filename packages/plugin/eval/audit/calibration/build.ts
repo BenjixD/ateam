@@ -9,6 +9,9 @@ import { RUN_FILE, type Run } from './score';
 import { reviewTask } from './tasks';
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), 'fixture');
+
+/** The base of the fixture repo: the queue client, the effects and the audit consumer with its tests. The goal-spec eval starts from it. */
+export const baseFixture = (): string => join(FIXTURE, 'base');
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=calibration', '-c', 'user.email=calibration@example.com', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' });
 
 /** `<out>/repo`: `main` is the base, `pr-seeded` and `pr-clean` each one commit on top. `<out>/tasks/<arm>__<pr>.md`: the review task of each arm. */
