@@ -101,7 +101,7 @@ agent-teams aoo pause|resume [<team>]        # a paused team is not brought back
 agent-teams aoo disable <team>
 ```
 
-Stale sweeps skip always-on teams (`staleSweepCandidates`), and `agent-teams team end` asks first (`--yes` answers it; the `end_team` tool needs `confirmAlwaysOn`). The inbox is `~/.agent-teams/inbox.jsonl`, one JSON object per line (`at`, `team`, `title`, optional `kind` and `text`); `aoo` only reads it.
+Stale sweeps skip always-on teams (`staleSweepCandidates`), and `agent-teams team end` asks first (`--yes` answers it; the `end_team` tool needs `confirmAlwaysOn`). The inbox is `~/.agent-teams/inbox.jsonl`, one JSON object per line (`at`, `team`, `kind`, `title`, optional `text` and `url`); `aoo` only reads it.
 
 ### 4. Templates: the built-in ones and your own
 

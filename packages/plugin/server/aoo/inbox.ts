@@ -15,6 +15,8 @@ export interface InboxEntry {
   kind?: string;
   title: string;
   text?: string;
+  /** A link to what it is about (the PR). */
+  url?: string;
 }
 
 export const inboxFile = (env: NodeJS.ProcessEnv = process.env): string => join(agentTeamsHome(env), 'inbox.jsonl');
@@ -39,7 +41,7 @@ export function readInbox(file: string = inboxFile()): InboxEntry[] {
     const title = str(raw.title) ?? str(raw.text) ?? str(raw.message);
     if (!at || !Number.isFinite(Date.parse(at)) || !title) continue;
     const text = str(raw.text);
-    entries.push({ at, title, ...(str(raw.team) ? { team: str(raw.team)! } : {}), ...(str(raw.kind) ? { kind: str(raw.kind)! } : {}), ...(text && text !== title ? { text } : {}) });
+    entries.push({ at, title, ...(str(raw.team) ? { team: str(raw.team)! } : {}), ...(str(raw.kind) ? { kind: str(raw.kind)! } : {}), ...(text && text !== title ? { text } : {}), ...(str(raw.url) ? { url: str(raw.url)! } : {}) });
   }
   return entries;
 }

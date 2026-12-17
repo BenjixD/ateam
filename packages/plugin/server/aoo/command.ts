@@ -87,7 +87,7 @@ const stateOf = (team: Team, states: Map<string, string>): string => {
   return id ? states.get(id) ?? 'unknown' : 'no session';
 };
 
-export const entryLine = (entry: InboxEntry): string => `  ${day(entry.at)}${entry.kind ? ` [${entry.kind}]` : ''} ${entry.title}${entry.text ? `: ${entry.text}` : ''}`;
+export const entryLine = (entry: InboxEntry): string => `  ${day(entry.at)}${entry.kind ? ` [${entry.kind}]` : ''} ${entry.title}${entry.text ? `: ${entry.text}` : ''}${entry.url ? ` ${entry.url}` : ''}`;
 
 export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext): Promise<AooResult> {
   const store = ctx.store ?? new TeamStore(teamsDir(ctx.env));

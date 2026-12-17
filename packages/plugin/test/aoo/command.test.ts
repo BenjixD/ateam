@@ -110,7 +110,7 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
 describe('aoo attach (C2)', () => {
   test('prints the inbox first, then opens the team\'s own session; the second attach shows only what is new', async () => {
     inbox(
-      { at: '2026-12-17T08:00:00Z', team: 'pr', kind: 'pr', title: 'PR 12 needs your review', text: 'checks green' },
+      { at: '2026-12-17T08:00:00Z', team: 'pr', kind: 'pr', title: 'PR 12 needs your review', text: 'checks green', url: 'https://github.com/o/r/pull/12', read: false },
       { at: '2026-12-17T08:30:00Z', title: 'for everyone' },
       { at: '2026-12-17T08:40:00Z', team: 'slack', title: 'not mine' },
     );
@@ -119,7 +119,7 @@ describe('aoo attach (C2)', () => {
     expect(opened).toEqual(['ses_pr']);
     expect(order).toEqual(['print', 'open']);
     expect(printed.join('')).toContain('2 since the beginning');
-    expect(printed.join('')).toContain('PR 12 needs your review: checks green');
+    expect(printed.join('')).toContain('PR 12 needs your review: checks green https://github.com/o/r/pull/12');
     expect(printed.join('')).toContain('for everyone');
     expect(printed.join('')).not.toContain('not mine');
 
