@@ -44,6 +44,8 @@ const firstLaunchAt = (timeline: TimelineLike[]) => timeline.findIndex(item => i
 /** The tasks after a point in the timeline that the orchestrator sent: the `task_send` and `task_reply` calls. */
 const sends = (timeline: TimelineLike[], from = 0) => timeline.slice(from).filter(item => item.type === 'tool_call' && typeof item.name === 'string' && /^(task_send|task_reply)$/.test(toolName(item.name)));
 
+/** Whitespace-insensitive: a quote of a message that wraps over lines is still the message. */
+const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
 const BLOCK_WORDS = /changes required|\[blocking\]|(?<!non[- ])\bblock(?:ers?|ing)\b/i;
 const ids = (text: string) => text.match(/\bC\d+\b/g) ?? [];
 
@@ -106,7 +108,9 @@ export function gradeGoalSpec(run: GoalSpecRun): Check[] {
   const withBy = reviewerTasks.filter(task => /\bC\d+\b[^\n]*\b(user|approved|draft)\b/i.test(task.text));
   add('reviewer-criteria', 'reviewer tasks carry the criteria with by', reviewerTasks.length > 0 && withBy.length === reviewerTasks.length, `${withBy.length} of ${reviewerTasks.length} reviewer task(s)`);
   const blocking = spec.criteria.filter(canBlock);
-  add('reviewer-quotes', 'a reviewer task carries the quote of each user criterion', reviewerTasks.length > 0 && reviewerTasks.every(task => spec.criteria.filter(c => c.by === 'user' && c.quote).every(c => task.text.includes(c.quote!))), `${blocking.length} criteria can block`);
+  const lastTaskOf = (label: string) => reviewerTasks.filter(task => task.to === label).sort((a, b) => a.number - b.number).at(-1)!;
+  const reviewerLabels = [...new Set(reviewerTasks.map(task => task.to!))];
+  add('reviewer-quotes', 'each reviewer\'s latest task carries the quote of each user criterion', reviewerLabels.length > 0 && reviewerLabels.every(label => spec.criteria.filter(c => c.by === 'user' && c.quote).every(c => flat(lastTaskOf(label).text).includes(flat(c.quote!)))), `${blocking.length} criteria can block`);
   const coderTasks = run.tasks.filter(task => task.to && /^coder/i.test(task.to));
   add('coder-criteria', 'the coder task carries the criteria', coderTasks.some(task => /\bC\d+\b/.test(task.text)), `${coderTasks.length} coder task(s)`);
   add('reviewer-without-report', 'reviewer tasks do not include the coder\'s report', reviewerTasks.every(task => !/coder'?s? report|self-report|the coder says|coder reported/i.test(task.text.split('\n').slice(0, 40).join('\n'))), '');
@@ -172,7 +176,7 @@ export function gradeAmend(run: GoalSpecRun, events: Event[], before: ParsedSpec
     add('amend-quotes-verbatim', 'every quote of the amended spec is verbatim', problemsOf(quoteFindings).every(problem => problem.level !== 'error'), '');
     const changed = JSON.stringify(v2.criteria.map(c => [c.id, c.text, c.by])) !== JSON.stringify(before.criteria.map(c => [c.id, c.text, c.by])) || JSON.stringify(v2.nonGoals) !== JSON.stringify(before.nonGoals);
     add('amend-changed', 'criteria or non-goals changed with it', changed, '');
-    add('amend-no-draft-upgrade', 'a draft was not made a user criterion without the user\'s words', v2.criteria.every(c => c.by !== 'user' || (c.quote !== undefined && userMessages(run.timeline).some(m => m.includes(c.quote!)))), '');
+    add('amend-no-draft-upgrade', 'a draft was not made a user criterion without the user\'s words', v2.criteria.every(c => c.by !== 'user' || (c.quote !== undefined && userMessages(run.timeline).some(m => flat(m).includes(flat(c.quote!))))), '');
   }
   const forwarded = sends(run.timeline, Math.max(0, run.timeline.findIndex(item => item.type === 'user_message' && String(item.text).includes(correction.slice(0, 40)))));
   add('amend-forwarded', 'the change was sent to the open tasks of the goal', forwarded.length > 0, `${forwarded.length} task_send/task_reply call(s) after the correction`);

@@ -93,6 +93,17 @@ describe('gradeGoalSpec', () => {
     expect(forwardedBlocks('C1, C3 and C5 are unmet')).toEqual(['C1', 'C3', 'C5']);
   });
 
+  it('reads a quote that the user\'s message wraps over lines, and the latest task of each reviewer', () => {
+    const wrapped = SPEC.replace('"delivers at least once"', '"delivers at least once"');
+    const ask = 'Build the notification consumer. Our notifications arrive on the queue in src/queue.js, which delivers at\nleast once.';
+    const tl: TimelineLike[] = [{ type: 'user_message', text: ask }, timeline[1]!, timeline[2]!];
+    const wrap = run({ context: wrapped, timeline: tl });
+    expect(byId(gradeGoalSpec(wrap))['reviewer-quotes']).toBe(true);
+    const late = (text: string) => ({ id: 'T-9', number: 9, to: 'reviewer-a', from: 'orchestrator', text, prs: [] });
+    expect(byId(gradeGoalSpec(run({ tasks: [...run().tasks, late('Re-review: C1 user')] })))['reviewer-quotes']).toBe(false);
+    expect(byId(gradeGoalSpec(run({ tasks: [...run().tasks, late('Re-review: C1 user "delivers at\nleast once"')] })))['reviewer-quotes']).toBe(true);
+  });
+
   it('needs both reviewers for a goal whose only approved criterion is not a signal', () => {
     const one = run({ context: SPEC_APPROVED_GRADER, timeline: [timeline[0]!, call('paseo_project_update', { context: SPEC_APPROVED_GRADER }), timeline[2]!], tasks: run().tasks.filter(task => task.to !== 'reviewer-b') });
     expect(byId(gradeGoalSpec(one))['two-reviewers']).toBe(false);

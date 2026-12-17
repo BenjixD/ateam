@@ -148,7 +148,7 @@ const checks = gradeGoalSpec({
   ...(replay ? { replay } : {}), ...(correction ? { correction } : {}), ...(values.cap ? { cap: true } : {}), blockedBeforeLaunch,
 });
 const ok = passed(checks);
-const usage: Array<{ title: string; model?: string; costUsd?: number; inputTokens?: number; outputTokens?: number }> = everyone.map((agent: any) => ({ title: agent.title as string, model: agent.model ?? agent.provider, costUsd: agent.lastUsage?.costUsd as number | undefined, inputTokens: agent.lastUsage?.inputTokens as number | undefined, outputTokens: agent.lastUsage?.outputTokens as number | undefined }));
+const usage: Array<{ title: string; model?: string; costUsd?: number; inputTokens?: number; cachedTokens?: number; outputTokens?: number }> = everyone.map((agent: any) => ({ title: agent.title as string, model: agent.model ?? agent.provider, costUsd: (agent.lastUsage?.totalCostUsd ?? agent.lastUsage?.costUsd) as number | undefined, inputTokens: agent.lastUsage?.inputTokens as number | undefined, cachedTokens: agent.lastUsage?.cachedInputTokens ?? agent.lastUsage?.cachedTokens as number | undefined, outputTokens: agent.lastUsage?.outputTokens as number | undefined }));
 const costUsd = usage.reduce((sum, entry) => sum + (entry.costUsd ?? 0), 0);
 const seconds = Math.round((Date.now() - began) / 1000);
 writeFileSync(join(dir, 'report.json'), `${JSON.stringify({ passed: ok, seconds, costUsd, usage, replay, ...(correction ? { correction } : {}), blockedBeforeLaunch, checks }, null, 2)}\n`);

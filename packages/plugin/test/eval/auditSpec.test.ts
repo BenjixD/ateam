@@ -77,3 +77,13 @@ describe('hedgeWords', () => {
     expect(hedgeWords('a mighty ideal')).toEqual([]);
   });
 });
+
+describe('a directive quoted over several lines', () => {
+  it('is one quote, up to the closing mark, and never over a blank line', () => {
+    const text = 'Spec G1 v1 (proposed)\nDirective: "Our notifications arrive on the queue,\nwhich delivers at least\nonce. Build the consumer."\nWhy: a -> b. Outcome: o. Signal: s.\nCriteria: C1 [signal; user "handles every message\nin the queue"] c';
+    const [spec] = parseSpecs(text);
+    expect(spec!.directives).toEqual(['Our notifications arrive on the queue,\nwhich delivers at least\nonce. Build the consumer.']);
+    expect(spec!.criteria[0]).toMatchObject({ by: 'user', quote: 'handles every message\nin the queue' });
+    expect(spec!.signal).toBe('s');
+  });
+});

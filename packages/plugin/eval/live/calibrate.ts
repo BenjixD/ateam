@@ -87,7 +87,7 @@ async function review(job: Job): Promise<void> {
   const log = await run('paseo', ['logs', agent.id, '--json', '--tail', '100000'], { maxBuffer: 512 * 1024 * 1024 }).then(r => r.stdout, () => '{}');
   writeFileSync(join(transcripts, `${job.reviewer}__${job.id}.json`), log);
   const entry = (await agentsNow(true)).find((a: any) => a.id === agent.id);
-  const costUsd: number | undefined = entry?.lastUsage?.costUsd;
+  const costUsd: number | undefined = entry?.lastUsage?.totalCostUsd ?? entry?.lastUsage?.costUsd;
   const output = (last ?? '').trim();
   if (output) writeFileSync(join(outputs, job.file), `${output}\n`);
   const result = { job, status: output ? status : `${status} (no output)`, seconds: Math.round((Date.now() - started) / 1000), ...(costUsd !== undefined ? { costUsd } : {}), chars: output.length };
