@@ -9,6 +9,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Exec, runCommand } from '../autostart/exec';
 import type { Team } from '../model/types';
+import { callTimeoutMs, closeQuietly, connectDaemonClient, withDeadline } from '../adopt/connect';
 import { slugify, writeFileAtomic } from '../shared';
 import { dailyBudgetOf, isPaused, listAlwaysOnTeams, pauseAlwaysOn, resumeAlwaysOn } from '../team/alwaysOn';
 import type { TeamStore } from '../team/store';
@@ -42,9 +43,10 @@ export function localDay(ms: number): string {
 
 /**
  * What the team's agents cost on `day` (a local `YYYY-MM-DD`): the `tokens.cost` of each turn the journal records that began that
- * day, each turn counted once. A turn with no tokens (a provider that is not measured) adds nothing, so this is a lower bound.
+ * day, each turn counted once. Turns before `since` (when the team became always-on) are not the always-on team's and are left out. A turn with no tokens (a provider that is not measured) adds nothing, so this is a lower bound.
  */
-export function spentOn(metricsText: string, day: string): number {
+export function spentOn(metricsText: string, day: string, since?: string): number {
+  const from = since ? Date.parse(since) : Number.NaN;
   const seen = new Set<string>();
   let usd = 0;
   for (const line of metricsText.split('\n')) {
@@ -55,7 +57,7 @@ export function spentOn(metricsText: string, day: string): number {
     seen.add(record.key);
     const at = Date.parse(record.at);
     const cost = record.tokens?.cost;
-    if (Number.isFinite(at) && localDay(at) === day && typeof cost === 'number' && Number.isFinite(cost) && cost > 0) usd += cost;
+    if (Number.isFinite(at) && localDay(at) === day && !(Number.isFinite(from) && at < from) && typeof cost === 'number' && Number.isFinite(cost) && cost > 0) usd += cost;
   }
   return usd;
 }
@@ -80,6 +82,8 @@ export interface BudgetDeps {
   exec?: Exec;
   /** The `paseo` program (default: `paseo` on the PATH, or in the usual install folders). */
   paseo?: string;
+  /** Pauses or resumes a schedule through the daemon: the `paseo schedule pause|resume` command refuses a schedule that targets an existing agent ("Schedule not found"), so the guard falls back to this. Default: the daemon at `$PASEO_URL` or `ws://127.0.0.1:6767/ws`. */
+  daemonSchedule?: (verb: 'pause' | 'resume', id: string) => Promise<void>;
   now?: () => number;
   log?: (message: string) => void;
 }
@@ -94,6 +98,17 @@ export type BudgetOutcome =
 const usd = (value: number) => `$${value.toFixed(2)}`;
 const plural = (n: number) => `${n} schedule${n === 1 ? '' : 's'}`;
 
+/** `schedule/pause` or `schedule/resume` on the daemon itself, which (unlike the CLI) accepts schedules that target an existing agent. */
+export async function scheduleOverDaemon(verb: 'pause' | 'resume', id: string, url = process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws'): Promise<void> {
+  const client = await connectDaemonClient(url);
+  try {
+    const reply = await withDeadline(() => verb === 'pause' ? client.schedulePause({ id }) : client.scheduleResume({ id }), callTimeoutMs('call'), `schedule ${verb}`, url);
+    if (reply.error || !reply.schedule) throw new Error(reply.error ?? `schedule ${verb} answered nothing`);
+  } finally {
+    await closeQuietly(() => client.close());
+  }
+}
+
 export class BudgetGuard {
   constructor(private readonly deps: BudgetDeps) {}
 
@@ -104,6 +119,18 @@ export class BudgetGuard {
   private async paseo(args: string[]): Promise<{ ok: boolean; stdout: string; stderr: string }> {
     const result = await (this.deps.exec ?? runCommand)(this.deps.paseo ?? findProgram('paseo') ?? 'paseo', args, { timeoutMs: EXEC_MS });
     return { ok: result.code === 0 && !result.timedOut, stdout: result.stdout, stderr: result.stderr };
+  }
+
+  /** The CLI first (it knows new-agent schedules); a schedule that targets an agent is refused by it, so the daemon is asked directly. */
+  private async control(verb: 'pause' | 'resume', id: string): Promise<{ ok: boolean; error: string }> {
+    const result = await this.paseo(['schedule', verb, id]);
+    if (result.ok) return { ok: true, error: '' };
+    try {
+      await (this.deps.daemonSchedule ?? scheduleOverDaemon)(verb, id);
+      return { ok: true, error: '' };
+    } catch (error) {
+      return { ok: false, error: `${result.stderr.trim()} / ${(error as Error).message}`.slice(0, 300) };
+    }
   }
 
   private statePath(team: Team): string {
@@ -151,7 +178,7 @@ export class BudgetGuard {
     const day = localDay(this.now());
     let metrics = '';
     try { metrics = readFileSync(join(this.deps.store.folder(team.id), METRICS_FILE), 'utf8'); } catch { /* no journal yet: nothing spent */ }
-    const spentUsd = spentOn(metrics, day);
+    const spentUsd = spentOn(metrics, day, team.alwaysOn?.since);
     const state = this.readState(team);
     const base = { team: team.id, spentUsd, capUsd };
 
@@ -234,9 +261,9 @@ export class BudgetGuard {
     const rows = (await this.schedules()).filter(row => belongsTo(team, row) && row.status === 'active' && !held.has(row.id));
     const added: string[] = [];
     for (const row of rows) {
-      const result = await this.paseo(['schedule', 'pause', row.id]);
+      const result = await this.control('pause', row.id);
       if (result.ok) added.push(row.id);
-      else this.deps.log?.(`budget guard: could not pause schedule ${row.id}: ${result.stderr.trim().slice(0, 200)}`);
+      else this.deps.log?.(`budget guard: could not pause schedule ${row.id}: ${result.error}`);
     }
     const ids = [...held, ...added];
     if (added.length) this.writeState(team, { ...state, scheduleIds: ids });
@@ -250,9 +277,9 @@ export class BudgetGuard {
     try { paused = new Set((await this.schedules()).filter(row => row.status === 'paused').map(row => row.id)); } catch { paused = undefined; }
     for (const id of state.scheduleIds) {
       if (paused && !paused.has(id)) { done.push(id); continue; }
-      const result = await this.paseo(['schedule', 'resume', id]);
+      const result = await this.control('resume', id);
       if (result.ok) done.push(id);
-      else this.deps.log?.(`budget guard: could not resume schedule ${id} of ${team.name}: ${result.stderr.trim().slice(0, 200)}`);
+      else this.deps.log?.(`budget guard: could not resume schedule ${id} of ${team.name}: ${result.error}`);
     }
     return done;
   }

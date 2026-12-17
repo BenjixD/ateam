@@ -19,6 +19,7 @@ import { teamStateTool } from './server/team/teamStateTool';
 import { projectUpdateTool } from './server/team/projectTool';
 import { readTeamMeta } from './server/team/meta';
 import { type Deliver, queueDelivery, TaskService, TaskStore } from './server/tasks';
+import { runGates } from './server/gate/prGate';
 import { BudgetGuard, RoutedNoticeBox, Teller, tellUserTool } from './server/inbox';
 import { WakeState } from './server/tasks/WakeState';
 import { CursorStore } from './server/tasks/CursorStore';
@@ -31,6 +32,8 @@ import { setUpTemplates, templatesDir } from './server/teams/templates';
 
 const BUDGET_FIRST_CHECK_MS = 60_000;
 const BUDGET_CHECK_MS = 5 * 60_000;
+const GATE_FIRST_MS = 90_000;
+const GATE_EVERY_MS = 5 * 60_000;
 
 const log = (message: string) => console.log(`[agent-teams] ${message}`);
 
@@ -148,9 +151,18 @@ export default function contribute(server: PluginServerContext) {
   first.unref();
   every.unref();
 
+  // The PR gate of an always-on team that opted in (a `gate.json` in its folder): no model turn, it tells the inbox only when a PR changed.
+  const checkGates = () => safely('pr gate', () => runGates({ store, teller, log }));
+  const gateFirst = setTimeout(checkGates, GATE_FIRST_MS);
+  const gateEvery = setInterval(checkGates, GATE_EVERY_MS);
+  gateFirst.unref();
+  gateEvery.unref();
+
   return () => {
     clearTimeout(first);
     clearInterval(every);
+    clearTimeout(gateFirst);
+    clearInterval(gateEvery);
     stopWatching();
   };
 }
