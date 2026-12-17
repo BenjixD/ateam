@@ -152,6 +152,8 @@ export interface WatchOutcome {
   failed: string[];
   /** Whether the opencode server was restarted on the way: every other orchestrator lost its binding with it. */
   restarted: boolean;
+  /** The teams decided (healthy, repaired or failed) before that restart: it took their bindings too, so they need reopening again. */
+  beforeRestart: string[];
 }
 
 const firstLine = (text: string): string => (text.split('\n').map(l => l.trim()).find(Boolean) ?? '').slice(0, 200);
@@ -165,7 +167,7 @@ export async function watchAlwaysOn(deps: WatchDeps, teams: AlwaysOnTeam[], opti
   const limits = { ...WATCH_LIMITS, ...deps.limits };
   const readTools = deps.readTools ?? readToolsRecord;
   const memory = deps.memory ?? { get: () => undefined, set: () => undefined };
-  const outcome: WatchOutcome = { healthy: [], repaired: [], failed: [], restarted: false };
+  const outcome: WatchOutcome = { healthy: [], repaired: [], failed: [], restarted: false, beforeRestart: [] };
 
   const hasTools = (team: AlwaysOnTeam, since?: number): boolean => {
     const record = readTools(team.folder);
@@ -217,6 +219,7 @@ export async function watchAlwaysOn(deps: WatchDeps, teams: AlwaysOnTeam[], opti
       if (deps.restartServer && !outcome.restarted) {
         deps.log(`always-on ${team.team}: the Paseo tool bridge could not connect to OpenCode; restarting the opencode server once`);
         outcome.restarted = true;
+        outcome.beforeRestart = [...outcome.healthy, ...outcome.repaired, ...outcome.failed];
         const up = await deps.restartServer();
         deps.log(`always-on ${team.team}: opencode server ${up ? 'restarted, retrying the reopen' : 'did not come back; retrying anyway'}`);
         attached = await reopen();

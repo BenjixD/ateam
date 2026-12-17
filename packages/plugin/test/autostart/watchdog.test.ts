@@ -220,6 +220,40 @@ describe('the watchdog: the Paseo tool bridge cannot connect', () => {
     expect(w.m.calls).toContain('paseo agent reload ag_f');
   });
 
+  test('A repaired first, then B hits the bridge error and the server is restarted: A, which lost its binding with it, is reopened again', async () => {
+    const a = teamAt(root, 'a', 'ag_a');
+    const b = teamAt(root, 'b', 'ag_b');
+    const m = machine({ opencode: true, agents: { ag_a: 'closed', ag_b: 'closed', ag_n: 'idle' } });
+    let restarts = 0;
+    const exec: RunDeps['exec'] = async (file, args, o) => {
+      const cmd = args.join(' ');
+      if (file === 'opencode' && cmd === 'service restart') { restarts++; m.calls.push('opencode service restart'); return ok(); }
+      if (file === 'paseo' && cmd === 'agent reload ag_b' && restarts === 0) { m.calls.push(`paseo ${cmd}`); return fail(1, BRIDGE); }
+      return m.exec(file, args, o);
+    };
+    const attach = async (t: string) => { m.calls.push(`team attach ${t}`); giveTools(t === 'a' ? a : b, m.tick.now + 1); return { ok: true, detail: 'checks passed' }; };
+    const outcome = await runAutostart({ ...base(m, [a, b], { exec, attach }), orchestrators: () => [{ team: 'n', agentId: 'ag_n' }, { team: 'a', agentId: 'ag_a' }, { team: 'b', agentId: 'ag_b' }] });
+    expect(m.calls.filter(c => /service restart|agent reload|team attach/.test(c))).toEqual([
+      'paseo agent reload ag_a', 'team attach a',
+      'paseo agent reload ag_b', 'opencode service restart', 'paseo agent reload ag_b', 'team attach b',
+      'paseo agent reload ag_n',
+      'paseo agent reload ag_a', 'team attach a',
+    ]);
+    expect(outcome.alwaysOn.repaired.sort()).toEqual(['a', 'b']);
+    expect(outcome.alwaysOn.failed).toEqual([]);
+    expect(outcome.ok).toBe(true);
+  });
+
+  test('a silent server with only paused always-on teams is not restarted', async () => {
+    const hung = machine({ opencode: true, agents: { ag_p: 'closed' }, hung: true });
+    const paused = { ...teamAt(root, 'paused', 'ag_p'), paused: true };
+    const outcome = await runAutostart(base(hung, [paused]));
+    expect(hung.calls).not.toContain('opencode service restart');
+    expect(hung.calls.filter(c => /ag_p|attach/.test(c))).toEqual([]);
+    expect(lines.join('\n')).toMatch(/every always-on team is paused/);
+    expect(outcome.opencode).toBe('running');
+  });
+
   test('a paused always-on team is not inspected, reloaded or attached, even when a server was started', async () => {
     const m = machine({ opencode: false, agents: { ag_p: 'closed' } });
     const paused = { ...teamAt(root, 'paused', 'ag_p'), paused: true };

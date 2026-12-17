@@ -136,8 +136,8 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
     opencodeState = 'running';
     if (await deps.answers(first.url, 3000)) {
       log(`opencode server: already running at ${first.url}`);
-    } else if (!alwaysOn.length) {
-      log(`opencode server: already running at ${first.url} (it does not answer; left alone, never restarted)`);
+    } else if (!alwaysOn.some(t => !t.paused)) {
+      log(`opencode server: already running at ${first.url} (it does not answer; left alone, never restarted${alwaysOn.length ? ': every always-on team is paused' : ''})`);
     } else {
       // Only with an always-on team to keep up, and only after it failed to answer three times in a row: a slow server is not a dead one.
       let answering = false;
@@ -148,7 +148,7 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
       if (answering) {
         log(`opencode server: at ${first.url}, slow to answer but up; left alone`);
       } else {
-        log(`opencode server: listed at ${first.url} but not answering (3 tries), and ${alwaysOn.length} always-on team(s) need it: restarting it (opencode service restart)`);
+        log(`opencode server: listed at ${first.url} but not answering (3 tries), and ${alwaysOn.filter(t => !t.paused).length} always-on team(s) need it: restarting it (opencode service restart)`);
         opencodeState = (await restartOpencode()) ? 'started' : 'failed';
         log(opencodeState === 'started' ? 'opencode server: restarted' : 'opencode server: still not up');
       }
@@ -214,13 +214,16 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
       const first = await watchAlwaysOn(watchDeps, watched, { force: started });
       Object.assign(watch, { healthy: first.healthy, repaired: first.repaired, failed: first.failed });
       if (first.restarted && !started) {
-        // The restart lost every binding, not only the sick team's: the ones passed as healthy before it, and the normal teams, are reopened too.
+        // The restart lost every binding, not only the sick team's: the always-on teams decided before it (healthy, repaired or failed,
+        // whatever they were) and the normal teams are reopened again.
+        const earlier = new Set(first.beforeRestart);
         log('the opencode server was restarted by the watchdog: reopening the other orchestrators too');
         await reopenNormal();
-        const again = await watchAlwaysOn({ ...watchDeps, restartServer: undefined }, watched.filter(t => first.healthy.includes(t.team)), { force: true });
-        watch.healthy = again.healthy;
-        watch.repaired.push(...again.repaired);
-        watch.failed.push(...again.failed);
+        const again = await watchAlwaysOn({ ...watchDeps, restartServer: undefined }, watched.filter(t => earlier.has(t.team)), { force: true });
+        const keep = (list: string[]) => list.filter(team => !earlier.has(team));
+        watch.healthy = [...keep(first.healthy), ...again.healthy];
+        watch.repaired = [...keep(first.repaired), ...again.repaired];
+        watch.failed = [...keep(first.failed), ...again.failed];
       }
     }
   }
