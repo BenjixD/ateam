@@ -88,6 +88,21 @@ agent-teams autostart status
 
 A launchd job makes sure the Paseo daemon and the opencode server are up after a login or a reboot, and reopens your teams' orchestrators if it had to start either. It does nothing when both are already running. Details are under [Autostart at login](#autostart-at-login-macos). Skip this step and you start both yourself (`paseo daemon start`, `opencode service start`) after every reboot.
 
+### Always-on orchestrators
+
+An orchestrator and its project can run like a daemon on this machine, for important watches (the PR reviews, a Slack workspace): it only watches and tells you, posts nothing outside without your yes, and nothing is deleted. A team is marked always-on in its record (`alwaysOn`: a daily budget, default $5, and a pause), and its charter keeps its members and asks before posting outside.
+
+```sh
+agent-teams aoo enable <team> [--budget 3]   # mark an existing team
+agent-teams aoo list                         # the always-on teams, their state and budget
+agent-teams aoo status [<team>]              # one team, and the inbox entries since you last attached
+agent-teams aoo attach [<team>]              # print the inbox, then `opencode attach --session <its session>`; quitting leaves it running
+agent-teams aoo pause|resume [<team>]        # a paused team is not brought back and its schedules stay off
+agent-teams aoo disable <team>
+```
+
+Stale sweeps skip always-on teams (`staleSweepCandidates`), and `agent-teams team end` asks first (`--yes` answers it; the `end_team` tool needs `confirmAlwaysOn`). The inbox is `~/.agent-teams/inbox.jsonl`, one JSON object per line (`at`, `team`, `title`, optional `kind` and `text`); `aoo` only reads it.
+
 ### 4. Templates: the built-in ones and your own
 
 A team is made from a template (its roles, approval mode and links). The four built-in ones are files in [`packages/plugin/templates/`](packages/plugin/templates), embedded in the plugin: `feature-team`, `full-team`, `research-pair` and `solo-review`. To see them, change one, or add one:

@@ -15,6 +15,7 @@ import { appendHistory, type CleanupOptions, createMemberWorktree, type Git, pla
 import { readTeamMeta, teamMetaValue } from './meta';
 import { baseProvider, isOpencode } from './providers';
 import { Panes } from './panes';
+import { alwaysOnEndRefusal, isAlwaysOn } from './alwaysOn';
 import type { RemoteSupport } from './remote';
 import type { TeamStore } from './store';
 import type { WindowManager } from './windows';
@@ -500,9 +501,11 @@ export class Retirer {
    * that stay is left running, so they can be fixed and the team ended again. `archiveAfterMs` delays the archive of the
    * workspace, for a caller that runs inside the orchestrator it archives.
    */
-  async endTeam(paseo: PaseoApi, teamId: string, options: { archiveAfterMs?: number } = {}): Promise<EndTeamOutcome> {
+  async endTeam(paseo: PaseoApi, teamId: string, options: { archiveAfterMs?: number; confirmAlwaysOn?: boolean } = {}): Promise<EndTeamOutcome> {
     const team = this.deps.store.get(teamId);
     if (!team) throw new Error(`Team ${teamId} is not recorded.`);
+    // An always-on orchestrator is meant to run for good: ending it takes the user's yes, said by the caller (`--yes`, or the tool's flag).
+    if (isAlwaysOn(team) && !options.confirmAlwaysOn) throw new Error(alwaysOnEndRefusal(team));
     const outcomes: RetireOutcome[] = [];
     for (const member of team.members.filter(m => m.label !== ORCHESTRATOR_LABEL)) {
       outcomes.push(await this.retire(paseo, teamId, member.label, { cause: 'team ended', cancelOpenTasks: true, summary: this.lastSummary(teamId, member.label) }));

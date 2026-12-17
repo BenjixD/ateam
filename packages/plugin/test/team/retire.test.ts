@@ -494,6 +494,25 @@ describe('end the team', () => {
     expect(again).toMatchObject({ closed: ['tester'], kept: [], workspaceArchived: true });
   });
 
+  test('an always-on team is not ended without the user\'s yes: nothing is retired, closed or archived (G7, C5, C6)', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    commitFile(worktreeOf('tester').path, 'b.txt', true);
+    h.store.update('guess', team => { team.alwaysOn = { dailyBudget: 5, since: '2026-12-14T00:00:00.000Z' }; });
+
+    await expect(retirer.endTeam(h.paseo.api, 'guess')).rejects.toThrow(/always-on orchestrator.*--yes/);
+    const tool = endTeamTool(h.store, retirer, 3_000);
+    const refused = await tool.execute(tool.input.parse({}), { agent: agentOf('orchestrator'), paseo: h.paseo.api, signal: new AbortController().signal });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toMatch(/confirmAlwaysOn/);
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(h.paseo.calls.workspaceArchive).toEqual([]);
+    expect(h.store.get('guess')!.endedAt).toBeUndefined();
+    expect(charterOf('tester').state).not.toBe('retired');
+
+    const outcome = await retirer.endTeam(h.paseo.api, 'guess', { confirmAlwaysOn: true });
+    expect(outcome).toMatchObject({ closed: ['coder', 'tester'], workspaceArchived: true });
+  });
+
   test('a worktree Paseo will not remove is kept and listed, and the team still ends', async () => {
     commitFile(worktreeOf('coder').path, 'a.txt', true);
     git(r.repo, 'worktree', 'lock', worktreeOf('tester').path);

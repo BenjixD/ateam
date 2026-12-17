@@ -104,10 +104,10 @@ export default function contribute(server: PluginServerContext) {
     await safely('agent.archive.after', () => plugin.onArchived(agent, paseo));
     touched(paseo, agent);
   });
-  server.handle(endTeamRpc, async ({ project }, { paseo }) => {
+  server.handle(endTeamRpc, async ({ project, confirmAlwaysOn }, { paseo }) => {
     const teamId = store.idOf(project);
     if (!store.get(teamId)) throw new Error(`No team ${project}: it has not been started on this machine.`);
-    return retirer.endTeam(paseo, teamId);
+    return retirer.endTeam(paseo, teamId, confirmAlwaysOn ? { confirmAlwaysOn } : {});
   });
 
   server.addHook('agent.turn.before', async ({ agent }, { paseo }) => {

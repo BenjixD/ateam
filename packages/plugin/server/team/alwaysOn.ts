@@ -24,9 +24,12 @@ export function listAlwaysOnTeams(store: TeamStore = new TeamStore()): Team[] {
 /** What a stale sweep may look at: always-on teams are never stale, however long they have been quiet. */
 export const staleSweepCandidates = (teams: Team[]): Team[] => teams.filter(team => !isAlwaysOn(team));
 
+/** A team name as a command argument: quoted when it has a space. */
+export const shellArg = (name: string): string => (/^[\w.-]+$/.test(name) ? name : `"${name.replace(/(["$`\\])/g, '\\$1')}"`);
+
 /** The message when something that ends or archives a team meets an always-on one without the user's yes. */
 export const alwaysOnEndRefusal = (team: Team): string =>
-  `${team.name} is an always-on orchestrator: it is meant to run for good. Ending it stops its watches. Ask the user, and only on their yes run \`agent-teams team end ${team.name} --yes\` (the end_team tool: confirmAlwaysOn: true). To stop it for now use \`agent-teams aoo pause ${team.name}\`.`;
+  `${team.name} is an always-on orchestrator: it is meant to run for good. Ending it stops its watches. Ask the user, and only on their yes run \`agent-teams team end ${shellArg(team.name)} --yes\` (the end_team tool: confirmAlwaysOn: true). To stop it for now use \`agent-teams aoo pause ${shellArg(team.name)}\`.`;
 
 /**
  * Marks the team always-on (or changes its daily budget when it already is). With a charter, `retire` becomes `keep` and `external`
