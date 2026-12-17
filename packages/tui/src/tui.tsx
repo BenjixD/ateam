@@ -4,14 +4,16 @@ import { Plugin } from '@opencode/plugin/tui';
 import { createSignal } from 'solid-js';
 import { DEFAULT_ITERM_CLI, focusPane, openPr, type Actions } from './actions';
 import { needsYou, prViews } from './derive';
-import { needsGroups, notesGroups, toggled, toggledAll } from './groups';
+import { goalsGroups, needsGroups, notesGroups, toggled, toggledAll } from './groups';
 import { Core, DEFAULT_GH_INTERVAL_MS, type PollCache } from './core';
 import { SidebarContent, SidebarFooter, type Sections } from './view';
 
 const sectionsOf = (options: Readonly<Record<string, any>>): Sections => {
   const off = Array.isArray(options.hide) ? new Set<string>(options.hide) : new Set<string>();
-  return { needs: !off.has('needs'), members: !off.has('members'), prs: !off.has('prs'), spend: !off.has('spend'), notes: !off.has('notes'), footer: !off.has('footer') };
+  return { needs: !off.has('needs'), members: !off.has('members'), prs: !off.has('prs'), spend: !off.has('spend'), notes: !off.has('notes'), goals: !off.has('goals'), footer: !off.has('footer') };
 };
+
+const SECTION_TITLE = { needs: 'Needs you', goals: 'Goals', notes: 'Team notes' } as const;
 
 const minutes = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value * 60_000 : DEFAULT_GH_INTERVAL_MS);
 
@@ -58,7 +60,7 @@ export default Plugin.define({
     const groupsOf = (sessionID: string) => {
       const found = snapshotOf(sessionID);
       if (!found) return [];
-      return [...needsGroups(needsYou(found.snapshot, prViews(found.snapshot, found.view.prs).open)), ...notesGroups(found.snapshot)];
+      return [...needsGroups(needsYou(found.snapshot, prViews(found.snapshot, found.view.prs).open)), ...goalsGroups(found.snapshot), ...notesGroups(found.snapshot)];
     };
 
     context.keymap.layer(() => ({
@@ -116,7 +118,7 @@ export default Plugin.define({
             if (groups.length === 0) return toast('Nothing to expand', 'info');
             const key = await context.ui.dialog.select({
               title: 'Expand or collapse',
-              options: groups.map(group => ({ title: group.label, value: group.key, description: `${group.section === 'needs' ? 'Needs you' : 'Team notes'}, ${expanded().has(group.key) ? 'open' : 'closed'}` })),
+              options: groups.map(group => ({ title: group.label, value: group.key, description: `${SECTION_TITLE[group.section]}, ${expanded().has(group.key) ? 'open' : 'closed'}` })),
             });
             if (key) toggleGroup(key);
           },

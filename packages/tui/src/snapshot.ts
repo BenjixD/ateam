@@ -30,6 +30,26 @@ export interface TeamRecord {
   text: string;
 }
 
+export type Verdict = 'met' | 'unmet' | 'partial';
+
+export interface GoalCriterion {
+  id: string;
+  text: string;
+  kind?: string;
+  by?: string;
+  /** Only when a verdict is known. */
+  verdict?: Verdict;
+}
+
+export interface Goal {
+  id: string;
+  title: string;
+  status: 'active' | 'done';
+  /** The version of the goal's spec, and where it stands (approved or proposed). */
+  spec?: { version: number; state: 'approved' | 'proposed' | 'draft' };
+  criteria: GoalCriterion[];
+}
+
 export interface TrackedPR {
   url: string;
   repo: string;
@@ -51,6 +71,7 @@ export interface Snapshot {
   needsYou: NeedItem[];
   /** The team's own records: never part of `needsYou`. */
   records: { decisions: TeamRecord[]; followUps: TeamRecord[] };
+  goals: Goal[];
   trackedPRs: TrackedPR[];
   spend?: Spend;
 }
@@ -82,6 +103,21 @@ function adaptMember(member: SnapshotFile['members'][number]): SnapshotMember {
   };
 }
 
+/** Until the file says otherwise a goal is active; a goal without criteria or a spec is just an id and a title. */
+function adaptGoals(goals: unknown): Goal[] {
+  if (!Array.isArray(goals)) return [];
+  return goals.flatMap<Goal>((goal: any) => {
+    if (!goal || typeof goal.id !== 'string') return [];
+    return [{
+      id: goal.id,
+      title: String(goal.title ?? goal.text ?? ''),
+      status: goal.status === 'done' ? 'done' : 'active',
+      spec: goal.spec && typeof goal.spec.version === 'number' ? { version: goal.spec.version, state: goal.spec.state === 'approved' ? 'approved' : goal.spec.state === 'proposed' ? 'proposed' : 'draft' } : undefined,
+      criteria: Array.isArray(goal.criteria) ? goal.criteria.flatMap((c: any) => (c && typeof c.id === 'string' ? [{ id: c.id, text: String(c.text ?? ''), kind: c.kind, by: c.by, verdict: c.verdict === 'met' || c.verdict === 'unmet' || c.verdict === 'partial' ? c.verdict : undefined }] : [])) : [],
+    }];
+  });
+}
+
 export function adaptSnapshot(file: SnapshotFile): Snapshot {
   const needs = file.needsYou;
   const cost = file.cost;
@@ -101,6 +137,7 @@ export function adaptSnapshot(file: SnapshotFile): Snapshot {
       decisions: (file.teamRecords?.decisions ?? []).map(item => ({ id: item.id, text: item.text })),
       followUps: (file.teamRecords?.followUps ?? []).map(item => ({ id: item.id, text: item.text })),
     },
+    goals: adaptGoals(file.goals),
     trackedPRs: (file.trackedPRs ?? []).map(pr => ({ url: pr.url, repo: pr.repo, number: pr.number, member: pr.member })),
     spend: cost?.totalUsd === undefined ? undefined : { total: cost.totalUsd, cap: cost.budget?.usd },
   };

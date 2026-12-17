@@ -3,9 +3,9 @@
 import type { Need } from './derive';
 import { fit, ROW_WIDTH } from './format';
 import { needLine } from './rows';
-import type { Snapshot } from './snapshot';
+import type { Goal, Snapshot, Verdict } from './snapshot';
 
-export type GroupTone = 'warn' | 'muted';
+export type GroupTone = 'warn' | 'muted' | 'base';
 
 export interface GroupItem {
   text: string;
@@ -16,7 +16,7 @@ export interface GroupItem {
 export interface Group {
   /** Stable across polls: the expanded state is kept under it. */
   key: string;
-  section: 'needs' | 'notes';
+  section: 'needs' | 'notes' | 'goals';
   tone: GroupTone;
   label: string;
   items: GroupItem[];
@@ -55,6 +55,29 @@ export function notesGroups(snapshot: Snapshot): Group[] {
   const group = (kind: string, records: typeof decisions, one: string, many: string): Group[] =>
     records.length ? [{ key: `notes:${kind}`, section: 'notes', tone: 'muted', label: plural(records.length, one, many), items: records.map(record => ({ text: `${record.id} ${record.text}` })) }] : [];
   return [...group('decision', decisions, 'decision', 'decisions'), ...group('follow-up', followUps, 'follow-up', 'follow-ups')];
+}
+
+const VERDICT: Record<Verdict, string> = { met: '✓', unmet: '✗', partial: '◐' };
+const SPEC: Record<NonNullable<Goal['spec']>['state'], string> = { approved: '✓', proposed: '?', draft: '…' };
+
+/** "G6 the title v6 ✓": the id and the version are never cut, the title gives way. */
+export function goalLabel(goal: Goal): string {
+  const suffix = goal.spec ? ` v${goal.spec.version} ${SPEC[goal.spec.state]}` : '';
+  const title = goal.title.replace(new RegExp(`^(${goal.id}:\\s*)+`), '').replace(/^(an?|the)\s+/i, '');
+  return `${goal.id} ${fit(title, Math.max(0, ROW_WIDTH - 2 - goal.id.length - 1 - suffix.length))}${suffix}`.replace(/ +(v\d)/, ' $1');
+}
+
+/** The active goals, one group each; its items are its criteria, a line each with the verdict when there is one. Done goals are not listed. */
+export function goalsGroups(snapshot: Snapshot): Group[] {
+  return snapshot.goals
+    .filter(goal => goal.status === 'active')
+    .map<Group>(goal => ({
+      key: `goals:${goal.id}`,
+      section: 'goals',
+      tone: 'base',
+      label: goalLabel(goal),
+      items: goal.criteria.map(criterion => ({ text: fit(`${criterion.id} ${criterion.verdict ? VERDICT[criterion.verdict] : '·'} ${criterion.text}`, ROW_WIDTH - 2) })),
+    }));
 }
 
 /** The lines of a section: a summary line per group, and under an expanded one its full list (wrapped by the view, cut at 4 lines of text). */
