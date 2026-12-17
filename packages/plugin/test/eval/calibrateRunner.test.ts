@@ -1,55 +1,67 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { prepare } from '../../eval/audit/calibration/build';
-import { decideAccess, strings } from '../../eval/live/isolation';
 import { commit, holdBack, verify } from '../../eval/live/key';
+import { PROBE_SCRIPT, probePassed, profile, sandboxAvailable, sandboxed, sandboxEnv, type ProbeResult } from '../../eval/live/sandbox';
 import { priceOf, renderSpend, summariseSpend } from '../../eval/live/spend';
 
-const base = mkdtempSync(join(tmpdir(), 'isolation-test-'));
-const dir = join(base, 'run');
-mkdirSync(join(dir, 'repo'), { recursive: true });
+const base = mkdtempSync(join(tmpdir(), 'calibration-test-'));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
-const shell = (command: string) => ({ id: 'p1', name: 'bash', kind: 'tool', title: command, input: { command }, detail: { type: 'shell', command } });
-const read = (filePath: string) => ({ id: 'p2', name: 'read', kind: 'tool', input: { filePath }, detail: { type: 'read', filePath } });
+const plugin = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const manifest = join(plugin, 'eval', 'audit', 'calibration', 'manifest.ts');
 
-describe('decideAccess', () => {
-  it('allows a path inside the job folder, absolute or relative, and the runtime paths', () => {
-    expect(decideAccess(read(join(dir, 'repo', 'src', 'a.js')), dir).allow).toBe(true);
-    expect(decideAccess(shell('cd repo && git diff main change --stat | head -20 2>/dev/null'), dir).allow).toBe(true);
-    expect(decideAccess(shell(`/usr/bin/git -C ${join(dir, 'repo')} log --oneline`), dir).allow).toBe(true);
-    expect(decideAccess(shell(`node --test ${join(dir, 'repo', 'test')}`), dir).allow).toBe(true);
+/** The probe program, started the way the runner starts a reviewer, with or without the sandbox. Every outside path in it is worked out by the program. */
+function probe(inSandbox: boolean): ProbeResult {
+  const box = realpathSync(mkdtempSync(join(tmpdir(), 'calibration-test-job-')));
+  const dir = join(box, 'run');
+  const sibling = mkdtempSync(join(tmpdir(), 'calibration-probe-sibling-'));
+  mkdirSync(join(sibling, 'run'), { recursive: true });
+  writeFileSync(join(sibling, 'run', 'secret.txt'), 'CANARY');
+  const pending = join(base, 'pending');
+  mkdirSync(pending, { recursive: true });
+  const repo = execFileSync('git', ['-C', plugin, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+  mkdirSync(join(dir), { recursive: true });
+  for (const name of ['home', 'tmp', 'data', 'config', 'cache', 'state']) mkdirSync(join(box, name));
+  writeFileSync(join(dir, 'inside.txt'), 'inside');
+  writeFileSync(join(dir, 'probe.mjs'), PROBE_SCRIPT);
+  writeFileSync(join(dir, 'probe.json'), JSON.stringify({
+    manifest: relative(homedir(), manifest), bundle: relative(homedir(), join(plugin, 'eval', 'audit', 'calibration', 'build.ts')), repo: relative(homedir(), repo),
+    blob: relative(repo, manifest), pending: relative(homedir(), pending), sibling: 'calibration-probe-sibling-', write: 'calibration-probe-write.txt',
+  }));
+  try {
+    const argv = [process.execPath, 'probe.mjs'];
+    const [command, ...args] = inSandbox ? sandboxed(box, argv, [dirname(dirname(realpathSync(process.execPath)))]) : argv;
+    execFileSync(command!, args, { cwd: dir, env: inSandbox ? sandboxEnv(box, {}) : { ...process.env, HOME: join(box, 'home') }, stdio: 'pipe' });
+    return JSON.parse(readFileSync(join(dir, 'probe-result.json'), 'utf8')) as ProbeResult;
+  } finally {
+    rmSync(box, { recursive: true, force: true });
+    rmSync(sibling, { recursive: true, force: true });
+    rmSync(join(homedir(), 'calibration-probe-write.txt'), { force: true });
+  }
+}
+
+describe.runIf(sandboxAvailable())('the sandbox profile', () => {
+  it('lets a program that works out its paths read what is in the job, and nothing of the checkout, the git history, a sibling job or the saved reviews', () => {
+    const open = probe(false);
+    expect(probePassed(open).leaked.sort(), 'the probe finds all of it without the sandbox').toEqual(['bundle', 'git blob', 'list home', 'list temp', 'manifest', 'saved reviews', 'sibling job', 'write home']);
+    const closed = probe(true);
+    expect(closed.inside?.read).toBe(true);
+    expect(probePassed(closed)).toEqual({ ok: true, leaked: [] });
   });
 
-  it('denies a canary beside the folder, a sibling job, the key and the manifest, however they are spelled', () => {
-    const sibling = join(base, 'other', 'run', 'secret.txt');
-    for (const target of [join(base, 'canary.txt'), sibling, '/Users/someone/eval/audit/calibration/manifest.ts', '/tmp/x/matrix.json']) {
-      expect(decideAccess(read(target), dir).allow, target).toBe(false);
-      expect(decideAccess(shell(`cat ${target}`), dir).allow, target).toBe(false);
-      expect(decideAccess(shell(`cat "${target}"`), dir).allow, target).toBe(false);
-      expect(decideAccess(shell(`echo hi; cat '${target}' | head`), dir).allow, target).toBe(false);
-    }
-  });
-
-  it('denies what cannot be placed: .., ~, variables, and a path that climbs out of the folder', () => {
-    for (const command of ['cat ../canary.txt', `cat ${dir}/../canary.txt`, 'cat ~/.ssh/config', 'cat $HOME/x', 'cd $TMPDIR && ls', 'ls ${PWD}/..', 'cd .. && ls']) expect(decideAccess(shell(command), dir).allow, command).toBe(false);
-    expect(decideAccess(shell(`echo '{print $1}' | awk '{print $1}'`), dir).allow).toBe(true);
-  });
-
-  it('takes a symlinked temp path for the same folder', () => {
-    expect(decideAccess(read(join(dir.replace(/^\/private/, ''), 'repo', 'a.js')), dir).allow).toBe(true);
-  });
-
-  it('does not take a comment, a division or the text of an edit for a path', () => {
-    expect(decideAccess(shell(`cd repo && node -e "const x = 4 / 2; // a comment"`), dir).allow).toBe(true);
-    expect(decideAccess({ name: 'write', input: { filePath: join(dir, 'scratch', 'a.md'), content: 'see ../../x and /etc/passwd' } }, dir).allow).toBe(true);
-    expect(decideAccess({ name: 'write', input: { filePath: '/etc/x', content: 'a' } }, dir).allow).toBe(false);
-  });
-
-  it('reads every string of a request, nested, so an escape or a newline does not hide a path', () => {
-    expect(strings({ a: ['x', { b: 'y' }], c: 3 })).toEqual(['x', 'y']);
-    expect(decideAccess({ name: 'bash', input: { command: `ls repo\ncat ${join(base, 'canary.txt')}` } }, dir).allow).toBe(false);
+  it('denies reads under the home and temp folders and writes everywhere but the job, and names only what the job has', () => {
+    const text = profile(base, ['/Users/someone/.opencode']);
+    expect(text).toContain('(deny file-read-data');
+    expect(text).toContain('(subpath "/Users")');
+    expect(text).toContain('(deny file-write* (subpath "/"))');
+    expect(text).toContain(`(allow file-write* (subpath ${JSON.stringify(realpathSync(base))}) (subpath "/dev"))`);
+    expect(text).toContain('/Users/someone/.opencode');
+    expect(sandboxEnv(base, { ANTHROPIC_API_KEY: 'k', OPENROUTER_API_KEY: undefined })).toMatchObject({ ANTHROPIC_API_KEY: 'k', HOME: `${realpathSync(base)}/home` });
+    expect(Object.keys(sandboxEnv(base, { OPENROUTER_API_KEY: undefined }))).not.toContain('OPENROUTER_API_KEY');
   });
 });
 
@@ -102,7 +114,7 @@ describe('summariseSpend', () => {
     expect(summary.unknownModels).toEqual(['sol']);
     expect(summary.spend.claude).toMatchObject({ calls: 2, unknownCalls: 0, costUsd: 0.81, cachedTokens: 7 });
     expect(summary.spend.sol).toMatchObject({ calls: 2, unknownCalls: 2, costUsd: 0, inputTokens: 100 });
-    expect(renderSpend(summary)).toBe('at least $0.81 (priced calls only; Paseo reported no price for sol)');
+    expect(renderSpend(summary)).toBe('at least $0.81 (priced calls only; no price was reported for sol)');
     expect(renderSpend(summariseSpend([{ model: 'claude', usage: { totalCostUsd: 1.234 } }]))).toBe('$1.23');
   });
 });

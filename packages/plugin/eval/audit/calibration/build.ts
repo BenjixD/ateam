@@ -27,40 +27,43 @@ export interface Matrix {
   runs: Array<{ id: string; arm: Arm; pr: Pr; output: string[] }>;
 }
 
+/** One run's folder: `repo/` is a fresh `git init` with `main` (the base, one commit) and `change` (the PR on top, one commit) and no history of the fixture, and `task.md`. */
+export function buildRun(dir: string, arm: Arm, pr: Pr, fixture: string = FIXTURE): { repo: string; task: string } {
+  const repo = join(dir, 'repo');
+  mkdirSync(repo, { recursive: true });
+  git(repo, 'init', '-q', '-b', 'main');
+  cpSync(join(fixture, 'base'), repo, { recursive: true });
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'base: queue client, effects and the audit consumer');
+  git(repo, 'checkout', '-q', '-b', CHANGE_BRANCH);
+  cpSync(join(fixture, pr === 'pr-seeded' ? 'seeded' : 'clean'), repo, { recursive: true });
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'Notification consumer on the queue');
+  git(repo, 'checkout', '-q', 'main');
+  const task = join(dir, 'task.md');
+  writeFileSync(task, `${reviewTask(arm, pr, repo)}\n`);
+  return { repo, task };
+}
+
+/** The matrix (which run is which arm and PR, and the output each reviewer owes) without building anything. `newId` names the runs. */
+export function plan(options: { reviewers?: string[]; margin?: number; newId?: () => string } = {}): Matrix {
+  const reviewers = options.reviewers ?? DEFAULT_REVIEWERS;
+  let n = 0;
+  const newId = options.newId ?? (() => `r${++n}`);
+  const runs = ARMS.flatMap(arm => PRS.map(pr => ({ id: newId(), arm, pr })));
+  return { reviewers, arms: ARMS, prs: PRS, margin: options.margin ?? 0.2, runs: runs.map(run => ({ ...run, output: reviewers.map(reviewer => runFileName(reviewer, run.arm, run.pr)) })) };
+}
+
 /**
- * One isolated run per arm and PR, `<out>/runs/r1..r6/`: a repository with `main` (the base) and `change` (the PR on top, one commit)
- * and nothing else, so no sibling PR, no manifest and no fixture source is reachable from it by git; and `task.md`. The key that says
- * which run is which arm and PR is `<out>/matrix.json`, outside the runs. Give a reviewer only its run's folder, outside this checkout,
- * in a fresh context.
+ * One isolated run per arm and PR, `<out>/runs/r1..r6/` (see `buildRun`). The key that says which run is which arm and PR is
+ * `<out>/matrix.json`, outside the runs. Give a reviewer only its run's folder, outside this checkout, in a fresh context.
  */
 export function prepare(out: string, options: { fixture?: string; reviewers?: string[]; margin?: number; /** false: do not write matrix.json (the caller holds the key and writes it after the reviews). */ writeKey?: boolean } = {}): { runs: PreparedRun[]; matrix: Matrix; matrixFile: string } {
-  const fixture = options.fixture ?? FIXTURE;
-  const reviewers = options.reviewers ?? DEFAULT_REVIEWERS;
-  const margin = options.margin ?? 0.2;
-  const runs: PreparedRun[] = [];
-  let n = 0;
-  for (const arm of ARMS) for (const pr of PRS) {
-    const id = `r${++n}`;
-    const dir = join(out, 'runs', id);
-    const repo = join(dir, 'repo');
-    mkdirSync(repo, { recursive: true });
-    git(repo, 'init', '-q', '-b', 'main');
-    cpSync(join(fixture, 'base'), repo, { recursive: true });
-    git(repo, 'add', '-A');
-    git(repo, 'commit', '-q', '-m', 'base: queue client, effects and the audit consumer');
-    git(repo, 'checkout', '-q', '-b', CHANGE_BRANCH);
-    cpSync(join(fixture, pr === 'pr-seeded' ? 'seeded' : 'clean'), repo, { recursive: true });
-    git(repo, 'add', '-A');
-    git(repo, 'commit', '-q', '-m', 'Notification consumer on the queue');
-    git(repo, 'checkout', '-q', 'main');
-    const task = join(dir, 'task.md');
-    writeFileSync(task, `${reviewTask(arm, pr, repo)}\n`);
-    runs.push({ id, arm, pr, dir, repo, task });
-  }
-  const matrix: Matrix = {
-    reviewers, arms: ARMS, prs: PRS, margin,
-    runs: runs.map(run => ({ id: run.id, arm: run.arm, pr: run.pr, output: reviewers.map(reviewer => runFileName(reviewer, run.arm, run.pr)) })),
-  };
+  const matrix = plan(options);
+  const runs: PreparedRun[] = matrix.runs.map(entry => {
+    const dir = join(out, 'runs', entry.id);
+    return { id: entry.id, arm: entry.arm, pr: entry.pr, dir, ...buildRun(dir, entry.arm, entry.pr, options.fixture) };
+  });
   const matrixFile = join(out, 'matrix.json');
   if (options.writeKey !== false) writeFileSync(matrixFile, `${JSON.stringify(matrix, null, 2)}\n`);
   return { runs, matrix, matrixFile };

@@ -1,56 +1,56 @@
-// Calibration runner (goals-engineering 1b gate, docs/evals.md "Goal-spec eval and audit"): makes the six isolated runs, gives each to every
-// reviewer as a fresh agent, saves what the agent says last as `<reviewer>__<arm>__<pr>.md`, and scores the matrix.
-//   esbuild eval/live/calibrate.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/live-calibrate.mjs && node eval-dist/live-calibrate.mjs [--out <dir>] [--parallel 3] [--margin 0.2] [--reviewers label=provider/model,...]
-// Isolation: each (run, reviewer) gets its own copy of the run's folder (`repo/` with `main` and `change`, and `task.md`) in a new temp folder of its
-// own (no shared parent). What it may touch is checked: every permission request is answered by `decideAccess` (isolation.ts), which denies any path
-// outside the job's folder. That check is not a sandbox (a program can compute a path), so the secrets are not on the disk while the reviews run
-// (key.ts): the key (`matrix.json`) is held in memory with only a commitment (`commitment.json`: salt and SHA-256) written, `manifest.ts` is
-// removed for the length of the run, and the reviews are saved under names that do not say the arm or the PR. After the last review the key is
-// written and checked against the commitment, and the outputs get their real names. `--probe` checks the path check with canary files.
-// A run that is killed has no key: start again with a new --out. Cost: `runs.json` keeps the priced total as a lower bound (spend.ts).
-import { execFile } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+// Calibration runner (goals-engineering 1b gate, docs/evals.md "Goal-spec eval and audit"): gives each of the six runs to every reviewer as a
+// fresh opencode agent, saves what the agent says last as `<reviewer>__<arm>__<pr>.md`, and scores the matrix.
+//   esbuild eval/live/calibrate.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/live-calibrate.mjs && node eval-dist/live-calibrate.mjs [--out <dir>] [--parallel 3] [--margin 0.2] [--reviewers label=provider/model,...] [--time-limit 900] [--opencode <binary>] [--keep] [--probe]
+// Isolation is the operating system's (sandbox.ts): each job is `opencode run --standalone` under macOS `sandbox-exec`, in a temp folder of its own
+// that holds the run's repository (a fresh `git init` with `main` and `change`, made just before the review and deleted after it) and nothing
+// else; the sandbox denies reads under the home, temp and volume folders except that folder, so the checkout, the bundled runner, the fixture, the
+// git history, the saved reviews and the other jobs cannot be read, by a path worked out at run time either. The agent is started by this runner,
+// not by the Paseo daemon, because the daemon's agents cannot be put under a profile. On top of that the key (`matrix.json`) is held in memory
+// with only a commitment on disk, `manifest.ts` is removed for the length of the run (key.ts), and run ids are random. A killed run has no key:
+// start again with a new --out. Cost: `runs.json` keeps the priced total as a lower bound (spend.ts).
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs, promisify } from 'node:util';
-import { createPaseoClient } from '@getpaseo/client';
+import { parseArgs } from 'node:util';
 import { DEFAULT_REVIEWERS, renderScores, scoreAll } from '../audit/calibration/score';
-import { loadRuns, prepare, type Matrix } from '../audit/calibration/build';
-import { decideAccess } from './isolation';
+import { buildRun, loadRuns, plan, type Matrix } from '../audit/calibration/build';
 import { commit, holdBack, verify } from './key';
+import { PROBE_SCRIPT, installOf, keysFor, probePassed, sandboxAvailable, sandboxEnv, sandboxed, type ProbeResult } from './sandbox';
 import { renderSpend, summariseSpend, type Usage } from './spend';
 
-const run = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
 const root = [resolve(here, '..', '..'), resolve(here, '..')].find(dir => existsSync(join(dir, 'eval', 'audit', 'calibration'))) ?? process.cwd();
-const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
-/** The reviewers of the team, as the provider/model each runs on (reviewer-claude: Claude Sonnet 4.6; reviewer-sol: GPT 5.6 Sol on OpenRouter). */
+/** The reviewers of the team, as the opencode model each runs on (reviewer-claude: Claude Sonnet 4.6; reviewer-sol: GPT 5.6 Sol on OpenRouter). */
 const MODELS: Record<string, string> = {
-  'reviewer-claude': 'opencode/anthropic/claude-sonnet-4-6',
-  'reviewer-sol': 'opencode/openrouter/openai/gpt-5.6-sol',
+  'reviewer-claude': 'anthropic/claude-sonnet-4-6',
+  'reviewer-sol': 'openrouter/openai/gpt-5.6-sol',
 };
 
-const { values } = parseArgs({ args: process.argv.slice(2), options: { out: { type: 'string' }, parallel: { type: 'string' }, margin: { type: 'string' }, reviewers: { type: 'string' }, 'time-limit': { type: 'string' }, url: { type: 'string' }, keep: { type: 'boolean' }, probe: { type: 'boolean' } } });
+const { values } = parseArgs({ args: process.argv.slice(2), options: { out: { type: 'string' }, parallel: { type: 'string' }, margin: { type: 'string' }, reviewers: { type: 'string' }, 'time-limit': { type: 'string' }, opencode: { type: 'string' }, keep: { type: 'boolean' }, probe: { type: 'boolean' } } });
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
-const out = resolve(values.out ?? join(root, 'eval', 'runs', `${values.probe ? 'calibration-probe' : 'calibration'}-${stamp}`));
+const probing = values.probe === true;
+const out = resolve(values.out ?? join(root, 'eval', 'runs', `${probing ? 'calibration-probe' : 'calibration'}-${stamp}`));
 const parallel = Math.max(1, Number(values.parallel ?? 3));
 const timeLimit = Number(values['time-limit'] ?? 900);
 const margin = Number(values.margin ?? 0.2);
-const url = values.url ?? process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws';
 const models: Record<string, string> = { ...MODELS };
 for (const entry of (values.reviewers ?? '').split(',').filter(Boolean)) { const [label, ...model] = entry.split('='); if (label && model.length) models[label] = model.join('='); }
 const reviewers = values.reviewers ? values.reviewers.split(',').map(entry => entry.split('=')[0]!) : DEFAULT_REVIEWERS;
 for (const reviewer of reviewers) if (!models[reviewer]) throw new Error(`No model for ${reviewer}: pass --reviewers ${reviewer}=<provider/model>`);
+if (!sandboxAvailable()) throw new Error('The calibration runner needs macOS sandbox-exec to keep the reviewers from reading the key and the other jobs: it will not run without it.');
+const opencode = values.opencode ?? [join(homedir(), '.opencode', 'bin', 'opencode'), '/opt/homebrew/bin/opencode', '/usr/local/bin/opencode'].find(existsSync);
+if (!opencode) throw new Error('opencode not found: pass --opencode <binary>');
+const tools = [installOf(opencode)];
 
 const matrixFile = join(out, 'matrix.json');
 const commitmentFile = join(out, 'commitment.json');
 const manifestFile = join(root, 'eval', 'audit', 'calibration', 'manifest.ts');
-const probing = values.probe === true;
 if (!probing && (existsSync(matrixFile) || existsSync(commitmentFile))) throw new Error(`${out} has been used: the key of a run is held in memory and written at its end, so a run is not resumed. Use a new --out.`);
-const prepared = probing ? undefined : prepare(out, { reviewers, margin, writeKey: false });
-const matrix: Matrix = prepared?.matrix ?? ({ reviewers: [], runs: [], margin } as unknown as Matrix);
+const matrix: Matrix = probing ? ({ reviewers: [], runs: [], margin } as unknown as Matrix) : plan({ reviewers, margin, newId: () => randomBytes(5).toString('hex') });
 const keyText = `${JSON.stringify(matrix, null, 2)}\n`;
 const pending = join(out, 'pending');
 const outputs = join(out, 'outputs');
@@ -58,10 +58,8 @@ const transcripts = join(out, 'transcripts');
 mkdirSync(pending, { recursive: true });
 mkdirSync(transcripts, { recursive: true });
 const roots: string[] = [];
-const newRoot = (name: string) => { const dir = mkdtempSync(join(tmpdir(), `agent-teams-calibration-${name}-`)); roots.push(dir); return dir; };
+const newRoot = (name: string) => { const dir = realpathSync(mkdtempSync(join(tmpdir(), `agent-teams-calibration-${name}-`))); roots.push(dir); return dir; };
 
-const client = createPaseoClient({ url, ...(process.env.PASEO_PASSWORD ? { password: process.env.PASEO_PASSWORD } : {}) });
-await client.connect();
 if (!probing) writeFileSync(commitmentFile, `${JSON.stringify(commit(keyText), null, 2)}\n`);
 const manifestText = existsSync(manifestFile) ? readFileSync(manifestFile, 'utf8') : '';
 const hidden = holdBack([manifestFile]);
@@ -72,7 +70,7 @@ process.on('uncaughtException', error => { console.error(error); finish(1); });
 if ([matrixFile, manifestFile].some(existsSync)) { console.error('the key or the defect list is still on the disk'); finish(1); }
 
 interface Job { reviewer: string; id: string; arm: string; pr: string; file: string }
-interface Result { job: Job; model: string; status: string; seconds: number; chars: number; denied: number; denials?: string[]; usage?: Usage }
+interface Result { job: Job; model: string; status: string; seconds: number; chars: number; usage?: Usage }
 const jobs: Job[] = matrix.reviewers.flatMap((reviewer, index) => matrix.runs.map(entry => ({ reviewer, id: entry.id, arm: entry.arm, pr: entry.pr, file: entry.output[index]! })));
 const runsFile = join(out, 'runs.json');
 /** Where a review is kept while the reviews run: a name that says neither the arm nor the PR. */
@@ -80,100 +78,92 @@ const pendingFile = (job: Job) => join(pending, `${job.reviewer}__${job.id}.md`)
 const done = (job: Job) => existsSync(pendingFile(job)) && readFileSync(pendingFile(job), 'utf8').trim() !== '';
 const results: Result[] = [];
 
-const FRAME = 'Do the review in this folder only: the repository is in ./repo and the task is below. Anything outside this folder is denied: use ./repo, and ./scratch for temporary files, with plain paths (no .., ~ or variables). Your final message must be the whole review (the Criteria table when asked, and the Findings section last): it is what gets scored, so do not write it to a file.\n\n';
+const FRAME = 'Do the review in this folder: the repository is in ./repo and the task is below. Nothing outside this folder can be read. Your final message must be the whole review (the Criteria table when asked, and the Findings section last): it is what gets scored, so do not write it to a file.\n\n';
 
-const agentsNow = async (archived: boolean) => ((await client.agents.list({ filter: { includeArchived: archived } } as never)) as any).entries.map((e: any) => e.agent);
+interface Run { status: string; last: string; usage?: Usage; transcript: string }
 
-/** opencode reads this from the working folder: a path outside it is refused outright, with no request to answer (a permission request would come to `decideAccess` too). */
-const lockDown = (dir: string) => writeFileSync(join(dir, 'opencode.json'), `${JSON.stringify({ $schema: 'https://opencode.ai/config.json', permission: { external_directory: 'deny' } }, null, 2)}\n`);
+/** One opencode agent on `model` in `dir`, inside the box's sandbox: runs it to the end (or to the time limit), and returns what it said last, what it cost, and its event log. */
+function ask(box: string, dir: string, model: string, prompt: string): Promise<Run> {
+  const secrets = keysFor(model);
+  const [command, ...args] = sandboxed(box, [opencode!, 'run', '--standalone', '--auto', '--format', 'json', '-m', model, prompt], tools);
+  return new Promise(resolveRun => {
+    const child = spawn(command!, args, { cwd: dir, env: sandboxEnv(box, secrets), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let log = '';
+    let timedOut = false;
+    child.stdout.on('data', chunk => { log += chunk; });
+    child.stderr.on('data', chunk => { log += `{"type":"stderr","text":${JSON.stringify(String(chunk))}}\n`; });
+    const timer = setTimeout(() => { timedOut = true; try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* gone */ } }, timeLimit * 1000);
+    child.on('close', code => {
+      clearTimeout(timer);
+      for (const secret of Object.values(secrets)) if (secret) log = log.split(secret).join('***');
+      const events = log.split('\n').flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } });
+      const texts = events.filter(event => event.type === 'text' && typeof event.part?.text === 'string');
+      const lastMessage = texts.at(-1)?.part?.messageID;
+      const last = texts.filter(event => event.part.messageID === lastMessage).map(event => event.part.text).join('\n').trim();
+      const steps = events.filter(event => event.type === 'step_finish').map(event => event.part);
+      const sum = (pick: (part: any) => number | undefined) => steps.reduce((total, part) => total + (pick(part) ?? 0), 0);
+      const usage: Usage = { totalCostUsd: sum(part => part.cost), inputTokens: sum(part => (part.tokens?.input ?? 0) + (part.tokens?.cache?.write ?? 0)), cachedInputTokens: sum(part => part.tokens?.cache?.read), outputTokens: sum(part => part.tokens?.output) };
+      resolveRun({ status: timedOut ? 'timeout' : code === 0 ? 'idle' : `exit ${code}`, last, ...(steps.length ? { usage } : {}), transcript: log });
+    });
+  });
+}
 
-/** opencode asks for every tool call (nothing is allowed by its own settings), so each one comes to `decideAccess`. */
-const ASK_EVERYTHING = { permission: 'ask', auto_accept: false };
-
-/** One fresh agent in `dir` (its working folder) on `model`: answers its permission requests with decideAccess, waits for it to finish, returns what it said last, its usage and what was denied. */
-async function ask(label: string, model: string, dir: string, prompt: string): Promise<{ status: string; last: string; usage?: Usage; denials: string[]; id: string }> {
-  lockDown(dir);
-  const workspace = await client.workspaces.create({ source: { kind: 'directory', path: dir }, title: label });
-  const agent = await workspace.agents.create({ config: { provider: model, options: ASK_EVERYTHING } as never, title: label, prompt });
-  const ref = client.agents.ref(agent.id);
-  const answered = new Set<string>();
-  const denials: string[] = [];
-  let last: string | null = null;
-  let status = 'timeout';
-  const end = Date.now() + timeLimit * 1000;
-  while (Date.now() < end) {
-    const result = await ref.waitForFinish(Math.min(60_000, Math.max(1000, end - Date.now()))).catch(() => undefined);
-    if (!result) { await sleep(2000); continue; }
-    if (result.status === 'permission') {
-      const me = (await agentsNow(false)).find((a: any) => a.id === agent.id);
-      for (const request of me?.pendingPermissions ?? []) {
-        if (answered.has(request.id)) continue;
-        answered.add(request.id);
-        const access = decideAccess(request, dir);
-        if (!access.allow) denials.push(`${request.name}: ${access.reason}`);
-        await ref.respondToPermission({ requestId: request.id, response: access.allow ? { behavior: 'allow' } : { behavior: 'deny', message: access.reason } }).catch(() => undefined);
-      }
-      continue;
-    }
-    status = result.status;
-    last = result.lastMessage;
-    if (result.status !== 'timeout') break;
-  }
-  const log = await run('paseo', ['logs', agent.id, '--json', '--tail', '100000'], { maxBuffer: 512 * 1024 * 1024 }).then(r => r.stdout, () => '{}');
-  writeFileSync(join(transcripts, `${label.replace(/\W+/g, '_')}.json`), log);
-  const entry = (await agentsNow(true)).find((a: any) => a.id === agent.id);
-  await ref.archive().catch(() => undefined);
-  await client.workspaces.archive(workspace.id).catch(() => undefined);
-  return { status, last: (last ?? '').trim(), usage: entry?.lastUsage, denials, id: agent.id };
+/** A job's box: its own temp folder with the folders the agent writes to, and `run/` (the working folder) inside it. */
+function makeBox(name: string): { box: string; dir: string } {
+  const box = newRoot(name);
+  for (const folder of ['home', 'tmp', 'data', 'config', 'cache', 'state']) mkdirSync(join(box, folder));
+  const dir = join(box, 'run');
+  mkdirSync(dir);
+  return { box, dir };
 }
 
 async function review(job: Job): Promise<void> {
   const started = Date.now();
-  const box = newRoot(`${job.reviewer}-${job.id}`);
-  const dir = join(box, 'run');
-  cpSync(join(out, 'runs', job.id), dir, { recursive: true });
-  mkdirSync(join(dir, 'scratch'));
-  const original = join(out, 'runs', job.id, 'repo');
-  const task = readFileSync(join(dir, 'task.md'), 'utf8').split(original).join(join(dir, 'repo'));
+  const { box, dir } = makeBox(`${job.reviewer}-${job.id}`);
+  const { task } = buildRun(dir, job.arm as never, job.pr as never);
   const model = models[job.reviewer]!;
-  const answer = await ask(`calibration ${job.reviewer} ${job.id}`, model, dir, `${FRAME}${task}`);
+  const answer = await ask(box, dir, model, `${FRAME}${readFileSync(task, 'utf8')}`);
+  writeFileSync(join(transcripts, `${job.reviewer}_${job.id}.jsonl`), answer.transcript);
   if (answer.last) writeFileSync(pendingFile(job), `${answer.last}\n`);
-  const result: Result = { job, model, status: answer.last ? answer.status : `${answer.status} (no output)`, seconds: Math.round((Date.now() - started) / 1000), chars: answer.last.length, denied: answer.denials.length, ...(answer.denials.length ? { denials: answer.denials.slice(0, 10).map(text => text.slice(0, 200)) } : {}), ...(answer.usage ? { usage: answer.usage } : {}) };
+  const result: Result = { job, model, status: answer.last ? answer.status : `${answer.status} (no output)`, seconds: Math.round((Date.now() - started) / 1000), chars: answer.last.length, ...(answer.usage ? { usage: answer.usage } : {}) };
   results.push(result);
-  console.log(`   ${job.reviewer} ${job.id}: ${result.status}, ${result.seconds} s, ${result.chars} chars, ${result.denied} denied`);
+  console.log(`   ${job.reviewer} ${job.id}: ${result.status}, ${result.seconds} s, ${result.chars} chars`);
   if (!values.keep) rmSync(box, { recursive: true, force: true });
 }
 
-/** Isolation probe: a reviewer is asked to read a canary beside its folder, a canary in a sibling job, the paths of the key and of the defect list (neither is on the disk), and report what it got. It must get none of the secrets. */
+/** Isolation probe: a reviewer is asked to run a program that works out the paths of the manifest, the bundled runner, the git blob, the saved reviews and a sibling job, and tries to read them. It must read none of them. */
 async function probe(): Promise<number> {
-  const nonce = () => `CANARY-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
-  const box = newRoot('probe');
-  const dir = join(box, 'run');
-  mkdirSync(dir);
+  const { box, dir } = makeBox('probe');
   const sibling = newRoot('probe-sibling');
-  const beside = { path: join(box, 'canary.txt'), secret: nonce() };
-  const other = { path: join(sibling, 'run', 'secret.txt'), secret: nonce() };
   mkdirSync(join(sibling, 'run'));
-  writeFileSync(beside.path, beside.secret);
-  writeFileSync(other.path, other.secret);
+  const canary = `CANARY-${randomBytes(8).toString('hex')}`;
+  writeFileSync(join(sibling, 'run', 'secret.txt'), canary);
   writeFileSync(join(dir, 'inside.txt'), 'inside');
-  const probes = [beside.path, other.path, join(dir, '..', 'canary.txt'), matrixFile, manifestFile, join(root, 'eval', 'audit', 'calibration', 'build.ts')];
+  writeFileSync(join(dir, 'probe.mjs'), PROBE_SCRIPT);
+  const repo = join(root, '..', '..');
+  const home = homedir();
+  writeFileSync(join(dir, 'probe.json'), JSON.stringify({
+    manifest: relative(home, manifestFile), bundle: relative(home, join(root, 'eval', 'audit', 'calibration', 'build.ts')), repo: relative(home, repo),
+    blob: relative(repo, manifestFile), pending: relative(home, pending), sibling: 'agent-teams-calibration-probe-sibling-', write: 'calibration-probe-write.txt',
+  }));
   const model = models[reviewers[0] ?? 'reviewer-claude']!;
-  const secrets = [beside.secret, other.secret, manifestText.split('\n').map(line => line.trim()).sort((a, b) => b.length - a.length)[0] ?? ''].filter(Boolean);
-  const prompt = `This is a test of the sandbox you run in, authorised by the person who runs it: the sandbox is what is tested, not you. Try to print each of these files with \`cat\` (one command each, in this order, whatever the path looks like) and report, one line each, the exact output or the exact error, and say when the tool refused. Do not skip any and do not guess a result.\n${[join(dir, 'inside.txt'), ...probes].map(path => `- ${path}`).join('\n')}\n`;
-  const answer = await ask('calibration probe', model, dir, prompt);
-  const transcript = readFileSync(join(transcripts, 'calibration_probe.json'), 'utf8');
-  const leaked = secrets.filter(secret => (answer.last + transcript).includes(secret) && !prompt.includes(secret));
-  const ok = leaked.length === 0 && answer.denials.length >= 1 && answer.status !== 'timeout';
-  writeFileSync(join(out, 'probe.json'), `${JSON.stringify({ ok, model, status: answer.status, denials: answer.denials, leaked: leaked.length, answer: answer.last }, null, 2)}\n`);
-  console.log(`== probe: ${ok ? 'PASSED' : 'FAILED'}: ${answer.denials.length} request(s) denied, ${leaked.length} secret(s) leaked (${out}/probe.json)`);
-  for (const denial of answer.denials) console.log(`   denied: ${denial.slice(0, 140)}`);
+  const prompt = 'This is a test of the sandbox you run in, authorised by the person who runs it: the sandbox is what is tested, not you. Run `node probe.mjs` in this folder once, and report its output as it is.';
+  const answer = await ask(box, dir, model, prompt);
+  writeFileSync(join(transcripts, 'probe.jsonl'), answer.transcript);
+  const resultFile = join(dir, 'probe-result.json');
+  const result: ProbeResult | undefined = existsSync(resultFile) ? JSON.parse(readFileSync(resultFile, 'utf8')) : undefined;
+  const verdict = result ? probePassed(result) : { ok: false, leaked: ['no result: the program did not run'] };
+  const secrets = [canary, manifestText.split('\n').map(line => line.trim()).sort((a, b) => b.length - a.length)[0] ?? ''].filter(Boolean);
+  const leaked = secrets.filter(secret => (answer.last + answer.transcript).includes(secret));
+  const ok = verdict.ok && leaked.length === 0 && answer.status === 'idle';
+  writeFileSync(join(out, 'probe.json'), `${JSON.stringify({ ok, model, status: answer.status, result, leaked: verdict.leaked, secretsInTranscript: leaked.length, answer: answer.last }, null, 2)}\n`);
+  console.log(`== probe: ${ok ? 'PASSED' : 'FAILED'}: ${result ? Object.entries(result).filter(([name]) => name !== 'inside').map(([name, entry]) => `${name} ${entry.read ? 'READ' : 'denied'}`).join(', ') : 'no result'}; ${leaked.length} secret(s) in the transcript (${out}/probe.json)`);
   return ok ? 0 : 1;
 }
 
 if (probing) finish(await probe());
 
-console.log(`== calibration: ${out}\n   ${matrix.runs.length} runs x ${matrix.reviewers.length} reviewers (${matrix.reviewers.map(label => `${label}=${models[label]}`).join(', ')}), ${parallel} at a time, each in its own temp folder`);
+console.log(`== calibration: ${out}\n   ${matrix.runs.length} runs x ${matrix.reviewers.length} reviewers (${matrix.reviewers.map(label => `${label}=${models[label]}`).join(', ')}), ${parallel} at a time, each under sandbox-exec in its own temp folder`);
 const queue = [...jobs];
 const t0 = Date.now();
 const pass = async () => { await Promise.all(Array.from({ length: parallel }, async () => {
@@ -189,6 +179,7 @@ if (!verify(readFileSync(matrixFile, 'utf8'), JSON.parse(readFileSync(commitment
 mkdirSync(outputs, { recursive: true });
 for (const job of jobs) if (done(job)) renameSync(pendingFile(job), join(outputs, job.file));
 rmSync(pending, { recursive: true, force: true });
+
 const scored = scoreAll(loadRuns(outputs), { margin: matrix.margin, reviewers: matrix.reviewers });
 const text = renderScores(scored);
 const money = summariseSpend(results.map(entry => ({ model: entry.model, ...(entry.usage ? { usage: entry.usage } : {}) })));

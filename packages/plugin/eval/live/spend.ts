@@ -1,4 +1,4 @@
-// What a live eval cost, as a lower bound: Paseo prices some models and not others (an OpenRouter model comes back with $0), and
+// What a live eval cost, as a lower bound: a runner reports a price for some models and not others (an OpenRouter model can come back with $0), and
 // zero is not the same as free. A call with no price is counted as unknown and its model is named; the total is only what was priced.
 // The shape follows the elicitation eval's record (`totalCostUsd`, `spend` by name with calls, tokens and costUsd).
 export interface Usage { totalCostUsd?: number; costUsd?: number; inputTokens?: number; cachedInputTokens?: number; cachedTokens?: number; outputTokens?: number }
@@ -6,7 +6,7 @@ export interface Call { model: string; usage?: Usage }
 export interface ModelSpend { calls: number; unknownCalls: number; inputTokens: number; cachedTokens: number; outputTokens: number; costUsd: number }
 export interface SpendSummary { totalCostUsd: number; lowerBound: boolean; unknownModels: string[]; spend: Record<string, ModelSpend> }
 
-/** The price Paseo reported, or undefined: absent, zero or not a number is "no price", not "free". */
+/** The price reported, or undefined: absent, zero or not a number is "no price", not "free". */
 export function priceOf(usage: Usage | undefined): number | undefined {
   const value = usage?.totalCostUsd ?? usage?.costUsd;
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
@@ -30,4 +30,4 @@ export function summariseSpend(calls: Call[]): SpendSummary {
 }
 
 export const renderSpend = (summary: SpendSummary): string =>
-  summary.lowerBound ? `at least $${summary.totalCostUsd.toFixed(2)} (priced calls only; Paseo reported no price for ${summary.unknownModels.join(', ')})` : `$${summary.totalCostUsd.toFixed(2)}`;
+  summary.lowerBound ? `at least $${summary.totalCostUsd.toFixed(2)} (priced calls only; no price was reported for ${summary.unknownModels.join(', ')})` : `$${summary.totalCostUsd.toFixed(2)}`;
