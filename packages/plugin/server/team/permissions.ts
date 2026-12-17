@@ -10,7 +10,7 @@ import { resolveRoleKind } from '../projects/roleKind';
 import type { NoticeBox } from '../tasks/NoticeBox';
 import { Identity, type Principal } from './identity';
 import { readTeamMeta } from './meta';
-import { commandText, decide, rulesOf, type PolicyProvider, type PolicyRole, type Verdict } from './policy';
+import { commandText, decide, rulesOf, type PolicyProvider, type PolicyClass, type Verdict } from './policy';
 import { baseProvider } from './providers';
 import type { TeamStore } from './store';
 
@@ -23,11 +23,11 @@ export const PLUGIN_PROMPT = /^\[(?:task|team|permission)\b/;
 const POLICY_PROVIDERS: readonly string[] = ['opencode', 'claude', 'codex'];
 
 /**
- * The role of an agent on a team, from who the team recorded it to be: the orchestrator, the charter member whose kind is
+ * The policy class of an agent on a team, from who the team recorded it to be: the orchestrator, the charter member whose kind is
  * communicator, or any other member. An agent whose label the roster does not back (or no record at all) is an ordinary member,
- * the strictest role: it never gets the orchestrator's or the communicator's rules from what it says about itself.
+ * the strictest class: it never gets the orchestrator's or the communicator's rules from what it says about itself.
  */
-function roleOf(team: Team | undefined, principal: Principal | undefined): PolicyRole {
+function policyClassOf(team: Team | undefined, principal: Principal | undefined): PolicyClass {
   if (principal?.kind === 'orchestrator') return 'orchestrator';
   if (principal?.kind !== 'member') return 'member';
   const member = charterMemberOf(team?.charter, principal.label);
@@ -81,16 +81,16 @@ export class PermissionPolicy {
     if ((!meta && !principal) || !POLICY_PROVIDERS.includes(provider)) return undefined;
     const team = principal?.team ?? this.deps.store.get(this.deps.store.idOf(meta!.project));
     const label = principal?.label ?? meta!.label;
-    const role = roleOf(team, principal);
-    const verdict = decide(request, { provider: provider as PolicyProvider, role }, rulesOf(team?.charter));
-    this.deps.log?.(`${label} (${role}, ${provider}): ${request.name} -> ${verdict.action} (${verdict.class.kind}: ${verdict.reason})`);
+    const policyClass = policyClassOf(team, principal);
+    const verdict = decide(request, { provider: provider as PolicyProvider, policyClass }, rulesOf(team?.charter));
+    this.deps.log?.(`${label} (${policyClass}, ${provider}): ${request.name} -> ${verdict.action} (${verdict.class.kind}: ${verdict.reason})`);
 
     const ref = paseo.agents.ref(agent.id);
     if (verdict.action === 'allow') {
       await ref.respondToPermission({ requestId: request.id, response: { behavior: 'allow' } });
     } else if (verdict.action === 'deny') {
       await ref.respondToPermission({ requestId: request.id, response: { behavior: 'deny', message: verdict.message } });
-    } else if (role !== 'orchestrator') {
+    } else if (policyClass !== 'orchestrator') {
       await this.tellOrchestrator(remote?.home ?? paseo, team, label, request, verdict, remote?.host);
     }
     return verdict;

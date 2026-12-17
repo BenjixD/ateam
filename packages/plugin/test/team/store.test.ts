@@ -30,4 +30,11 @@ describe('TeamStore', () => {
     expect(read.provider).toBe('claude');
     expect(read).not.toHaveProperty('agent');
   });
+
+  test('retire: close, the old name of auto, is read as auto on the team and its members', () => {
+    write({ ...team([member({ retire: 'close' }), member({ id: 'coder', retire: 'keep' })]), charter: { ...team([]).charter, retire: 'close', members: [member({ retire: 'close' }), member({ id: 'coder', retire: 'keep' })] } });
+    const charter = new TeamStore(join(root, 'teams'), undefined).get('t1')!.charter!;
+    expect(charter.retire).toBe('auto');
+    expect(charter.members.map(m => m.retire)).toEqual(['auto', 'keep']);
+  });
 });

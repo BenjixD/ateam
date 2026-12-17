@@ -1,6 +1,6 @@
-// A change to an approved charter: add, remove or change a member, or swap a running one for a fresh worker. Only the members and
+// A change to an approved charter: add, remove or change a member, or replace a running one with a new agent. Only the members and
 // their fields change; the team's approval mode, outside-posting rules and destinations are not here, so an amendment cannot widen them.
-import { type Provider, type Charter, type CharterMember, inferRoleKind, parseRoleKind, type Retire } from '../projects';
+import { type Provider, type Charter, type CharterMember, inferRoleKind, parseRoleKind, readRetire, type Retire } from '../projects';
 import { isAnthropicModel } from './format';
 
 export const OPS = ['add', 'remove', 'change', 'replace'] as const;
@@ -24,7 +24,8 @@ export interface Change {
   checks?: string[];
   talksTo?: string[];
   start?: 'now' | 'on-demand';
-  retire?: Retire;
+  /** `close` is the old name of `auto`, still read. */
+  retire?: Retire | 'close';
   context?: string;
 }
 
@@ -33,7 +34,7 @@ export interface Amended {
   summary: string[];
   /** Members added: planned, to be started with launch_member. */
   added: string[];
-  /** Running members to swap for a fresh worker that takes the charter's new settings. */
+  /** Running members to replace with a new agent that takes the charter's new settings. */
   replace: string[];
   /** Members changed in place. */
   changed: string[];
@@ -105,7 +106,7 @@ export function amendCharter(charter: Charter, roster: ReadonlySet<string>, chan
         id, role, ...(kind ? { kind } : {}), ...(model ? { model } : {}), ...(provider ? { provider } : {}),
         worktree: change.worktree ?? false, ...(change.repo ? { repo: change.repo } : {}),
         checks: existing(change.checks ?? [], id), ...(talksTo ? { talksTo } : {}),
-        start: change.start ?? 'now', ...(change.retire ? { retire: change.retire } : {}), ...(change.context ? { context: change.context } : {}),
+        start: change.start ?? 'now', ...(readRetire(change.retire) ? { retire: readRetire(change.retire) } : {}), ...(change.context ? { context: change.context } : {}),
         state: 'planned',
       });
       out.added.push(id);
@@ -136,7 +137,7 @@ export function amendCharter(charter: Charter, roster: ReadonlySet<string>, chan
       throw new Error(`change ${id}: its worktree and repo are fixed once it has started (${member.state}). For another one, retire it if it is running, remove it, and add it again under a new id.`);
     }
     if (change.op === 'change' && structural && (running || member.state !== 'planned')) {
-      throw new Error(`change ${id}: ${running ? 'its agent is running' : `it is ${member.state}`}, and a model, provider, worktree or repo only applies to a new agent. ${member.state === 'active' && !running ? 'Start it with launch_member after the change.' : 'Use replace to swap it for a fresh worker that keeps its worktree and open tasks.'}`);
+      throw new Error(`change ${id}: ${running ? 'its agent is running' : `it is ${member.state}`}, and a model, provider, worktree or repo only applies to a new agent. ${member.state === 'active' && !running ? 'Start it with launch_member after the change.' : 'Use replace to run it on a new agent that keeps its worktree and open tasks.'}`);
     }
     if (change.op === 'replace' && (change.worktree !== undefined || change.repo !== undefined)) throw new Error(`replace ${id}: its worktree stays; only model, provider, role and the like can change.`);
     const before = { model: member.model, provider: member.provider, role: member.role };
@@ -157,7 +158,7 @@ export function amendCharter(charter: Charter, roster: ReadonlySet<string>, chan
     if (change.checks) member.checks = existing(change.checks, id);
     if (change.talksTo) { const talks = existing(change.talksTo, id); if (talks.length) member.talksTo = talks; else delete member.talksTo; }
     if (change.start) member.start = change.start;
-    if (change.retire) member.retire = change.retire;
+    if (readRetire(change.retire)) member.retire = readRetire(change.retire);
     if (change.context !== undefined) { if (change.context) member.context = change.context; else delete member.context; }
 
     const what = [

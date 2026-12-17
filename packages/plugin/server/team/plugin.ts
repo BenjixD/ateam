@@ -92,7 +92,7 @@ export class TeamPlugin {
   }
 
   /**
-   * The config on the member's team provider, with the provider settings the approval policy needs (setup.ts). Fails the
+   * The config on the member's team provider, with the provider settings the permission policy needs (setup.ts). Fails the
    * creation when the providers cannot be set up, or the policy cannot be applied to this member: a member must not start with
    * Paseo's tools, or able to act where the plugin would not see the request.
    */

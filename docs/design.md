@@ -11,7 +11,7 @@ iterm-mcp grew from an iTerm driver into an agent orchestrator: launching agents
 1. **iterm-mcp becomes the iTerm shim again.** Keep the pane tools; above all, creating and closing panes and windows.
 2. **The orchestration layer moves out**, to its own repo, [`BenjixD/agent-teams`](https://github.com/BenjixD/agent-teams), and is built on Paseo.
 3. **Every Paseo provider coordinates; only opencode gets iTerm (2026-12-14).** The orchestrator and members can be Claude Code, opencode or Codex agents: charter, roles, tasks, approvals and retire work the same for all three, through Paseo. The iTerm layer (a live pane per agent, typing into it) is built for opencode only for now; Claude and Codex agents are followed in Paseo (section 5.1).
-4. **The team layer sits on the orchestration layer:** starting the orchestrator, making a team from a template, roles, approvals and A2A tasks.
+4. **The team layer sits on the orchestration layer:** starting the orchestrator, making a team from a template, roles, permissions and A2A tasks.
 5. **iTerm is how the user manages it:** every opencode worker gets a pane (point 3), so the user can follow the conversations they care about, review alongside the orchestrator, and type into a worker directly.
 
 ## 2. Target shape
@@ -23,7 +23,7 @@ iterm-mcp grew from an iTerm driver into an agent orchestrator: launching agents
                 │ open/close panes, windows     │ same opencode session
         ┌───────┴────────┐               ┌──────┴───────────────────┐
         │ iterm-mcp      │◄── CLI ───────│ agent-teams (plugin)     │
-        │ (shim, MCP+CLI)│               │ charter, roles, approvals│
+        │ (shim, MCP+CLI)│               │ charter, roles, perms    │
         └────────────────┘               │ tasks/A2A, window manager│
                                          └──────┬───────────────────┘
                                                 │ Paseo plugin API
@@ -83,7 +83,7 @@ A small MCP server plus a CLI over the same code. The CLI is what the plugin cal
 
 ### 5.1 What a worker's pane runs
 
-Panes are built for opencode only for now. Claude and Codex members are full team members (tasks, approvals, retire) without a pane; the user follows them in Paseo's app or with `paseo attach <id>`. Their rows below record what a pane would take later.
+Panes are built for opencode only for now. Claude and Codex members are full team members (tasks, permissions, retire) without a pane; the user follows them in Paseo's app or with `paseo attach <id>`. Their rows below record what a pane would take later.
 
 | Provider | Pane | Source |
 | --- | --- | --- |
@@ -139,11 +139,11 @@ Notices (replace the Stop hook and the pane monitor), all queued sends:
 - `agent.turn.after` also points a member at unread mail and reminds it once about open tasks that were already open before the turn.
 - A turn nobody asked for on a worker (the user typed into its pane) is noted for the orchestrator as "The user is steering <label>"; a launch's first turn is not.
 
-### 6.3 Approvals and external posting
+### 6.3 Permissions and external posting
 
 **Built in phase 4** (`packages/plugin/server/team/{policy,setup,permissions,confirm}.ts`). The three approval modes (`approve-all`, `orchestrator-only`, `everywhere`) and the communicator rules are applied in `agent.permission.before`: each request is classified, then the verdict is **allow** (the plugin answers), **deny** (answers with a message) or **user** (left on screen, in Paseo and in the opencode pane). This replaces command-line flags and opencode permission rules built per launch (`src/agents/approval.ts`) and applies to every provider (S5). Answers take about 2 ms, so a request the plugin allows is on screen for that long.
 
-*Roles.* The orchestrator, the communicator (a charter member whose kind resolves to communicator; a label like `communicator` is not enough) and every other member. A team with no charter uses the defaults: `orchestrator-only`, `external: ask`, servers `slack` and `atlassian`.
+*Policy classes.* The orchestrator, the communicator (a charter member whose kind resolves to communicator; a label like `communicator` is not enough) and every other member. A team with no charter uses the defaults: `orchestrator-only`, `external: ask`, servers `slack` and `atlassian`.
 
 *Request classes and verdicts.*
 
@@ -262,7 +262,7 @@ Tool naming differs per provider and the policy reads all of it: `mcp__<server>_
 
 **Worktrees on B are refused**, with a message that says to launch with `worktree: false` (the member then works in `cwd` on B). The clean-and-pushed check and the worktree removal run git on A's disk; doing them on B means running commands there, which no part of the plugin does today. Writing a Paseo worktree on B (`workspaces.create` with a worktree source) would work, but the retire checks would have to be re-done over B's API first, so a remote member could lose work on retire. Not worth it for the first version.
 
-**Approvals.** What the plugin can and cannot enforce when the agent's hooks run on B:
+**Permissions.** What the plugin can and cannot enforce when the agent's hooks run on B:
 
 | | For a remote member |
 | --- | --- |
@@ -432,7 +432,7 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 3. **Tasks (built):** `tasks/` and `protocol/` ported; task tools via `defineAgentTool`; delivery and completion through Paseo for all three providers; `launch_member`; team tools auto-allowed in `agent.permission.before`; guess-game eval and token measure (`docs/evals.md` 2, 3, 6).
 4. **Approvals and external rules (built):** `agent.permission.before` policy by mode, role and provider; per-provider setup that fails closed; the orchestrator's half; the `approve_team` gate; `[permission]` notices to the orchestrator (6.3).
 5. **Retire and resume, worktrees (built):** a Paseo worktree per member (`worktree: true`); the retire policy on task completion with iterm-mcp's clean-and-pushed checks; `retire_member`, `resume_member`, `end_team` and `agent-teams team end`; archive-by-hand handling; `HISTORY.md` and worktree cleanup; `members_retired` and `npm run live:retire` (`docs/evals.md`).
-6. **Remote members, option a (built):** S7 and S8 run; `host:` and `cwd:` on charter members and `launch_member`; a timeline watcher that completes tasks and applies the approval policy for members whose hooks run on another host; retire, resume and team end across hosts; worktrees on a host refused; `npm run live:remote` (`docs/spikes.md`, "A second daemon"). Option b is not available through the SDK (S8); option c when a remote worker needs to send tasks.
+6. **Remote members, option a (built):** S7 and S8 run; `host:` and `cwd:` on charter members and `launch_member`; a timeline watcher that completes tasks and applies the permission policy for members whose hooks run on another host; retire, resume and team end across hosts; worktrees on a host refused; `npm run live:remote` (`docs/spikes.md`, "A second daemon"). Option b is not available through the SDK (S8); option c when a remote worker needs to send tasks.
 7. **iterm-mcp 2.0 and the skills.**
    - **7b, skills (built):** `team-start`, `team-status` and `team-end` replace the three iterm skills; `agent-teams skills install|remove`; a proposed `orchestrator.md` body (`docs/orchestrator-agent.md`) and the same routing rules in the team orchestrator's prompt (`ROUTING_RULES`); the plugin's `dryRun` setting; the routing eval ported (`npm run eval:routing`, `docs/evals.md` 1, results in `docs/results/`). The D8 `iterm-spawn` text for iterm-mcp 2.0 is in `packages/plugin/eval/routing/fixtures/iterm-spawn/SKILL.md`.
    - **7a, iterm-mcp 2.0 (built):** the moved and replaced code is deleted and the docs, skills and instructions are slimmed (iterm-mcp #90, tagged `v2.0.0`). A later change (iterm-mcp #91, with agent-teams #15) makes `pane open` refuse a pane titled `orchestrator` unless `--spawn` is passed, which only `team start --spawn` does.

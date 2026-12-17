@@ -12,7 +12,7 @@ The first two are the plugin's routing rules. The third is only for a plain sess
 
 ## What it says to the user
 
-One paragraph (`REPORTING_RULES` in `server/team/prompt.ts`, repeated in the agent file and in `team-status`): the orchestrator reports only outcomes (merged, decided, blocked, needs the user), in one short sentence, and nothing about routine progress, a worker finishing or retiring, or the user steering a member. The plugin backs it by keeping what reaches the orchestrator small: a completion notice is one line with `task_get` for the rest, a member that closes when done sends no retire notice unless its worktree was kept or tasks were canceled, `task_update` refuses a `completed` result over 600 characters, `task_wait` does not wake it for a worker moving to `working`, and the "user is steering X" note is sent at most once per member per half hour.
+One paragraph (`REPORTING_RULES` in `server/team/prompt.ts`, repeated in the agent file and in `team-status`): the orchestrator reports only outcomes (merged, decided, blocked, needs the user), in one short sentence, and nothing about routine progress, a worker finishing or retiring, or the user steering a member. The plugin backs it by keeping what reaches the orchestrator small: a completion notice is one line with `task_get` for the rest, a member that retires when done sends no retire notice unless its worktree was kept or tasks were canceled, `task_update` refuses a `completed` result over 600 characters, `task_wait` does not wake it for a worker moving to `working`, and the "user is steering X" note is sent at most once per member per half hour.
 
 ## What it replaces
 

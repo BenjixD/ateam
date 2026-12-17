@@ -23,7 +23,7 @@ const json = (value: unknown) => ({ text: JSON.stringify(value) });
 
 /**
  * What waits for the orchestrator (the user's own session is never sent a prompt for it), added to the result of any task tool
- * that returns an object: approvals members wait for, task news, members the user steered. task_wait puts it in `notes`.
+ * that returns an object: permission prompts members wait for, task news, members the user steered. task_wait puts it in `notes`.
  */
 function withNotices(service: TaskService, caller: Caller, result: unknown): unknown {
   if (caller.label !== ORCHESTRATOR_LABEL || typeof result !== 'object' || result === null || Array.isArray(result) || 'notes' in result) return result;

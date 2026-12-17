@@ -4,21 +4,27 @@
 // written to the new one with its next change; `agent-teams team migrate` moves the rest of its files.
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { renderProjectFile, renderTeamFile } from '../projects';
+import { readRetire, renderProjectFile, renderTeamFile } from '../projects';
 import type { Team } from '../projects';
 import { legacyTeamsDir, slugify, teamsDir, writeFileAtomic } from '../shared';
 
 /** A charter member or start failure written before `agent` was renamed `provider`. */
 type OldNames = { agent?: string; provider?: string };
 
-/** Reads a team written before the rename: a charter member's (and its start failure's) `agent` becomes `provider`. */
-function withProviders(team: Team): Team {
-  for (const member of team.charter?.members ?? []) {
+/**
+ * Reads a team written before the renames of docs/glossary.md: a charter member's (and its start failure's) `agent` becomes
+ * `provider`, and `retire: close` becomes `auto`.
+ */
+function upgrade(team: Team): Team {
+  const charter = team.charter;
+  if (charter) charter.retire = readRetire(charter.retire) ?? 'auto';
+  for (const member of charter?.members ?? []) {
     for (const record of [member, member.startFailure] as (OldNames | undefined)[]) {
       if (!record || record.agent === undefined) continue;
       if (record.provider === undefined) record.provider = record.agent;
       delete record.agent;
     }
+    if (member.retire !== undefined) { const retire = readRetire(member.retire); if (retire) member.retire = retire; else delete member.retire; }
   }
   return team;
 }
@@ -57,7 +63,7 @@ export class TeamStore {
 
   private read(dir: string, id: string): Team | undefined {
     try {
-      return withProviders(JSON.parse(readFileSync(join(dir, id, 'team.json'), 'utf8')) as Team);
+      return upgrade(JSON.parse(readFileSync(join(dir, id, 'team.json'), 'utf8')) as Team);
     } catch {
       return undefined;
     }

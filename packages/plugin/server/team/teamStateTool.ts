@@ -10,7 +10,7 @@ export function teamStateTool(store: TeamStore, state: TeamState, notes: TeamNot
   return defineAgentTool({
     name: TEAM_STATE_TOOL,
     title: 'Team state',
-    description: 'Orchestrator only. The team\'s state kept by the plugin: per member its agent status, task and state, worktree, branch, PR and last activity; the open decisions, the merge order and the follow-ups. Read it instead of git or your memory, at the start of a turn and after a compaction or restart. With no input it only reads. To record what only you know pass any of: decisions {add, resolve}, mergeOrder, followUps {add: [{text, for?}], done}, member {label, pr, keepOpen, note}. keepOpen stops a member that closes when done from retiring (retire_member still retires it).',
+    description: 'Orchestrator only. The team\'s state kept by the plugin: per member its agent status, task and state, worktree, branch, PR and last activity; the open decisions, the merge order and the follow-ups. Read it instead of git or your memory, at the start of a turn and after a compaction or restart. With no input it only reads. To record what only you know pass any of: decisions {add, resolve}, mergeOrder, followUps {add: [{text, for?}], done}, member {label, pr, keepOpen, note}. keepOpen stops a member that retires when done from retiring (retire_member still retires it).',
     input: z.object({
       decisions: z.object({ add: z.array(z.string()).optional(), resolve: z.array(z.string()).optional().describe('Ids (D1) or texts') }).optional(),
       mergeOrder: z.array(z.string()).optional().describe('PRs or branches, first to merge first; replaces the list'),

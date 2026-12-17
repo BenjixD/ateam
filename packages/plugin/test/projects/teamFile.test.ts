@@ -45,7 +45,7 @@ describe('TEAM.md of a team with a charter', () => {
   test('the Team table has Model, State and Talks to columns, and lists members that have not started', () => {
     const text = withCharter();
     expect(text).toContain('| Member | Role | Model | State | When done | Talks to | Provider | Agent (server/id) | Pane |');
-    expect(text).toContain('| coder-1 | Implements one work package in its own worktree, tests it, pushes its branch, opens a PR | — | planned | closes when done | orchestrator, reviewer-1..2 | — | — | — |');
+    expect(text).toContain('| coder-1 | Implements one work package in its own worktree, tests it, pushes its branch, opens a PR | — | planned | retires when done | orchestrator, reviewer-1..2 | — | — | — |');
     expect(text).toContain('| reviewer-2 | Reviews coders\' PRs against the task and the rules | openai/gpt-5.6-sol | planned | stays on call | orchestrator, coder-1..3 | opencode | — | — |');
     expect(text).toMatch(/\| watcher \|[^\n]*\| stays on call \| orchestrator \|/);
   });
@@ -60,7 +60,7 @@ describe('TEAM.md of a team with a charter', () => {
       team.members.push(coder);
       markCharterMember(team.charter!, 'coder-1', 'active', undefined, coder);
     });
-    expect(text).toMatch(/\| coder-1 \| Codes \| claude-sonnet-5-5 \| active \| closes when done \|[^\n]*\| opencode \| srv_1\/a-coder-1 \| pane-7 \|/);
+    expect(text).toMatch(/\| coder-1 \| Codes \| claude-sonnet-5-5 \| active \| retires when done \|[^\n]*\| opencode \| srv_1\/a-coder-1 \| pane-7 \|/);
     expect(text).not.toContain('| coder-1 | Implements one work package in its own worktree, tests it, pushes its branch, opens a PR | — | planned');
   });
 

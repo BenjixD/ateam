@@ -1,4 +1,4 @@
-// Makes a team member's provider raise the requests the approval policy needs (design 6.3). The policy can only allow, deny
+// Makes a team member's provider raise the requests the permission policy needs (design 6.3). The policy can only allow, deny
 // or leave a request that exists, and a provider raises none for what its own settings let through (opencode asks for no
 // MCP tool, Codex asks for nothing inside its sandbox). So each member's session is given its settings when it is created:
 // per session, never in the user's own opencode, Claude or Codex configuration, and never for an agent outside a team.
@@ -30,7 +30,7 @@ export function approvalSetup(provider: PolicyProvider, config: Pick<AgentSessio
     case 'claude': {
       const mode = config.modeId ?? 'default';
       if (!CLAUDE_MODES.includes(mode) && !(mode === CLAUDE_ACCEPT_EDITS && !strict)) {
-        throw new Error(`Claude mode "${mode}" is refused on a team: it answers requests itself, so the approval policy would not see them (use ${CLAUDE_MODES.join(' or ')}${strict ? '' : `, or ${CLAUDE_ACCEPT_EDITS}`}).`);
+        throw new Error(`Claude mode "${mode}" is refused on a team: it answers requests itself, so the permission policy would not see them (use ${CLAUDE_MODES.join(' or ')}${strict ? '' : `, or ${CLAUDE_ACCEPT_EDITS}`}).`);
       }
       const settings = { ...(options.settings as { permissions?: Options } | undefined) };
       const permissions = { ...(settings.permissions as { ask?: string[] } | undefined) };
@@ -45,9 +45,9 @@ export function approvalSetup(provider: PolicyProvider, config: Pick<AgentSessio
     }
     case 'codex': {
       const mode = config.modeId ?? 'auto';
-      if (mode !== 'auto') throw new Error(`Codex mode "${mode}" is refused on a team: it runs or approves commands without asking, so the approval policy would not see them (use auto).`);
-      if (options.approval_policy === 'never') throw new Error('Codex approval_policy "never" is refused on a team: Codex would never ask, so the approval policy would not see its requests.');
-      if (options.sandbox_mode === 'danger-full-access') throw new Error('Codex sandbox_mode "danger-full-access" is refused on a team: nothing would be asked, so the approval policy would not see it.');
+      if (mode !== 'auto') throw new Error(`Codex mode "${mode}" is refused on a team: it runs or approves commands without asking, so the permission policy would not see them (use auto).`);
+      if (options.approval_policy === 'never') throw new Error('Codex approval_policy "never" is refused on a team: Codex would never ask, so the permission policy would not see its requests.');
+      if (options.sandbox_mode === 'danger-full-access') throw new Error('Codex sandbox_mode "danger-full-access" is refused on a team: nothing would be asked, so the permission policy would not see it.');
       // In its workspace-write sandbox Codex runs commands without asking; a read-only one asks for every write.
       return { modeId: mode, providerOptions: strict ? { ...options, sandbox_mode: 'read-only' } : options };
     }

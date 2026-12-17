@@ -16,7 +16,7 @@ const pinnedFull = () => shipped('full-team')
 describe('buildCharter', () => {
   test('copies the settings and members of a template, all planned', () => {
     const charter = buildCharter(template('full-team'), undefined, '2026-12-11T14:02:00.000Z');
-    expect(charter).toMatchObject({ template: 'full-team', approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [], approvedAt: '2026-12-11T14:02:00.000Z' });
+    expect(charter).toMatchObject({ template: 'full-team', approval: 'orchestrator-only', retire: 'auto', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [], approvedAt: '2026-12-11T14:02:00.000Z' });
     expect(charter.rules).toContain('Nothing merges');
     expect(charter.changes).toBeUndefined();
     expect(charter.members).toHaveLength(9);

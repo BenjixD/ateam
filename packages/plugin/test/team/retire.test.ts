@@ -34,7 +34,7 @@ const windows = () => ({
 
 interface Options {
   labels?: string[];
-  retire?: 'close' | 'keep';
+  retire?: 'auto' | 'keep';
   provider?: string;
   /** label -> the members it checks (a reviewer link). */
   checks?: Record<string, string[]>;
@@ -65,7 +65,7 @@ async function setup(options: Options = {}): Promise<void> {
     },
   });
   const team = h.store.get('guess')!;
-  team.charter!.retire = options.retire ?? 'close';
+  team.charter!.retire = options.retire ?? 'auto';
   team.directory = r.repo;
   for (const label of labels) {
     const plan = await planWorktree({ directory: r.repo, label, project: 'Guess' });

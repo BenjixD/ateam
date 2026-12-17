@@ -236,7 +236,7 @@ export class Health {
   }
 
   /**
-   * `amend_team`: swap a member for a fresh worker on request (a new model, a dead agent that should not be reloaded as it was). The same
+   * `amend_team`: replace a member's agent with a new one on request (a new model, a dead agent that should not be reloaded as it was). The same
    * replacement as for a dead member: the worktree and the open tasks move over, and the charter's settings (already amended) apply.
    * `strictModel`: the charter's model or nothing, never the provider's default instead. The orchestrator is not told: the caller reports.
    */

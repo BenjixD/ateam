@@ -25,7 +25,7 @@ const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 const settle = () => sleep(40);
 
 interface Options {
-  retire?: 'close' | 'keep';
+  retire?: 'auto' | 'keep';
   members?: Array<ReturnType<typeof member>>;
   hostStatus?: string;
 }
@@ -43,7 +43,7 @@ function setup(options: Options = {}): void {
   b = fakePaseo('srv_b');
   h.paseo.peers.set('srv_b', { label: 'b', status: options.hostStatus ?? 'online', fake: b });
   h.paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Guess', directory: '/repo', metadata: {} });
-  h.store.update('guess', team => { team.charter!.retire = options.retire ?? 'close'; });
+  h.store.update('guess', team => { team.charter!.retire = options.retire ?? 'auto'; });
   const permissions = new PermissionPolicy({ store: h.store, log: m => logs.push(m) });
   watcher = new RemoteWatcher({ store: h.store, tasks: h.service, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log: m => logs.push(m) });
   const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };

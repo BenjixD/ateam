@@ -1,7 +1,7 @@
 // The charter as text for TEAM.md: the hierarchy, and the rules in plain words; pure.
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { describeDestinations } from './destinations';
-import { resolveRetire, type RoleKind } from './roleKind';
+import { resolveRetire, type Retire, type RoleKind } from './roleKind';
 import type { Charter, CharterMember } from './types';
 
 const split = (id: string) => {
@@ -101,14 +101,14 @@ export function charterMemberOf(charter: Charter | undefined, label: string): Ch
 }
 
 /** What happens to a charter member when its task is done; `launchedKind` is the kind it was launched with, for a member whose charter entry has none. */
-export function retireOf(charter: Charter, label: string, launchedKind?: RoleKind): 'close' | 'keep' | undefined {
+export function retireOf(charter: Charter, label: string, launchedKind?: RoleKind): Retire | undefined {
   const member = charterMemberOf(charter, label);
   return member && resolveRetire(charter.retire, { retire: member.retire, kind: member.kind ?? launchedKind });
 }
 
 /** The roster cell for it. */
-export function describeRetire(retire: 'close' | 'keep' | undefined): string {
-  return retire === 'close' ? 'closes when done' : retire === 'keep' ? 'stays on call' : '—';
+export function describeRetire(retire: Retire | undefined): string {
+  return retire === 'auto' ? 'retires when done' : retire === 'keep' ? 'stays on call' : '—';
 }
 
 /**

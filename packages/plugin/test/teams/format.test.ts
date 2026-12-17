@@ -31,7 +31,7 @@ describe('shipped templates', () => {
     expect(template!.members.filter(m => m.model || m.provider)).toEqual([]);
     expect(byId['research-adversary']).toMatchObject({ kind: 'research', checks: ['researcher'] });
     expect(byId['watcher']).toMatchObject({ kind: 'watcher' });
-    expect(template).toMatchObject({ approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
+    expect(template).toMatchObject({ approval: 'orchestrator-only', retire: 'auto', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
     expect(template!.rules).toContain('Only the communicator posts to Slack or Atlassian');
   });
 
@@ -42,10 +42,10 @@ describe('shipped templates', () => {
 });
 
 describe('parseTemplate', () => {
-  test('defaults: retire close, external ask, slack and atlassian, no provider (the launch default), no worktree', () => {
+  test('defaults: retire auto, external ask, slack and atlassian, no provider (the launch default), no worktree', () => {
     const { template, errors } = parseTemplate(`${head()}## a\nrole: does a\n`);
     expect(errors).toEqual([]);
-    expect(template).toMatchObject({ approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
+    expect(template).toMatchObject({ approval: 'orchestrator-only', retire: 'auto', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
     expect(template!.members[0]).toMatchObject({ id: 'a', worktree: false, start: 'now', checks: [], context: '' });
     expect(template!.members[0].provider).toBeUndefined();
   });
@@ -75,23 +75,23 @@ describe('parseTemplate', () => {
     expect(parseTemplate(`${head()}## a\nrole: x\nhost: h\ncwd: /srv\nworktree: yes\n`).errors.join('\n')).toContain('worktree: no');
   });
 
-  test('retire on a member: close or keep; absent stays absent (the kind decides later)', () => {
+  test('retire on a member: auto or keep (close is read as auto); absent stays absent (the kind decides later)', () => {
     const { template, errors } = parseTemplate(`${head()}## a\nrole: x\nretire: keep\n\n## b x2\nrole: y\nretire: close\n\n## c\nrole: z\n`);
     expect(errors).toEqual([]);
-    expect(template!.members.map(m => m.retire)).toEqual(['keep', 'close', 'close', undefined]);
+    expect(template!.members.map(m => m.retire)).toEqual(['keep', 'auto', 'auto', undefined]);
     expect('retire' in template!.members[3]).toBe(false);
   });
 
-  test('a member retire: close in a team that keeps warns that it is ignored', () => {
-    const { template, warnings } = parseTemplate(`${head('retire: keep\n')}## a\nrole: x\nretire: close\n\n## b\nrole: y\nretire: keep\n`);
-    expect(template!.members.map(m => m.retire)).toEqual(['close', 'keep']);
-    expect(warnings).toEqual(['line 10: retire: close on a is ignored: the team keeps everyone (retire: keep)']);
+  test('a member retire: auto in a team that keeps warns that it is ignored', () => {
+    const { template, warnings } = parseTemplate(`${head('retire: keep\n')}## a\nrole: x\nretire: auto\n\n## b\nrole: y\nretire: keep\n`);
+    expect(template!.members.map(m => m.retire)).toEqual(['auto', 'keep']);
+    expect(warnings).toEqual(['line 10: retire: auto on a is ignored: the team keeps everyone (retire: keep)']);
   });
 
-  test('a member retire other than close or keep is an error with its line', () => {
+  test('a member retire other than auto or keep is an error with its line', () => {
     const { errors, template } = parseTemplate(`${head()}## a\nrole: x\nretire: never\n`);
     expect(template).toBeUndefined();
-    expect(errors).toEqual(['line 9: retire must be close or keep (not "never")']);
+    expect(errors).toEqual(['line 9: retire must be auto or keep (not "never")']);
   });
 
   test('the team model is the default for members, and a member can override it', () => {

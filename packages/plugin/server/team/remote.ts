@@ -1,7 +1,7 @@
 // Members on another Paseo host (design 6.5). The orchestrator's daemon A launches a member on a connected host B through
 // `paseo.hosts.client(serverId)`. B's own plugin hooks never see the member (they run on B, and B has no team), so everything
 // the hooks do for a local member is done here by watching the member's timeline from A: the end of a turn completes the
-// member's tasks with its final message (it has no task tools), and its permission requests go through the approval policy.
+// member's tasks with its final message (it has no task tools), and its permission requests go through the permission policy.
 import type { PaseoApi } from '@getpaseo/client';
 import type { JsonValue } from '@getpaseo/protocol/agent-types';
 import { isRemote, type RosterMember, type Team } from '../projects';

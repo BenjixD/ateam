@@ -140,7 +140,7 @@ export class Retirer {
   /** A member's task became completed: if its team retires finished members, it retires at the end of its turn. */
   noteCompleted(team: Team, label: string, message: string): void {
     const roster = team.members.find(m => m.label === label);
-    if (!team.charter || !roster || retireOf(team.charter, label, roster.roleKind) !== 'close') return;
+    if (!team.charter || !roster || retireOf(team.charter, label, roster.roleKind) !== 'auto') return;
     const summary = oneSentence(message);
     const pr = PR_URL.exec(message)?.[0];
     this.pending.set(this.key(team.id, label), { ...(summary ? { summary } : {}), ...(pr ? { pr } : {}) });
@@ -168,7 +168,7 @@ export class Retirer {
     const pending = this.pending.get(key);
     const team = this.deps.store.get(teamId);
     const roster = team?.members.find(m => m.label === label);
-    if (!pending || !team || !roster || !team.charter || retireOf(team.charter, label, roster.roleKind) !== 'close') {
+    if (!pending || !team || !roster || !team.charter || retireOf(team.charter, label, roster.roleKind) !== 'auto') {
       this.pending.delete(key);
       return;
     }
@@ -206,7 +206,7 @@ export class Retirer {
   }
 
   /**
-   * Why a member that closes when done stays for now, when work may still reach it: the orchestrator marked it keep-open, a
+   * Why a member that retires when done stays for now, when work may still reach it: the orchestrator marked it keep-open, a
    * follow-up is recorded for it, or a member it checks, is checked by or talks to still holds open tasks (a reviewer gets the
    * fixes back, a coder gets the review). `retire_member` ignores all of this.
    */

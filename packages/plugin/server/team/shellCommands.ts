@@ -1,4 +1,4 @@
-// Reading a shell command's text, for the approval policy (policy.ts): whether it only reads (git, gh, pwd, ls), and whether it
+// Reading a shell command's text, for the permission policy (policy.ts): whether it only reads (git, gh, pwd, ls), and whether it
 // posts to GitHub. Pure functions over the command text.
 
 /** A word of a safe command: letters, digits and the punctuation of paths, refs, URLs and `--flag=value`. No quote, glob, space, `$`, `~user` tricks beyond `~`, or shell syntax. */

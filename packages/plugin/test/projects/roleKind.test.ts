@@ -79,28 +79,28 @@ describe('resolveRoleKind and roleTitle', () => {
 });
 
 describe('resolveRetire', () => {
-  test.each<[RoleKind, 'close' | 'keep']>([
-    ['developer', 'close'],
-    ['research', 'close'],
+  test.each<[RoleKind, 'auto' | 'keep']>([
+    ['developer', 'auto'],
+    ['research', 'auto'],
     ['reviewer', 'keep'],
     ['watcher', 'keep'],
     ['communicator', 'keep'],
   ])('a %s %ss when done, whatever the team default', (kind, expected) => {
-    expect(resolveRetire('close', { kind })).toBe(expected);
+    expect(resolveRetire('auto', { kind })).toBe(expected);
   });
 
   test('a member with no kind, or the orchestrator kind, follows the team', () => {
-    expect(resolveRetire('close', {})).toBe('close');
-    expect(resolveRetire('close', { kind: 'orchestrator' })).toBe('close');
+    expect(resolveRetire('auto', {})).toBe('auto');
+    expect(resolveRetire('auto', { kind: 'orchestrator' })).toBe('auto');
   });
 
   test('the member\'s own value wins over its kind\'s default', () => {
-    expect(resolveRetire('close', { kind: 'developer', retire: 'keep' })).toBe('keep');
-    expect(resolveRetire('close', { kind: 'reviewer', retire: 'close' })).toBe('close');
+    expect(resolveRetire('auto', { kind: 'developer', retire: 'keep' })).toBe('keep');
+    expect(resolveRetire('auto', { kind: 'reviewer', retire: 'auto' })).toBe('auto');
   });
 
   test('a team that keeps keeps everyone, even a member that says close', () => {
     expect(resolveRetire('keep', { kind: 'developer' })).toBe('keep');
-    expect(resolveRetire('keep', { kind: 'developer', retire: 'close' })).toBe('keep');
+    expect(resolveRetire('keep', { kind: 'developer', retire: 'auto' })).toBe('keep');
   });
 });

@@ -2,7 +2,7 @@
 //
 // It stands in for the user. It starts a team with `startTeam` (the same call as `agent-teams team start`), gives the
 // orchestrator a prompt that approves the guess-game template and plays the game, answers the requests the
-// approval policy leaves to the user and, when the orchestrator is done, collects the team's state, every
+// permission policy leaves to the user and, when the orchestrator is done, collects the team's state, every
 // agent's timeline and usage into the run folder, grades it (grade.ts) and removes the test agents and workspace.
 // Before it collects, it ends the team as the user would (`agent-teams team end`): every player retires, the workspace is archived.
 //

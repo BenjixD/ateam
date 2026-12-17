@@ -273,7 +273,7 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
 
 /**
  * The session config for a member on `host`: its team provider (Paseo's orchestration tools off there too, so the member cannot
- * start agents on that host) and the settings the approval policy needs, exactly as for a local member (setup.ts). Both change
+ * start agents on that host) and the settings the permission policy needs, exactly as for a local member (setup.ts). Both change
  * the host's config or the session, and neither can be skipped: when the host refuses, the member is not started.
  */
 async function remoteConfig(api: PaseoApi, host: string, provider: string, team: Team, meta: TeamMeta) {
