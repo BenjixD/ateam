@@ -1,43 +1,57 @@
 // What each agent and each task cost: per agent and per task the turns, the wall-clock time the agent spent in them, the tool calls
-// and the tokens. Kept by the plugin from the turn hooks (nothing is asked of the agents) in `metrics.json` in the team's folder; a
-// task that is finished gets a `task.metrics` event in events.jsonl; `team_state` shows the figures.
+// and the tokens. Kept by the plugin from the turn hooks (nothing is asked of the agents); a task that is found finished gets a
+// `task.metrics` event in events.jsonl; `team_state` shows the figures.
+//
+// Durability. A turn is one line in `metrics.jsonl` in the team's folder, appended before the `agent.turn.after` hook returns (a
+// failure is logged, never thrown into task flow). The file is only ever appended to, each line starting on a new line so a torn last
+// line is skipped, and what a reader sees is a fold of it: lines with a key already seen are ignored. So a repeated hook, a retry, a
+// reload, a second plugin process or a crash between steps neither loses a recorded turn nor counts one twice, and nothing is
+// read-modify-written. A turn that was not recorded before a crash is missing (never half there); the same turn recorded again
+// (by key: agent and turn id) is recorded once.
 //
 // How the figures are made:
-//   * time: `agent.turn.before` to `agent.turn.after`, as this plugin saw them (a turn it did not see start adds no time).
-//   * tool calls: the distinct tool calls in that turn of the agent's timeline.
-//   * tokens: the difference of the session's running totals (see tokens.ts) since the last reading for this agent. A turn whose
-//     tokens could not be read adds to `tokenGaps` instead of to the tokens, so a total with gaps is a lower bound, and an agent whose
-//     provider has no source never has `tokens` at all.
-//   * a turn belongs to the tasks its agent held in it (open when it began, open when it ended, or updated by it in between); with
-//     several they share it equally, with none it counts for the agent only. So the tasks' figures plus `unattributed` are the agent's.
-import { join } from 'node:path';
-import { readFileSync } from 'node:fs';
+//   * time: `agent.turn.before` to `agent.turn.after`, as this plugin saw them. A turn whose start it did not see has UNKNOWN time.
+//   * tool calls: the distinct tool calls in that turn of the agent's timeline. A timeline that cannot be read is UNKNOWN, not zero.
+//   * tokens: the difference of the session's running totals (see tokens.ts) between the end of the agent's last recorded turn and
+//     the end of this one. Whenever the interval is ambiguous (no source for the provider, a read failed, no earlier reading, another
+//     session) the turn has NO tokens and a named gap (`unsupported:<provider>`, `unread`, `no-baseline`), and the baseline starts again
+//     from the next reading: what was used in that turn is never charged to a later turn or task. A total with gaps is a lower bound.
+//   * a turn belongs to the tasks its agent held in it (open when it began, open when it ended, or updated in between); with several
+//     it is SHARED: each gets 1/n of its turn, time, tool calls and tokens, and `sharedTurns` says how many of its turns were shared,
+//     so those figures are estimates. With none it counts for the agent only (`unattributed`).
+import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { isTerminalState, teamMeta, type Task } from '../protocol';
-import { writeFileAtomic } from '../shared';
 import type { TaskService } from '../tasks';
 import type { Identity } from '../team/identity';
 import type { TeamStore } from '../team/store';
-import { isOpencode } from '../team/providers';
+import { baseProvider } from '../team/providers';
 import { addTokens, type TokenSource, type Tokens, tokensSince } from './tokens';
 
 export interface Usage {
+  /** Turns taken part in; a turn shared by n tasks counts 1/n for each of them. */
   turns: number;
-  /** Milliseconds the agent was in a turn. */
+  /** Milliseconds in turns (the turns with a known time). */
   activeMs: number;
+  /** Tool calls (the turns with a known count). */
   toolCalls: number;
-  /** Absent: never read for this agent or task. */
+  /** The tokens of the turns that have them. Absent: none of its turns did. */
   tokens?: Tokens;
-  /** Turns whose tokens could not be read: `tokens` is at least this much. */
-  tokenGaps?: number;
+  /** Turns without tokens, by reason: `unsupported:<provider>`, `unread`, `no-baseline`. Their tokens are in no figure: a lower bound. */
+  gaps?: Record<string, number>;
+  /** Turns whose time / tool calls are unknown (not zero). */
+  timeUnknown?: number;
+  toolCallsUnknown?: number;
+  /** How many of the turns were shared with other tasks: the figures of those are estimates. */
+  sharedTurns?: number;
 }
 
 export interface AgentUsage extends Usage {
+  /** The agent of its latest turn (a label keeps its totals across a reload or a replacement). */
   agentId: string;
-  /** The provider session the totals come from, and the last totals read from it. */
-  sessionId?: string;
-  last?: Tokens;
+  provider?: string;
   /** What the turns that belonged to no task added. */
   unattributed?: Usage;
 }
@@ -48,10 +62,44 @@ export interface TaskUsage extends Usage {
   elapsedMs?: number;
 }
 
-interface Records {
-  v: 1;
-  agents: Record<string, AgentUsage>;
-  tasks: Record<string, TaskUsage>;
+/** What one turn left in the journal. */
+interface TurnRecord {
+  k: 'turn';
+  key: string;
+  label: string;
+  agent: string;
+  provider: string;
+  at: string;
+  session?: string;
+  /** Absent: unknown. */
+  activeMs?: number;
+  toolCalls?: number;
+  tokens?: Tokens;
+  gap?: string;
+  /** The session totals read at the end of the turn: the next turn's baseline. Absent: the next one has none. */
+  totals?: Tokens;
+  tasks: string[];
+}
+
+/** The totals read at the start of an agent's turn that had no baseline. */
+interface BaselineRecord {
+  k: 'baseline';
+  label: string;
+  agent: string;
+  session: string;
+  totals: Tokens;
+}
+
+type Record_ = TurnRecord | BaselineRecord;
+
+interface Folded {
+  keys: Set<string>;
+  /** The tasks each recorded turn belonged to. */
+  tasksOf: Map<string, string[]>;
+  agents: Map<string, AgentUsage>;
+  tasks: Map<string, TaskUsage>;
+  /** Per agent id: the last totals read, and of which session. */
+  last: Map<string, { session: string; totals: Tokens }>;
 }
 
 export interface MetricsDeps {
@@ -61,6 +109,8 @@ export interface MetricsDeps {
   tokens: TokenSource;
   now?: () => number;
   log?: (message: string) => void;
+  /** Longest wait for Paseo to say a session id or a timeline (default 5 s). */
+  readMs?: number;
 }
 
 interface Started {
@@ -69,30 +119,58 @@ interface Started {
 }
 
 const empty = (): Usage => ({ turns: 0, activeMs: 0, toolCalls: 0 });
-const AGENT_WAIT_MS = 3_000;
 
-/** `n` in `parts` shares that add up to `n`. */
-function share(n: number, parts: number): number[] {
-  const each = Math.floor(n / parts);
-  return Array.from({ length: parts }, (_, i) => each + (i === 0 ? n - each * parts : 0));
-}
-
-function add(into: Usage, turn: { activeMs: number; toolCalls: number; tokens?: Tokens; gap: boolean }, parts: number, index: number): void {
-  into.turns += index === 0 ? 1 : 0;
-  into.activeMs += share(turn.activeMs, parts)[index];
-  into.toolCalls += share(turn.toolCalls, parts)[index];
+function addTurn(into: Usage, turn: TurnRecord, weight: number, shared: boolean): void {
+  into.turns += weight;
+  if (turn.activeMs === undefined) into.timeUnknown = (into.timeUnknown ?? 0) + 1; else into.activeMs += turn.activeMs * weight;
+  if (turn.toolCalls === undefined) into.toolCallsUnknown = (into.toolCallsUnknown ?? 0) + 1; else into.toolCalls += turn.toolCalls * weight;
   if (turn.tokens) {
     const t = turn.tokens;
-    const k = (n: number) => share(n, parts)[index];
-    into.tokens = addTokens(into.tokens, { input: k(t.input), output: k(t.output), reasoning: k(t.reasoning), cacheRead: k(t.cacheRead), cacheWrite: k(t.cacheWrite), cost: t.cost / parts });
+    into.tokens = addTokens(into.tokens, { input: t.input * weight, output: t.output * weight, reasoning: t.reasoning * weight, cacheRead: t.cacheRead * weight, cacheWrite: t.cacheWrite * weight, cost: t.cost * weight });
+  } else {
+    const gap = turn.gap ?? 'unread';
+    into.gaps = { ...into.gaps, [gap]: (into.gaps?.[gap] ?? 0) + 1 };
   }
-  if (turn.gap) into.tokenGaps = (into.tokenGaps ?? 0) + 1;
+  if (shared) into.sharedTurns = (into.sharedTurns ?? 0) + 1;
 }
+
+function fold(text: string): Folded {
+  const folded: Folded = { keys: new Set(), tasksOf: new Map(), agents: new Map(), tasks: new Map(), last: new Map() };
+  for (const line of text.split('\n')) {
+    let record: Record_;
+    try { record = JSON.parse(line) as Record_; } catch { continue; }
+    if (record?.k === 'baseline' && typeof record.agent === 'string' && record.totals) {
+      folded.last.set(record.agent, { session: record.session, totals: record.totals });
+    } else if (record?.k === 'turn' && typeof record.key === 'string' && Array.isArray(record.tasks) && !folded.keys.has(record.key)) {
+      folded.keys.add(record.key);
+      folded.tasksOf.set(record.key, record.tasks);
+      if (record.totals && record.session) folded.last.set(record.agent, { session: record.session, totals: record.totals });
+      else folded.last.delete(record.agent);
+      const mine = folded.agents.get(record.label) ?? { ...empty(), agentId: record.agent };
+      mine.agentId = record.agent;
+      mine.provider = record.provider;
+      folded.agents.set(record.label, mine);
+      addTurn(mine, record, 1, false);
+      if (record.tasks.length === 0) addTurn((mine.unattributed ??= empty()), record, 1, false);
+      for (const id of record.tasks) {
+        const into = folded.tasks.get(id) ?? { ...empty(), label: record.label };
+        folded.tasks.set(id, into);
+        addTurn(into, record, 1 / record.tasks.length, record.tasks.length > 1);
+      }
+    }
+  }
+  return folded;
+}
+
+const withTimeout = <T>(work: Promise<T>, ms: number): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), ms); timer.unref?.(); })]).finally(() => clearTimeout(timer));
+};
 
 export class Metrics {
   private readonly now: () => number;
   private readonly log: (message: string) => void;
-  private readonly cache = new Map<string, Records>();
+  private readonly cache = new Map<string, { size: number; mtime: number; folded: Folded }>();
   private readonly started = new Map<string, Started>();
   private readonly chains = new Map<string, Promise<void>>();
 
@@ -102,31 +180,26 @@ export class Metrics {
   }
 
   private file(teamId: string): string {
-    return join(this.deps.store.folder(teamId), 'metrics.json');
+    return join(this.deps.store.folder(teamId), 'metrics.jsonl');
   }
 
-  private records(teamId: string): Records {
-    let found = this.cache.get(teamId);
-    if (!found) {
-      found = { v: 1, agents: {}, tasks: {} };
-      try {
-        const parsed = JSON.parse(readFileSync(this.file(teamId), 'utf8')) as Partial<Records>;
-        found = { v: 1, agents: parsed.agents ?? {}, tasks: parsed.tasks ?? {} };
-      } catch {
-        // none yet
-      }
-      this.cache.set(teamId, found);
-    }
-    return found;
+  /** The journal, folded; read again only when the file changed (this process's appends and another process's alike). */
+  private folded(teamId: string): Folded {
+    const file = this.file(teamId);
+    let stat: { size: number; mtimeMs: number } | undefined;
+    try { stat = statSync(file); } catch { /* none yet */ }
+    if (!stat) return fold('');
+    const cached = this.cache.get(teamId);
+    if (cached && cached.size === stat.size && cached.mtime === stat.mtimeMs) return cached.folded;
+    const folded = fold(readFileSync(file, 'utf8'));
+    this.cache.set(teamId, { size: stat.size, mtime: stat.mtimeMs, folded });
+    return folded;
   }
 
-  /** The agent's record: its totals carry over from an earlier agent of the same label (a reloaded or replaced member), its token baseline does not. */
-  private agentRecord(teamId: string, label: string, agentId: string): AgentUsage {
-    const records = this.records(teamId);
-    const found = records.agents[label];
-    if (found?.agentId === agentId) return found;
-    const { last: _last, sessionId: _session, ...totals } = found ?? empty();
-    return (records.agents[label] = { ...totals, agentId } as AgentUsage);
+  private append(teamId: string, record: Record_): void {
+    const file = this.file(teamId);
+    mkdirSync(dirname(file), { recursive: true });
+    appendFileSync(file, '\n' + JSON.stringify(record));
   }
 
   private openOf(teamId: string, label: string): Task[] {
@@ -135,27 +208,28 @@ export class Metrics {
 
   /** Runs `work` after what came before for the same agent: a turn's end and the next turn's start never overlap. */
   private serial(agentId: string, work: () => Promise<void>): Promise<void> {
-    const next = (this.chains.get(agentId) ?? Promise.resolve()).then(work).catch(error => this.log(`metrics: ${(error as Error).message}`));
+    const next = (this.chains.get(agentId) ?? Promise.resolve()).then(work).catch(error => { this.log(`metrics: ${(error as Error).message}`); });
     this.chains.set(agentId, next);
     return next;
   }
 
-  /** `agent.turn.before`. Notes when the turn began and which tasks the agent held; the first time, also where its token totals stand. */
+  /**
+   * `agent.turn.before`. Notes when the turn began and which tasks the agent held; when the agent has no token baseline, reads one
+   * (the caller waits for it, so tokens a fast turn makes are not taken for the baseline). Never throws.
+   */
   turnStarted(paseo: PaseoApi, agent: PluginHookAgent): Promise<void> {
     const who = this.deps.identity.lookup(agent);
     if (!who) return Promise.resolve();
-    this.started.set(agent.id, { at: this.now(), open: new Set(this.openOf(who.team.id, who.label).map(task => task.id)) });
+    const teamId = who.team.id;
+    this.started.set(agent.id, { at: this.now(), open: new Set(this.openOf(teamId, who.label).map(task => task.id)) });
     return this.serial(agent.id, async () => {
-      if (this.agentRecord(who.team.id, who.label, agent.id).last) return;
-      const sessionId = await this.sessionOf(paseo, agent.id);
-      const totals = sessionId ? await this.deps.tokens(agent.provider, sessionId) : undefined;
-      if (!totals || !sessionId) return;
-      Object.assign(this.agentRecord(who.team.id, who.label, agent.id), { sessionId, last: totals });
-      this.save(who.team.id);
+      if (this.folded(teamId).last.has(agent.id)) return;
+      const reading = await this.read(paseo, agent);
+      if (reading.totals && reading.session) this.append(teamId, { k: 'baseline', label: who.label, agent: agent.id, session: reading.session, totals: reading.totals });
     });
   }
 
-  /** `agent.turn.after`. Adds the turn to its agent and its tasks. */
+  /** `agent.turn.after`. Appends the turn to the journal and, for a task it found finished, its event. The caller waits; never throws. */
   turnEnded(paseo: PaseoApi, agent: PluginHookAgent, turnId: string | null): Promise<void> {
     const who = this.deps.identity.lookup(agent);
     if (!who) return Promise.resolve();
@@ -163,49 +237,59 @@ export class Metrics {
     this.started.delete(agent.id);
     const endedAt = this.now();
     const teamId = who.team.id;
+    const key = `${agent.id}:${turnId ?? `${begun?.at ?? endedAt}`}`;
     const held = new Map<string, Task>();
     for (const task of this.deps.tasks.store.list(teamId, { to: who.label })) {
       const touched = begun !== undefined && task.status.timestamp !== undefined && Date.parse(task.status.timestamp) >= begun.at;
       if (!isTerminalState(task.status.state) || begun?.open.has(task.id) || touched) held.set(task.id, task);
     }
+    const mine = [...held.values()].sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)));
     return this.serial(agent.id, async () => {
-      const toolCalls = await this.toolCalls(paseo, agent.id, turnId);
-      const reading = await this.readTokens(paseo, agent, teamId, who.label);
-      const turn = { activeMs: begun ? Math.max(0, endedAt - begun.at) : 0, toolCalls, tokens: reading.delta, gap: reading.gap };
-
-      const records = this.records(teamId);
-      const mine = this.agentRecord(teamId, who.label, agent.id);
-      add(mine, turn, 1, 0);
-      if (reading.sessionId) mine.sessionId = reading.sessionId;
-      if (reading.last) mine.last = reading.last;
-
-      const tasks = [...held.values()].sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)));
-      if (tasks.length === 0) {
-        mine.unattributed ??= empty();
-        add(mine.unattributed, turn, 1, 0);
+      const before = this.folded(teamId);
+      const known = before.keys.has(key);
+      if (!known) {
+        const toolCalls = await this.toolCalls(paseo, agent.id, turnId);
+        const reading = await this.read(paseo, agent);
+        const last = this.folded(teamId).last.get(agent.id);
+        const record: TurnRecord = { k: 'turn', key, label: who.label, agent: agent.id, provider: agent.provider, at: new Date(endedAt).toISOString(), tasks: mine.map(task => task.id) };
+        if (begun) record.activeMs = Math.max(0, endedAt - begun.at);
+        if (toolCalls !== undefined) record.toolCalls = toolCalls;
+        if (reading.session) record.session = reading.session;
+        if (reading.totals) record.totals = reading.totals;
+        if (reading.gap) record.gap = reading.gap;
+        else if (reading.totals && last && last.session === reading.session) record.tokens = tokensSince(reading.totals, last.totals);
+        else record.gap = 'no-baseline';
+        this.append(teamId, record);
       }
-      tasks.forEach((task, index) => {
-        const into = (records.tasks[task.id] ??= { ...empty(), label: who.label });
-        add(into, turn, tasks.length, index);
-      });
-      this.save(teamId);
-      for (const task of tasks) if (isTerminalState(task.status.state)) this.announce(teamId, task);
+      // The events come after the turn is on disk, once each: a turn recorded before a crash that lost its event gets it on the retry.
+      // A turn already recorded (a retry) announces the tasks it was recorded for, not those this call happens to see.
+      const recorded = this.folded(teamId).tasksOf.get(key) ?? [];
+      for (const id of recorded) {
+        const task = this.deps.tasks.store.get(teamId, id);
+        if (task && isTerminalState(task.status.state)) this.announce(teamId, task, key);
+      }
     });
   }
 
-  private async sessionOf(paseo: PaseoApi, agentId: string): Promise<string | undefined> {
+  /** The session id and its totals, or why not: no source for the provider, or a read that failed. */
+  private async read(paseo: PaseoApi, agent: PluginHookAgent): Promise<{ session?: string; totals?: Tokens; gap?: string }> {
+    const provider = baseProvider(agent.provider);
+    if (provider !== 'opencode') return { gap: `unsupported:${provider}` };
     try {
-      const ref = paseo.agents.ref(agentId);
-      if (!ref.runtimeInfo?.sessionId) await Promise.race([ref.refresh(), new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), AGENT_WAIT_MS).unref?.())]);
-      return ref.runtimeInfo?.sessionId ?? undefined;
+      const ref = paseo.agents.ref(agent.id);
+      if (!ref.runtimeInfo?.sessionId) await withTimeout(ref.refresh(), this.deps.readMs ?? 5_000);
+      const session = ref.runtimeInfo?.sessionId ?? undefined;
+      const totals = session ? await this.deps.tokens(agent.provider, session) : undefined;
+      return totals && session ? { session, totals } : { ...(session ? { session } : {}), gap: 'unread' };
     } catch {
-      return undefined;
+      return { gap: 'unread' };
     }
   }
 
-  private async toolCalls(paseo: PaseoApi, agentId: string, turnId: string | null): Promise<number> {
+  /** The distinct tool calls of the turn; undefined when the timeline cannot be read (unknown, not zero). */
+  private async toolCalls(paseo: PaseoApi, agentId: string, turnId: string | null): Promise<number | undefined> {
     try {
-      const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 1, wholeTurns: true });
+      const page = await withTimeout(paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 1, wholeTurns: true }), this.deps.readMs ?? 5_000);
       const calls = new Set<string>();
       let anonymous = 0;
       for (const { item } of page.entries as unknown as Array<{ item: { type: string; callId?: string; turnId?: string } }>) {
@@ -216,48 +300,29 @@ export class Metrics {
       return calls.size + anonymous;
     } catch (error) {
       this.log(`metrics: could not read the tool calls of ${agentId}: ${(error as Error).message}`);
-      return 0;
+      return undefined;
     }
   }
 
-  private async readTokens(paseo: PaseoApi, agent: PluginHookAgent, teamId: string, label: string): Promise<{ delta?: Tokens; gap: boolean; last?: Tokens; sessionId?: string }> {
-    const known = this.agentRecord(teamId, label, agent.id);
-    const sessionId = known.sessionId ?? await this.sessionOf(paseo, agent.id);
-    const totals = sessionId ? await this.deps.tokens(agent.provider, sessionId) : undefined;
-    if (!sessionId || !totals) return { gap: isOpencode(agent.provider) };
-    // No earlier reading (or another session): the totals are a starting point, not this turn's.
-    if (!known.last || known.sessionId !== sessionId) return { gap: true, last: totals, sessionId };
-    return { delta: tokensSince(totals, known.last), gap: false, last: totals, sessionId };
-  }
-
-  private save(teamId: string): void {
-    try {
-      writeFileAtomic(this.file(teamId), JSON.stringify(this.records(teamId), null, 2) + '\n');
-    } catch (error) {
-      this.log(`metrics: could not write the figures: ${(error as Error).message}`);
-    }
-  }
-
-  /** The figures of a finished task, in the team's event log. */
-  private announce(teamId: string, task: Task): void {
+  /** The figures of a finished task, in the team's event log, once per turn that moved them. */
+  private announce(teamId: string, task: Task, turnKey: string): void {
     const usage = this.task(teamId, task.id);
     if (!usage) return;
     try {
-      this.deps.tasks.store.events(teamId).append('task.metrics', { teamId, taskId: task.id, ...usage }, new Date(this.now()));
+      const events = this.deps.tasks.store.events(teamId);
+      if (events.entries().some(e => e.name === 'task.metrics' && e.data.taskId === task.id && e.data.turnKey === turnKey)) return;
+      events.append('task.metrics', { teamId, taskId: task.id, turnKey, ...usage }, new Date(this.now()));
     } catch (error) {
       this.log(`metrics: could not log the figures of ${task.id}: ${(error as Error).message}`);
     }
   }
 
   agent(teamId: string, label: string): AgentUsage | undefined {
-    const found = this.records(teamId).agents[label];
-    if (!found) return undefined;
-    const { last: _last, sessionId: _session, ...usage } = found;
-    return usage;
+    return this.folded(teamId).agents.get(label);
   }
 
   task(teamId: string, taskId: string): TaskUsage | undefined {
-    const found = this.records(teamId).tasks[taskId];
+    const found = this.folded(teamId).tasks.get(taskId);
     if (!found) return undefined;
     const task = this.deps.tasks.store.get(teamId, taskId);
     const created = task ? Date.parse(teamMeta(task).createdAt) : NaN;
@@ -266,19 +331,27 @@ export class Metrics {
   }
 }
 
-const compact = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+const compact = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(Math.round(n)));
 const duration = (ms: number) => (ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)}h` : ms >= 60_000 ? `${Math.round(ms / 60_000)}m` : `${Math.round(ms / 1000)}s`);
+const count = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+const plural = (n: number, word: string) => `${count(n)} ${word}${n === 1 ? '' : 's'}`;
+const gapsText = (gaps: Record<string, number>) => Object.entries(gaps).map(([reason, n]) => `${plural(n, 'turn')}: ${reason === 'unread' ? 'tokens could not be read' : reason === 'no-baseline' ? 'no earlier reading' : `no token source for ${reason.replace('unsupported:', '')}`}`).join('; ');
 
-/** One line: `12m active · 4 turns · 80 tool calls · 1.2M tokens (in 5k, out 80k, cache read 1.1M, write 40k) · $3.20`. */
+/**
+ * One line: `12m active · 4 turns · 80 tool calls · 1.2M tokens (in 5k, out 80k, cache read 1.1M, write 40k) · $3.20`, then what is
+ * missing or estimated: `(2 turns shared with other tasks: estimates)`, `(tool calls unknown for 1 turn)`, `(gaps: ...)`.
+ */
 export function describeUsage(usage: Usage & { elapsedMs?: number }): string {
-  const parts = [`${duration(usage.activeMs)} active`, ...(usage.elapsedMs !== undefined ? [`${duration(usage.elapsedMs)} elapsed`] : []), `${usage.turns} turn${usage.turns === 1 ? '' : 's'}`, `${usage.toolCalls} tool call${usage.toolCalls === 1 ? '' : 's'}`];
+  const parts = [`${duration(usage.activeMs)} active${usage.timeUnknown ? ` (+${plural(usage.timeUnknown, 'turn')} unknown)` : ''}`, ...(usage.elapsedMs !== undefined ? [`${duration(usage.elapsedMs)} elapsed`] : []), plural(usage.turns, 'turn'), `${plural(usage.toolCalls, 'tool call')}${usage.toolCallsUnknown ? ` (+${plural(usage.toolCallsUnknown, 'turn')} unknown)` : ''}`];
   const t = usage.tokens;
   if (t) {
     const all = t.input + t.output + t.reasoning + t.cacheRead + t.cacheWrite;
-    parts.push(`${compact(all)} tokens (in ${compact(t.input)}, out ${compact(t.output)}${t.reasoning ? `, reasoning ${compact(t.reasoning)}` : ''}, cache read ${compact(t.cacheRead)}, write ${compact(t.cacheWrite)})${usage.tokenGaps ? ` +${usage.tokenGaps} turn${usage.tokenGaps === 1 ? '' : 's'} unread` : ''}`);
+    parts.push(`${compact(all)} tokens (in ${compact(t.input)}, out ${compact(t.output)}${t.reasoning ? `, reasoning ${compact(t.reasoning)}` : ''}, cache read ${compact(t.cacheRead)}, write ${compact(t.cacheWrite)})`);
     if (t.cost) parts.push(`$${t.cost.toFixed(2)}`);
   } else {
     parts.push('tokens not available');
   }
+  if (usage.gaps) parts.push(`missing tokens: ${gapsText(usage.gaps)}`);
+  if (usage.sharedTurns) parts.push(`${plural(usage.sharedTurns, 'turn')} shared with other tasks: estimates`);
   return parts.join(' · ');
 }

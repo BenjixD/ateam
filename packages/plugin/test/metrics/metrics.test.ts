@@ -1,5 +1,5 @@
 // Per-agent and per-task measurement: turns, time, tool calls and tokens, kept from the turn hooks.
-import { existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { describeUsage, Metrics, opencodeTokens, type Tokens, type TokenSource } from '../../server/metrics';
@@ -39,62 +39,161 @@ beforeEach(() => {
 });
 afterEach(() => h?.cleanup());
 
+const journal = () => join(h.store.folder('guess'), 'metrics.jsonl');
+const another = () => new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: source, now: () => clock });
+
 describe('a turn', () => {
   test('adds its time, tool calls and the growth of the session totals to the agent', async () => {
     await turn('coder', 5000, () => {
       h.paseo.agents.get('a-coder')!.timeline.push(toolCall('c1'), toolCall('c1'), toolCall('c2'), { type: 'assistant_message', text: 'hi' });
       totals.ses_a = tokens(1300, 150, 1.4);
     });
-    expect(metrics.agent('guess', 'coder')).toMatchObject({ turns: 1, activeMs: 5000, toolCalls: 2, tokens: { input: 300, output: 50, cost: expect.closeTo(0.4) } });
-    expect(metrics.agent('guess', 'coder')?.tokenGaps).toBeUndefined();
+    expect(metrics.agent('guess', 'coder')).toMatchObject({ turns: 1, activeMs: 5000, toolCalls: 2, provider: 'opencode-team/anthropic/x', tokens: { input: 300, output: 50, cost: expect.closeTo(0.4) } });
+    expect(metrics.agent('guess', 'coder')?.gaps).toBeUndefined();
   });
 
   test('the second turn adds only what came after the first', async () => {
-    await turn('coder', 1000, () => { totals.ses_a = tokens(1100, 100, 1); });
-    await turn('coder', 2000, () => { totals.ses_a = tokens(1500, 200, 2); });
+    await turn('coder', 1000, () => { totals.ses_a = tokens(1100, 100, 1); }, 't1');
+    await turn('coder', 2000, () => { totals.ses_a = tokens(1500, 200, 2); }, 't2');
     expect(metrics.agent('guess', 'coder')).toMatchObject({ turns: 2, activeMs: 3000, tokens: { input: 500, output: 100 } });
   });
 
   test('turns by agents that are not on a team are not recorded', async () => {
     await metrics.turnStarted(h.paseo.api, hookAgent({ id: 'a-stranger', metadata: {} }));
     await metrics.turnEnded(h.paseo.api, hookAgent({ id: 'a-stranger', metadata: {} }), 't');
-    expect(existsSync(join(h.store.folder('guess'), 'metrics.json'))).toBe(false);
+    expect(existsSync(journal())).toBe(false);
+  });
+});
+
+describe('durability', () => {
+  test('a turn is on disk when turnEnded returns: a new process sees it', async () => {
+    await turn('coder', 4000, () => { totals.ses_a = tokens(1200, 100, 1); });
+    expect(another().agent('guess', 'coder')).toMatchObject({ turns: 1, activeMs: 4000, tokens: { input: 200 } });
+    expect(readFileSync(journal(), 'utf8')).toContain('"k":"turn"');
   });
 
-  test('the figures are kept in the team folder and read again after a restart', async () => {
-    await turn('coder', 4000);
-    const again = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: source });
-    expect(again.agent('guess', 'coder')).toMatchObject({ turns: 1, activeMs: 4000 });
-    expect(JSON.parse(readFileSync(join(h.store.folder('guess'), 'metrics.json'), 'utf8')).agents.coder.turns).toBe(1);
+  test('the same turn reported again (a repeated hook, a retry, a reload, a second process) is counted once', async () => {
+    await metrics.turnStarted(h.paseo.api, agent('coder'));
+    totals.ses_a = tokens(1200, 100, 1);
+    clock += 1000;
+    await metrics.turnEnded(h.paseo.api, agent('coder'), 't1');
+    await metrics.turnEnded(h.paseo.api, agent('coder'), 't1');
+    const second = another();
+    await second.turnEnded(h.paseo.api, agent('coder'), 't1');
+    expect(second.agent('guess', 'coder')).toMatchObject({ turns: 1, activeMs: 1000, tokens: { input: 200 } });
+    expect(metrics.agent('guess', 'coder')!.turns).toBe(1);
+  });
+
+  test('the same turn appended twice by two processes at once is folded to one', async () => {
+    await turn('coder', 1000, () => { totals.ses_a = tokens(1200, 100, 1); });
+    const line = readFileSync(journal(), 'utf8').split('\n').filter(l => l.includes('"k":"turn"')).pop()!;
+    appendFileSync(journal(), '\n' + line);
+    expect(another().agent('guess', 'coder')!.turns).toBe(1);
+    expect(another().agent('guess', 'coder')!.tokens!.input).toBe(200);
+  });
+
+  test('two processes recording turns in turn lose none and add up', async () => {
+    const a = another();
+    const b = another();
+    const id = send();
+    await Promise.all([a.turnStarted(h.paseo.api, agent('coder')), b.turnStarted(h.paseo.api, agent('reviewer'))]);
+    totals.ses_a = tokens(1100, 0, 0);
+    totals.ses_b = tokens(520, 0, 0);
+    clock += 1000;
+    await Promise.all([a.turnEnded(h.paseo.api, agent('coder'), 'c1'), b.turnEnded(h.paseo.api, agent('reviewer'), 'r1')]);
+    await a.turnStarted(h.paseo.api, agent('coder'));
+    clock += 500;
+    totals.ses_a = tokens(1150, 0, 0);
+    await b.turnEnded(h.paseo.api, agent('coder'), 'c2');
+    const seen = another();
+    expect(seen.agent('guess', 'coder')).toMatchObject({ turns: 2, tokens: { input: 150 } });
+    expect(seen.agent('guess', 'reviewer')).toMatchObject({ turns: 1, tokens: { input: 20 } });
+    expect(seen.task('guess', id)).toMatchObject({ turns: 2 });
+    expect(a.agent('guess', 'coder')).toEqual(seen.agent('guess', 'coder'));
+  });
+
+  test('a torn last line (a crash in a write) is skipped and what came before stands', async () => {
+    await turn('coder', 1000, () => { totals.ses_a = tokens(1100, 0, 0); });
+    appendFileSync(journal(), '\n{"k":"turn","key":"a-coder:t9","label":"co');
+    expect(another().agent('guess', 'coder')).toMatchObject({ turns: 1 });
+    clock += 1;
+    await turn('coder', 1000, () => { totals.ses_a = tokens(1300, 0, 0); }, 't2');
+    expect(another().agent('guess', 'coder')).toMatchObject({ turns: 2, tokens: { input: 300 } });
+  });
+
+  test('a crash after the turn was written and before its task event: the retry adds the event once, and the turn stays one', async () => {
+    const id = send();
+    const events = h.service.store.events('guess');
+    const real = events.append.bind(events);
+    let failing = true;
+    events.append = ((name: string, data: Record<string, unknown>, at?: Date) => { if (failing && name === 'task.metrics') throw new Error('disk full'); return real(name, data, at); }) as never;
+    await metrics.turnStarted(h.paseo.api, agent('coder'));
+    finish(id);
+    clock += 2000;
+    await metrics.turnEnded(h.paseo.api, agent('coder'), 't1');
+    expect(another().task('guess', id)).toMatchObject({ turns: 1 });
+    expect(events.entries().filter(e => e.name === 'task.metrics')).toHaveLength(0);
+    failing = false;
+    await another().turnEnded(h.paseo.api, agent('coder'), 't1');
+    await another().turnEnded(h.paseo.api, agent('coder'), 't1');
+    expect(events.entries().filter(e => e.name === 'task.metrics')).toHaveLength(1);
+    expect(another().task('guess', id)).toMatchObject({ turns: 1, activeMs: 2000 });
+  });
+
+  test('a journal that cannot be written is logged and never thrown into task flow', async () => {
+    const logs: string[] = [];
+    const blocked = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: source, log: m => logs.push(m) });
+    writeFileSync(journal(), '');
+    rmSync(journal());
+    mkdirSync(journal());
+    await expect(blocked.turnEnded(h.paseo.api, agent('coder'), 't1')).resolves.toBeUndefined();
+    expect(logs.join('\n')).toContain('metrics:');
   });
 });
 
 describe('the gaps', () => {
-  test('an agent with no token source has time and tool calls and no tokens, and says so', async () => {
+  test('an agent with no token source has time and tool calls, no tokens, and the gap names its provider', async () => {
     h.paseo.addAgent('a-claude', { provider: 'claude' } as never);
     h.store.update('guess', team => { team.members.push({ label: 'claude', serverId: 'srv_1', agentId: 'a-claude', provider: 'claude', addedAt: 'now' }); });
-    await turn('claude', 3000, () => h.paseo.agents.get('a-claude')!.timeline.push(toolCall('x')), 't1', 'claude');
+    await turn('claude', 3000, () => h.paseo.agents.get('a-claude')!.timeline.push(toolCall('x')), 't1', 'claude-team');
     const usage = metrics.agent('guess', 'claude')!;
-    expect(usage).toMatchObject({ turns: 1, activeMs: 3000, toolCalls: 1 });
+    expect(usage).toMatchObject({ turns: 1, activeMs: 3000, toolCalls: 1, provider: 'claude-team', gaps: { 'unsupported:claude': 1 } });
     expect(usage.tokens).toBeUndefined();
-    expect(describeUsage(usage)).toContain('tokens not available');
+    expect(describeUsage(usage)).toContain('no token source for claude');
+    expect(metrics.agent('guess', 'coder')).toBeUndefined();
   });
 
-  test('a turn whose tokens cannot be read is a gap, not zero, and the next one picks up from the last reading', async () => {
-    await turn('coder', 1000);
+  test('a turn whose tokens could not be read is a gap for that agent, and is not charged to the next turn or its task', async () => {
+    const a = send();
+    await turn('coder', 1000, () => { totals.ses_a = tokens(1100, 0, 0); finish(a); }, 't1');
     totals.ses_a = undefined;
-    await turn('coder', 1000);
-    totals.ses_a = tokens(1800, 100, 1);
-    await turn('coder', 1000);
-    expect(metrics.agent('guess', 'coder')).toMatchObject({ turns: 3, tokenGaps: 1, tokens: { input: 800 } });
-    expect(describeUsage(metrics.agent('guess', 'coder')!)).toContain('+1 turn unread');
+    const b = send();
+    await turn('coder', 1000, () => { finish(b); }, 't2');
+    totals.ses_a = tokens(1800, 0, 0);
+    const c = send();
+    await turn('coder', 1000, () => { totals.ses_a = tokens(1900, 0, 0); finish(c); }, 't3');
+    expect(metrics.task('guess', a)).toMatchObject({ tokens: { input: 100 } });
+    expect(metrics.task('guess', b)).toMatchObject({ gaps: { unread: 1 } });
+    expect(metrics.task('guess', b)!.tokens).toBeUndefined();
+    // the 700 used while t2 and t3 started was in the unread interval: it is in no figure, and t3 has exactly its own 100
+    expect(metrics.task('guess', c)).toMatchObject({ tokens: { input: 100 } });
+    expect(metrics.task('guess', c)!.gaps).toBeUndefined();
+    expect(metrics.agent('guess', 'coder')).toMatchObject({ turns: 3, tokens: { input: 200 }, gaps: { unread: 1 } });
+    expect(describeUsage(metrics.agent('guess', 'coder')!)).toContain('missing tokens: 1 turn: tokens could not be read');
   });
 
-  test('an agent seen for the first time at the end of its turn has no start to subtract from: a gap, and a baseline', async () => {
+  test('an agent seen for the first time at the end of its turn has no baseline: a named gap, and the next turn is exact', async () => {
     await metrics.turnEnded(h.paseo.api, agent('coder'), 't1');
-    totals.ses_a = tokens(1200, 100, 1);
-    await turn('coder', 1000);
-    expect(metrics.agent('guess', 'coder')).toMatchObject({ turns: 2, tokenGaps: 1, tokens: { input: 200 } });
+    await turn('coder', 1000, () => { totals.ses_a = tokens(1300, 100, 1); }, 't2');
+    expect(metrics.agent('guess', 'coder')).toMatchObject({ turns: 2, gaps: { 'no-baseline': 1 }, tokens: { input: 300 } });
+  });
+
+  test('the baseline is read before the first turn runs, so a fast first turn counts', async () => {
+    await metrics.turnStarted(h.paseo.api, agent('coder'));
+    totals.ses_a = tokens(1400, 0, 0);
+    await metrics.turnEnded(h.paseo.api, agent('coder'), 't1');
+    expect(metrics.agent('guess', 'coder')).toMatchObject({ tokens: { input: 400 } });
+    expect(metrics.agent('guess', 'coder')!.gaps).toBeUndefined();
   });
 
   test('a replaced agent with the same label keeps the totals and starts a new baseline', async () => {
@@ -109,6 +208,13 @@ describe('the gaps', () => {
     await metrics.turnEnded(h.paseo.api, second, 't');
     expect(metrics.agent('guess', 'coder')).toMatchObject({ agentId: 'a-coder2', turns: 2, activeMs: 1500, tokens: { input: 500 } });
   });
+
+  test('a turn whose start was not seen has unknown time, not zero', async () => {
+    await metrics.turnEnded(h.paseo.api, agent('coder'), 't1');
+    const usage = metrics.agent('guess', 'coder')!;
+    expect(usage).toMatchObject({ turns: 1, activeMs: 0, timeUnknown: 1 });
+    expect(describeUsage(usage)).toContain('0s active (+1 turn unknown)');
+  });
 });
 
 describe('the tasks', () => {
@@ -117,6 +223,7 @@ describe('the tasks', () => {
     await turn('coder', 6000, () => { h.paseo.agents.get('a-coder')!.timeline.push(toolCall('c1')); totals.ses_a = tokens(1200, 100, 1.2); finish(id); });
     const task = metrics.task('guess', id)!;
     expect(task).toMatchObject({ label: 'coder', turns: 1, activeMs: 6000, toolCalls: 1, tokens: { input: 200 } });
+    expect(task.sharedTurns).toBeUndefined();
     expect(task.elapsedMs).toBeGreaterThanOrEqual(0);
     expect(metrics.agent('guess', 'coder')!.unattributed).toBeUndefined();
   });
@@ -134,16 +241,27 @@ describe('the tasks', () => {
     expect(metrics.task('guess', id)).toBeUndefined();
   });
 
-  test('two tasks in one turn share it, and their figures add up to the agent\'s', async () => {
+  test('a turn shared by two tasks gives each half of it, and says the figures are estimates', async () => {
     const a = send();
     const b = send();
-    await turn('coder', 5001, () => { h.paseo.agents.get('a-coder')!.timeline.push(toolCall('1'), toolCall('2'), toolCall('3')); totals.ses_a = tokens(1301, 100, 1); });
-    const x = metrics.task('guess', a)!;
-    const y = metrics.task('guess', b)!;
-    expect(x.activeMs + y.activeMs).toBe(5001);
-    expect(x.toolCalls + y.toolCalls).toBe(3);
-    expect(x.tokens!.input + y.tokens!.input).toBe(301);
-    expect(x.turns + y.turns).toBe(1);
+    await turn('coder', 5000, () => { h.paseo.agents.get('a-coder')!.timeline.push(toolCall('1'), toolCall('2'), toolCall('3'), toolCall('4')); totals.ses_a = tokens(1300, 100, 1); });
+    for (const id of [a, b]) {
+      const task = metrics.task('guess', id)!;
+      expect(task).toMatchObject({ turns: 0.5, activeMs: 2500, toolCalls: 2, sharedTurns: 1, tokens: { input: 150 } });
+      expect(describeUsage(task)).toContain('1 turn shared with other tasks: estimates');
+    }
+    expect(describeUsage(metrics.task('guess', a)!)).toContain('0.5 turns');
+    expect(metrics.agent('guess', 'coder')).toMatchObject({ turns: 1, activeMs: 5000, toolCalls: 4 });
+    expect(metrics.agent('guess', 'coder')!.sharedTurns).toBeUndefined();
+  });
+
+  test('an unshared turn after a shared one: the figures add, the shared count stays at one', async () => {
+    const a = send();
+    send();
+    await turn('coder', 4000, () => {}, 't1');
+    finish(a);
+    await turn('coder', 1000, () => {}, 't2');
+    expect(metrics.task('guess', a)).toMatchObject({ turns: 0.5, sharedTurns: 1, activeMs: 2000 });
   });
 
   test('a finished task gets a task.metrics event in events.jsonl, and an open one does not', async () => {
@@ -155,11 +273,10 @@ describe('the tasks', () => {
     expect(events).toHaveLength(1);
     expect(events[0].data).toMatchObject({ taskId: id, label: 'coder', activeMs: 3000, turns: 1 });
     expect(events.some(e => e.data.taskId === open)).toBe(false);
-    const logged = readFileSync(join(h.store.folder('guess'), 'events.jsonl'), 'utf8');
-    expect(logged).toContain('"name":"task.metrics"');
+    expect(readFileSync(join(h.store.folder('guess'), 'events.jsonl'), 'utf8')).toContain('"name":"task.metrics"');
   });
 
-  test('task_wait is not woken by the metrics event', async () => {
+  test('task_wait ignores the metrics event', async () => {
     const id = send();
     await turn('coder', 100, () => finish(id));
     const after = h.service.store.events('guess').after(0);
@@ -174,10 +291,14 @@ describe('the tool calls of a turn', () => {
     expect(metrics.agent('guess', 'coder')!.toolCalls).toBe(2);
   });
 
-  test('a timeline that cannot be read counts none and does not stop the rest', async () => {
+  test('a timeline that cannot be read makes the count unknown, not zero, and says so', async () => {
+    const id = send();
     h.paseo.agents.get('a-coder')!.timeline = undefined as never;
     await turn('coder', 1000);
-    expect(metrics.agent('guess', 'coder')).toMatchObject({ turns: 1, toolCalls: 0, activeMs: 1000 });
+    const usage = metrics.agent('guess', 'coder')!;
+    expect(usage).toMatchObject({ turns: 1, toolCalls: 0, toolCallsUnknown: 1, activeMs: 1000 });
+    expect(describeUsage(usage)).toContain('0 tool calls (+1 turn unknown)');
+    expect(metrics.task('guess', id)).toMatchObject({ toolCallsUnknown: 1 });
   });
 });
 

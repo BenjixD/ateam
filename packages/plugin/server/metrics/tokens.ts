@@ -44,7 +44,7 @@ const QUERY = (id: string) => `with recursive s(id) as (select id from session_v
 
 /** Reads the totals with the `sqlite3` command (read-only: the file is opencode's), counting the session and the ones it started. */
 export function opencodeTokens(options: { database?: () => string; run?: (database: string, query: string) => Promise<string> } = {}): TokenSource {
-  const run = options.run ?? (async (database, query) => (await execCommand('sqlite3', ['-readonly', '-json', database, query], { timeout: 10_000 })).stdout);
+  const run = options.run ?? (async (database, query) => (await execCommand('sqlite3', ['-readonly', '-json', database, query], { timeout: 5_000 })).stdout);
   return async (provider, sessionId) => {
     if (!provider.split('/')[0].startsWith('opencode') || !SESSION_ID.test(sessionId)) return undefined;
     try {

@@ -108,18 +108,20 @@ export default function contribute(server: PluginServerContext) {
   });
 
   server.addHook('agent.turn.before', async ({ agent }, { paseo }) => {
+    // First, and waited for (the baseline of the agent's tokens is read once): tokens a fast turn makes are not taken for the baseline.
+    await safely('metrics', () => metrics.turnStarted(paseo, agent));
     await safely('agent.turn.before', async () => tasks.turnBefore(agent));
-    void safely('metrics', () => metrics.turnStarted(paseo, agent));
     // After a restart of this daemon, an orchestrator with unread task updates is woken again, once any hook gives the plugin a client.
     await safely('wakes', async () => tasks.resumeWakes(paseo));
     // Members on connected hosts are followed again after a restart of this daemon, once any hook gives the plugin a client.
     void safely('remote members', () => watcher.ensure(paseo));
   });
   server.addHook('agent.turn.after', async ({ agent, outcome, turnId }, { paseo }) => {
-    void safely('metrics', () => metrics.turnEnded(paseo, agent, turnId));
     await safely('wakes', async () => tasks.resumeWakes(paseo));
     await safely('agent.turn.after', () => tasks.turnAfter(paseo, agent, outcome.kind));
     await safely('agent.turn.after (retire)', () => retirer.onTurnEnd(paseo, agent));
+    // Waited for: the turn is on disk before the hook returns.
+    await safely('metrics', () => metrics.turnEnded(paseo, agent, turnId));
     touched(paseo, agent);
   });
   server.addHook('agent.permission.before', async ({ agent, request }, { paseo }) => {
