@@ -3,10 +3,11 @@
 // The signal is read directly, not from snapshot.json (which is written by the plugin's server side, the very thing that may be down):
 //   1. `paseo agent inspect <orchestrator agent> --json`: the agent must exist, not be archived, and be idle or running.
 //      A closed, errored, archived or unknown agent, a daemon that is down or a `paseo` that does not run, is red.
-//   2. `orchestrator-tools.json` in the team folder, which the plugin writes whenever the session opens (agent id, tool names): it
-//      must be there, name this agent and list `task_send`. A missing or unreadable file is red ("no record"): the team tools are not shown present.
-// Green needs both. A record can still be stale: a binding lost after the last open (an opencode server restart) leaves the old record
-// in place, so the dot can be green until the watchdog's repair reopens the session and writes a new one. Not visible from here.
+//   2. `orchestrator-tools.json` in the team folder (the plugin writes it when the session opens and on plugin load and team hooks) is
+//      only evidence against: a record for this agent that lacks `task_send` is red. A missing, unreadable or other-agent record is
+//      unknown, and the agent's Paseo state decides (a session that opened before the record existed works fine).
+// A record can be stale: a binding lost after the last open (an opencode server restart) leaves the old record in place, so the dot can be
+// green until the watchdog's repair reopens the session and writes a new one. Not visible from here.
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -70,11 +71,10 @@ export function judge(inspected: Ran, agentId: string, record: { agentId?: strin
   if (info.Archived === true) return { ok: false, label: 'archived', detail: `the orchestrator ${agentId} is archived` };
   const status = String(info.Status ?? 'unknown');
   if (status !== 'idle' && status !== 'running') return { ok: false, label: status, detail: `the orchestrator ${agentId} is ${status}` };
-  if (!record) return { ok: false, label: 'no record', detail: `${TOOLS_FILE} is missing or unreadable: the team tools are not shown present (the plugin writes it when the session opens)` };
-  if (record.agentId !== agentId || !Array.isArray(record.tools) || !record.tools.includes(TEAM_TOOL)) {
-    return { ok: false, label: 'no tools', detail: `the session opened without the team tools (${TOOLS_FILE} lacks ${TEAM_TOOL})` };
+  if (record && record.agentId === agentId && Array.isArray(record.tools) && !record.tools.includes(TEAM_TOOL)) {
+    return { ok: false, label: 'no tools', detail: `the session was opened without the team tools (${TOOLS_FILE} lacks ${TEAM_TOOL})` };
   }
-  return { ok: true, label: 'connected', detail: `bound to ${agentId}, team tools present` };
+  return { ok: true, label: 'connected', detail: `bound to ${agentId}, ${status}${record?.agentId === agentId ? ', team tools present' : ''}` };
 }
 
 export async function probe(team: TeamRef, runIt: Run, paseo: string): Promise<PaseoState> {
@@ -117,20 +117,17 @@ export async function reconnect(sessionID: string, runIt: Run, cli: string, conf
   return { ok: false, text: `--recover failed: ${attachFailure(second)}`, recovered: true };
 }
 
-/** The Paseo row, as the sidebar draws it. */
+/** The Paseo row, as the sidebar draws it: a dot and the word Paseo; one short word at the right only while busy or when red. */
 export function paseoRow(state: PaseoState | undefined, busy?: string): { glyph: string; tone: 'ok' | 'bad' | 'muted'; label: string; right: string } {
-  if (busy) return { glyph: '◌', tone: 'muted', label: 'Paseo', right: busy };
-  if (!state) return { glyph: '◌', tone: 'muted', label: 'Paseo', right: 'checking…' };
-  return { glyph: '●', tone: state.ok ? 'ok' : 'bad', label: 'Paseo', right: state.label };
+  if (busy) return { glyph: '◌', tone: 'muted', label: 'Paseo', right: 'reconnecting' };
+  if (!state) return { glyph: '◌', tone: 'muted', label: 'Paseo', right: '' };
+  return { glyph: '●', tone: state.ok ? 'ok' : 'bad', label: 'Paseo', right: state.ok ? '' : 'disconnected' };
 }
 
-/** The lines under the row: what to click when red, and the outcome of the last reconnect. */
-export function paseoNotes(state: PaseoState | undefined, busy: string | undefined, last: Reconnect | undefined): { text: string; tone: 'muted' | 'ok' | 'bad' }[] {
-  const out: { text: string; tone: 'muted' | 'ok' | 'bad' }[] = [];
-  if (last && !busy) out.push({ text: last.text, tone: last.ok ? 'ok' : 'bad' });
-  else if (state && !state.ok && !busy) out.push({ text: state.detail, tone: 'muted' });
-  if (state && !state.ok && !busy) out.push({ text: 'click to reconnect', tone: 'muted' });
-  return out;
+/** What the confirm dialog behind a click says: why the dot is red (or that it is green), and what the click will run. */
+export function reconnectMessage(state: PaseoState | undefined, sessionID: string): string {
+  const why = !state ? 'Paseo has not been checked yet.' : state.ok ? `Paseo looks connected (${state.detail}).` : `Paseo is disconnected: ${state.detail}.`;
+  return `${why}\n\nReconnect runs \`agent-teams team attach --session ${sessionID}\`; if that needs it, you are asked once more before \`--recover\`.`;
 }
 
 export interface MonitorOptions {

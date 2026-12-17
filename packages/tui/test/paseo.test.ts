@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ROW_WIDTH } from '../src/format';
 import type { TeamRef } from '../src/locate';
-import { judge, PaseoMonitor, paseoNotes, paseoRow, probe, reconnect, TOOLS_FILE, type Ran, type Run } from '../src/paseo';
+import { judge, PaseoMonitor, paseoRow, probe, reconnect, reconnectMessage, TOOLS_FILE, type Ran, type Run } from '../src/paseo';
 import { footerLines } from '../src/rows';
 
 const SESSION = 'ses_d8087a0aeffeF7R9plmHWOF0SV';
@@ -19,18 +19,22 @@ const folder = (rec?: unknown) => {
   return dir;
 };
 const teamAt = (dir: string, agent: string | null = AGENT): TeamRef => ({ id: 't', name: 'T', folder: dir, directory: '/x', orchestratorSessionId: SESSION, ...(agent ? { orchestratorAgentId: agent } : {}) });
-const capture = (state: Parameters<typeof paseoRow>[0], busy?: string, last?: Parameters<typeof paseoNotes>[2]) => {
+/** The row as drawn: dot and word, the right word at the edge of 36 columns. */
+const capture = (state: Parameters<typeof paseoRow>[0], busy?: string) => {
   const row = paseoRow(state, busy);
-  const lines = [`${row.glyph} ${row.label}`.padEnd(ROW_WIDTH - row.right.length) + row.right, ...paseoNotes(state, busy, last).map(n => `  ${n.text}`)];
-  return lines;
+  const left = `${row.glyph} ${row.label}`;
+  return row.right ? left.padEnd(ROW_WIDTH - row.right.length) + row.right : left;
 };
 
 describe('the Paseo dot: judge', () => {
   it('green: the agent is idle or running and the tools record lists task_send', () => {
     for (const status of ['idle', 'running']) expect(judge(inspect(status), AGENT, record)).toMatchObject({ ok: true, label: 'connected' });
   });
-  it('red without a tools record: the team tools are not shown present', () => {
-    expect(judge(inspect('idle'), AGENT, undefined)).toMatchObject({ ok: false, label: 'no record' });
+  it('a missing record is unknown, not red: a bound, running agent is green (a session that opened before the record existed)', () => {
+    for (const status of ['idle', 'running']) expect(judge(inspect(status), AGENT, undefined)).toMatchObject({ ok: true, label: 'connected' });
+  });
+  it('a missing record does not hide a real problem: a closed agent is still red', () => {
+    expect(judge(inspect('closed'), AGENT, undefined)).toMatchObject({ ok: false, label: 'closed' });
   });
   it('red: closed, error, archived, unreachable, not found', () => {
     expect(judge(inspect('closed'), AGENT, record)).toMatchObject({ ok: false, label: 'closed' });
@@ -40,9 +44,11 @@ describe('the Paseo dot: judge', () => {
     expect(judge({ code: 1, stdout: '', stderr: 'Error: agent not found\n' }, AGENT, record)).toMatchObject({ ok: false, label: 'not found' });
     expect(judge(done('not json'), AGENT, record)).toMatchObject({ ok: false, label: 'unreachable' });
   });
-  it('red: the session opened without the team tools, or the record names another agent', () => {
+  it('red on real evidence: a record for this agent that lacks the team tools', () => {
     expect(judge(inspect('idle'), AGENT, { agentId: AGENT, tools: ['read'] })).toMatchObject({ ok: false, label: 'no tools' });
-    expect(judge(inspect('idle'), AGENT, { agentId: 'other', tools: ['task_send'] })).toMatchObject({ ok: false, label: 'no tools' });
+  });
+  it('a record of another agent says nothing about this one: unknown, the agent state decides', () => {
+    expect(judge(inspect('idle'), AGENT, { agentId: 'other', tools: ['read'] }).ok).toBe(true);
   });
 });
 
@@ -55,37 +61,44 @@ describe('the Paseo dot: probe reads the agent and the team folder, not snapshot
   });
   it('a broken record file reads as none; a team without an agent id is red without a call', async () => {
     const run: Run = async () => inspect('idle');
-    expect(await probe(teamAt(folder('{broken')), run, 'paseo')).toMatchObject({ ok: false, label: 'no record' });
+    expect(await probe(teamAt(folder('{broken')), run, 'paseo')).toMatchObject({ ok: true, label: 'connected' });
     const never: Run = async () => { throw new Error('no call expected'); };
     expect(await probe(teamAt(folder(), null), never, 'paseo')).toMatchObject({ ok: false, label: 'not bound' });
   });
 });
 
-describe('the Paseo row: text capture of both dots, within 36 columns', () => {
+describe('the Paseo row: text capture of the dots, within 36 columns', () => {
   const green = judge(inspect('idle'), AGENT, record);
-  const norecord = judge(inspect('idle'), AGENT, undefined);
+  const unknown = judge(inspect('running'), AGENT, undefined);
   const red = judge(inspect('closed'), AGENT, record);
-  it('green', () => {
-    const row = paseoRow(green);
-    expect(row).toMatchObject({ glyph: '●', tone: 'ok', right: 'connected' });
-    expect(capture(green)).toEqual(['● Paseo                    connected']);
+  const noTools = judge(inspect('idle'), AGENT, { agentId: AGENT, tools: [] });
+  it('green: just the dot and Paseo', () => {
+    expect(paseoRow(green)).toMatchObject({ glyph: '●', tone: 'ok', right: '' });
+    expect(capture(green)).toBe('● Paseo');
   });
-  it('red, with how to mend it', () => {
-    expect(paseoRow(red)).toMatchObject({ glyph: '●', tone: 'bad', right: 'closed' });
-    expect(capture(red)).toEqual(['● Paseo                       closed', `  the orchestrator ${AGENT} is closed`, '  click to reconnect']);
+  it('unknown tools record: falls back to the agent state, green when bound and running', () => {
+    expect(paseoRow(unknown)).toMatchObject({ glyph: '●', tone: 'ok', right: '' });
+    expect(capture(unknown)).toBe('● Paseo');
   });
-  it('red: no tools record', () => {
-    expect(paseoRow(norecord)).toMatchObject({ tone: 'bad', right: 'no record' });
-    expect(capture(norecord)[2]).toBe('  click to reconnect');
+  it('red: one short word, whatever the reason', () => {
+    expect(paseoRow(red)).toMatchObject({ glyph: '●', tone: 'bad', right: 'disconnected' });
+    expect(capture(red)).toBe('● Paseo                 disconnected');
+    expect(capture(noTools)).toBe('● Paseo                 disconnected');
   });
-  it('checking, reconnecting, and the last outcome', () => {
-    expect(capture(undefined)).toEqual(['◌ Paseo                    checking…']);
-    expect(capture(red, 'reconnecting…')).toEqual(['◌ Paseo                reconnecting…']);
-    expect(capture(green, undefined, { ok: true, text: 'reconnected', recovered: false })[1]).toBe('  reconnected');
-    expect(paseoNotes(red, undefined, { ok: false, text: 'still closed', recovered: false })[0]).toEqual({ text: 'still closed', tone: 'bad' });
+  it('checking, and reconnecting', () => {
+    expect(capture(undefined)).toBe('◌ Paseo');
+    expect(capture(red, 'reconnecting…')).toBe('◌ Paseo                 reconnecting');
   });
   it('every row fits 36 columns', () => {
-    for (const state of [green, red, norecord, undefined]) expect(capture(state)[0].length).toBeLessThanOrEqual(ROW_WIDTH);
+    for (const state of [green, unknown, red, noTools, undefined]) expect(capture(state).length).toBeLessThanOrEqual(ROW_WIDTH);
+  });
+  it('the explanation and what the click runs are in the confirm dialog, not the row', () => {
+    const text = reconnectMessage(red, SESSION);
+    expect(text).toContain(`the orchestrator ${AGENT} is closed`);
+    expect(text).toContain(`agent-teams team attach --session ${SESSION}`);
+    expect(text).toContain('--recover');
+    expect(reconnectMessage(green, SESSION)).toMatch(/looks connected/);
+    expect(reconnectMessage(undefined, SESSION)).toMatch(/not been checked/);
   });
 });
 

@@ -7,7 +7,7 @@ import { needsYou, prViews } from './derive';
 import { needsGroups, notesGroups, toggled, toggledAll } from './groups';
 import { Core, DEFAULT_GH_INTERVAL_MS, type PollCache } from './core';
 import { GoalDialog } from './goalDialog';
-import { PaseoMonitor } from './paseo';
+import { PaseoMonitor, reconnectMessage } from './paseo';
 import { SidebarContent, SidebarFooter, type Sections } from './view';
 
 const sectionsOf = (options: Readonly<Record<string, any>>): Sections => {
@@ -75,9 +75,7 @@ export default Plugin.define({
         sessionID,
         () => context.ui.dialog.confirm({
           title: 'Reconnect to Paseo',
-          message: link.state?.ok
-            ? 'Paseo looks connected. Run `agent-teams team attach` for this session anyway?'
-            : `${link.state?.detail ?? 'Paseo state unknown'}\n\nRun \`agent-teams team attach --session ${sessionID}\`?`,
+          message: reconnectMessage(link.state, sessionID),
           label: { confirm: 'Reconnect', cancel: 'Cancel' },
         }).then(answer => !!answer),
         why => context.ui.dialog.confirm({

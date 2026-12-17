@@ -7,7 +7,7 @@ import { goalRows, groupLines, needsGroups, notesGroups, type GroupLine } from '
 import { footerLines, memberRight, prRight } from './rows';
 import { ago, fit, ROW_WIDTH } from './format';
 import type { Actions } from './actions';
-import { paseoNotes, paseoRow, type PaseoMonitor } from './paseo';
+import { paseoRow, type PaseoMonitor } from './paseo';
 
 export interface Sections {
   needs: boolean;
@@ -154,7 +154,6 @@ export function SidebarContent(props: Props) {
   });
   const link = createMemo(() => (props.version(), props.paseo.get(props.sessionID)));
   const linkRow = createMemo(() => paseoRow(link().state, link().busy));
-  const linkNotes = createMemo(() => paseoNotes(link().state, link().busy, link().last));
   const rows = createMemo(() => (ok() ? memberRows(ok()!.snapshot, ok()!.team.now) : []));
   const prs = createMemo(() => (ok() ? prViews(ok()!.snapshot, ok()!.team.prs) : { open: [], done: 0 }));
   const needs = createMemo(() => (ok() ? needsYou(ok()!.snapshot, prs().open) : []));
@@ -183,12 +182,7 @@ export function SidebarContent(props: Props) {
   return (
     <Show when={team()}>
       <box flexDirection="column" gap={1}>
-        <box>
-          <Row context={context} glyph={linkRow().glyph} glyphTone={linkRow().tone} label={linkRow().label} right={linkRow().right} rightTone={linkRow().tone} onClick={() => props.reconnect(props.sessionID)} />
-          <For each={linkNotes()}>
-            {entry => <text fg={tone(context, entry.tone)} wrapMode="word" onMouseUp={() => props.reconnect(props.sessionID)}>{`  ${fit(entry.text, 240)}`}</text>}
-          </For>
-        </box>
+        <Row context={context} glyph={linkRow().glyph} glyphTone={linkRow().tone} label={linkRow().label} right={linkRow().right} rightTone={linkRow().tone} onClick={() => props.reconnect(props.sessionID)} />
         <Show when={note()}>
           <text fg={tone(context, 'muted')} wrapMode="none" truncate>{note()}</text>
         </Show>
