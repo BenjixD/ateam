@@ -166,9 +166,15 @@ export interface OrchestratorIdentity {
 }
 
 /** A goal or an outcome of the project, with a short id (`G1`, `O2`) that stays when its text changes. */
+export type GoalStatus = 'active' | 'done';
+
 export interface ProjectItem {
   id: string;
   text: string;
+  /** Goals only. Absent means `active`; `done` goals stay in the record, PROJECT.md and the snapshot, listed apart. */
+  status?: 'done';
+  /** When the goal was marked done (ISO). */
+  doneAt?: string;
 }
 
 /**

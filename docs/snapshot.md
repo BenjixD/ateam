@@ -5,6 +5,7 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 - **Derived.** Nothing reads it back; delete it and it is written again at the next change. It is written atomically (a temporary file, then a rename), so a reader never sees half a file, and only when what it says changed: `generatedAt` alone does not make a rewrite.
 - **Versioned.** `schema` is `1`. A change that removes or re-types a field, or one that makes a reader of the old schema misread it, bumps it. Adding a field does not (a strict reader's schema is the one in this repo); neither does narrowing a list to what it should hold. Schema 1 got `teamRecords`, and `needsYou.decisions` and `needsYou.followUps` narrowed to what waits on the user: a reader of the first version shows less, and what it shows is right. A reader that finds another `schema` shows "unsupported team data" and reads nothing else (`readSnapshotFile` in `server/team/snapshotFile.ts` does that).
 - **Read it for the right team.** A reader follows one team: it takes the file in that team's folder and refuses one whose `team.id` is not that team's. A file without `teamRecords` was written before the split: the sidebar takes only its permissions and questions as waiting on the user, since its `needsYou.decisions` and `needsYou.followUps` are all the open ones.
+- **Goals.** Every goal of the project record, active and done, in record order; a reader lists the active ones and shows the done ones apart. The questions of a done goal and its budget cap are not read. There is **no verdict** on a criterion: the grades are in reviewers' reports and the spec's own words ("; met"), not in anything the plugin keeps, so a reader that shows a verdict must not guess one. A file written before `title`, `status` and `criteria` were added lacks them: a reader treats a goal without `status` as active, and without `criteria` as having none.
 - **Absent, never null.** A field that is unknown or has nothing to say is left out. Times are ISO 8601 UTC.
 - **Types and checks.** The types are `server/team/snapshotFile.ts` (no imports: a package that runs elsewhere may copy or bundle it). `server/team/snapshotSchema.ts` is the same schema as a strict `zod` object. `test/team/snapshotFile.test.ts` fails when the writer's output, the types, the schema and the field table below disagree.
 - **Only the team's own records.** `trackedPRs` holds only URLs found in the team's records, never a search of the repository; see below.
@@ -42,7 +43,21 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
     "decisions": [{ "id": "D1", "text": "Which model for the reviewer?", "at": "2026-12-17T09:00:00.000Z" }],
     "followUps": [{ "id": "F2", "text": "Rebase #46", "for": "coder-2", "at": "2026-12-17T09:30:00.000Z" }]
   },
-  "goals": [{ "id": "G1", "text": "Ship the sidebar. Budget: $40" }],
+  "goals": [
+    {
+      "id": "G1",
+      "text": "Ship the sidebar. Budget: $40",
+      "title": "Ship the sidebar.",
+      "status": "active",
+      "specVersion": 2,
+      "specState": "approved",
+      "criteria": [
+        { "id": "C1", "kind": "signal", "by": "approved", "text": "the snapshot lists the goals with a status" },
+        { "id": "C2", "kind": "human", "by": "user", "text": "a Goals section lists them" }
+      ]
+    },
+    { "id": "G2", "text": "Clean up the panes", "title": "Clean up the panes", "status": "done", "doneAt": "2026-12-16T10:00:00.000Z", "criteria": [] }
+  ],
   "mergeOrder": ["#50", "#51"],
   "cost": {
     "members": [{ "label": "coder-1", "turns": 12, "activeMs": 600000, "toolCalls": 80, "tokens": { "input": 5000, "output": 80000, "reasoning": 0, "cacheRead": 1100000, "cacheWrite": 40000 }, "usd": 3.2, "partial": true }],
@@ -118,7 +133,17 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 | `teamRecords.followUps[].at` | string | When it was recorded. |
 | `goals` | array | The project's goals. |
 | `goals[].id` | string | `G<n>`. |
-| `goals[].text` | string | The goal. |
+| `goals[].text` | string | The goal, whole. |
+| `goals[].title` | string | A short title made from the text: without a leading `G<n>:`, up to its first sentence, at most 80 characters. |
+| `goals[].status` | `active` \| `done` | `done` once the orchestrator marked it so (`project_update` `change` with `status: "done"`); a done goal stays on record and can be reopened. |
+| `goals[].doneAt` | string, optional | When it was marked done (ISO UTC). |
+| `goals[].specVersion` | number, optional | The version of its current spec; absent when it has none. |
+| `goals[].specState` | `proposed` \| `approved`, optional | As the spec's header says (`Spec G1 v2 (approved)`); absent when it has no spec or the header says neither. |
+| `goals[].criteria` | array | The spec's criteria in order; empty when it has no spec. Read from the spec's text, so a spec written in another shape may give fewer. |
+| `goals[].criteria[].id` | string | `C<n>`. |
+| `goals[].criteria[].kind` | `signal` \| `grader` \| `human`, optional | How it is checked, when the spec says. |
+| `goals[].criteria[].by` | `user` \| `approved` \| `draft` | Whose it is: the user's own words, approved by a yes, or a draft note. |
+| `goals[].criteria[].text` | string | Its sentence, cut to 120 characters (`…` marks the cut). |
 | `mergeOrder` | array of string | The merge order the orchestrator recorded. |
 | `cost` | object | What the team has used, and the cap. |
 | `cost.members` | array | What each member has used, from the metrics, for the members that have a measured turn. |

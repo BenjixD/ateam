@@ -1,6 +1,6 @@
 // The project behind a team's work: changes to its context, goals and outcomes, and PROJECT.md. Pure, no file access.
 import { applyGoalOps, dropGoalFile, type GoalOps } from './projectGoals';
-import type { Project, ProjectItem, Team } from './types';
+import type { GoalStatus, Project, ProjectItem, Team } from './types';
 
 export type ProjectItemKind = 'goal' | 'outcome';
 
@@ -9,8 +9,8 @@ export interface ProjectUpdate extends GoalOps {
   /** Replaces the context; an empty string clears it. */
   context?: string;
   add?: Array<{ kind: ProjectItemKind; text: string }>;
-  /** New text for a goal or outcome, by id (`G1`, `O2`). */
-  change?: Array<{ id: string; text: string }>;
+  /** New text for a goal or outcome, by id (`G1`, `O2`), and/or a goal's status: `done` (finished) or `active` (the default: reopens a done goal). */
+  change?: Array<{ id: string; text?: string; status?: GoalStatus }>;
   /** Ids of goals or outcomes to drop. */
   remove?: string[];
   /** Why, in a few words: recorded with the change. */
@@ -20,6 +20,11 @@ export interface ProjectUpdate extends GoalOps {
 const PREFIX: Record<ProjectItemKind, string> = { goal: 'G', outcome: 'O' };
 const MAX_TEXT = 500;
 const MAX_CONTEXT = 20_000;
+
+/** The lines `project_update` leaves in HISTORY.md: a goal marked done or reopened. */
+export const goalStatusLines = (did: string[]): string[] => did.filter(line => /^G\d+ (marked done|reopened)$/.test(line)).map(line => `goal ${line}`);
+
+export const isDone = (item: ProjectItem): boolean => item.status === 'done';
 
 export const emptyProject = (): Project => ({ goals: [], outcomes: [] });
 
@@ -56,11 +61,25 @@ export function applyProjectUpdate(project: Project, update: ProjectUpdate, at: 
     if (list === project.goals) dropGoalFile(project, id);
     did.push(`removed ${id.toUpperCase()}`);
   }
-  for (const { id, text } of update.change ?? []) {
-    const item = listOf(project, id)?.find(entry => entry.id.toLowerCase() === id.toLowerCase());
+  for (const { id, text, status } of update.change ?? []) {
+    const list = listOf(project, id);
+    const item = list?.find(entry => entry.id.toLowerCase() === id.toLowerCase());
     if (!item) throw new Error(`change ${id}: no such goal or outcome.`);
-    item.text = clean(text, `change ${id}`);
-    did.push(`changed ${item.id}`);
+    if (text === undefined && status === undefined) throw new Error(`change ${id}: give text, status or both.`);
+    if (status !== undefined && list !== project.goals) throw new Error(`change ${id}: only a goal has a status.`);
+    if (text !== undefined) {
+      item.text = clean(text, `change ${id}`);
+      did.push(`changed ${item.id}`);
+    }
+    if (status === 'done' && item.status !== 'done') {
+      item.status = 'done';
+      item.doneAt = at;
+      did.push(`${item.id} marked done`);
+    } else if (status === 'active' && item.status === 'done') {
+      delete item.status;
+      delete item.doneAt;
+      did.push(`${item.id} reopened`);
+    }
   }
   const addedGoals: string[] = [];
   for (const { kind, text } of update.add ?? []) {
@@ -104,8 +123,11 @@ export function specLines(project: Project, goalId: string): string[] {
 /** The goals and outcomes in a few lines, for a prompt: `G1 ...`. Empty when there are none. */
 export function projectSummary(project: Project | undefined): string {
   if (!project || (project.goals.length === 0 && project.outcomes.length === 0)) return '';
+  const active = project.goals.filter(g => !isDone(g));
+  const done = project.goals.filter(isDone);
   return [
-    ...(project.goals.length ? ['Goals:', ...project.goals.flatMap(g => [`- ${g.id} ${g.text}`, ...signalLine(project, g.id)])] : []),
+    ...(active.length ? ['Goals:', ...active.flatMap(g => [`- ${g.id} ${g.text}`, ...signalLine(project, g.id)])] : []),
+    ...(done.length ? ['Done goals:', ...done.map(g => `- ${g.id} ${g.text}`)] : []),
     ...(project.outcomes.length ? ['Outcomes:', ...project.outcomes.map(o => `- ${o.id} ${o.text}`)] : []),
   ].join('\n');
 }
@@ -130,6 +152,14 @@ const kb = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).t
 export function renderProjectFile(team: Team, files: ProjectFileEntry[] = []): string {
   const project = team.project;
   const items = (list: ProjectItem[]) => (list.length ? list.map(item => `- **${item.id}** ${item.text}`) : ['None yet.']);
+  const goals = (list: ProjectItem[]): string[] => {
+    const active = list.filter(g => !isDone(g));
+    const done = list.filter(isDone);
+    return [
+      ...(active.length || !done.length ? items(active) : ['No active goals.']),
+      ...(done.length ? ['', '### Done', '', ...done.map(g => `- **${g.id}** ${g.text}${g.doneAt ? ` (done ${g.doneAt.slice(0, 10)})` : ''}`)] : []),
+    ];
+  };
   return [
     `# Project of ${team.name}`,
     '',
@@ -138,7 +168,7 @@ export function renderProjectFile(team: Team, files: ProjectFileEntry[] = []): s
     ...(project
       ? [
         '## Context', '', project.context ?? 'None yet.', '',
-        '## Goals', '', ...items(project.goals), '',
+        '## Goals', '', ...goals(project.goals), '',
         '## Outcomes', '', ...items(project.outcomes), '',
         ...(files.length ? ['## Files', '', 'Beside this file; written by the plugin from the project record, changed only with `project_update`.', '', ...files.map(f => `- ${f.path} - ${f.about} - ${kb(f.bytes)}`), ''] : []),
         ...(project.changes?.length ? ['## Changes', '', ...project.changes.map(line => `- ${line}`), ''] : []),

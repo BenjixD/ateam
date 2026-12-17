@@ -1,12 +1,13 @@
 // Makes snapshot.json (snapshotFile.ts) from what TeamState gathered for STATE.md and from the team's other records. Pure: no reads
 // of its own, so what the file holds is what the callers passed in.
 import { messageText, type Task } from '../protocol';
-import { goalFileOf, type Team } from '../model';
+import { goalFileOf, type ProjectItem, type Team } from '../model';
+import { parseSpecs } from '../../eval/audit/spec';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import type { AgentUsage } from '../metrics';
 import { addTokens } from '../metrics/tokens';
 import type { Decision, FollowUp, Snapshot } from './teamState';
-import { SNAPSHOT_SCHEMA, type SnapshotBudget, type SnapshotFile, type SnapshotPr, type SnapshotUsage } from './snapshotFile';
+import { SNAPSHOT_SCHEMA, type SnapshotBudget, type SnapshotFile, type SnapshotGoal, type SnapshotPr, type SnapshotUsage } from './snapshotFile';
 
 /** `for` of a follow-up that waits on the user's answer or action, not on a member: the user's "Needs you" lists it. */
 export const FOR_USER = 'user';
@@ -63,13 +64,43 @@ const usageOf = (label: string, usage: AgentUsage | undefined): SnapshotUsage | 
 
 const budgetOf = (team: Team): SnapshotBudget | undefined => {
   const project = team.project;
-  for (const goal of project?.goals ?? []) {
+  for (const goal of (project?.goals ?? []).filter(g => g.status !== 'done')) {
     const text = [goal.text, goalFileOf(project!, goal.id)?.spec?.text ?? ''].join('\n');
     const found = BUDGET.exec(text);
     const usd = found ? Number(found[1].replace(/,/g, '')) : NaN;
     if (Number.isFinite(usd)) return { usd, goal: goal.id };
   }
   return undefined;
+};
+
+const TITLE_MAX = 80;
+const CRITERION_MAX = 120;
+const cut = (text: string, max: number): string => {
+  const one = text.replace(/\s+/g, ' ').trim();
+  if (one.length <= max) return one;
+  const head = one.slice(0, max - 1);
+  const space = head.lastIndexOf(' ');
+  return `${(space > max / 2 ? head.slice(0, space) : head).replace(/[\s,;:.-]+$/, '')}…`;
+};
+
+/** A short title from a goal's text: without a leading `G6:`, up to its first sentence, cut to 80 characters. */
+export const goalTitle = (text: string): string => cut(text.replace(/^\s*G\d+\s*[:.\u2014-]\s*/i, '').split(/(?<=[.!?])\s|\n/)[0] ?? text, TITLE_MAX);
+
+const goalOf = (team: Team, goal: ProjectItem): SnapshotGoal => {
+  const project = team.project!;
+  const spec = goalFileOf(project, goal.id)?.spec;
+  const parsed = spec ? parseSpecs(spec.text).filter(s => s.goal.toLowerCase() === goal.id.toLowerCase()).pop() : undefined;
+  const state = parsed?.status?.toLowerCase();
+  return {
+    id: goal.id,
+    text: goal.text,
+    title: goalTitle(goal.text),
+    status: goal.status === 'done' ? 'done' : 'active',
+    ...(goal.status === 'done' && goal.doneAt ? { doneAt: goal.doneAt } : {}),
+    ...(spec ? { specVersion: spec.version } : {}),
+    ...(state === 'proposed' || state === 'approved' ? { specState: state } : {}),
+    criteria: (parsed?.criteria ?? []).map(c => ({ id: c.id, ...(c.check ? { kind: c.check } : {}), by: c.by, text: cut(c.text, CRITERION_MAX) })),
+  };
 };
 
 const decisionOf = (d: Decision) => ({ id: d.id, text: d.text, at: d.at });
@@ -111,7 +142,7 @@ export function buildSnapshotFile(from: SnapshotSources): SnapshotFile {
     return found ? { member: found[1], text: `${found[1]}: ${found[2]}` } : { text: text.split('\n')[0] };
   });
   const questions: SnapshotFile['needsYou']['questions'] = [];
-  for (const goal of team.project?.goals ?? []) {
+  for (const goal of (team.project?.goals ?? []).filter(g => g.status !== 'done')) {
     for (const q of goalFileOf(team.project!, goal.id)?.questions ?? []) {
       if (q.status !== 'open' && q.status !== 'asked') continue;
       questions.push({ goal: goal.id, id: q.id, text: q.text, proposed: q.proposed, cost: q.cost, ...(q.needAt ? { needAt: q.needAt } : {}), status: q.status });
@@ -138,7 +169,7 @@ export function buildSnapshotFile(from: SnapshotSources): SnapshotFile {
       decisions: view.decisions.filter(d => !d.needsUser).map(decisionOf),
       followUps: view.followUps.filter(f => f.for !== FOR_USER).map(followUpOf),
     },
-    goals: (team.project?.goals ?? []).map(g => ({ id: g.id, text: g.text })),
+    goals: (team.project?.goals ?? []).map(g => goalOf(team, g)),
     mergeOrder: view.mergeOrder,
     cost: {
       members: used,

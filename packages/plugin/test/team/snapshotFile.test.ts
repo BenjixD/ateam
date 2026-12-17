@@ -23,6 +23,15 @@ const OTHER = 'https://github.com/o/r/pull/29';
 const STRAY = 'https://github.com/o/r/pull/77';
 const DOC = join(__dirname, '../../../../docs/snapshot.md');
 
+const SPEC = [
+  'Spec G1 v2 (approved; C2 user)',
+  'Directive: "Show me goals". Outcome: a Goals section. Signal: open the sidebar.',
+  'Criteria:',
+  'C1 [signal; approved] the snapshot lists the goals with a status; how: the drift test.',
+  'C2 [human; user "a list of goals"] a Goals section lists them, and a click expands one to its criteria with a very long sentence that goes on and on past the cap of one hundred and twenty characters.',
+  'C3 [grader | draft] only this team.',
+  'C4 the sidebar reads goals from snapshot.json only.',
+].join('\n');
 const tokens = { input: 5000, output: 80000, reasoning: 10, cacheRead: 1_100_000, cacheWrite: 40_000, cost: 3.2 };
 
 beforeEach(() => {
@@ -41,11 +50,11 @@ beforeEach(() => {
   team.members.find(m => m.label === 'coder')!.worktree = { path: '/wt/coder', branch: 'coder/snap', repo: '/repo' };
   team.members.find(m => m.label === 'coder')!.paneSessionId = 'w0t1p0:ABCD';
   team.project = {
-    goals: [{ id: 'G1', text: 'Ship the sidebar. Budget: $40' }, { id: 'G2', text: 'Later' }],
+    goals: [{ id: 'G1', text: 'Ship the sidebar. Budget: $40' }, { id: 'G2', text: 'Later' }, { id: 'G3', text: 'G3: Old clean-up of the panes, finished last week. More words.', status: 'done', doneAt: '2026-12-16T10:00:00.000Z' }],
     outcomes: [],
     goalFiles: {
       G1: {
-        spec: { text: 'Spec text', version: 1, updatedAt: '2026-12-17T08:00:00.000Z', log: [] },
+        spec: { text: SPEC, version: 2, updatedAt: '2026-12-17T08:00:00.000Z', log: [] },
         questions: [
           { id: 'Q1', key: 'other', qid: 'other:a', text: 'Can a failed run lose work?', proposed: 'No', cost: 'high', needAt: 'T-12', status: 'asked', createdAt: '2026-12-17T08:00:00.000Z' },
           { id: 'Q2', key: 'other', qid: 'other:b', text: 'Who uses it?', proposed: 'Us', cost: 'low', status: 'open', createdAt: '2026-12-17T08:00:00.000Z' },
@@ -178,6 +187,28 @@ describe('snapshot.json: what it holds', () => {
     const read = (id: string) => JSON.parse(readFileSync(join(h.store.folder(id), SNAPSHOT_FILE), 'utf8'));
     expect(read('guess')).toMatchObject({ team: { id: 'guess' }, teamRecords: { decisions: [{ text: 'only this team' }] } });
     expect(read('other')).toMatchObject({ team: { id: 'other' }, teamRecords: { decisions: [{ text: 'only the other team' }] } });
+  });
+
+  test('goals: status, spec version and state, and criteria from the spec; a goal without a spec has none; a done goal keeps its record, with the time (C6)', async () => {
+    const { goals } = await build();
+    expect(goals.map(g => `${g.id} ${g.status}`)).toEqual(['G1 active', 'G2 active', 'G3 done']);
+    expect(goals[0]).toMatchObject({ id: 'G1', title: 'Ship the sidebar.', specVersion: 2, specState: 'approved' });
+    expect(goals[0].doneAt).toBeUndefined();
+    expect(goals[0].criteria.map(c => [c.id, c.kind, c.by])).toEqual([['C1', 'signal', 'approved'], ['C2', 'human', 'user'], ['C3', 'grader', 'draft']]);
+    expect(goals[0].criteria[0].text).toBe('the snapshot lists the goals with a status');
+    expect(goals[0].criteria[1].text.length).toBeLessThanOrEqual(120);
+    expect(goals[0].criteria[1].text.endsWith('…')).toBe(true);
+    expect(goals[1]).toEqual({ id: 'G2', text: 'Later', title: 'Later', status: 'active', criteria: [] });
+    expect(goals[2]).toMatchObject({ id: 'G3', title: 'Old clean-up of the panes, finished last week.', status: 'done', doneAt: '2026-12-16T10:00:00.000Z', criteria: [] });
+  });
+
+  test('the questions of a done goal do not wait on the user, and its budget is not the budget', async () => {
+    const team = h.team();
+    team.project!.goals[0].status = 'done';
+    h.store.save(team);
+    const snapshot = await build();
+    expect(snapshot.needsYou.questions).toEqual([]);
+    expect(snapshot.cost.budget).toBeUndefined();
   });
 
   test('a team with only its own records has an empty needsYou', async () => {

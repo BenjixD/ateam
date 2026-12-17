@@ -3,10 +3,11 @@
 // The user and the orchestrator may change it, so no yes is asked for (unlike the charter, amend_team).
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
-import { AnswerKnown, applyProjectUpdate, emptyProject, goalFileOf, MEMORY_SECTIONS, QUESTION_KEYS, tickRead, touchEntry, usesFiles } from '../model';
+import { AnswerKnown, applyProjectUpdate, emptyProject, goalFileOf, goalStatusLines, MEMORY_SECTIONS, QUESTION_KEYS, tickRead, touchEntry, usesFiles } from '../model';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { PROJECT_TOOL } from './prompt';
 import { renderProject, renderRead } from './projectFiles';
+import { appendHistory } from '../worktrees';
 import { TeamBusyError } from './store';
 import type { TeamStore } from './store';
 
@@ -20,7 +21,11 @@ const scope = z.enum(['goal', 'project']);
 export const projectInput = z.object({
   context: z.string().optional().describe('The whole context, replacing the old one; an empty string clears it'),
   add: z.array(z.object({ kind: z.enum(['goal', 'outcome']), text: z.string().min(1).describe('One line') })).optional(),
-  change: z.array(z.object({ id: z.string().min(1).describe('G1, O2, ...'), text: z.string().min(1) })).optional(),
+  change: z.array(z.object({
+    id: z.string().min(1).describe('G1, O2, ...'),
+    text: z.string().min(1).optional(),
+    status: z.enum(['active', 'done']).optional().describe('A goal only: done when it is finished (it stays on record, listed apart); active reopens it'),
+  })).optional(),
   remove: z.array(z.string().min(1)).optional().describe('Ids of goals or outcomes to drop'),
   goal: z.object({
     id: goalRef,
@@ -59,7 +64,7 @@ export const projectInput = z.object({
 export const projectDescription = [
   'Orchestrator only. The project behind the team\'s work: PROJECT.md (its context, goals and the outcomes it expects), goals/G<n>.md (a goal\'s spec and question queue) and project/memory.md (what the user said that outlasts a goal). Record them from the user\'s request before launching members, and keep them current when the user changes them or the work shows they should change. No yes from the user is needed.',
   'With no input it reads: PROJECT.md, then the preferences, the glossary, the answers still in scope and the goal files; it also counts as one turn, and a question asked and not closed after two further reads becomes assumed.',
-  '`context` replaces the context (empty clears it; about 3,000 characters is advised); `add` takes [{kind: goal|outcome, text}]; `change` takes [{id, text}] (G1, O2); `remove` takes ids.',
+  '`context` replaces the context (empty clears it; about 3,000 characters is advised); `add` takes [{kind: goal|outcome, text}]; `change` takes [{id, text, status}] (G1, O2): text is the new wording, `status` is active (the default) or done for a goal, to mark a finished goal done or reopen it (a done goal stays in PROJECT.md, listed apart); `remove` takes ids.',
   '`goal` takes {id, spec, version}: it replaces the goal\'s whole spec, and version must be one more than the spec has (a rejected call says the current version and the spec\'s hash).',
   '`ask` queues questions [{goal, key, text, proposed, cost, needAt}]: key is one of the fixed keys (loss-acceptable, who-are-users, goal-priority, merge-without-me, irreversible-fork, scale) or other; a question the memory already answers is refused with the answer. `asked` marks queued questions as put to the user now [{goal, key}] (at most 3 per call). `close` ends a question [{goal, key, status: answered|assumed|dropped, answer, quote, scope}]; an answer needs the user\'s own words in quote and goes to the memory.',
   '`note` appends to the memory [{section: answers|preferences|lessons|glossary, text, quote, goal, key, scope: goal|project}]; `forget` removes an entry [{section, id}]; `why` records the reason, in a few words. In `goal`, `ask`, `asked`, `close` and `note`, a goal is its id, or "new" for the goal added in the same call.',
@@ -106,6 +111,7 @@ export function projectUpdateTool(store: TeamStore, identity: Identity = new Ide
       if (reading) {
         return { text: `${assumed.length ? `Assumed since you last read it: ${assumed.join('; ')}.\n\n` : ''}${store.projectFilePath(team.id)}:\n\n${renderRead(saved)}` };
       }
+      for (const line of goalStatusLines(did)) appendHistory(store.folder(team.id), team.name, `${line}${input.why?.trim() ? ` (${input.why.trim().replace(/\s+/g, ' ').slice(0, 120)})` : ''}`, now());
       const project = saved.project!;
       const queued = Object.keys(project.goalFiles ?? {}).flatMap(id => (goalFileOf(project, id)?.questions ?? []).filter(q => q.status === 'open' || q.status === 'asked').map(q => `${id} ${q.id} ${q.key} [${q.status === 'open' ? 'queued' : 'asked'}]`));
       const long = input.context !== undefined && input.context.trim().length > CONTEXT_ADVISED

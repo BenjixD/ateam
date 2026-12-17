@@ -43,6 +43,30 @@ describe('PROJECT.md and the summary', () => {
     expect(projectSummary(undefined)).toBe('');
   });
 
+  test('a goal is active until it is marked done; done keeps it on record with the time, and reopens with status active', () => {
+    const project = emptyProject();
+    applyProjectUpdate(project, { add: [{ kind: 'goal', text: 'One' }, { kind: 'goal', text: 'Two' }, { kind: 'outcome', text: 'Out' }] }, AT);
+    expect(project.goals.map(g => g.status)).toEqual([undefined, undefined]);
+    expect(applyProjectUpdate(project, { change: [{ id: 'g1', status: 'done' }] }, '2026-12-17T11:00:00Z')).toEqual(['G1 marked done']);
+    expect(project.goals[0]).toEqual({ id: 'G1', text: 'One', status: 'done', doneAt: '2026-12-17T11:00:00Z' });
+    expect(applyProjectUpdate(project, { change: [{ id: 'G1', status: 'done' }] }, AT)).toEqual([]);
+    expect(applyProjectUpdate(project, { change: [{ id: 'G1', text: 'One, reworded', status: 'active' }] }, AT)).toEqual(['changed G1', 'G1 reopened']);
+    expect(project.goals[0]).toEqual({ id: 'G1', text: 'One, reworded' });
+    expect(() => applyProjectUpdate(project, { change: [{ id: 'O1', status: 'done' }] }, AT)).toThrow('only a goal has a status');
+    expect(() => applyProjectUpdate(project, { change: [{ id: 'G2' }] }, AT)).toThrow('give text, status or both');
+  });
+
+  test('PROJECT.md and the summary list done goals apart, after the active ones', () => {
+    const project = emptyProject();
+    applyProjectUpdate(project, { add: [{ kind: 'goal', text: 'One' }, { kind: 'goal', text: 'Two' }] }, AT);
+    applyProjectUpdate(project, { change: [{ id: 'G1', status: 'done' }] }, '2026-12-17T11:00:00Z');
+    const text = renderProjectFile({ ...team, project });
+    expect(text).toContain('## Goals\n\n- **G2** Two\n\n### Done\n\n- **G1** One (done 2026-12-17)\n\n## Outcomes');
+    expect(projectSummary(project)).toBe('Goals:\n- G2 Two\nDone goals:\n- G1 One');
+    applyProjectUpdate(project, { change: [{ id: 'G2', status: 'done' }] }, AT);
+    expect(renderProjectFile({ ...team, project })).toContain('## Goals\n\nNo active goals.\n\n### Done');
+  });
+
   test('context, goals, outcomes and changes', () => {
     const project = emptyProject();
     applyProjectUpdate(project, { context: 'Panes', add: [{ kind: 'goal', text: 'Readable titles' }] }, AT);
