@@ -56,7 +56,7 @@ export default function contribute(server: PluginServerContext) {
   const namer = new Namer({ log });
   const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, wake: { mode: async () => (await read()).wakeOrchestrator, notify: async ({ agentId, title, body, key }) => { await server.notifications.send({ title, body, key, open: { type: 'agent', agentId } }); } }, wakeState: new WakeState(id => store.folder(id)), cursors: new CursorStore(id => store.folder(id)), log, onSent: event => { nameForTask(namer, event); health.taskSent(event.paseo, event.team.id); state.touch(event.paseo, event.team.id); }, onUnreachable: ({ paseo, team, from, to, taskId, reason }) => { void health.unreachable(paseo, team.id, to, { from, taskId, reason }); }, onCompleted: ({ team, label, message }) => { retirer.noteCompleted(team, label, message); state.touch(undefined, team.id); } });
   const metrics = new Metrics({ store, tasks, identity, tokens: opencodeTokens(), log });
-  state = new TeamState({ store, tasks, notes, metrics, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
+  state = new TeamState({ store, tasks, notes, metrics, notices, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
   const touched = (paseo: Parameters<TeamState['touch']>[0], agent: { metadata?: unknown }) => { const meta = readTeamMeta(agent.metadata as never); if (meta) state.touch(paseo, store.idOf(meta.teamId)); };
   const permissions = new PermissionPolicy({ store, identity, notices, log });
   const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
@@ -128,6 +128,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.addHook('agent.permission.before', async ({ agent, request }, { paseo }) => {
     await safely('agent.permission.before', () => permissions.onPermission(paseo, agent, request));
+    touched(paseo, agent);
   });
 
   return () => stopWatching();

@@ -12,10 +12,11 @@ import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared';
 import type { TaskService } from '../tasks';
 import { describeUsage, type Metrics } from '../metrics';
 import type { TeamStore } from './store';
+import { buildSnapshotFile, PR_URL } from './snapshotBuild';
+import { SNAPSHOT_FILE, type SnapshotFile } from './snapshotFile';
 
 export const TEAM_STATE_TOOL = 'team_state';
 
-const PR_URL = /https?:\/\/[^\s)>\]"]+\/pull\/\d+/;
 const AGENT_STATUS_WAIT_MS = 3_000;
 const WRITE_DEBOUNCE_MS = 3_000;
 const RESOLVED_KEPT = 8;
@@ -176,6 +177,8 @@ export interface TeamStateDeps {
   notes: TeamNotes;
   /** What each member and task has used; absent: not shown. */
   metrics?: Pick<Metrics, 'agent' | 'task'>;
+  /** The notices still waiting for the orchestrator (the permission requests among them are in snapshot.json). Absent: none. */
+  notices?: { pending: (teamId: string) => string[] };
   /** The API that reaches a member's agent (a member on a connected host is reached through that host). Default: the daemon's own. */
   apiOf?: (paseo: PaseoApi, serverId: string) => Promise<PaseoApi>;
   now?: () => number;
@@ -201,6 +204,7 @@ export class TeamState {
   private readonly log: (message: string) => void;
   private readonly writes = new Map<string, () => void>();
   private readonly written = new Map<string, string>();
+  private readonly writtenFile = new Map<string, string>();
   /** A client for the daemon, from the last hook or tool call that had one: STATE.md is written with it. */
   private paseo?: PaseoApi;
 
@@ -342,12 +346,42 @@ export class TeamState {
     }, WRITE_DEBOUNCE_MS));
   }
 
+  snapshotFilePath(teamId: string): string {
+    return join(this.deps.store.folder(teamId), SNAPSHOT_FILE);
+  }
+
+  /** snapshot.json (docs/snapshot.md): the same state as STATE.md and the team's other records, for a reader that is not an agent. */
+  fileOf(team: Team, view: Snapshot): SnapshotFile {
+    const records = this.deps.notes.read(team.id);
+    return buildSnapshotFile({
+      team,
+      view,
+      tasksOf: label => this.deps.tasks.store.list(team.id, { to: label }),
+      recordedPr: label => records.members[label]?.pr,
+      notices: this.deps.notices?.pending(team.id) ?? [],
+      usageOf: label => this.deps.metrics?.agent(team.id, label),
+    });
+  }
+
+  /** Writes STATE.md and snapshot.json, each only if what it says changed (the file's `generatedAt` alone does not count). */
   async writeNow(teamId: string): Promise<void> {
     const team = this.deps.store.get(teamId);
     if (!team || team.endedAt || !this.paseo) return;
-    const text = this.render(await this.snapshot(this.paseo, team));
-    if (this.written.get(teamId) === text) return;
-    this.written.set(teamId, text);
-    writeFileAtomic(this.statePath(teamId), text);
+    const view = await this.snapshot(this.paseo, team);
+    const text = this.render(view);
+    if (this.written.get(teamId) !== text) {
+      this.written.set(teamId, text);
+      writeFileAtomic(this.statePath(teamId), text);
+    }
+    try {
+      const file = this.fileOf(team, view);
+      const body = JSON.stringify({ ...file, generatedAt: '' });
+      if (this.writtenFile.get(teamId) !== body) {
+        writeFileAtomic(this.snapshotFilePath(teamId), JSON.stringify(file, null, 2) + '\n');
+        this.writtenFile.set(teamId, body);
+      }
+    } catch (error) {
+      this.log(`could not write ${SNAPSHOT_FILE} of ${teamId}: ${(error as Error).message}`);
+    }
   }
 }
