@@ -1,7 +1,7 @@
 // The team's durable state: what the orchestrator records survives a restart, the members' tasks, worktrees, branches, PRs, activity
 // and agent status are read live, and team_state shows it in a few lines.
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -250,18 +250,18 @@ describe('the wait cursor', () => {
       a.set('guess', 'orchestrator', 4);
       store().set('guess', 'orchestrator', 9);
       a.set('guess', 'orchestrator', 5);
-      appendFileSync(join(folder(), 'cursors.log'), '\n' + JSON.stringify({ l: 'orchestrator', s: 2 }));
+      appendFileSync(join(folder(), 'cursors.0.log'), '\n' + JSON.stringify({ l: 'orchestrator', s: 2 }));
       expect(store().get('guess', 'orchestrator')).toBe(9);
     });
 
     test('writers in many processes at once: every append lands and the highest number wins', async () => {
-      const script = `const fs=require('fs');const [dir,label,from]=process.argv.slice(1);for(let i=0;i<200;i++)fs.appendFileSync(dir+'/cursors.log',JSON.stringify({l:label,s:Number(from)+i})+'\\n');`;
+      const script = `const fs=require('fs');const [dir,label,from]=process.argv.slice(1);for(let i=0;i<200;i++)fs.appendFileSync(dir+'/cursors.0.log',JSON.stringify({l:label,s:Number(from)+i})+'\\n');`;
       mkdirSync(folder(), { recursive: true });
       await Promise.all([['a', 0], ['b', 100], ['a', 50], ['c', 0]].map(([label, from]) => new Promise<void>((resolve, reject) => {
         const child = spawn(process.execPath, ['-e', script, folder(), String(label), String(from)]);
         child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`writer exited ${code}`))));
       })));
-      const lines = readFileSync(join(folder(), 'cursors.log'), 'utf8').split('\n').filter(Boolean);
+      const lines = readFileSync(join(folder(), 'cursors.0.log'), 'utf8').split('\n').filter(Boolean);
       expect(lines).toHaveLength(800);
       expect(lines.every(line => JSON.parse(line).l)).toBe(true);
       const cursors = store();
@@ -271,12 +271,112 @@ describe('the wait cursor', () => {
     test('a torn last line is skipped, and a cursors.json from the earlier version is a starting point', () => {
       mkdirSync(folder(), { recursive: true });
       writeFileSync(join(folder(), 'cursors.json'), JSON.stringify({ orchestrator: 7, watcher: 2 }));
-      writeFileSync(join(folder(), 'cursors.log'), JSON.stringify({ l: 'watcher', s: 5 }) + '\n{"l":"orches');
+      writeFileSync(join(folder(), 'cursors.0.log'), JSON.stringify({ l: 'watcher', s: 5 }) + '\n{"l":"orches');
       const cursors = store();
       expect(cursors.get('guess', 'orchestrator')).toBe(7);
       expect(cursors.get('guess', 'watcher')).toBe(5);
       cursors.set('guess', 'orchestrator', 8);
       expect(store().get('guess', 'orchestrator')).toBe(8);
+    });
+
+    describe('compaction', () => {
+      type Hooks = NonNullable<ConstructorParameters<typeof CursorStore>[1]>['hooks'];
+      const small = (hooks?: Hooks) => new CursorStore(id => h.store.folder(id), { maxSegmentBytes: 300, hooks });
+      const files = () => readdirSync(folder()).filter(name => name.startsWith('cursors.')).sort();
+      const bytes = () => files().reduce((sum, name) => sum + statSync(join(folder(), name)).size, 0);
+      const read = () => store();
+      const labels = ['orchestrator', 'watcher', 'coder-1', 'coder-2'];
+
+      test('the files stay a few and small however long the history, and no label loses its place', () => {
+        const cursors = small();
+        for (let i = 1; i <= 3000; i++) cursors.set('guess', labels[i % labels.length], i);
+        expect(files().length).toBeLessThanOrEqual(7);
+        expect(bytes()).toBeLessThan(3000);
+        expect(labels.map(label => read().get('guess', label))).toEqual([3000, 2997, 2998, 2999]);
+      });
+
+      test('a writer that appends while a compaction runs loses nothing, whichever point it lands on', () => {
+        for (const point of ['afterRotate', 'beforeSnapshot', 'afterSnapshot'] as const) {
+          rmSync(folder(), { recursive: true, force: true });
+          const writer = store();
+          let fired = false;
+          const compactor = small({ [point]: () => { if (!fired) { fired = true; writer.set('guess', 'late', 500); writer.set('guess', 'orchestrator', 900); } } });
+          for (let i = 1; i <= 30; i++) compactor.set('guess', 'orchestrator', i);
+          expect(fired).toBe(true);
+          expect(read().get('guess', 'late')).toBe(500);
+          expect(read().get('guess', 'orchestrator')).toBe(900);
+          // and still after the next compactions have reclaimed the old files
+          for (let i = 1; i <= 200; i++) small().set('guess', 'coder-1', i);
+          expect(read().get('guess', 'late')).toBe(500);
+          expect(read().get('guess', 'orchestrator')).toBe(900);
+        }
+      });
+
+      test('two compactors racing, one inside the other, leave every maximum', () => {
+        const a = store();
+        let inner = false;
+        const racing = small({ beforeSnapshot: dir => { if (!inner) { inner = true; a.set('guess', 'x', 77); small().compact(dir); } } });
+        for (let i = 1; i <= 30; i++) racing.set('guess', 'orchestrator', i);
+        expect(inner).toBe(true);
+        expect(read().get('guess', 'x')).toBe(77);
+        expect(read().get('guess', 'orchestrator')).toBe(30);
+        for (let i = 31; i <= 300; i++) small().set('guess', 'orchestrator', i);
+        expect(read().get('guess', 'x')).toBe(77);
+        expect(read().get('guess', 'orchestrator')).toBe(300);
+      });
+
+      test('a crash after the rotation, or after the snapshot and before the reclaiming, loses nothing and the next compaction finishes it', () => {
+        for (const point of ['afterRotate', 'beforeSnapshot', 'afterSnapshot'] as const) {
+          rmSync(folder(), { recursive: true, force: true });
+          let crashed = false;
+          const crashing = small({ [point]: () => { if (!crashed) { crashed = true; throw new Error('crash'); } } });
+          for (let i = 1; i <= 40; i++) crashing.set('guess', 'orchestrator', i);
+          expect(crashed).toBe(true);
+          expect(read().get('guess', 'orchestrator')).toBe(40);
+          for (let i = 41; i <= 300; i++) small().set('guess', 'orchestrator', i);
+          expect(read().get('guess', 'orchestrator')).toBe(300);
+          expect(files().length).toBeLessThanOrEqual(7);
+        }
+      });
+
+      test('a crash while the snapshot is being written leaves a temporary file that is neither read nor kept', () => {
+        mkdirSync(folder(), { recursive: true });
+        writeFileSync(join(folder(), 'cursors.9.snap.123.abc.tmp'), '{"orchestrator": 9999');
+        utimesSync(join(folder(), 'cursors.9.snap.123.abc.tmp'), new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
+        const cursors = small();
+        for (let i = 1; i <= 40; i++) cursors.set('guess', 'orchestrator', i);
+        expect(read().get('guess', 'orchestrator')).toBe(40);
+        expect(files().filter(name => name.endsWith('.tmp'))).toEqual([]);
+      });
+
+      test('a torn last record followed by a compaction: the torn line is not in the snapshot and later appends still count', () => {
+        const cursors = small();
+        cursors.set('guess', 'orchestrator', 3);
+        appendFileSync(join(folder(), 'cursors.0.log'), '\n{"l":"orchestrator","s":99');
+        for (let i = 4; i <= 40; i++) cursors.set('guess', 'orchestrator', i);
+        expect(read().get('guess', 'orchestrator')).toBe(40);
+        expect(files().some(name => name.endsWith('.snap'))).toBe(true);
+      });
+
+      test('cursors.json and the earlier journal, with records from the new one, are folded into a snapshot and then not needed', () => {
+        mkdirSync(folder(), { recursive: true });
+        writeFileSync(join(folder(), 'cursors.json'), JSON.stringify({ orchestrator: 7, watcher: 2 }));
+        writeFileSync(join(folder(), 'cursors.log'), '\n' + JSON.stringify({ l: 'watcher', s: 5 }) + '\n' + JSON.stringify({ l: 'old', s: 4 }));
+        const cursors = small();
+        for (let i = 1; i <= 60; i++) cursors.set('guess', 'coder-1', i);
+        expect(files()).not.toContain('cursors.log');
+        rmSync(join(folder(), 'cursors.json'));
+        for (let i = 61; i <= 300; i++) small().set('guess', 'coder-1', i);
+        expect([read().get('guess', 'orchestrator'), read().get('guess', 'watcher'), read().get('guess', 'old'), read().get('guess', 'coder-1')]).toEqual([7, 5, 4, 300]);
+      });
+
+      test('a writer whose segment was reclaimed under it appends again, so its number can be read back', () => {
+        let reclaimed = false;
+        const cursors = small({ afterAppend: dir => { if (!reclaimed) { reclaimed = true; for (const name of readdirSync(dir)) if (name.endsWith('.log')) rmSync(join(dir, name)); } } });
+        cursors.set('guess', 'orchestrator', 5);
+        expect(reclaimed).toBe(true);
+        expect(read().get('guess', 'orchestrator')).toBe(5);
+      });
     });
 
     test('in memory only, it also only moves forward', () => {
