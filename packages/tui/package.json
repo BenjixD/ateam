@@ -1,0 +1,27 @@
+{
+  "name": "agent-teams-tui",
+  "private": true,
+  "version": "0.1.0",
+  "description": "OpenCode TUI plugin: the team's members, PRs, spend and what needs you, in the orchestrator session's sidebar.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "npm run typecheck && node scripts/build.mjs",
+    "install:plugin": "node scripts/install.mjs"
+  },
+  "devDependencies": {
+    "@babel/core": "7.29.0",
+    "@babel/preset-typescript": "7.28.5",
+    "@opencode/plugin": "0.0.0-dev-1450",
+    "@opencode/theme": "^0.0.0-dev-1450",
+    "@opentui/core": "0.9.17",
+    "@opentui/solid": "0.9.17",
+    "@types/node": "20.19.43",
+    "babel-preset-solid": "1.9.19",
+    "esbuild": "0.25.12",
+    "solid-js": "1.9.19",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4"
+  }
+}

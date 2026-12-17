@@ -1,0 +1,122 @@
+// The agent-teams sidebar for OpenCode's TUI: one plugin, its sections over one shared store. It draws only in the session that is
+// a team's orchestrator (the team.json whose orchestrator.sessionId is this session) and nothing in any other.
+import { Plugin } from '@opencode/plugin/tui';
+import { createSignal } from 'solid-js';
+import { DEFAULT_ITERM_CLI, focusPane, openPr, type Actions } from './actions';
+import { Core, DEFAULT_GH_INTERVAL_MS, type PollCache } from './core';
+import { prViews } from './derive';
+import { SidebarContent, SidebarFooter, type Sections } from './view';
+
+const sectionsOf = (options: Readonly<Record<string, any>>): Sections => {
+  const off = Array.isArray(options.hide) ? new Set<string>(options.hide) : new Set<string>();
+  return { needs: !off.has('needs'), members: !off.has('members'), prs: !off.has('prs'), spend: !off.has('spend'), footer: !off.has('footer') };
+};
+
+const minutes = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value * 60_000 : DEFAULT_GH_INTERVAL_MS);
+
+export default Plugin.define({
+  id: 'agent-teams.sidebar',
+  setup(context) {
+    const options = context.options;
+    const sections = sectionsOf(options);
+    const [cache, updateCache] = context.storage.store<{ teams: Record<string, PollCache> }>('polls', { initial: { teams: {} } });
+    const core = new Core({
+      teamsDir: typeof options.teamsDir === 'string' ? options.teamsDir : undefined,
+      ghIntervalMs: minutes(options.ghIntervalMinutes),
+      cache: {
+        load: teamId => cache.teams[teamId],
+        save: (teamId, value) => void updateCache(draft => { draft.teams[teamId] = value; }).catch(() => {}),
+      },
+      log: message => console.error(`agent-teams sidebar: ${message}`),
+    });
+    const [version, setVersion] = createSignal(0);
+    core.onChange(() => setVersion(value => value + 1));
+    core.start();
+
+    const toast = (message: string, variant: 'error' | 'info' | 'success' = 'error') => context.ui.toast.show({ title: 'Team', message, variant });
+    const itermCli = typeof options.itermCli === 'string' ? options.itermCli : DEFAULT_ITERM_CLI;
+    const actions: Actions = {
+      openPr: url => void openPr(url).catch(error => toast(`Could not open the PR: ${(error as Error).message}`)),
+      focusPane: (label, paneId) => {
+        if (!paneId) return toast(`${label} has no pane`, 'info');
+        void focusPane(paneId, itermCli).catch(error => toast(`Could not focus ${label}: ${(error as Error).message}`));
+      },
+    };
+
+    const session = (): string | undefined => {
+      const route = context.ui.router.current();
+      return route.type === 'session' && core.teamFor(route.sessionID) ? route.sessionID : undefined;
+    };
+    const snapshotOf = (sessionID: string) => {
+      const view = core.view(sessionID);
+      return view && view.snapshot.ok ? { view, snapshot: view.snapshot.snapshot } : undefined;
+    };
+
+    context.keymap.layer(() => ({
+      mode: 'global',
+      commands: [
+        {
+          id: 'agent-teams.open-pr',
+          title: 'Team: open PR',
+          group: 'Team',
+          palette: true,
+          enabled: () => !!session(),
+          run: async () => {
+            const id = session();
+            const found = id && snapshotOf(id);
+            if (!found) return;
+            const open = prViews(found.snapshot, found.view.prs).open;
+            if (open.length === 0) return toast('No open PRs tracked by this team', 'info');
+            if (open.length === 1) return actions.openPr(open[0].pr.url);
+            const url = await context.ui.dialog.select({
+              title: 'Open PR',
+              options: open.map(entry => ({ title: `#${entry.pr.number} ${entry.pr.member ?? ''}`.trim(), description: entry.title, value: entry.pr.url, footer: entry.ready ? 'ready to merge' : undefined })),
+            });
+            if (url) actions.openPr(url);
+          },
+        },
+        {
+          id: 'agent-teams.focus-pane',
+          title: 'Team: focus member pane',
+          group: 'Team',
+          palette: true,
+          enabled: () => !!session(),
+          run: async () => {
+            const id = session();
+            const found = id && snapshotOf(id);
+            if (!found) return;
+            const withPane = found.snapshot.members.filter(member => member.paneId);
+            if (withPane.length === 0) return toast('No member has a pane', 'info');
+            const label = await context.ui.dialog.select({
+              title: 'Focus pane',
+              options: withPane.map(member => ({ title: member.label, value: member.label, description: member.state })),
+            });
+            const member = withPane.find(entry => entry.label === label);
+            if (member) actions.focusPane(member.label, member.paneId);
+          },
+        },
+        {
+          id: 'agent-teams.refresh',
+          title: 'Team: refresh PRs now',
+          group: 'Team',
+          palette: true,
+          enabled: () => !!session(),
+          run: async () => {
+            const id = session();
+            if (id) await core.refresh(id);
+          },
+        },
+      ],
+    }));
+
+    const shared = { context, core, version, actions, sections };
+    const releases = [
+      context.ui.slot({ append: 'sidebar.content', render: ({ sessionID }) => <SidebarContent {...shared} sessionID={sessionID} /> }),
+      ...(sections.footer ? [context.ui.slot({ append: 'sidebar.footer', render: ({ sessionID }) => <SidebarFooter {...shared} sessionID={sessionID} /> })] : []),
+    ];
+    return () => {
+      for (const release of releases) release();
+      core.stop();
+    };
+  },
+});

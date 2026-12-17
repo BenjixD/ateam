@@ -1,0 +1,105 @@
+// snapshot.json: what the plugin writes beside STATE.md, for a reader that is not an agent (the orchestrator's sidebar). It is derived
+// from the team's own records every time STATE.md is regenerated; nothing reads it back. Schema 1, documented in docs/snapshot.md. This
+// file has no imports, so a package that runs elsewhere (the TUI) can take the types and `readSnapshotFile` as they are.
+//
+// Conventions: a field that is unknown or has nothing to say is left out, never null. Times are ISO 8601 UTC. A reader that finds a
+// `schema` it does not know must show "unsupported team data" and read nothing else.
+
+export const SNAPSHOT_FILE = 'snapshot.json';
+export const SNAPSHOT_SCHEMA = 1 as const;
+
+export type SnapshotMemberState = 'active' | 'retired' | 'planned';
+export type SnapshotAgentStatus = 'running' | 'idle' | 'closed' | 'error' | 'initializing' | 'archived' | 'unknown';
+export type SnapshotPrSource = 'recorded' | 'artifact' | 'message';
+export type SnapshotQuestionStatus = 'open' | 'asked';
+export type SnapshotCost = 'high' | 'med' | 'low';
+
+export interface SnapshotMember {
+  label: string;
+  role?: string;
+  /** `active`: on the roster; `retired` and `planned`: on the charter only. */
+  state: SnapshotMemberState;
+  /** The agent's status in Paseo; only for an active member. */
+  agent?: SnapshotAgentStatus;
+  /** The task it is on: the one it is working, else the oldest waiting; or its last finished one. */
+  task?: { id: string; state: string; title?: string };
+  openTasks: number;
+  /** The last time the member did anything (a turn, a task update). */
+  lastActiveAt?: string;
+  /** The iTerm pane showing it (opencode members on this machine). */
+  paneSessionId?: string;
+  worktree?: string;
+  branch?: string;
+  /** The PR the orchestrator recorded for it, else the newest in its tasks. */
+  pr?: string;
+}
+
+/** A PR that one of the team's own records holds; never one found by looking at the repository. */
+export interface SnapshotPr {
+  url: string;
+  /** `owner/name` on the host of the URL. */
+  repo: string;
+  number: number;
+  /** The member it belongs to: the one the orchestrator recorded it for, else the one whose task artifact carries it, else the one whose task text names it first. */
+  member: string;
+  source: SnapshotPrSource;
+  taskId?: string;
+}
+
+export interface SnapshotNeedsYou {
+  /** Permission requests a member waits on, that the orchestrator has not yet been told about (the notice is kept until it reads it). */
+  permissions: Array<{ member?: string; text: string }>;
+  decisions: Array<{ id: string; text: string; at: string }>;
+  /** Questions of the goals' queues that wait for the user: queued (`open`) or asked and not yet answered. */
+  questions: Array<{ goal: string; id: string; text: string; proposed: string; cost: SnapshotCost; needAt?: string; status: SnapshotQuestionStatus }>;
+  followUps: Array<{ id: string; text: string; for?: string; at: string }>;
+}
+
+/** What a label has used, from the metrics. Only what was measured: `usd` is absent when no turn of it had a priced reading. */
+export interface SnapshotUsage {
+  label: string;
+  turns: number;
+  activeMs: number;
+  toolCalls: number;
+  tokens?: { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number };
+  usd?: number;
+  /** Some of its turns could not be measured: the figures are a lower bound. */
+  partial?: true;
+}
+
+export interface SnapshotBudget {
+  usd: number;
+  /** The goal that records it. */
+  goal: string;
+}
+
+export interface SnapshotFile {
+  schema: typeof SNAPSHOT_SCHEMA;
+  generatedAt: string;
+  team: { id: string; name: string; orchestratorSessionId?: string };
+  members: SnapshotMember[];
+  trackedPRs: SnapshotPr[];
+  needsYou: SnapshotNeedsYou;
+  goals: Array<{ id: string; text: string }>;
+  mergeOrder: string[];
+  cost: {
+    members: SnapshotUsage[];
+    orchestrator?: SnapshotUsage;
+    /** The measured dollars of every label above, summed; absent when none was measured. */
+    totalUsd?: number;
+    /** The cap a goal records, when one does. */
+    budget?: SnapshotBudget;
+  };
+}
+
+export type SnapshotRead = { ok: true; snapshot: SnapshotFile } | { ok: false; reason: 'unreadable' | 'unsupported'; schema?: unknown };
+
+/** Reads the text of a snapshot.json. A schema other than the one this file describes is `unsupported`: show that, not a guess. */
+export function readSnapshotFile(text: string): SnapshotRead {
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { return { ok: false, reason: 'unreadable' }; }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { ok: false, reason: 'unreadable' };
+  const schema = (parsed as { schema?: unknown }).schema;
+  if (schema !== SNAPSHOT_SCHEMA) return { ok: false, reason: 'unsupported', schema };
+  return { ok: true, snapshot: parsed as SnapshotFile };
+}

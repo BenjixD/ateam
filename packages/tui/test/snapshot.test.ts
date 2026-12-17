@@ -1,0 +1,46 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { parseSnapshot } from '../src/snapshot';
+import { member, NOW, rawSnapshot, snapshot } from './fixtures';
+
+describe('parseSnapshot', () => {
+  it('reads members, tracked PRs, needs and spend from a schema 1 file', () => {
+    const s = snapshot();
+    expect(s.members.map(m => [m.label, m.state, m.task?.id, m.paneId])).toEqual([['coder-1', 'running', 'T-1', 'P1'], ['coder-2', 'idle', 'T-2', 'P2'], ['reviewer', 'idle', undefined, undefined]]);
+    expect(s.members[0].since).toBe(NOW - 4 * 60_000);
+    expect(s.members[1].task?.open).toBe(true);
+    expect(s.trackedPRs.map(p => [p.repo, p.number, p.member])).toEqual([['o/r', 46, 'coder-2'], ['o/r', 47, 'coder-1']]);
+    expect(s.needsYou).toEqual([{ kind: 'permission', text: 'coder-1 asks to run rm', member: 'coder-1' }]);
+    expect(s.spend).toEqual({ total: 82.4, cap: 100 });
+  });
+
+  it('lists permissions and the goals\' questions, and counts the decisions and follow-ups', () => {
+    const decision = { id: 'D1', text: 'pick', at: 'x' };
+    const s = snapshot({ needsYou: { permissions: [{ text: 'rm' }], decisions: [decision, { ...decision, id: 'D2' }], questions: [{ goal: 'G1', id: 'Q1', text: 'which?', proposed: 'a', cost: 'low', status: 'open' }], followUps: [{ id: 'F1', text: 'x', at: 'x' }] } });
+    expect(s.needsYou.map(n => [n.kind, n.text])).toEqual([['permission', 'rm'], ['question', 'G1 Q1: which? (proposed: a)'], ['decision', '2 open decisions'], ['follow-up', '1 open follow-up']]);
+  });
+
+  it('keeps only active members, and has no spend when nothing was measured', () => {
+    const s = snapshot({ members: [member('on'), member('gone', { state: 'retired' })], cost: { members: [] } });
+    expect(s.members.map(m => m.label)).toEqual(['on']);
+    expect(s.spend).toBeUndefined();
+  });
+
+  it('shows a member whose task waits for the user as blocked', () => {
+    const s = snapshot({ members: [member('a', { agent: 'running', task: { id: 'T-9', state: 'input-required' }, openTasks: 1 })] });
+    expect(s.members[0].state).toBe('blocked');
+  });
+
+  it('says unsupported for another schema and invalid for broken JSON', () => {
+    expect(parseSnapshot(JSON.stringify(rawSnapshot({ schema: 2 })))).toMatchObject({ ok: false, reason: 'unsupported', detail: 'schema 2' });
+    expect(parseSnapshot('{nope')).toMatchObject({ ok: false, reason: 'invalid' });
+    expect(parseSnapshot('[]')).toMatchObject({ ok: false, reason: 'invalid' });
+  });
+
+  it('is the Paseo plugin\'s own schema file, byte for byte (drift test)', () => {
+    const mine = fs.readFileSync(path.join(__dirname, '../src/snapshotFile.ts'), 'utf8');
+    const theirs = fs.readFileSync(path.join(__dirname, '../../plugin/server/team/snapshotFile.ts'), 'utf8');
+    expect(mine).toBe(theirs);
+  });
+});
