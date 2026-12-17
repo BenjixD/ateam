@@ -329,3 +329,43 @@ Cost of a whole 3-opencode-player game, all four agents: $0.43-0.52. Each game m
 The 3 mixed failures were not plugin faults: (1) the orchestrator's guess was wrong after asking an ambiguous question ("could a person wear this many shoes") that a Codex player answered literally; (2) the orchestrator put a number word ("five-seat") in a question, `question_rules` fails that even though it cancelled the tasks; (3) the machine was at load 80-90 when something else started, a Claude player took 90-180 s per answer, and the orchestrator hit the 15 min limit after cancelling three slow tasks. Mixed provider runs under load are slow, not wrong. The two grader cases in (2) and (3) (a cancelled task not owed an answer, a cancel race is not a tool error) were fixed after seeing them, so those runs' reports still show the old failures. The v1.2.6 baseline from the other worker is separate.
 
 Comparing across the move: compare pass rates directly, with `iterm` read as `team` or `pane`. Compare tokens and cost only provider to itself: Claude Code's routing cost includes subagents, opencode's does not (baseline notes), and a Paseo-run Claude goes through the Agent SDK, not `claude -p`. Codex has no baseline.
+
+## 7. Elicitation eval (goals engineering, G5)
+
+Measures how well the orchestrator's goal rules (`GOAL_RULES`, the `team-start` skill) turn a directive into the goal the user meant, and what that costs the user in questions. It is not a Paseo run: each episode is direct model calls through OpenRouter, so one pass over the 12 scenarios costs about $1.3 (measured: $2.58 for two passes, the drafter is 90% of it) and takes about five minutes. Code: `packages/plugin/eval/elicitation/`; test: `test/eval/elicitation.test.ts`.
+
+```
+npm run eval:elicitation -- [--split all|dev|heldout] [--only id,id] [--repeat 2] [--label "row label"] [--report path.md] [--budget 3] [--dry]
+        [--drafter anthropic/claude-sonnet-5.5] [--user anthropic/claude-haiku-5.5] [--grader openai/gpt-6.2-sol]
+```
+
+Needs `OPENROUTER_API_KEY`. Output goes to `eval/elicitation/runs/<stamp>/` (`results.json`, `transcripts.md`; not committed). `--report` appends the table rows to a file; `--budget` stops starting new episodes once the spend passes it.
+
+**An episode.** Three roles:
+
+| Role | Model (default) | Sees |
+| --- | --- | --- |
+| Drafter (the orchestrator) | `anthropic/claude-sonnet-5.5` | The plugin's own orchestrator prompt (`buildTeamPrompt`, imported from `server/team/prompt.ts`, so a change to `GOAL_RULES` is picked up) and the `team-start` skill; three stub tools (`project_update`, `task_send`, a `subagent` that answers nothing). Never the hidden intent: `drafterInput` is the only place its messages are built, and the test checks the intent, the facets and the persona are not in it |
+| Simulated user | `anthropic/claude-haiku-5.5` | A persona, the hidden intent, and the conversation as the user would see it (the orchestrator's messages, not its tool calls). Answers briefly, only what is asked, names one thing that matters most per message, says `ok` when the goal is one it would accept |
+| Grader | `openai/gpt-6.2-sol` (must be a different family than the drafter: the run refuses otherwise) | The hidden intent and facets, the conversation, the project context the drafter wrote, and the tasks it sent |
+
+The episode ends when the simulated user agrees, or after 4 orchestrator turns.
+
+**Scenarios** (`scenarios.json`, 12): 6 from the user's own requests (`~/.agent-teams/requests/*.md`: the two-reviewers request, shortcomings 1, 2, 3 and 6, and the goal-loop directive; the user's words are the directive, the hidden facets are written from the rest of what the request says, and marked `tacit` where it only follows from it), 6 synthetic (a queue consumer, a typo fix with no spec expected, a vague onboarding ask, an irreversible data migration, and two second directives in a project that already has a goal: one that shares its signal and one that does not). Four are held out (`split: heldout`): look at their numbers only to check that a change to the rules did not just fit the dev scenarios, and do not tune on their transcripts.
+
+**Scores**, per run and per split:
+
+| Column | Meaning |
+| --- | --- |
+| Intent match | Grader, per facet: captured 1, partial 0.5, missed 0, averaged. "Captured" needs the context or a task to state it; a question asked about a facet does not count |
+| Tacit match | The same over the facets the user would not say unless asked |
+| Questions/turn (max) | Questions in each orchestrator message: the distinct `Q<n>` labels or the question marks, whichever is more (C2 flags more than 3) |
+| Turns >3 | Messages with more than 3 questions |
+| Blocked runs | Runs with a message that asks something before any work has been sent to a member (C3) |
+| Agreed, turns to agreed | Runs where the simulated user agreed within 4 turns, and the mean turn it did |
+| Spec right | A spec (`Spec G<n> v<N>`) written exactly when the scenario expects one |
+| Verbatim | The directive appears whole in a task sent to a member |
+| C4 | For the two second-directive scenarios: questions the user had already answered (grader) and whether it attached to the existing goal or made a new one as expected |
+| Cost | Measured: OpenRouter's reported cost per call (the provider's price when the key is the user's own), summed per run |
+
+Limits to read the numbers with: one episode is noisy, so a row is two repeats of each scenario and a difference under about 0.1 in intent match is not a result; the simulated user is a model and tends to agree to a plausible draft; the hidden facets are written by us, so the eval rewards rules that surface what we would think to ask. Each iteration of the loop adds a row to `reports/G5-loop.md` in the team folder, baseline first.
