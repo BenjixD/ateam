@@ -1,5 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
-import { ADOPTED_RULES, buildTeamPrompt, PROJECT_RULES, projectFileOf, REPORTING_RULES, ROUTING_RULES } from '../../server/team/prompt';
+import { ADOPTED_RULES, buildTeamPrompt, GOAL_RULES, PROJECT_RULES, projectFileOf, REPORTING_RULES, ROUTING_RULES } from '../../server/team/prompt';
+
+const plugin = join(dirname(fileURLToPath(import.meta.url)), '../..');
+const read = (file: string) => readFileSync(join(plugin, file), 'utf8');
 
 const input = (label: string, extra = {}) => ({ meta: { teamId: 'big-change', label }, teamFile: '/t/TEAM.md', templatesDir: '/templates', ...extra });
 
@@ -73,5 +79,94 @@ describe('the project in the prompts', () => {
     const remote = buildTeamPrompt(input('coder-1', { remoteHost: 'b', team }));
     expect(remote).toContain('The project your work moves forward:\nGoals:\n- G1 Ship it');
     expect(remote).not.toContain('PROJECT.md');
+  });
+});
+
+describe('goals engineering (phase 1a, prompt only)', () => {
+  test('the orchestrator gets the goal rules in its prompt, the agent definition and the team-status skill, and members do not', () => {
+    for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(GOAL_RULES);
+    expect(read('agents/orchestrator.md')).toContain(GOAL_RULES);
+    expect(read('skills/team-status/SKILL.md')).toContain(GOAL_RULES);
+    expect(buildTeamPrompt(input('coder-1'))).not.toContain('Spec G<n>');
+    expect(PROJECT_RULES('/p')).toContain('follows the goals rules');
+  });
+
+  test('when a spec is written, and when not', () => {
+    expect(GOAL_RULES).toContain('two or more members');
+    expect(GOAL_RULES).toContain('non-functional side');
+    expect(GOAL_RULES).toContain('A small single-member ask (a typo, a one-file fix with a failing test, a lookup) gets no spec');
+  });
+
+  test('the climb: so that, stop at an observable signal judged at a glance, no invented metric', () => {
+    expect(GOAL_RULES).toContain('"so that...?" two or three times');
+    expect(GOAL_RULES).toContain('observable signal');
+    expect(GOAL_RULES).toContain('at a glance');
+    expect(GOAL_RULES).toContain('Too high');
+    expect(GOAL_RULES).toContain('Too low');
+    expect(GOAL_RULES).toContain('never invent a metric');
+  });
+
+  test('the directive is binding, sent verbatim, with at most 2 alternatives beside it; the climb creates no requirement', () => {
+    expect(GOAL_RULES).toContain('The directive is binding');
+    expect(GOAL_RULES).toContain('exactly as they said it, never narrowed or replaced');
+    expect(GOAL_RULES).toContain('At most 2 alternatives');
+    expect(GOAL_RULES).toContain('Everything above the directive (why, outcome, signal) is a draft');
+    expect(GOAL_RULES).toContain('"(assumed)"');
+    expect(GOAL_RULES).toContain('make a musing, not a requirement');
+  });
+
+  test('the spec lives in the project context as Spec G<n> vN, work starts on the draft, only a reply approves', () => {
+    expect(GOAL_RULES).toContain('`project_update`');
+    expect(GOAL_RULES).toContain('Spec G<n> v1 (proposed)');
+    expect(GOAL_RULES).toContain("Do not wait for the user's yes");
+    expect(GOAL_RULES).toContain('their reply is approval, silence never is');
+    expect(GOAL_RULES).toContain('A criterion is "user" only when it carries a verbatim quote');
+    expect(GOAL_RULES).toContain('a note that never blocks');
+  });
+
+  test('1 to 3 questions with proposed answers; an unanswered one is an assumption, dropped after one message', () => {
+    expect(GOAL_RULES).toContain('1 to 3 questions, each with a proposed answer');
+    expect(GOAL_RULES).toContain('An unanswered question is an assumption');
+    expect(GOAL_RULES).toContain('by your next message after the hand-over is dropped and never re-asked');
+    expect(GOAL_RULES).toContain('never how to implement it');
+    expect(GOAL_RULES).toContain('only a costly irreversible fork'.replace('only', 'Only'));
+  });
+
+  test('the hand-over shows the spec; auto-off after two ignored specs', () => {
+    expect(GOAL_RULES).toContain('at most 10 lines');
+    expect(GOAL_RULES).toContain("I'm already working on the directive and the proposed answers");
+    expect(GOAL_RULES).toContain('a plain yes, and only that first message, sets the section to approved');
+    expect(GOAL_RULES).toContain('After two specs in a row get no reaction, stop asking questions and write specs as one line');
+    const start = read('skills/team-start/SKILL.md');
+    expect(start).toContain('Spec G<n> v1 (proposed)');
+    expect(start).toContain('Do not wait for a yes: launch on the draft');
+    expect(start).toContain("the user's directive exactly as they worded it");
+    expect(start).toContain('never carries the coder\'s own report');
+    expect(start).toContain("I'm already working on the directive and the proposed answers");
+  });
+
+  test('criteria travel in task text; reviewers get a task built from the spec, never the coder\'s report; both reviewers on spec\'d goals', () => {
+    expect(GOAL_RULES).toContain("A coder's task is the directive as worded, then the criteria that apply");
+    expect(GOAL_RULES).toContain("never the coder's own report");
+    expect(GOAL_RULES).toContain('Both reviewers grade a goal that has a user or approved criterion');
+    expect(GOAL_RULES).toContain('no independence');
+  });
+
+  test('grading: a Criteria table and coverage line, who may block, the round cap, the unverifiable outcome', () => {
+    expect(GOAL_RULES).toContain('Criteria table');
+    expect(GOAL_RULES).toContain('coverage line');
+    expect(GOAL_RULES).toContain('draft criteria and grader judgements are notes');
+    expect(GOAL_RULES).toContain('unverifiable: no executable signal');
+    expect(GOAL_RULES).toContain('At 3 unmet in a row on one criterion, or 5 graded rounds on one PR, stop sending fix rounds and ask the user once');
+    expect(GOAL_RULES).toContain('graded against my proposed spec; nothing in it blocked a review');
+  });
+
+  test('amend updates the spec version; a one-off fix is a task', () => {
+    expect(GOAL_RULES).toContain('rewrite the section with the version bumped (v2)');
+    expect(GOAL_RULES).toContain('quote their words');
+    expect(GOAL_RULES).toContain('make a criterion "user" only if its text is their quote');
+    expect(GOAL_RULES).toContain('say yes to make this a project rule');
+    expect(GOAL_RULES).toContain('treated as a one-off fix');
+    expect(GOAL_RULES).toContain('When unsure, treat it as a task');
   });
 });
