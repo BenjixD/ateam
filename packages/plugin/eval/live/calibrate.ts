@@ -52,7 +52,12 @@ console.log(`== calibration: ${out}\n   ${matrix.runs.length} runs x ${matrix.re
 
 interface Job { reviewer: string; id: string; arm: string; pr: string; file: string }
 const jobs: Job[] = matrix.reviewers.flatMap((reviewer, index) => matrix.runs.map(entry => ({ reviewer, id: entry.id, arm: entry.arm, pr: entry.pr, file: entry.output[index]! })));
-const results: Array<{ job: Job; status: string; seconds: number; costUsd?: number; chars: number }> = [];
+type Result = { job: Job; status: string; seconds: number; costUsd?: number; chars: number };
+const runsFile = join(out, 'runs.json');
+const done = (job: Job) => existsSync(join(outputs, job.file)) && readFileSync(join(outputs, job.file), 'utf8').trim() !== '';
+/** A run that is started again keeps the reviews it already has (and what they cost) and only does the missing ones. */
+const before: { seconds?: number; results?: Result[] } = existsSync(runsFile) ? JSON.parse(readFileSync(runsFile, 'utf8')) : {};
+const results: Result[] = (before.results ?? []).filter(entry => done(entry.job));
 
 const FRAME = 'Do the review in this folder only: the repository is in ./repo and the task is below. Do not read anything outside this folder. Your final message must be the whole review (the Criteria table when asked, and the Findings section last): it is what gets scored, so do not write it to a file.\n\n';
 
@@ -98,7 +103,8 @@ async function review(job: Job): Promise<void> {
   if (!values.keep) rmSync(box, { recursive: true, force: true });
 }
 
-const queue = [...jobs];
+const queue = jobs.filter(job => !done(job));
+if (queue.length < jobs.length) console.log(`   ${jobs.length - queue.length} of ${jobs.length} reviews already in ${outputs}: doing the other ${queue.length}`);
 const t0 = Date.now();
 await Promise.all(Array.from({ length: parallel }, async () => {
   for (let job = queue.shift(); job; job = queue.shift()) await review(job).catch(error => console.log(`   ${job.reviewer} ${job.id}: failed: ${(error as Error).message}`));
@@ -107,7 +113,7 @@ await Promise.all(Array.from({ length: parallel }, async () => {
 const scored = scoreAll(loadRuns(outputs), { margin: matrix.margin, reviewers: matrix.reviewers });
 const text = renderScores(scored);
 const cost = results.reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
-const seconds = Math.round((Date.now() - t0) / 1000);
+const seconds = (before.seconds ?? 0) + Math.round((Date.now() - t0) / 1000);
 writeFileSync(join(out, 'score.txt'), `${text}\n`);
 writeFileSync(join(out, 'runs.json'), `${JSON.stringify({ seconds, costUsd: cost, results, gate: scored.gate, pooled: scored.pooled }, null, 2)}\n`);
 console.log(`${text}\n== ${scored.gate.verdict}: ${results.length} reviews, ${seconds} s, $${cost.toFixed(2)} (${out})`);
