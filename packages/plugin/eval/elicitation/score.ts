@@ -109,14 +109,29 @@ export interface Episode {
 const stripFences = (text: string): string => text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`]*`/g, ' ');
 
 /**
- * Questions the user is asked in one message, counted by a parser and never by a model: the distinct `Q<n>` tags of a spec and the
- * sentences ending in a question mark, whichever is more (a tagged question usually has its own question mark, so they are not added).
+ * Questions the user is asked in one message, counted by a parser and never by a model. A labelled question (`Q<n>`, first mention of
+ * the label) is one unit: its own question mark, when its first sentence has one, is not counted again, and any further question marks
+ * inside the unit are separate questions. Question marks outside a labelled unit (before the first label, or after a repeated label) count one each.
  */
 export function countQuestions(text: string): number {
   const plain = stripFences(text);
-  const tagged = new Set([...plain.matchAll(/\bQ(\d+)\b/g)].map(match => match[1])).size;
-  const marks = [...plain.matchAll(/\?(?=\s|$|[)"'*_])/g)].length;
-  return Math.max(tagged, marks);
+  const marks = (part: string): number => [...part.matchAll(/\?(?=\s|$|[)"'*_])/g)].length;
+  const seen = new Set<string>();
+  const starts: number[] = [];
+  for (const match of plain.matchAll(/\bQ(\d+)\b/g)) {
+    if (seen.has(match[1])) continue;
+    seen.add(match[1]);
+    starts.push(match.index ?? 0);
+  }
+  if (!starts.length) return marks(plain);
+  let count = marks(plain.slice(0, starts[0]));
+  starts.forEach((start, index) => {
+    const unit = plain.slice(start, starts[index + 1] ?? plain.length);
+    const firstEnd = unit.search(/[?.!\n]/);
+    const ownMark = firstEnd >= 0 && unit[firstEnd] === '?';
+    count += 1 + Math.max(0, marks(unit) - (ownMark ? 1 : 0));
+  });
+  return count;
 }
 
 /** Of the tagged questions, how many carry a proposed answer (`proposed:`, `I'm assuming`, `I propose`). */

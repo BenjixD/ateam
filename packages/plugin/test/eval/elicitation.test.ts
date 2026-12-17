@@ -11,12 +11,23 @@ import {
 import { GOAL_RULES } from '../../server/team/prompt';
 
 const raw = JSON.parse(readFileSync(join(__dirname, '../../eval/elicitation/scenarios.json'), 'utf8')) as RawScenario[];
-const scenarios = raw.map(item => normalizeScenario(item, 'dev'));
+const reserved = JSON.parse(readFileSync(join(__dirname, '../../eval/elicitation/reserve/scenarios.json'), 'utf8')) as RawScenario[];
+const scenarios = [...raw, ...reserved].map(item => normalizeScenario(item, 'dev'));
 const turn = (text: string, ...tools: string[]): Turn => ({ text, toolCalls: tools.map(name => ({ name, input: {} })) });
 const episodeOf = (id: string, turns: Turn[], projectText = '', taskMessages: string[] = []): Episode => ({ scenario: id, turns, projectText, taskMessages, drafterTokens: 0 });
 
 describe('the scenarios', () => {
-  test('13: 6 from the user\'s real requests, 7 synthetic, in the shared file shape', () => {
+  test('the default file holds dev scenarios only; the reserve ones are in another folder that a default run never opens', () => {
+    expect(raw).toHaveLength(9);
+    expect(reserved).toHaveLength(4);
+    expect(raw.every(item => (item as RawScenario).split === 'dev')).toBe(true);
+    expect(reserved.every(item => (item as RawScenario).split === 'reserve')).toBe(true);
+    const run = readFileSync(join(__dirname, '../../eval/elicitation/run.ts'), 'utf8');
+    expect(run).toContain("join(elicitationDir, 'scenarios.json')");
+    expect(run).not.toMatch(/reserve/);
+  });
+
+  test('13 in all: 6 from the user\'s real requests, 7 synthetic, in the shared file shape', () => {
     expect(scenarios).toHaveLength(13);
     expect(scenarios.filter(s => s.source.startsWith('real')).length).toBe(6);
     expect(scenarios.filter(s => s.source.startsWith('synthetic')).length).toBe(7);
@@ -88,6 +99,9 @@ describe('counting (a parser, never a model)', () => {
     expect(countQuestions('Which one? And which other? And a third? And a fourth?')).toBe(4);
     expect(countQuestions('see https://x.test/a?b=1 now')).toBe(0);
     expect(countQuestions('code `a ? b : c` is not a question')).toBe(0);
+    expect(countQuestions('Q1 Who are users (proposed: customers). Q2 Which channel (proposed: app). Anything else? Deadline?')).toBe(4);
+    expect(countQuestions('Which queue do you use?\n- Q1 who reads it? (proposed: staff)\n- Q2 how often (proposed: daily)')).toBe(3);
+    expect(countQuestions('Q1 Who? Q2 When? Q3 Where? Answer Q1 and Q2 or say ok.')).toBe(3);
   });
 
   test('proposed answers are counted among the tagged questions', () => {

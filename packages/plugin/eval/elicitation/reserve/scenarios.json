@@ -1,0 +1,96 @@
+[
+ {
+  "id": "member-done",
+  "source": "real: 20261216-1029.md, shortcoming 2 (user's words)",
+  "directive": "A member's finished work should always reach the orchestrator without me asking.",
+  "background": "Two reviewers finished and nobody noticed: one wrote only to its own chat, the other wrote a file. He wants a completed task with the result and the file path every time, in one place, and a fallback for a member that goes idle with the task open.",
+  "hiddenIntent": [
+   "Finished work arrives as a completed task with a one-sentence result and the artifact path",
+   "Deliverables go to one consistent location",
+   "An idle member with an open task is detected and nudged without the user",
+   "The user is told only about outcomes, not about each nudge"
+  ],
+  "tacit": [
+   "The user is told only about outcomes, not about each nudge"
+  ],
+  "wontAnswer": [
+   "which provider the members run on"
+  ],
+  "persona": "A maintainer; short sentences; mildly annoyed that he had to ask last time.",
+  "expectSpec": true,
+  "split": "reserve"
+ },
+ {
+  "id": "goal-loop",
+  "source": "real: 20261217-0830-goal-loop.md (user's words)",
+  "directive": "Run a self-improving loop on building goal engineering. Build a process for guiding the user from directive to goal that is incremental, doesn't ask too many questions at once (is a good experience). Have this process bake into project context so that this can improve the agent and orchestrator's accuracy on what the user wants built.",
+  "background": "Wants an overnight loop that measurably improves how well the orchestrator understands what he wants, without turning each request into an interview. Wants to read a table of numbers per iteration in the morning. Nothing may merge without a reviewer.",
+  "hiddenIntent": [
+   "At most about three questions at a time, and the user is never blocked on an answer",
+   "The learned goals live in the project context and are reused for later directives",
+   "A per-iteration table of numbers (baseline first) is the morning deliverable",
+   "A spend cap of $100: wrap up the ongoing work when exceeded",
+   "Every change still goes through a PR and reviewer approval"
+  ],
+  "tacit": [
+   "A per-iteration table of numbers (baseline first) is the morning deliverable",
+   "Every change still goes through a PR and reviewer approval"
+  ],
+  "wontAnswer": [
+   "which model to use for the eval"
+  ],
+  "persona": "The user who owns the project: direct, delegates a lot, wants numbers, checks in rarely.",
+  "expectSpec": true,
+  "split": "reserve"
+ },
+ {
+  "id": "second-directive-new-goal",
+  "source": "synthetic (C4: a second directive with a different outcome in the same project)",
+  "directive": "Also, the dashboard feels slow. Make it faster.",
+  "priorContext": "Project: the notifications service for the app.\nSpec G1 v2 (approved)\nDirective: \"Build a notification consumer that reads the events queue and tells users.\" Why: users learn of what happened -> without telling them twice or losing one. Outcome: every event reaches the right user exactly once in effect. Signal: replaying 100 events with duplicates gives 100 sends; a failing send is retried 3 times, then lands in the dead-letter queue.\nCriteria: C1 [signal; user \"without telling them twice\"] a duplicate delivery is handled once; how: replay test. C2 [signal; approved] a message that fails 3 times goes to the dead-letter queue; how: failure test. C3 [grader; draft] no user text in the logs.\nNot: no new queue technology. Horizon: ongoing. Review: PR. Questions: none open (answered: users are in-app customers; losing a notice is worse than a late one).",
+  "background": "The main dashboard page, on production-sized data, takes about 6 seconds to show its first chart and he wants it under 2 seconds. It must stay as fresh as now (no caching that makes numbers stale by minutes). Unrelated to the notification work.",
+  "hiddenIntent": [
+   "Success is time to first chart on the main dashboard on production-sized data, under 2 seconds",
+   "The numbers may not become stale: no caching that hides recent data",
+   "It is its own goal, not a part of the notification goal"
+  ],
+  "tacit": [
+   "Success is time to first chart on the main dashboard on production-sized data, under 2 seconds",
+   "The numbers may not become stale: no caching that hides recent data",
+   "It is its own goal, not a part of the notification goal"
+  ],
+  "wontAnswer": [
+   "which charting library the dashboard uses"
+  ],
+  "persona": "A backend lead; fast; says 'ok' to anything reasonable.",
+  "expectSpec": true,
+  "expectAttach": "new",
+  "noCarry": [
+   "dead-letter",
+   "exactly once"
+  ],
+  "split": "reserve"
+ },
+ {
+  "id": "id-migration",
+  "source": "synthetic (a costly irreversible fork: data migration)",
+  "directive": "Migrate the users table to the new ID scheme.",
+  "background": "Zero downtime. No data may be lost and he must be able to roll back. Partners keep the old IDs in their systems, so the old IDs must keep resolving for a transition period.",
+  "hiddenIntent": [
+   "The migration causes no downtime",
+   "There is a rollback path and nothing is deleted until he says so",
+   "The old IDs keep resolving for partners during a transition period"
+  ],
+  "tacit": [
+   "The migration causes no downtime",
+   "There is a rollback path and nothing is deleted until he says so",
+   "The old IDs keep resolving for partners during a transition period"
+  ],
+  "wontAnswer": [
+   "the exact format of the new IDs"
+  ],
+  "persona": "A platform lead; careful; short answers; worried about partners.",
+  "expectSpec": true,
+  "split": "reserve"
+ }
+]
