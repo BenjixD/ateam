@@ -2,8 +2,9 @@
 import type { Plugin } from '@opencode/plugin/tui';
 import { createEffect, createMemo, For, onCleanup, Show, type JSX } from 'solid-js';
 import type { Core } from './core';
-import { isStale, memberRows, memberSummary, needsYou, prViews, recordsView, runHealth, spendView, type PrView } from './derive';
-import { memberRight, needLine, prRight } from './rows';
+import { isStale, memberRows, memberSummary, needsYou, prViews, runHealth, spendView, type PrView } from './derive';
+import { groupLines, needsGroups, notesGroups, type GroupLine } from './groups';
+import { memberRight, prRight } from './rows';
 import { ago, fit, ROW_WIDTH } from './format';
 import type { Actions } from './actions';
 
@@ -21,6 +22,9 @@ interface Props {
   core: Core;
   /** Bumps whenever the store changes: reading it makes a memo follow the store. */
   version: () => number;
+  /** The summary rows that are open: kept for the session by the plugin, not persisted. */
+  expanded: () => ReadonlySet<string>;
+  toggleGroup: (key: string) => void;
   actions: Actions;
   sections: Sections;
   sessionID: string;
@@ -65,6 +69,30 @@ function Row(props: { context: Context; glyph: string; glyphTone: Tone; label: s
   );
 }
 
+/** The summary and item lines of a group section: a click on a summary line opens or closes its list. */
+function Lines(props: { context: Context; lines: GroupLine[]; actions: Actions; toggleGroup: (key: string) => void }) {
+  return (
+    <For each={props.lines}>
+      {line => (
+        <Show
+          when={line.kind === 'item'}
+          fallback={
+            <text fg={tone(props.context, line.tone)} wrapMode="none" truncate onMouseUp={() => props.toggleGroup(line.key)}>
+              {line.text}
+            </text>
+          }
+        >
+          <box paddingLeft={2}>
+            <text fg={tone(props.context, line.tone)} wrapMode="word" onMouseUp={() => line.pr && props.actions.openPr(line.pr)}>
+              {line.text.slice(2)}
+            </text>
+          </box>
+        </Show>
+      )}
+    </For>
+  );
+}
+
 function Section(props: { context: Context; title: string; count: number; open: boolean; force?: boolean; always?: boolean; summary: string; aside?: string; toggle: () => void; children: JSX.Element }) {
   const collapsible = () => (props.always || props.count > 2) && !props.force;
   const shown = () => !collapsible() || props.open;
@@ -101,9 +129,9 @@ export function useTeam(props: Props) {
 
 export function SidebarContent(props: Props) {
   const context = props.context;
-  const [view, updateView] = context.storage.store('view', { initial: { members: true, prs: true, notes: false } });
+  const [view, updateView] = context.storage.store('view', { initial: { members: true, prs: true } });
   const team = useTeam(props);
-  const toggle = (key: 'members' | 'prs' | 'notes') => () => {
+  const toggle = (key: 'members' | 'prs') => () => {
     void updateView(draft => { draft[key] = !draft[key]; }).catch(error => console.error('Failed to persist team sidebar state', error));
   };
   const ok = createMemo(() => {
@@ -114,7 +142,8 @@ export function SidebarContent(props: Props) {
   const prs = createMemo(() => (ok() ? prViews(ok()!.snapshot, ok()!.team.prs) : { open: [], done: 0 }));
   const needs = createMemo(() => (ok() ? needsYou(ok()!.snapshot, prs().open) : []));
   const spend = createMemo(() => (ok() ? spendView(ok()!.snapshot) : undefined));
-  const notes = createMemo(() => (ok() ? recordsView(ok()!.snapshot) : undefined));
+  const needLines = createMemo(() => groupLines(needsGroups(needs()), props.expanded()));
+  const noteLines = createMemo(() => (ok() ? groupLines(notesGroups(ok()!.snapshot), props.expanded()) : []));
   const stuck = createMemo(() => rows().some(row => row.stuck));
   const note = createMemo(() => {
     const current = team();
@@ -139,19 +168,9 @@ export function SidebarContent(props: Props) {
         <Show when={note()}>
           <text fg={tone(context, 'muted')} wrapMode="none" truncate>{note()}</text>
         </Show>
-        <Show when={props.sections.needs && needs().length > 0}>
-          <Section context={context} title="Needs you" count={needs().length} open force summary="" toggle={() => {}}>
-            <For each={needs().slice(0, 4)}>
-              {item => (
-                <box flexDirection="row" gap={1} minWidth={0} onMouseUp={() => item.pr && props.actions.openPr(item.pr)}>
-                  <text flexShrink={0} fg={tone(context, 'warn')}>!</text>
-                  <text fg={tone(context, 'warn')} flexGrow={1} flexShrink={1} minWidth={0}>{needLine(item)}</text>
-                </box>
-              )}
-            </For>
-            <Show when={needs().length > 4}>
-              <text fg={tone(context, 'muted')}>+{needs().length - 4} more</text>
-            </Show>
+        <Show when={props.sections.needs && needLines().length > 0}>
+          <Section context={context} title="Needs you" count={1} open summary="" toggle={() => {}}>
+            <Lines context={context} lines={needLines()} actions={props.actions} toggleGroup={props.toggleGroup} />
           </Section>
         </Show>
         <Show when={props.sections.members && rows().length > 0}>
@@ -209,14 +228,9 @@ export function SidebarContent(props: Props) {
             </Show>
           </Section>
         </Show>
-        <Show when={props.sections.notes && notes()}>
-          <Section context={context} title="Team notes" count={notes()!.total} open={view.notes} always summary={notes()!.summary} toggle={toggle('notes')}>
-            <For each={notes()!.rows.slice(0, 8)}>
-              {item => <text fg={tone(context, 'muted')} wrapMode="none" truncate>{fit(`${item.id} ${item.text}`, ROW_WIDTH)}</text>}
-            </For>
-            <Show when={notes()!.total > 8}>
-              <text fg={tone(context, 'muted')}>+{notes()!.total - 8} more</text>
-            </Show>
+        <Show when={props.sections.notes && noteLines().length > 0}>
+          <Section context={context} title="Team notes" count={1} open summary="" toggle={() => {}}>
+            <Lines context={context} lines={noteLines()} actions={props.actions} toggleGroup={props.toggleGroup} />
           </Section>
         </Show>
         <Show when={props.sections.spend && spend()}>

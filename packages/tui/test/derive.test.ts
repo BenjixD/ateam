@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isStuck, memberRows, memberSummary, needsYou, prView, prViews, recordsView, runHealth, spendView, type GhPr } from '../src/derive';
+import { isStuck, memberRows, memberSummary, needsYou, prView, prViews, runHealth, spendView, type GhPr } from '../src/derive';
 import { ROW_WIDTH } from '../src/format';
 import { memberRight, needLine, prRight } from '../src/rows';
 import { member, NOW, snapshot } from './fixtures';
@@ -107,10 +107,6 @@ describe('team notes are not Needs you (C7 of the Needs you fix)', () => {
     const { open } = prViews(s, { 'https://github.com/o/r/pull/46': gh() });
     expect(needsYou(s, open).map(n => n.text)).toEqual(['#46 ready to merge']);
     expect(needsYou(s, open).map(n => n.text).join(' ')).not.toMatch(/stricter|restart|tally/);
-  });
-  it('counts them apart, as "Team notes"', () => {
-    expect(recordsView(snapshot({ needsYou: empty, teamRecords: records }))).toMatchObject({ total: 3, summary: '1 dec, 2 f/u' });
-    expect(recordsView(snapshot())).toBeUndefined();
   });
   it('keeps the footer alert count to Needs you items only', () => {
     const s = snapshot({ needsYou: empty, teamRecords: records });

@@ -3,8 +3,9 @@
 import { Plugin } from '@opencode/plugin/tui';
 import { createSignal } from 'solid-js';
 import { DEFAULT_ITERM_CLI, focusPane, openPr, type Actions } from './actions';
+import { needsYou, prViews } from './derive';
+import { needsGroups, notesGroups, toggled, toggledAll } from './groups';
 import { Core, DEFAULT_GH_INTERVAL_MS, type PollCache } from './core';
-import { prViews } from './derive';
 import { SidebarContent, SidebarFooter, type Sections } from './view';
 
 const sectionsOf = (options: Readonly<Record<string, any>>): Sections => {
@@ -32,6 +33,8 @@ export default Plugin.define({
     const [version, setVersion] = createSignal(0);
     core.onChange(() => setVersion(value => value + 1));
     core.start();
+    const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
+    const toggleGroup = (key: string) => setExpanded(current => toggled(current, key));
 
     const toast = (message: string, variant: 'error' | 'info' | 'success' = 'error') => context.ui.toast.show({ title: 'Team', message, variant });
     const itermCli = typeof options.itermCli === 'string' ? options.itermCli : DEFAULT_ITERM_CLI;
@@ -50,6 +53,12 @@ export default Plugin.define({
     const snapshotOf = (sessionID: string) => {
       const view = core.view(sessionID);
       return view && view.snapshot.ok ? { view, snapshot: view.snapshot.snapshot } : undefined;
+    };
+
+    const groupsOf = (sessionID: string) => {
+      const found = snapshotOf(sessionID);
+      if (!found) return [];
+      return [...needsGroups(needsYou(found.snapshot, prViews(found.snapshot, found.view.prs).open)), ...notesGroups(found.snapshot)];
     };
 
     context.keymap.layer(() => ({
@@ -96,6 +105,34 @@ export default Plugin.define({
           },
         },
         {
+          id: 'agent-teams.toggle-list',
+          title: 'Team: expand or collapse a list',
+          group: 'Team',
+          palette: true,
+          enabled: () => !!session(),
+          run: async () => {
+            const id = session();
+            const groups = id ? groupsOf(id) : [];
+            if (groups.length === 0) return toast('Nothing to expand', 'info');
+            const key = await context.ui.dialog.select({
+              title: 'Expand or collapse',
+              options: groups.map(group => ({ title: group.label, value: group.key, description: `${group.section === 'needs' ? 'Needs you' : 'Team notes'}, ${expanded().has(group.key) ? 'open' : 'closed'}` })),
+            });
+            if (key) toggleGroup(key);
+          },
+        },
+        {
+          id: 'agent-teams.toggle-all-lists',
+          title: 'Team: expand or collapse all lists',
+          group: 'Team',
+          palette: true,
+          enabled: () => !!session(),
+          run: async () => {
+            const id = session();
+            if (id) setExpanded(current => toggledAll(current, groupsOf(id)));
+          },
+        },
+        {
           id: 'agent-teams.refresh',
           title: 'Team: refresh PRs now',
           group: 'Team',
@@ -109,7 +146,7 @@ export default Plugin.define({
       ],
     }));
 
-    const shared = { context, core, version, actions, sections };
+    const shared = { context, core, version, actions, sections, expanded, toggleGroup };
     const releases = [
       context.ui.slot({ append: 'sidebar.content', render: ({ sessionID }) => <SidebarContent {...shared} sessionID={sessionID} /> }),
       ...(sections.footer ? [context.ui.slot({ append: 'sidebar.footer', render: ({ sessionID }) => <SidebarFooter {...shared} sessionID={sessionID} /> })] : []),
