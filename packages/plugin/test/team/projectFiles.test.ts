@@ -282,6 +282,23 @@ describe('forgetting one of two identical answers', () => {
   });
 });
 
+describe('a goal marked done', () => {
+  test('stays in PROJECT.md (apart) and the record, and HISTORY.md says when it was marked done and reopened', async () => {
+    h = harness(['p1'], [member('p1')]);
+    await first();
+    const done = await run({ change: [{ id: 'G1', status: 'done' }], why: 'shipped' });
+    expect(done.text).toContain('Project updated: G1 marked done. ');
+    expect(h.team().project!.goals[0]).toMatchObject({ id: 'G1', status: 'done', doneAt: clock.toISOString() });
+    expect(read('PROJECT.md')).toMatch(/## Goals\n\nNo active goals\.\n\n### Done\n\n- \*\*G1\*\* Fast pages \(done 2026-12-17\)/);
+    expect(read('HISTORY.md')).toMatch(/- 2026-12-17 \d\d:\d\d goal G1 marked done \(shipped\)\n$/);
+    await run({ change: [{ id: 'G1', status: 'done' }] });
+    expect(read('HISTORY.md').match(/marked done/g)).toHaveLength(1);
+    await run({ change: [{ id: 'G1', status: 'active' }] });
+    expect(read('HISTORY.md')).toMatch(/goal G1 reopened\n$/);
+    expect(h.team().project!.goals[0].status).toBeUndefined();
+  });
+});
+
 describe('two writers of one team', () => {
   test('a project_update that finds the team held by someone else changes nothing and says to try again; after that it goes through', async () => {
     h = harness(['p1'], [member('p1')]);

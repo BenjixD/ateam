@@ -50,6 +50,40 @@ export type SnapshotDecision = { id: string; text: string; at: string };
 export type SnapshotFollowUp = { id: string; text: string; for?: string; at: string };
 
 /** Only what waits on the user's answer or action: nothing here is the team's own business. */
+export type SnapshotGoalStatus = 'active' | 'done';
+export type SnapshotCriterionKind = 'signal' | 'grader' | 'human';
+export type SnapshotCriterionBy = 'user' | 'approved' | 'draft';
+
+/** A criterion of a goal's spec, as the spec text says it. There is no verdict: grades are not recorded anywhere the plugin keeps. */
+export interface SnapshotCriterion {
+  /** `C1`, `C2`, ... */
+  id: string;
+  /** How it is checked, when the spec says: a test or measurement (`signal`), a reviewer reading (`grader`), the user looking (`human`). */
+  kind?: SnapshotCriterionKind;
+  /** Whose it is: the user's own words (`user`), approved by a yes (`approved`), or a draft note (`draft`). */
+  by: SnapshotCriterionBy;
+  /** The criterion's sentence, cut to 120 characters. */
+  text: string;
+}
+
+export interface SnapshotGoal {
+  id: string;
+  /** The goal's whole text. */
+  text: string;
+  /** A short title made from the text (at most 80 characters). */
+  title: string;
+  /** `active` (the default) or `done`: a done goal stays on record. */
+  status: SnapshotGoalStatus;
+  /** When it was marked done (ISO). */
+  doneAt?: string;
+  /** The version of the goal's current spec; absent when it has none. */
+  specVersion?: number;
+  /** `proposed` or `approved`, as the spec's header says; absent when it has no spec or the header says neither. */
+  specState?: 'proposed' | 'approved';
+  /** The spec's criteria in order; empty when it has no spec. */
+  criteria: SnapshotCriterion[];
+}
+
 export interface SnapshotNeedsYou {
   /** Permission requests a member waits on, that the orchestrator has not yet been told about (the notice is kept until it reads it). */
   permissions: Array<{ member?: string; text: string }>;
@@ -93,7 +127,7 @@ export interface SnapshotFile {
   trackedPRs: SnapshotPr[];
   needsYou: SnapshotNeedsYou;
   teamRecords: SnapshotTeamRecords;
-  goals: Array<{ id: string; text: string }>;
+  goals: SnapshotGoal[];
   mergeOrder: string[];
   cost: {
     members: SnapshotUsage[];

@@ -54,7 +54,21 @@ export const snapshotSchema = z.strictObject({
     followUps: z.array(followUp),
   }),
   teamRecords: z.strictObject({ decisions: z.array(decision), followUps: z.array(followUp) }),
-  goals: z.array(z.strictObject({ id: z.string(), text: z.string() })),
+  goals: z.array(z.strictObject({
+    id: z.string(),
+    text: z.string(),
+    title: z.string(),
+    status: z.enum(['active', 'done']),
+    doneAt: iso.optional(),
+    specVersion: z.number().int().positive().optional(),
+    specState: z.enum(['proposed', 'approved']).optional(),
+    criteria: z.array(z.strictObject({
+      id: z.string(),
+      kind: z.enum(['signal', 'grader', 'human']).optional(),
+      by: z.enum(['user', 'approved', 'draft']),
+      text: z.string(),
+    })),
+  })),
   mergeOrder: z.array(z.string()),
   cost: z.strictObject({
     members: z.array(usage),
