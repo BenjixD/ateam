@@ -3,7 +3,7 @@
 import type { Need } from './derive';
 import { fit, ROW_WIDTH } from './format';
 import { needLine } from './rows';
-import type { Goal, Snapshot, Verdict } from './snapshot';
+import type { Goal, Snapshot } from './snapshot';
 
 export type GroupTone = 'warn' | 'muted' | 'base';
 
@@ -57,17 +57,16 @@ export function notesGroups(snapshot: Snapshot): Group[] {
   return [...group('decision', decisions, 'decision', 'decisions'), ...group('follow-up', followUps, 'follow-up', 'follow-ups')];
 }
 
-const VERDICT: Record<Verdict, string> = { met: '✓', unmet: '✗', partial: '◐' };
-const SPEC: Record<NonNullable<Goal['spec']>['state'], string> = { approved: '✓', proposed: '?', draft: '…' };
+const SPEC = { approved: '✓', proposed: '?' } as const;
 
 /** "G6 the title v6 ✓": the id and the version are never cut, the title gives way. */
 export function goalLabel(goal: Goal): string {
-  const suffix = goal.spec ? ` v${goal.spec.version} ${SPEC[goal.spec.state]}` : '';
+  const suffix = goal.spec ? ` v${goal.spec.version}${goal.spec.state ? ` ${SPEC[goal.spec.state]}` : ''}` : '';
   const title = goal.title.replace(new RegExp(`^(${goal.id}:\\s*)+`), '').replace(/^(an?|the)\s+/i, '');
   return `${goal.id} ${fit(title, Math.max(0, ROW_WIDTH - 2 - goal.id.length - 1 - suffix.length))}${suffix}`.replace(/ +(v\d)/, ' $1');
 }
 
-/** The active goals, one group each; its items are its criteria, a line each with the verdict when there is one. Done goals are not listed. */
+/** The active goals, one group each; its items are its criteria, a line each (the file has no verdicts). Done goals are not listed. */
 export function goalsGroups(snapshot: Snapshot): Group[] {
   return snapshot.goals
     .filter(goal => goal.status === 'active')
@@ -76,7 +75,7 @@ export function goalsGroups(snapshot: Snapshot): Group[] {
       section: 'goals',
       tone: 'base',
       label: goalLabel(goal),
-      items: goal.criteria.map(criterion => ({ text: fit(`${criterion.id} ${criterion.verdict ? VERDICT[criterion.verdict] : '·'} ${criterion.text}`, ROW_WIDTH - 2) })),
+      items: goal.criteria.map(criterion => ({ text: fit(`${criterion.id} ${criterion.text}`, ROW_WIDTH - 2) })),
     }));
 }
 

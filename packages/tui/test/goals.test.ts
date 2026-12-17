@@ -5,17 +5,19 @@ import { snapshot } from './fixtures';
 
 const g6 = {
   id: 'G6',
+  text: "G6: an agent-teams sidebar in the orchestrator's OpenCode session shows the team at a glance",
   title: "G6: an agent-teams sidebar in the orchestrator's OpenCode session shows the team at a glance",
   status: 'active',
-  spec: { version: 6, state: 'approved' },
+  specVersion: 6,
+  specState: 'approved',
   criteria: [
-    { id: 'C1', kind: 'human', by: 'user', text: 'member rows with state and stuck alert, and a long tail of words that cannot fit', verdict: 'met' },
-    { id: 'C2', kind: 'grader', by: 'approved', text: 'open PRs with checks and reviews', verdict: 'unmet' },
-    { id: 'C3', kind: 'grader', by: 'approved', text: 'not judged yet' },
+    { id: 'C1', kind: 'human', by: 'user', text: 'member rows with state and stuck alert, and a long tail of words that cannot fit' },
+    { id: 'C2', kind: 'grader', by: 'approved', text: 'open PRs with checks and reviews' },
+    { id: 'C3', by: 'draft', text: 'not judged yet' },
   ],
 };
-const g7 = { id: 'G7', title: 'Faster evals', status: 'active', spec: { version: 1, state: 'proposed' }, criteria: [] };
-const g5 = { id: 'G5', title: 'The overnight loop', status: 'done', spec: { version: 3, state: 'approved' }, criteria: [{ id: 'C1', text: 'x', verdict: 'met' }] };
+const g7 = { id: 'G7', text: 'Faster evals', title: 'Faster evals', status: 'active', specVersion: 1, specState: 'proposed', criteria: [] };
+const g5 = { id: 'G5', text: 'The overnight loop', title: 'The overnight loop', status: 'done', doneAt: '2026-12-16T00:00:00.000Z', specVersion: 3, specState: 'approved', criteria: [{ id: 'C1', by: 'user', text: 'x' }] };
 
 const lines = (goals: unknown[], open: string[] = []) => groupLines(goalsGroups(snapshot({ goals })), new Set(open)).map(l => l.text);
 
@@ -32,8 +34,9 @@ describe('Goals: collapsed', () => {
     expect(lines([g5])).toEqual([]);
     expect(lines([])).toEqual([]);
   });
-  it('is a goal that is only an id and a text (the file before the new fields) active, without a version', () => {
-    expect(lines([{ id: 'G1', text: 'Old goal' }])).toEqual(['▶ G1 Old goal']);
+  it('shows a goal without a spec as its id and title, and a spec without a state as its version', () => {
+    expect(lines([{ id: 'G1', text: 'Old goal', title: 'Old goal', status: 'active', criteria: [] }])).toEqual(['▶ G1 Old goal']);
+    expect(lines([{ id: 'G2', text: 'T', title: 'T', status: 'active', specVersion: 2, criteria: [] }])).toEqual(['▶ G2 T v2']);
   });
   it('never cuts the id or the version for a long title', () => {
     const row = goalLabel({ id: 'G12', title: 'x'.repeat(200), status: 'active', spec: { version: 10, state: 'proposed' }, criteria: [] });
@@ -44,10 +47,10 @@ describe('Goals: collapsed', () => {
 });
 
 describe('Goals: expanded', () => {
-  it('shows the criteria of the opened goal, a line each, with the verdict mark when there is one', () => {
+  it('shows the criteria of the opened goal, a line each, text only (the file has no verdicts)', () => {
     const out = lines([g6, g7], ['goals:G6']);
     expect(out[0]).toMatch(/^▼ G6 /);
-    expect(out.slice(1, 4)).toEqual(['  C1 ✓ member rows with state and s…', '  C2 ✗ open PRs with checks and rev…', '  C3 · not judged yet']);
+    expect(out.slice(1, 4)).toEqual(['  C1 member rows with state and stu…', '  C2 open PRs with checks and revie…', '  C3 not judged yet']);
     expect(out[4]).toBe('▶ G7 Faster evals v1 ?');
     for (const line of out) expect([...line].length).toBeLessThanOrEqual(ROW_WIDTH);
   });

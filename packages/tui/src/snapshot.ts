@@ -1,7 +1,7 @@
 // The team's `snapshot.json` as the sidebar uses it. The file's types and reader are the Paseo plugin's own (`snapshotFile.ts`, a
 // byte copy that a drift test keeps equal to `packages/plugin/server/team/snapshotFile.ts`); this module turns a file of schema 1
 // into the smaller shape the sections work from. The sidebar never parses STATE.md.
-import { readSnapshotFile, type SnapshotFile } from './snapshotFile';
+import { readSnapshotFile, type SnapshotFile, type SnapshotGoal } from './snapshotFile';
 
 export type MemberState = 'running' | 'idle' | 'blocked' | 'closed' | 'error' | 'unknown';
 
@@ -30,23 +30,17 @@ export interface TeamRecord {
   text: string;
 }
 
-export type Verdict = 'met' | 'unmet' | 'partial';
-
 export interface GoalCriterion {
   id: string;
   text: string;
-  kind?: string;
-  by?: string;
-  /** Only when a verdict is known. */
-  verdict?: Verdict;
 }
 
 export interface Goal {
   id: string;
   title: string;
   status: 'active' | 'done';
-  /** The version of the goal's spec, and where it stands (approved or proposed). */
-  spec?: { version: number; state: 'approved' | 'proposed' | 'draft' };
+  /** The version of the goal's spec and whether it is approved or proposed; absent when it has no spec. */
+  spec?: { version: number; state?: 'approved' | 'proposed' };
   criteria: GoalCriterion[];
 }
 
@@ -103,19 +97,14 @@ function adaptMember(member: SnapshotFile['members'][number]): SnapshotMember {
   };
 }
 
-/** Until the file says otherwise a goal is active; a goal without criteria or a spec is just an id and a title. */
-function adaptGoals(goals: unknown): Goal[] {
-  if (!Array.isArray(goals)) return [];
-  return goals.flatMap<Goal>((goal: any) => {
-    if (!goal || typeof goal.id !== 'string') return [];
-    return [{
-      id: goal.id,
-      title: String(goal.title ?? goal.text ?? ''),
-      status: goal.status === 'done' ? 'done' : 'active',
-      spec: goal.spec && typeof goal.spec.version === 'number' ? { version: goal.spec.version, state: goal.spec.state === 'approved' ? 'approved' : goal.spec.state === 'proposed' ? 'proposed' : 'draft' } : undefined,
-      criteria: Array.isArray(goal.criteria) ? goal.criteria.flatMap((c: any) => (c && typeof c.id === 'string' ? [{ id: c.id, text: String(c.text ?? ''), kind: c.kind, by: c.by, verdict: c.verdict === 'met' || c.verdict === 'unmet' || c.verdict === 'partial' ? c.verdict : undefined }] : [])) : [],
-    }];
-  });
+function adaptGoal(goal: SnapshotGoal): Goal {
+  return {
+    id: goal.id,
+    title: goal.title || goal.text,
+    status: goal.status === 'done' ? 'done' : 'active',
+    spec: goal.specVersion === undefined ? undefined : { version: goal.specVersion, state: goal.specState },
+    criteria: (goal.criteria ?? []).map(criterion => ({ id: criterion.id, text: criterion.text })),
+  };
 }
 
 export function adaptSnapshot(file: SnapshotFile): Snapshot {
@@ -137,7 +126,7 @@ export function adaptSnapshot(file: SnapshotFile): Snapshot {
       decisions: (file.teamRecords?.decisions ?? []).map(item => ({ id: item.id, text: item.text })),
       followUps: (file.teamRecords?.followUps ?? []).map(item => ({ id: item.id, text: item.text })),
     },
-    goals: adaptGoals(file.goals),
+    goals: (file.goals ?? []).map(adaptGoal),
     trackedPRs: (file.trackedPRs ?? []).map(pr => ({ url: pr.url, repo: pr.repo, number: pr.number, member: pr.member })),
     spend: cost?.totalUsd === undefined ? undefined : { total: cost.totalUsd, cap: cost.budget?.usd },
   };
