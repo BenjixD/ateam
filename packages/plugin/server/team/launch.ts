@@ -7,7 +7,7 @@ import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { readTextFile, sleep as defaultSleep } from '../shared';
 import { agentName, summarize } from './names';
-import { orchestratorMember, type AgentProvider, type CharterMember, destinationsBrief, type RosterMember, type Team, WORKERS_DONT_ORCHESTRATE, type WorktreeInfo } from '../projects';
+import { orchestratorMember, type Provider, type CharterMember, destinationsBrief, type RosterMember, type Team, WORKERS_DONT_ORCHESTRATE, type WorktreeInfo } from '../projects';
 import type { TaskService } from '../tasks';
 import { createMemberWorktree, explainWorktreeError, planWorktree, type Git, runGit, worktreeSource } from '../worktrees';
 import { failed, Identity, orchestratorCaller } from './identity';
@@ -22,19 +22,19 @@ import { approvalSetup, needsStrictSetup } from './setup';
 import type { TeamStore } from './store';
 
 /** What a member runs on when neither its charter entry nor the team names a model: a capable, cheaper model than the orchestrator's. */
-const DEFAULT_WORKER_MODEL: Partial<Record<AgentProvider, string>> = {
+const DEFAULT_WORKER_MODEL: Partial<Record<Provider, string>> = {
   opencode: 'anthropic/claude-sonnet-5-5',
   claude: 'claude-sonnet-5-5',
 };
 
-const isProvider = (value: string): value is AgentProvider => value === 'claude' || value === 'opencode' || value === 'codex';
+const isProvider = (value: string): value is Provider => value === 'claude' || value === 'opencode' || value === 'codex';
 
 /** The Paseo provider string for a member: `<provider>[/<model>]`. The provider is the charter member's, else the orchestrator's. */
 export function memberProvider(member: CharterMember, orchestratorProvider: string | undefined): string {
   const base = orchestratorProvider ? baseProvider(orchestratorProvider) : 'opencode';
-  const agent: AgentProvider = member.agent ?? (isProvider(base) ? base : 'opencode');
-  const model = member.model ?? DEFAULT_WORKER_MODEL[agent];
-  return model ? `${agent}/${model}` : agent;
+  const provider: Provider = member.provider ?? (isProvider(base) ? base : 'opencode');
+  const model = member.model ?? DEFAULT_WORKER_MODEL[provider];
+  return model ? `${provider}/${model}` : provider;
 }
 
 /** `provider/model` for Paseo, which has no "default model" form: a provider with no model of ours gets the one Paseo's list marks as its default, else its first. */

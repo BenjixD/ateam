@@ -82,13 +82,18 @@ export interface AmendDeps {
   impliedApproval?: () => Promise<boolean>;
 }
 
+/** A change with `provider`, taken from `agent` (its old name) when only that is given. */
+const withProvider = ({ agent, ...change }: z.infer<typeof changeSchema>): Omit<z.infer<typeof changeSchema>, 'agent'> =>
+  change.provider === undefined && agent !== undefined ? { ...change, provider: agent } : change;
+
 const changeSchema = z.object({
-  op: z.enum(OPS).describe('add: a new member (planned; start it with launch_member). remove: drop a member that has no agent (retire it first). change: edit a member that has not started (its model, agent, worktree) or any member\'s role, checks, talks-to, start, retire, context. replace: swap a member that has an agent for a fresh worker with a new model or agent; its worktree and open tasks move over.'),
+  op: z.enum(OPS).describe('add: a new member (planned; start it with launch_member). remove: drop a member that has no agent (retire it first). change: edit a member that has not started (its model, provider, worktree) or any member\'s role, checks, talks-to, start, retire, context. replace: swap a member that has an agent for a new agent with a new model or provider; its worktree and open tasks move over.'),
   id: z.string().min(1).describe('The member id (reviewer-opus); for add, a new one that does not end in -<number>'),
   role: z.string().optional().describe('One line (required for add)'),
   kind: z.string().optional().describe('developer, research, reviewer, communicator or watcher (default: guessed from the id)'),
   model: z.string().optional().describe('The model id; an empty string is the default worker model'),
-  agent: z.string().optional().describe('claude, opencode or codex (default: kept, or opencode for a model Claude cannot run)'),
+  provider: z.string().optional().describe('claude, opencode or codex (default: kept, or opencode for a model Claude cannot run)'),
+  agent: z.string().optional().describe('The old name of provider'),
   worktree: z.boolean().optional(),
   repo: z.string().optional(),
   checks: z.array(z.string()).optional().describe('Member ids it reviews'),
@@ -99,10 +104,10 @@ const changeSchema = z.object({
 });
 
 /**
- * The amendments that need no yes from the user: bringing back a member that is down, with another model or agent and nothing
+ * The amendments that need no yes from the user: bringing back a member that is down, with another model or provider and nothing
  * else (role, kind, checks, talks-to, lifecycle, workspace, context stay as approved). Each change must be proven by the plugin
  * itself, never by the caller's `why`: a member with an agent whose agent the plugin finds dead or silent (`replace`), or a
- * planned member whose launch failed to start with the model it has (`change`, to a different model or agent). Retired or healthy
+ * planned member whose launch failed to start with the model it has (`change`, to a different model or provider). Retired or healthy
  * members, adds and removes are not covered. Returns the proofs, or nothing when any change is not covered.
  */
 async function recoveryProof(team: Team, changes: readonly Change[], deps: AmendDeps, paseo: PaseoApi): Promise<string[] | undefined> {
@@ -111,7 +116,7 @@ async function recoveryProof(team: Team, changes: readonly Change[], deps: Amend
   for (const change of changes) {
     if (change.op !== 'replace' && change.op !== 'change') return undefined;
     const settings = Object.entries(change).filter(([key, value]) => value !== undefined && key !== 'op' && key !== 'id');
-    if (settings.length === 0 || settings.some(([key]) => key !== 'model' && key !== 'agent')) return undefined;
+    if (settings.length === 0 || settings.some(([key]) => key !== 'model' && key !== 'provider')) return undefined;
     const member = team.charter.members.find(m => m.id === change.id);
     if (!member) return undefined;
     if (team.members.some(m => m.label === change.id)) {
@@ -123,7 +128,7 @@ async function recoveryProof(team: Team, changes: readonly Change[], deps: Amend
       const failure = member.startFailure;
       if (change.op !== 'change' || member.state !== 'planned' || !failure) return undefined;
       const model = change.model !== undefined ? change.model.trim() || undefined : member.model;
-      if (model === failure.model && (change.agent ?? member.agent) === failure.agent) return undefined;
+      if (model === failure.model && (change.provider ?? member.provider) === failure.provider) return undefined;
       proofs.push(`${change.id} did not start: ${truncate(failure.reason, 80)}`);
     }
   }
@@ -141,12 +146,13 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
   return defineAgentTool({
     name: AMEND_TOOL,
     title: 'Amend the team',
-    description: 'Change the approved team: add a member (a communicator, another reviewer), remove one, change one that has not started, or replace one that has an agent with a fresh worker on a different model (a dead or silent member, or the user wants another model). Existing members, their tasks and worktrees are kept. All the changes of one request go in ONE call. Bringing back a member that is down needs no yes: replace a member whose agent the plugin finds dead or silent, or change the model of a member whose launch failed to start, giving only a new model or agent; the plugin checks it. Everything else (adding or removing a member, replacing a healthy or retired one, changing a role, its checks, who it talks to, its worktree or lifecycle) needs the user: if their own latest message already asks for exactly these changes (names the member or role and each model), call it at once and the plugin reads that message and approves it; otherwise put the change to the user in the conversation (name the members), end your turn, and call this after their yes. It refuses when neither happened, and says why. Then launch_member each added member and give it work.',
+    description: 'Change the approved team: add a member (a communicator, another reviewer), remove one, change one that has not started, or replace one that has an agent with a fresh worker on a different model (a dead or silent member, or the user wants another model). Existing members, their tasks and worktrees are kept. All the changes of one request go in ONE call. Bringing back a member that is down needs no yes: replace a member whose agent the plugin finds dead or silent, or change the model of a member whose launch failed to start, giving only a new model or provider; the plugin checks it. Everything else (adding or removing a member, replacing a healthy or retired one, changing a role, its checks, who it talks to, its worktree or lifecycle) needs the user: if their own latest message already asks for exactly these changes (names the member or role and each model), call it at once and the plugin reads that message and approves it; otherwise put the change to the user in the conversation (name the members), end your turn, and call this after their yes. It refuses when neither happened, and says why. Then launch_member each added member and give it work.',
     input: z.object({
       changes: z.array(changeSchema).min(1).describe('The changes, in order'),
       why: z.string().optional().describe('Why, in a few words: recorded with the change'),
     }),
-    execute: async ({ changes, why }, { agent, paseo }) => {
+    execute: async ({ changes: given, why }, { agent, paseo }) => {
+      const changes = given.map(withProvider);
       const caller = await orchestratorCaller(identity, AMEND_TOOL, { agent, paseo });
       if (failed(caller)) return caller;
       const { team } = caller;
@@ -189,7 +195,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
           const record = `${result.summary.join('; ')}${byRequest ? ` on the user's own request (message ${anchor}): "${truncate(byRequest.reply.replace(/\s+/g, ' '), 120)}"` : anchor ? ` with the user's yes (message ${anchor})` : recovery ? ` by the orchestrator, recovery verified by the plugin (${recovery.join('; ')})` : ''}${why ? ` (${truncate(why, 80)})` : ''}`;
           for (const change of changes as Change[]) {
             const member = copy.members.find(m => m.id === change.id);
-            if (member && (change.model !== undefined || change.agent !== undefined)) delete member.startFailure;
+            if (member && (change.model !== undefined || change.provider !== undefined)) delete member.startFailure;
           }
           copy.changes = [...(copy.changes ?? []), record];
           if (anchor) copy.approvedBy = anchor;

@@ -27,7 +27,7 @@ function unseatedRows(team: Team): string[] {
   const seated = new Set(team.members.map(member => member.label));
   const charter = team.charter;
   return (charter?.members ?? []).filter(member => !seated.has(member.id)).map(member =>
-    `| ${cell(member.id)} | ${cell(member.role)} | ${cell(member.model)} | ${member.state} | ${describeRetire(retireOf(charter!, member.id))} | ${describeLinks(charter!, member.id)} | ${cell(member.agent)} | ${member.serverId && member.agentId ? cell(`${member.serverId}/${member.agentId}`) : '—'} | — |`);
+    `| ${cell(member.id)} | ${cell(member.role)} | ${cell(member.model)} | ${member.state} | ${describeRetire(retireOf(charter!, member.id))} | ${describeLinks(charter!, member.id)} | ${cell(member.provider)} | ${member.serverId && member.agentId ? cell(`${member.serverId}/${member.agentId}`) : '—'} | — |`);
 }
 
 /** Who runs on another host, who works in their own worktree, and who retired (and can be resumed): what the roster table has no column for. */

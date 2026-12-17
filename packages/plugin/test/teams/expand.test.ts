@@ -41,7 +41,7 @@ const expand = (entry: Entry, project?: Project, orchestrator?: 'claude' | 'open
 describe('expandMember', () => {
   test('fills label, role, kind, model, agent, worktree and approval from the charter member', () => {
     const out = expand({ member: 'reviewer', projectId: 'p', workingDirectory: '/r' }, projectOf());
-    expect(out).toMatchObject({ label: 'reviewer', role: 'Reviews', roleKind: 'reviewer', model: 'openai/gpt-5.6-sol', agent: 'opencode', worktree: false, approval: 'everywhere', workingDirectory: '/r' });
+    expect(out).toMatchObject({ label: 'reviewer', role: 'Reviews', roleKind: 'reviewer', model: 'openai/gpt-5.6-sol', provider: 'opencode', worktree: false, approval: 'everywhere', workingDirectory: '/r' });
   });
 
   test('a member without an agent line leaves agent alone, so the orchestrator\'s provider applies', () => {
@@ -50,14 +50,14 @@ describe('expandMember', () => {
   });
 
   test('a member without an agent line gets the orchestrator\'s provider; a charter agent and the entry win over it', () => {
-    expect(expand({ member: 'coder-1' }, projectOf(), 'codex')).toMatchObject({ agent: 'codex' });
-    expect(expand({ member: 'reviewer' }, projectOf(), 'codex')).toMatchObject({ agent: 'opencode' });
-    expect(expand({ member: 'reviewer', agent: 'claude' }, projectOf(), 'codex')).toMatchObject({ agent: 'claude' });
+    expect(expand({ member: 'coder-1' }, projectOf(), 'codex')).toMatchObject({ provider: 'codex' });
+    expect(expand({ member: 'reviewer' }, projectOf(), 'codex')).toMatchObject({ provider: 'opencode' });
+    expect(expand({ member: 'reviewer', provider: 'claude' }, projectOf(), 'codex')).toMatchObject({ provider: 'claude' });
   });
 
   test('what the entry says wins', () => {
-    const out = expand({ member: 'reviewer', projectId: 'p', model: 'claude-opus-4-5', agent: 'claude', role: 'Reviews only docs', worktree: true }, projectOf());
-    expect(out).toMatchObject({ model: 'claude-opus-4-5', agent: 'claude', role: 'Reviews only docs', worktree: true });
+    const out = expand({ member: 'reviewer', projectId: 'p', model: 'claude-opus-4-5', provider: 'claude', role: 'Reviews only docs', worktree: true }, projectOf());
+    expect(out).toMatchObject({ model: 'claude-opus-4-5', provider: 'claude', role: 'Reviews only docs', worktree: true });
   });
 
   test('puts the base context above the entry\'s brief, or makes a brief of it', () => {

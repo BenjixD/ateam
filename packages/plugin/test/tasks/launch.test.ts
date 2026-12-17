@@ -139,7 +139,7 @@ describe('launch_member with a worktree', () => {
 
 describe('launch_member', () => {
   test('creates the charter member in the team workspace with its provider, model and brief', async () => {
-    h = harness([], [member('p1', { role: 'plays the guess', agent: 'claude', model: 'claude-sonnet-5-5', context: 'Pick a number.', state: 'planned' })]);
+    h = harness([], [member('p1', { role: 'plays the guess', provider: 'claude', model: 'claude-sonnet-5-5', context: 'Pick a number.', state: 'planned' })]);
     const result = await run('orchestrator', { member: 'p1', brief: 'Max is 100.' });
     expect(result.isError).toBeUndefined();
     const [call] = h.paseo.calls.agentCreate as any[];
@@ -177,7 +177,7 @@ describe('launch_member', () => {
 
   test('the provider is the charter member\'s, else the orchestrator\'s, with a default worker model', () => {
     expect(memberProvider(member('a'), 'opencode-team/anthropic/claude-opus-5-5')).toBe('opencode/anthropic/claude-sonnet-5-5');
-    expect(memberProvider(member('a', { agent: 'codex' }), 'opencode')).toBe('codex');
+    expect(memberProvider(member('a', { provider: 'codex' }), 'opencode')).toBe('codex');
     expect(memberProvider(member('a', { model: 'x/y' }), 'claude-team')).toBe('claude/x/y');
   });
 

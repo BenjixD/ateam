@@ -33,8 +33,8 @@ interface Options {
 function setup(options: Options = {}): void {
   logs = [];
   const members = options.members ?? [
-    member('r-open', { role: 'codes on B', host: 'b', cwd: '/b/dir', state: 'planned', agent: 'opencode' }),
-    member('r-codex', { role: 'reviews on B', host: 'b', cwd: '/b/dir', state: 'planned', agent: 'codex' }),
+    member('r-open', { role: 'codes on B', host: 'b', cwd: '/b/dir', state: 'planned', provider: 'opencode' }),
+    member('r-codex', { role: 'reviews on B', host: 'b', cwd: '/b/dir', state: 'planned', provider: 'codex' }),
     member('local', { role: 'codes here', state: 'planned' }),
   ];
   hosts = new RemoteHosts();
@@ -184,7 +184,7 @@ describe('what is refused when a member runs on another host', () => {
   });
 
   test('a provider that has no team provider', async () => {
-    setup({ members: [member('r-odd', { host: 'b', cwd: '/b/dir', state: 'planned', agent: 'gemini' as never })] });
+    setup({ members: [member('r-odd', { host: 'b', cwd: '/b/dir', state: 'planned', provider: 'gemini' as never })] });
     const result = await launchTool({ member: 'r-odd' });
     expect(result.isError).toBe(true);
     expect(b.created).toEqual([]);
@@ -318,7 +318,7 @@ describe('approvals for a member whose hooks run on the host', () => {
   const request = (command: string, id = 'req_1') => ({ id, provider: 'opencode', name: 'bash', kind: 'tool', input: { command } });
 
   test('the policy answers a request the host streams: allow and deny go to host B', async () => {
-    setup({ members: [member('r-claude', { host: 'b', cwd: '/b/dir', state: 'planned', agent: 'opencode' })] });
+    setup({ members: [member('r-claude', { host: 'b', cwd: '/b/dir', state: 'planned', provider: 'opencode' })] });
     h.store.update('guess', team => { team.charter!.approval = 'approve-all'; });
     const { agentId } = await launch({ member: 'r-claude' });
     b.emit(agentId, { type: 'permission_requested', request: request('npm test') });
@@ -331,7 +331,7 @@ describe('approvals for a member whose hooks run on the host', () => {
   });
 
   test('a request left to the user is not answered; the orchestrator is told to have the user answer on that host', async () => {
-    setup({ members: [member('r-claude', { host: 'b', cwd: '/b/dir', state: 'planned', agent: 'opencode' })] });
+    setup({ members: [member('r-claude', { host: 'b', cwd: '/b/dir', state: 'planned', provider: 'opencode' })] });
     h.store.update('guess', team => { team.charter!.approval = 'everywhere'; });
     const { agentId } = await launch({ member: 'r-claude' });
     b.emit(agentId, { type: 'permission_requested', request: request('npm test') });
@@ -425,7 +425,7 @@ describe('retire, resume and the end of the team for a member on another host', 
   });
 
   test('ending the team retires the local and remote members; only the team workspace is archived on A', async () => {
-    setup({ retire: 'keep', members: [member('r-open', { host: 'b', cwd: '/b/dir', state: 'planned', agent: 'opencode' }), member('r-codex', { host: 'b', cwd: '/b/dir', state: 'planned', agent: 'codex' })] });
+    setup({ retire: 'keep', members: [member('r-open', { host: 'b', cwd: '/b/dir', state: 'planned', provider: 'opencode' }), member('r-codex', { host: 'b', cwd: '/b/dir', state: 'planned', provider: 'codex' })] });
     const one = await launch({ member: 'r-open' });
     const two = await launch({ member: 'r-codex' });
     const taskId = await sendTask('r-codex', 'unfinished');

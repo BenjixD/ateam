@@ -16,7 +16,7 @@ Some names in the code still use an older word: the **Today** column lists them.
 | **Worker** | Any member other than the orchestrator. Used only in that sense. | Also "a fresh worker" in `amend_team` (means a new agent), and the fallback kind title "Worker". | Not a new agent. |
 | **Agent** | A Paseo agent: one running instance of a provider. An agent runs a member, or is the orchestrator. One member can be run by several agents over time (after replace or resume). | | Not the provider, and not an opencode agent profile. |
 | **Agent ref** | The pair `{ serverId, agentId }` that identifies an agent. Always the pair, never the agent id alone. | `fromRef`, `toRef`, "the pair" | |
-| **Provider** | What runs an agent: `claude`, `opencode` or `codex`. | The charter field `agent:` and the type `AgentProvider` | |
+| **Provider** | What runs an agent: `claude`, `opencode` or `codex`. The charter field `provider:` (its old name `agent:` is still read). | | |
 | **Team provider** | The provider profiles the plugin adds (`opencode-team`, `claude-team`, `codex-team`): the built-in provider with Paseo's own orchestration tools taken away. Every agent of a team runs on one. | | |
 | **Agent profile** | An opencode agent file that selects behaviour, such as `orchestrator.md` (installed by `agent-teams agent install`). | "the `orchestrator` agent" | Not an agent. |
 
@@ -86,7 +86,7 @@ Some names in the code still use an older word: the **Today** column lists them.
 | --- | --- | --- | --- |
 | **Permission policy** | How the plugin answers the permission requests of a team's agents: allow, deny, or leave to the user. Set by the approval mode and the external-posting settings. | "approval policy", "approvals" | Not team approval. |
 | **Approval mode** | The team setting that decides who must answer action requests (shell, edit, other MCP tools): `approve-all`, `orchestrator-only` (default) or `everywhere`. | `approval` | |
-| **Permission prompt** | A request the plugin leaves to the user. The orchestrator is told with a `[permission]` notice. | `[team approval]` | |
+| **Permission prompt** | A request the plugin leaves to the user. The orchestrator is told with a `[permission]` notice. | | |
 | **External posting** | Anything that reaches outside the team: a tool of a server in `externalTools`, or a `gh` write. Only the communicator may, and where `destinations` allows. | `external`, `externalTools`, `externalRead`, `destinations` | |
 
 ## Places
@@ -119,16 +119,14 @@ Some names in the code still use an older word: the **Today** column lists them.
 
 ## Renames still to do
 
-These words are agreed; the code, prompts and formats still use the old ones. Each change to a prompt or to the charter format is followed by an eval run (`docs/evals.md`).
+These words are agreed; the code, prompts and formats in the table below still use the old ones. Done: `[team approval]` → `[permission]`, and the charter field `agent:` → `provider:` (type `Provider`; `agent:` and `amend_team`'s `agent` are still read, and a saved team with `agent` loads as `provider`). Each change to a prompt or to the charter format is followed by an eval run (`docs/evals.md`).
 
 | # | From | To | Where |
 | --- | --- | --- | --- |
-| 1 | `[team approval]` notice | `[permission]` | prompts, notices, `docs/design.md` 6.3 |
-| 2 | charter field `agent:`, type `AgentProvider` | `provider:` (`agent:` still read), `Provider` | template format, `server/teams/`, `server/projects/types.ts`, templates |
-| 3 | "project" for the team | team, team id, team name, team folder, state folder | `metadata.team.project`, `projectId`, `--project`, docs |
-| 4 | "news", "mail", "unread" | task update | `server/tasks/`, tool descriptions, prompts |
-| 5 | `CharterMember.id` | label | `server/projects/types.ts`, charter format |
-| 6 | `retire: close` | `retire: auto` (`close` still read) | template format, `server/projects/roleKind.ts` |
-| 7 | "approval policy", "approvals" for the permission policy | permission policy | README, `docs/design.md`, prompts |
-| 8 | "a fresh worker", "reload" | replace, resume | `server/teams/amend.ts`, `server/team/prompt.ts` |
-| 9 | "Roles" in the permission rules | policy class | `docs/design.md` 6.3, `server/team/policy.ts` |
+| 1 | "project" for the team | team, team id, team name, team folder, state folder | `metadata.team.project`, `projectId`, `--project`, docs |
+| 2 | "news", "mail", "unread" | task update | `server/tasks/`, tool descriptions, prompts |
+| 3 | `CharterMember.id` | label | `server/projects/types.ts`, charter format |
+| 4 | `retire: close` | `retire: auto` (`close` still read) | template format, `server/projects/roleKind.ts` |
+| 5 | "approval policy", "approvals" for the permission policy | permission policy | README, `docs/design.md`, prompts |
+| 6 | "a fresh worker", "reload" | replace, resume | `server/teams/amend.ts`, `server/team/prompt.ts` |
+| 7 | "Roles" in the permission rules | policy class | `docs/design.md` 6.3, `server/team/policy.ts` |

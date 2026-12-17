@@ -8,7 +8,7 @@ import { parseTemplate } from '../../server/teams/format';
 
 // The built-in pins no model; the reviewers get one here to see the table's Model and Provider columns.
 const fullTeam = () => parseTemplate(readFileSync(fileURLToPath(new URL('../../templates/full-team.md', import.meta.url)), 'utf8')
-  .replace('## reviewer x2\n', '## reviewer x2\nmodel: openai/gpt-5.6-sol\nagent: opencode\n')).template!;
+  .replace('## reviewer x2\n', '## reviewer x2\nmodel: openai/gpt-5.6-sol\nprovider: opencode\n')).template!;
 const PATH = '/state/teams/big-change/TEAM.md';
 
 const member = (label: string, extra: Partial<RosterMember> = {}): RosterMember => ({ label, serverId: 'srv_1', agentId: `a-${label}`, provider: 'opencode', addedAt: '2026-12-11T09:00:00Z', ...extra });

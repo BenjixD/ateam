@@ -220,7 +220,7 @@ A member can run on another Paseo daemon that this one has saved as a connected 
 ```
 ## reviewer
 role: reviews on the build box
-agent: claude
+provider: claude
 host: build-box        # the label, server id or registration id `paseo host ls` shows
 cwd: /srv/app          # a directory on that host
 worktree: no

@@ -5,8 +5,8 @@ import type { Retire, RoleKind } from './roleKind';
 /** How workers' permission prompts are handled; one mode per team (design 6.3). */
 export type ApprovalMode = 'approve-all' | 'orchestrator-only' | 'everywhere';
 
-/** Which Paseo provider runs a member. */
-export type AgentProvider = 'claude' | 'opencode' | 'codex';
+/** Which Paseo provider runs a member (the glossary's provider). */
+export type Provider = 'claude' | 'opencode' | 'codex';
 
 /** Where a charter member is: not started, running, or finished and closed (can be resumed). */
 export type CharterMemberState = 'planned' | 'active' | 'retired';
@@ -14,7 +14,7 @@ export type CharterMemberState = 'planned' | 'active' | 'retired';
 /** A launch that did not start: what the model and agent were, and what Paseo or the provider said. */
 export interface StartFailure {
   model?: string;
-  agent?: string;
+  provider?: string;
   reason: string;
   at: string;
 }
@@ -49,7 +49,7 @@ export interface CharterMember {
   /** Absent: the default worker model. */
   model?: string;
   /** Absent: the orchestrator's provider. */
-  agent?: AgentProvider;
+  provider?: Provider;
   worktree: boolean;
   /**
    * The git repository its worktree is made from (`~` allowed). Absent: the charter's `repo`, else the team's directory, which

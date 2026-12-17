@@ -48,7 +48,7 @@ async function setup(options: Options = {}): Promise<void> {
   panes = { closed: [], opened: [] };
   renamed.length = 0;
   timers = [];
-  h = harness([], labels.map(label => member(label, { kind: 'developer', worktree: true, checks: options.checks?.[label] ?? [], agent: options.provider as never })), {
+  h = harness([], labels.map(label => member(label, { kind: 'developer', worktree: true, checks: options.checks?.[label] ?? [], provider: options.provider as never })), {
     service: { onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) },
   });
   h.paseo.worktreeRoot = r.worktrees;
