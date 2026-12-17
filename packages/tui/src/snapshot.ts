@@ -1,25 +1,24 @@
-// The team's derived `snapshot.json` (written by the Paseo plugin next to STATE.md) as the sidebar reads it. The file is the
-// contract: the sidebar never parses STATE.md or team.json internals for state. Every field but `schema` is optional on the way
-// in and defaulted here, so a snapshot from a newer or older writer degrades to fewer rows instead of a crash.
-
-export const SNAPSHOT_SCHEMA = 1;
+// The team's `snapshot.json` as the sidebar uses it. The file's types and reader are the Paseo plugin's own (`snapshotFile.ts`, a
+// byte copy that a drift test keeps equal to `packages/plugin/server/team/snapshotFile.ts`); this module turns a file of schema 1
+// into the smaller shape the sections work from. The sidebar never parses STATE.md.
+import { readSnapshotFile, type SnapshotFile } from './snapshotFile';
 
 export type MemberState = 'running' | 'idle' | 'blocked' | 'closed' | 'error' | 'unknown';
 
 export interface SnapshotMember {
   label: string;
   state: MemberState;
-  /** The state as the snapshot wrote it. */
+  /** The agent's status as the file gave it, or `retired`/`planned`. */
   rawState: string;
   task?: { id: string; title?: string; open: boolean };
-  /** Epoch ms since which the member is in this state. */
+  /** Epoch ms of the member's last activity: the clock the time in state counts from. */
   since?: number;
   /** The member's iTerm session id. */
   paneId?: string;
 }
 
 export interface NeedItem {
-  kind: string;
+  kind: 'permission' | 'decision' | 'question' | 'merge';
   text: string;
   member?: string;
   pr?: string;
@@ -30,9 +29,6 @@ export interface TrackedPR {
   repo: string;
   number: number;
   member?: string;
-  title?: string;
-  /** Reviews the team's own reviewers gave, when the snapshot knows them (GitHub's reviewDecision may be empty on this team). */
-  reviews?: { approved: number; required: number };
 }
 
 export interface Spend {
@@ -41,10 +37,9 @@ export interface Spend {
 }
 
 export interface Snapshot {
-  schema: number;
   /** Epoch ms. */
   generatedAt: number;
-  team: { id: string; name: string; directory: string };
+  team: { id: string; name: string };
   members: SnapshotMember[];
   needsYou: NeedItem[];
   trackedPRs: TrackedPR[];
@@ -55,107 +50,51 @@ export type SnapshotRead =
   | { ok: true; snapshot: Snapshot }
   | { ok: false; reason: 'missing' | 'unsupported' | 'invalid'; detail?: string };
 
-const str = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
-const num = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
-const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
-const obj = (value: unknown): Record<string, unknown> | undefined =>
-  value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-
-function time(value: unknown): number | undefined {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
-  const text = str(value);
-  if (!text) return undefined;
-  const ms = Date.parse(text);
+const time = (value: string | undefined): number | undefined => {
+  if (!value) return undefined;
+  const ms = Date.parse(value);
   return Number.isNaN(ms) ? undefined : ms;
-}
-
-const STATES: Record<string, MemberState> = {
-  running: 'running', working: 'running', active: 'running', initializing: 'running', submitted: 'running',
-  idle: 'idle', waiting: 'idle', done: 'idle',
-  blocked: 'blocked', 'input-required': 'blocked', 'auth-required': 'blocked',
-  closed: 'closed', retired: 'closed', archived: 'closed', stopped: 'closed',
-  error: 'error', failed: 'error',
 };
 
-export const memberState = (raw: string | undefined): MemberState => STATES[(raw ?? '').toLowerCase()] ?? 'unknown';
+const AGENT: Record<string, MemberState> = { running: 'running', initializing: 'running', idle: 'idle', closed: 'closed', archived: 'closed', error: 'error', unknown: 'unknown' };
+const BLOCKED_TASK = new Set(['input-required', 'auth-required']);
 
-const CLOSED_TASK = new Set(['completed', 'failed', 'rejected', 'canceled', 'cancelled', 'done', 'closed']);
-
-const PR_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/;
-
-/** `owner/name` and the number of a GitHub PR url. */
-export function parsePrUrl(url: string): { repo: string; number: number } | undefined {
-  const match = PR_URL.exec(url);
-  return match ? { repo: match[1], number: Number(match[2]) } : undefined;
-}
-
-function member(raw: unknown): SnapshotMember | undefined {
-  const entry = obj(raw);
-  const label = str(entry?.label);
-  if (!entry || !label) return undefined;
-  const rawState = str(entry.state) ?? 'unknown';
-  const task = obj(entry.task);
-  const taskId = str(task?.id);
+function adaptMember(member: SnapshotFile['members'][number]): SnapshotMember {
+  const agent = AGENT[member.agent ?? 'unknown'] ?? 'unknown';
+  const active = member.state === 'active';
+  const blocked = active && !!member.task && BLOCKED_TASK.has(member.task.state) && (agent === 'running' || agent === 'idle');
   return {
-    label,
-    state: memberState(rawState),
-    rawState,
-    task: taskId ? { id: taskId, title: str(task?.title), open: !CLOSED_TASK.has((str(task?.state) ?? 'working').toLowerCase()) } : undefined,
-    since: time(entry.since ?? entry.stateSince),
-    paneId: str(entry.paneId ?? entry.paneSessionId),
+    label: member.label,
+    state: !active ? 'closed' : blocked ? 'blocked' : agent,
+    rawState: active ? member.agent ?? 'unknown' : member.state,
+    task: member.task ? { id: member.task.id, title: member.task.title, open: (member.openTasks ?? 0) > 0 } : undefined,
+    since: time(member.lastActiveAt),
+    paneId: member.paneSessionId,
   };
 }
 
-function trackedPr(raw: unknown): TrackedPR | undefined {
-  const entry = obj(raw);
-  const url = str(entry?.url);
-  if (!entry || !url) return undefined;
-  const parsed = parsePrUrl(url);
-  const repo = str(entry.repo) ?? parsed?.repo;
-  const number = num(entry.number) ?? parsed?.number;
-  if (!repo || number === undefined) return undefined;
-  const reviews = obj(entry.reviews);
-  const approved = num(reviews?.approved);
+export function adaptSnapshot(file: SnapshotFile): Snapshot {
+  const needs = file.needsYou;
+  const cost = file.cost;
   return {
-    url,
-    repo,
-    number,
-    member: str(entry.member),
-    title: str(entry.title),
-    reviews: approved === undefined ? undefined : { approved, required: num(reviews?.required) ?? approved },
+    generatedAt: time(file.generatedAt) ?? 0,
+    team: { id: file.team?.id ?? '', name: file.team?.name ?? '' },
+    members: (file.members ?? []).filter(member => member.state === 'active').map(adaptMember),
+    needsYou: [
+      ...(needs?.permissions ?? []).map<NeedItem>(item => ({ kind: 'permission', text: item.text, member: item.member })),
+      ...(needs?.decisions ?? []).map<NeedItem>(item => ({ kind: 'decision', text: `${item.id}: ${item.text}` })),
+      ...(needs?.questions ?? []).map<NeedItem>(item => ({ kind: 'question', text: `${item.goal} ${item.id}: ${item.text} (proposed: ${item.proposed})` })),
+    ],
+    trackedPRs: (file.trackedPRs ?? []).map(pr => ({ url: pr.url, repo: pr.repo, number: pr.number, member: pr.member })),
+    spend: cost?.totalUsd === undefined ? undefined : { total: cost.totalUsd, cap: cost.budget?.usd },
   };
 }
 
-function need(raw: unknown): NeedItem | undefined {
-  const entry = obj(raw);
-  const text = str(entry?.text);
-  if (!entry || !text) return undefined;
-  return { kind: str(entry.kind) ?? 'note', text, member: str(entry.member), pr: str(entry.pr) };
-}
-
+/** The text of a snapshot.json: a schema other than 1 is `unsupported` and nothing else of it is read. */
 export function parseSnapshot(text: string): SnapshotRead {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch (error) {
-    return { ok: false, reason: 'invalid', detail: (error as Error).message };
-  }
-  const root = obj(raw);
-  if (!root) return { ok: false, reason: 'invalid', detail: 'not an object' };
-  if (root.schema !== SNAPSHOT_SCHEMA) return { ok: false, reason: 'unsupported', detail: `schema ${String(root.schema)}` };
-  const team = obj(root.team);
-  const spend = obj(root.spend);
-  const total = num(spend?.total);
-  return {
-    ok: true,
-    snapshot: {
-      schema: SNAPSHOT_SCHEMA,
-      generatedAt: time(root.generatedAt) ?? 0,
-      team: { id: str(team?.id) ?? '', name: str(team?.name) ?? '', directory: str(team?.directory) ?? '' },
-      members: list(root.members).map(member).filter((entry): entry is SnapshotMember => !!entry),
-      needsYou: list(root.needsYou).map(need).filter((entry): entry is NeedItem => !!entry),
-      trackedPRs: list(root.trackedPRs).map(trackedPr).filter((entry): entry is TrackedPR => !!entry),
-      spend: total === undefined ? undefined : { total, cap: num(spend?.cap) },
-    },
-  };
+  const read = readSnapshotFile(text);
+  if (read.ok) return { ok: true, snapshot: adaptSnapshot(read.snapshot) };
+  return read.reason === 'unsupported'
+    ? { ok: false, reason: 'unsupported', detail: `schema ${String(read.schema)}` }
+    : { ok: false, reason: 'invalid' };
 }

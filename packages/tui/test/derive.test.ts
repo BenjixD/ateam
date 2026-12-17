@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { isStuck, memberRows, memberSummary, needsYou, prView, prViews, runHealth, spendView, type GhPr } from '../src/derive';
 import { ROW_WIDTH } from '../src/format';
 import { memberRight, needLine, prRight } from '../src/rows';
-import { NOW, snapshot } from './fixtures';
+import { member, NOW, snapshot } from './fixtures';
 
-const gh = (over: Partial<GhPr> = {}): GhPr => ({ state: 'open', draft: false, title: 'A change', checks: 'pass', review: 'none', mergeable: 'yes', ...over });
+const cost = (totalUsd: number, usd?: number) => ({ members: [], totalUsd, budget: usd ? { usd, goal: 'G1' } : undefined });
+const gh = (over: Partial<GhPr> = {}): GhPr => ({ state: 'open', draft: false, title: 'A change', checks: 'pass', review: 'approved', mergeable: 'yes', ...over });
 
 describe('stuck members', () => {
   const s = snapshot();
@@ -25,7 +26,7 @@ describe('stuck members', () => {
 
 describe('PRs', () => {
   const pr = snapshot().trackedPRs[0];
-  it('is ready to merge when open, green and approved (here by the team reviewers)', () => {
+  it('is ready to merge when open, green and approved on GitHub', () => {
     expect(prView(pr, gh()).ready).toBe(true);
     expect(prView(pr, gh({ checks: 'none' })).ready).toBe(true);
   });
@@ -34,11 +35,10 @@ describe('PRs', () => {
     expect(prView(pr, gh({ checks: 'pending' })).ready).toBe(false);
     expect(prView(pr, gh({ draft: true })).ready).toBe(false);
     expect(prView(pr, gh({ mergeable: 'conflict' })).ready).toBe(false);
-    expect(prView(snapshot().trackedPRs[1], gh()).ready).toBe(false);
+    expect(prView(pr, gh({ review: 'none' })).ready).toBe(false);
+    expect(prView(pr, gh({ review: 'required' })).ready).toBe(false);
     expect(prView(pr, gh({ review: 'changes' })).ready).toBe(false);
-  });
-  it('approves from GitHub too', () => {
-    expect(prView(snapshot().trackedPRs[1], gh({ review: 'approved' })).ready).toBe(true);
+    expect(prView(pr, undefined).ready).toBe(false);
   });
   it('shows only tracked PRs: an untracked open PR in the poll data never appears', () => {
     const s = snapshot();
@@ -62,11 +62,11 @@ describe('PRs', () => {
 
 describe('spend and footer', () => {
   it('warns from 80% and flags the cap being passed', () => {
-    expect(spendView(snapshot({ spend: { total: 50, cap: 100 } }))?.level).toBe('ok');
-    expect(spendView(snapshot({ spend: { total: 82.4, cap: 100 } }))).toMatchObject({ level: 'warn', text: '$82.4 / $100', bar: '▇▇▇▇▇▇▇▇░░ 82%' });
-    expect(spendView(snapshot({ spend: { total: 101, cap: 100 } }))?.level).toBe('over');
-    expect(spendView(snapshot({ spend: { total: 12 } }))).toMatchObject({ text: '$12.0', level: 'ok' });
-    expect(spendView(snapshot({ spend: undefined }))).toBeUndefined();
+    expect(spendView(snapshot({ cost: cost(50, 100) }))?.level).toBe('ok');
+    expect(spendView(snapshot({ cost: cost(82.4, 100) }))).toMatchObject({ level: 'warn', text: '$82.4 / $100', bar: '▇▇▇▇▇▇▇▇░░ 82%' });
+    expect(spendView(snapshot({ cost: cost(101, 100) }))?.level).toBe('over');
+    expect(spendView(snapshot({ cost: cost(12) }))).toMatchObject({ text: '$12.0', level: 'ok' });
+    expect(spendView(snapshot({ cost: { members: [] } }))).toBeUndefined();
   });
   it('is one short line: running, stuck, PRs, spend', () => {
     const s = snapshot();
@@ -82,7 +82,7 @@ describe('spend and footer', () => {
 
 describe('row text fits 36 columns', () => {
   it('for the longest member labels and states', () => {
-    const s = snapshot({ members: [{ label: 'reviewer-claude', state: 'blocked', task: { id: 'T-179', state: 'working' }, stateSince: new Date(NOW - 125 * 60_000).toISOString() }] });
+    const s = snapshot({ members: [member('reviewer-claude', { agent: 'running', task: { id: 'T-179', state: 'input-required' }, openTasks: 1, lastActiveAt: new Date(NOW - 125 * 60_000).toISOString() })] });
     const row = memberRows(s, NOW)[0];
     expect(`● ${row.member.label} ${memberRight(row)}`.length).toBeLessThanOrEqual(ROW_WIDTH);
   });

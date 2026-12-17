@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Core, DEFAULT_GH_INTERVAL_MS, type PollCache } from '../src/core';
 import type { GhRunner } from '../src/github';
-import { NOW, rawSnapshot, tmpTeams } from './fixtures';
+import { member, NOW, rawSnapshot, tmpTeams } from './fixtures';
 
 const MIN = 60_000;
 const ghAnswer = (numbers: number[]) =>
@@ -71,7 +71,7 @@ describe('the team session', () => {
   it('follows a changed snapshot file', () => {
     const { core, teams } = track(setup());
     core.attach('ses_orch');
-    teams.write(rawSnapshot({ members: [{ label: 'only', state: 'running' }] }));
+    teams.write(rawSnapshot({ members: [member('only', { agent: 'running' })] }));
     core.tick();
     const view = core.view('ses_orch')!;
     expect(view.snapshot.ok && view.snapshot.snapshot.members.map(m => m.label)).toEqual(['only']);
@@ -89,7 +89,7 @@ describe('the GitHub poll cadence', () => {
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     for (let minute = 1; minute <= 29; minute++) {
       advance(MIN);
-      teams.write(rawSnapshot({ spend: { total: minute, cap: 100 } }));
+      teams.write(rawSnapshot({ cost: { members: [], totalUsd: minute, budget: { usd: 100, goal: 'G1' } } }));
       core.tick();
     }
     await settle();

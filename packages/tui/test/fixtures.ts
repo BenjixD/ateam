@@ -6,22 +6,27 @@ import { parseSnapshot, type Snapshot } from '../src/snapshot';
 export const NOW = Date.parse('2026-12-17T12:00:00.000Z');
 export const iso = (minutesAgo: number): string => new Date(NOW - minutesAgo * 60_000).toISOString();
 
+export const member = (label: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({ label, state: 'active', agent: 'idle', openTasks: 0, ...over });
+
+/** A snapshot.json of schema 1 as the Paseo plugin writes it (docs/snapshot.md). */
 export function rawSnapshot(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     schema: 1,
     generatedAt: iso(0),
-    team: { id: 't1', name: 'Team one', directory: '/work' },
+    team: { id: 't1', name: 'Team one' },
     members: [
-      { label: 'coder-1', state: 'running', task: { id: 'T-1', state: 'working' }, stateSince: iso(4), paneId: 'P1' },
-      { label: 'coder-2', state: 'idle', task: { id: 'T-2', state: 'working' }, stateSince: iso(14), paneId: 'P2' },
-      { label: 'reviewer', state: 'idle', stateSince: iso(40) },
+      member('coder-1', { agent: 'running', task: { id: 'T-1', state: 'working' }, openTasks: 1, lastActiveAt: iso(4), paneSessionId: 'P1' }),
+      member('coder-2', { agent: 'idle', task: { id: 'T-2', state: 'working' }, openTasks: 1, lastActiveAt: iso(14), paneSessionId: 'P2' }),
+      member('reviewer', { agent: 'idle', lastActiveAt: iso(40) }),
     ],
-    needsYou: [{ kind: 'permission', text: 'coder-1 asks to run rm', member: 'coder-1' }],
     trackedPRs: [
-      { url: 'https://github.com/o/r/pull/46', member: 'coder-2', reviews: { approved: 2, required: 2 } },
-      { url: 'https://github.com/o/r/pull/47', member: 'coder-1' },
+      { url: 'https://github.com/o/r/pull/46', repo: 'o/r', number: 46, member: 'coder-2', source: 'recorded' },
+      { url: 'https://github.com/o/r/pull/47', repo: 'o/r', number: 47, member: 'coder-1', source: 'artifact' },
     ],
-    spend: { total: 82.4, cap: 100 },
+    needsYou: { permissions: [{ member: 'coder-1', text: 'coder-1 asks to run rm' }], decisions: [], questions: [], followUps: [] },
+    goals: [],
+    mergeOrder: [],
+    cost: { members: [], totalUsd: 82.4, budget: { usd: 100, goal: 'G1' } },
     ...overrides,
   };
 }

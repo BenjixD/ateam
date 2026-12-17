@@ -22,8 +22,7 @@ export function prRight(view: PrView): string {
   if (view.draft) parts.push('draft');
   parts.push(`ci${CHECK_GLYPH[view.checks]}`);
   if (view.review === 'changes') parts.push('rev✗');
-  else if (view.reviews && view.review !== 'approved') parts.push(`rev ${view.reviews.approved}/${view.reviews.required}`);
-  else parts.push(view.review === 'approved' ? 'rev✓' : 'rev–');
+  else parts.push(view.review === 'approved' ? 'rev✓' : view.review === 'required' ? 'rev…' : 'rev–');
   if (view.conflict) parts.push('conflict');
   return parts.join(' ');
 }

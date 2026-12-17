@@ -118,7 +118,8 @@ export function SidebarContent(props: Props) {
     const current = team();
     if (!current) return undefined;
     if (!current.snapshot.ok) {
-      return current.snapshot.reason === 'missing' ? 'no snapshot yet' : `unsupported team data (${current.snapshot.detail ?? current.snapshot.reason})`;
+      if (current.snapshot.reason === 'missing') return 'no snapshot yet';
+      return current.snapshot.reason === 'invalid' ? 'unreadable team data' : `unsupported team data (${current.snapshot.detail ?? ''})`.replace(' ()', '');
     }
     return isStale(current.snapshot.snapshot, current.now) ? `as of ${ago(current.now - current.snapshot.snapshot.generatedAt)} ago` : undefined;
   });

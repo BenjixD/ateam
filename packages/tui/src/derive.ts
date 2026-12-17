@@ -27,16 +27,14 @@ export interface PrView {
   draft: boolean;
   title: string;
   checks: PrChecks;
-  /** `approved` when GitHub says so or the snapshot's reviewers are all in. */
+  /** GitHub's review decision: the team's reviewers do not post GitHub reviews, so the snapshot cannot add to it. */
   review: 'approved' | 'changes' | 'required' | 'none';
-  reviews?: { approved: number; required: number };
   conflict: boolean;
   ready: boolean;
 }
 
 export function prView(pr: TrackedPR, gh: GhPr | undefined): PrView {
-  const own = pr.reviews && pr.reviews.required > 0 && pr.reviews.approved >= pr.reviews.required;
-  const review = gh?.review === 'changes' ? 'changes' : gh?.review === 'approved' || own ? 'approved' : gh?.review ?? (pr.reviews ? 'required' : 'none');
+  const review = gh?.review ?? 'none';
   const state = gh?.state ?? 'unknown';
   const draft = gh?.draft ?? false;
   const checks: PrChecks = gh?.checks ?? 'unknown';
@@ -46,10 +44,9 @@ export function prView(pr: TrackedPR, gh: GhPr | undefined): PrView {
     polled: !!gh,
     state,
     draft,
-    title: gh?.title ?? pr.title ?? '',
+    title: gh?.title ?? '',
     checks,
     review,
-    reviews: pr.reviews,
     conflict,
     ready: state === 'open' && !draft && !conflict && (checks === 'pass' || checks === 'none') && review === 'approved',
   };
