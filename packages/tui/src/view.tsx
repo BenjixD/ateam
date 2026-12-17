@@ -1,12 +1,13 @@
 // The sidebar's sections, over the shared store. Renders only read signals and `core.view()`: no file, `gh` or timer work here.
 import type { Plugin } from '@opencode/plugin/tui';
-import { createEffect, createMemo, For, onCleanup, Show, type JSX } from 'solid-js';
+import { createEffect, createMemo, For, onCleanup, Show, untrack, type JSX } from 'solid-js';
 import type { Core } from './core';
 import { isStale, memberRows, memberSummary, needsYou, prViews, runHealth, spendView, type PrView } from './derive';
 import { goalRows, groupLines, needsGroups, notesGroups, type GroupLine } from './groups';
-import { memberRight, prRight } from './rows';
+import { footerLines, memberRight, prRight } from './rows';
 import { ago, fit, ROW_WIDTH } from './format';
 import type { Actions } from './actions';
+import { paseoNotes, paseoRow, type PaseoMonitor } from './paseo';
 
 export interface Sections {
   needs: boolean;
@@ -29,6 +30,11 @@ interface Props {
   /** A click on a goal row: opens the goal's dialog. */
   openGoal: (sessionID: string, id: string) => void;
   actions: Actions;
+  /** The Paseo dot: what it reads, and the reconnect a click on it starts (the plugin asks the user first). */
+  paseo: PaseoMonitor;
+  reconnect: (sessionID: string) => void;
+  /** A click on the session id in the footer: copies it. */
+  copyId: (sessionID: string) => void;
   sections: Sections;
   sessionID: string;
 }
@@ -141,6 +147,14 @@ export function SidebarContent(props: Props) {
     const current = team();
     return current && current.snapshot.ok ? { team: current, snapshot: current.snapshot.snapshot } : undefined;
   });
+  const linked = createMemo(() => team()?.team.id);
+  createEffect(() => {
+    if (!linked()) return;
+    onCleanup(props.paseo.watch(props.sessionID, untrack(team)!.team));
+  });
+  const link = createMemo(() => (props.version(), props.paseo.get(props.sessionID)));
+  const linkRow = createMemo(() => paseoRow(link().state, link().busy));
+  const linkNotes = createMemo(() => paseoNotes(link().state, link().busy, link().last));
   const rows = createMemo(() => (ok() ? memberRows(ok()!.snapshot, ok()!.team.now) : []));
   const prs = createMemo(() => (ok() ? prViews(ok()!.snapshot, ok()!.team.prs) : { open: [], done: 0 }));
   const needs = createMemo(() => (ok() ? needsYou(ok()!.snapshot, prs().open) : []));
@@ -169,6 +183,12 @@ export function SidebarContent(props: Props) {
   return (
     <Show when={team()}>
       <box flexDirection="column" gap={1}>
+        <box>
+          <Row context={context} glyph={linkRow().glyph} glyphTone={linkRow().tone} label={linkRow().label} right={linkRow().right} rightTone={linkRow().tone} onClick={() => props.reconnect(props.sessionID)} />
+          <For each={linkNotes()}>
+            {entry => <text fg={tone(context, entry.tone)} wrapMode="word" onMouseUp={() => props.reconnect(props.sessionID)}>{`  ${fit(entry.text, 240)}`}</text>}
+          </For>
+        </box>
         <Show when={note()}>
           <text fg={tone(context, 'muted')} wrapMode="none" truncate>{note()}</text>
         </Show>
@@ -265,8 +285,14 @@ export function SidebarFooter(props: Props) {
     return runHealth(snapshot, prViews(snapshot, current.prs).open, current.now);
   });
   return (
-    <Show when={line()}>
-      <text fg={tone(props.context, 'muted')} wrapMode="none" truncate>{line()}</text>
+    <Show when={team()}>
+      <box flexDirection="column">
+        <For each={footerLines(line(), props.sessionID)}>
+          {text => (
+            <text fg={tone(props.context, 'muted')} wrapMode="none" truncate onMouseUp={() => text === props.sessionID && props.copyId(props.sessionID)}>{text}</text>
+          )}
+        </For>
+      </box>
     </Show>
   );
 }
