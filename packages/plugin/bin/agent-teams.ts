@@ -16,6 +16,11 @@ import { mkdirSync } from 'node:fs';
 import { projectDir, safeMessage, slugify } from '../server/shared';
 import { runTemplates } from '../server/teams/command';
 import { startTeam, type OrchestratorProvider } from '../server/team/start';
+import { AOO_ACTIONS, type AooAction, runAoo } from '../server/aoo/command';
+import { alwaysOnEndRefusal, isAlwaysOn, shellArg } from '../server/team/alwaysOn';
+import { TeamStore } from '../server/team/store';
+import { createInterface } from 'node:readline/promises';
+import { teamsDir } from '../server/shared';
 import { ACTIONS, type AutostartAction, runAutostartCommand } from '../server/autostart/command';
 import { agentsDirOf, defaultBinDir, installAgent, onPath, removeAgent } from '../server/agent/install';
 import { describeResults, installSkills, removeSkills, SKILL_TARGETS, skillsDirOf, type SkillTarget } from '../server/skills/install';
@@ -23,7 +28,8 @@ import { describeResults, installSkills, removeSkills, SKILL_TARGETS, skillsDirO
 const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the session you are in becomes the orchestrator)
        agent-teams team attach [<team id>] [--session <ses_...>] [--recover] [--url <ws-url>] [--json]
        agent-teams team start [<template>] [--spawn] [options]
-       agent-teams team end [<team>] [--url <ws-url>] [--json]
+       agent-teams team end [<team>] [--yes] [--url <ws-url>] [--json]
+       agent-teams aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--json]
        agent-teams team migrate <team id> | --all [--dry-run] [--json]
        agent-teams skills install|remove [--for claude,opencode,codex|all] [--dir <skills folder>] [--copy] [--force] [--replace-iterm] [--dry-run]
        agent-teams agent install|remove [--dir <agents folder>] [--bin <folder>] [--no-bin] [--copy] [--force] [--dry-run]
@@ -44,7 +50,8 @@ start:  from an opencode session this is \`adopt\`. With --spawn (also implied b
         eval runs, Claude Code and Codex orchestrators, and sessions that cannot be adopted. With a template name, the orchestrator
         proposes it to the user.
 migrate: copies teams from ~/.local/state/agent-teams/teams (left untouched, read only) to ~/.agent-teams/teams.
-end:   every member retires under the same checks as retire_member (its worktree clean and pushed), what could not be closed
+end:   (an always-on orchestrator asks first: type y at the prompt, or pass --yes; without a terminal it refuses without --yes)
+       every member retires under the same checks as retire_member (its worktree clean and pushed), what could not be closed
        is listed with the reason (exit 1), and when everyone closed the team's workspace is archived. For a team whose
        orchestrator is your own session, the session is unbound and is a plain session again; the team's folder and history
        stay. Team: the name given, else --name, else the current directory's name.
@@ -63,6 +70,17 @@ agent: install (or remove) the \`orchestrator\` opencode agent as a link to this
   --bin <folder>        Where the \`agent-teams\` command goes (default: ~/.local/bin)
   --no-bin              Leave the command out
   --copy, --force and --dry-run work as for skills
+
+aoo:   always-on orchestrators: teams that run like daemons on this machine (G7). They watch and tell; they post nothing outside without
+        the user's yes and nothing is deleted.
+  list                  The always-on teams with their state, daily budget and id
+  status [<team>]       One team: state, budget, session, and what the inbox (~/.agent-teams/inbox.jsonl) holds since you last attached
+  attach [<team>]       Prints the inbox since you last attached, then runs \`opencode attach --session <its session>\` in this terminal;
+                        quitting the TUI leaves the orchestrator running
+  pause|resume [<team>] Pauses: not brought back by the watchdog, schedules stay off. resume undoes it
+  enable <team>         Marks an existing team with an approved charter always-on ($5/day unless --budget; the charter gets retire keep and external ask)
+  disable <team>        Takes the mark off
+  Without <team>, the only always-on team is meant.
 
 autostart: macOS only. install writes ~/Library/LaunchAgents/io.github.benjixd.agent-teams.paseo.plist and loads it (launchctl bootstrap), so
         at every login a small job makes sure the Paseo daemon and the opencode server are up, and, only if it had to start one of them,
@@ -95,6 +113,8 @@ Options:
   --task-file <path>    Same, from a file
   --prompt-file <path>  Use this file as the orchestrator's first prompt instead of asking the user to approve the template (unattended runs)
   --unattended          Nobody will say yes to the team: approve_team does not check with the user (the eval; never for real work)
+  --budget <dollars>    aoo enable: the daily budget (default 5)
+  --yes                 team end: the user's yes to ending an always-on orchestrator
   --json                Print the result as JSON
   -h, --help
 `;
@@ -105,7 +125,7 @@ async function main(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       dir: { type: 'string' }, project: { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' },
-      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, recover: { type: 'boolean' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, recover: { type: 'boolean' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, budget: { type: 'string' }, yes: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   const [group, action, template, ...extra] = positionals;
@@ -116,6 +136,14 @@ async function main(argv: string[]): Promise<number> {
     if (out) process.stdout.write(out);
     if (err) process.stderr.write(err);
     return code;
+  }
+  if (group === 'aoo' && (AOO_ACTIONS as readonly string[]).includes(action) && !extra.length && !values.help) {
+    const budget = values.budget === undefined ? undefined : Number(values.budget);
+    if (budget !== undefined && !(budget > 0)) {
+      process.stderr.write(`--budget takes a number of dollars above 0 (not "${values.budget}")\n`);
+      return 2;
+    }
+    return print(await runAoo(action as AooAction, { name: template, json: values.json, ...(budget !== undefined ? { budget } : {}) }, { env: process.env }), values.json);
   }
   if (group === 'templates' && action && !extra.length && !values.help) {
     const { code, out, err } = runTemplates(action, template, { to: values.to, force: values.force, templates: values.templates });
@@ -131,7 +159,7 @@ async function main(argv: string[]): Promise<number> {
   const url = values.url ?? process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws';
   const context = { env: process.env, cwd: process.cwd(), url, bundle: fileURLToPath(import.meta.url) };
   const teamName = values.name ?? values.project;
-  if (action === 'end') return endTeam(template ?? teamName ?? basename(resolve(values.dir ?? process.cwd())), url, values.json ?? false, context);
+  if (action === 'end') return endTeam(template ?? teamName ?? basename(resolve(values.dir ?? process.cwd())), url, values.json ?? false, context, values.yes ?? false);
   if (action === 'proceed') return (await runProceed({ team: template }, context)).code;
   if (action === 'unbind') return (await runUnbind({ team: template }, context)).code;
   if (action === 'migrate') return print(runMigrate({ team: template, all: values.all, dryRun: values['dry-run'] }, context), values.json);
@@ -198,6 +226,23 @@ async function main(argv: string[]): Promise<number> {
   }
 }
 
+/** Asks the user, on the terminal, whether to end an always-on orchestrator. Without a terminal there is nobody to ask: the answer is no. */
+async function confirmEnd(team: Parameters<typeof alwaysOnEndRefusal>[0]): Promise<boolean> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    process.stderr.write(alwaysOnEndRefusal(team) + '\n');
+    return false;
+  }
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await rl.question(`${team.name} is an always-on orchestrator (it runs for good and watches for you). End it and stop its watches? [y/N] `);
+    if (/^y(es)?$/i.test(answer.trim())) return true;
+    process.stderr.write(`Not ended. To stop it for now: agent-teams aoo pause ${shellArg(team.name)}\n`);
+    return false;
+  } finally {
+    rl.close();
+  }
+}
+
 /** Prints a step's result, as JSON when asked; returns its exit code. */
 function print(result: CliResult, json?: boolean): number {
   if (json && result.json !== undefined) process.stdout.write(JSON.stringify(result.json) + '\n');
@@ -248,8 +293,12 @@ function agent(action: 'install' | 'remove', values: { dir?: string; bin?: strin
 }
 
 /** Asks the plugin in the daemon to end the team, and prints what it closed and what stays (exit 1 when something stays). */
-async function endTeam(team: string, url: string, json: boolean, context: Parameters<typeof unbindAfterEnd>[1]): Promise<number> {
-  const outcome = await endTeamViaDaemon(team, url);
+async function endTeam(team: string, url: string, json: boolean, context: Parameters<typeof unbindAfterEnd>[1], yes: boolean): Promise<number> {
+  const store = new TeamStore(teamsDir(context.env));
+  const recorded = store.get(store.idOf(team));
+  const always = recorded !== undefined && isAlwaysOn(recorded);
+  if (always && !yes && !(await confirmEnd(recorded))) return 2;
+  const outcome = await endTeamViaDaemon(team, url, always ? { confirmAlwaysOn: true } : {});
   const unbound = outcome.kept.length ? undefined : await unbindAfterEnd(team, context).catch(error => `The orchestrator session could not be unbound (${safeMessage(error)}): run \`agent-teams team unbind\` later.`);
   process.stdout.write(json ? JSON.stringify({ ...outcome, ...(unbound ? { unbind: unbound } : {}) }) + '\n' : describeEnd(team, outcome) + (unbound ? unbound + '\n' : ''));
   return outcome.kept.length ? 1 : 0;

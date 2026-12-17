@@ -273,6 +273,24 @@ export interface ProjectGoalState {
   pauses?: number[];
 }
 
+/**
+ * Set on a team that runs like a daemon (an always-on orchestrator, G7): it belongs to the machine, not to a terminal, comes back by
+ * itself, and only watches and tells. Present: the team is always-on. The charter's `retire` is `keep` and `external` is `ask`
+ * (`markAlwaysOn` sets both when the team has a charter).
+ */
+export interface AlwaysOn {
+  /** The most it may spend in one day (USD). Default 5. */
+  dailyBudget: number;
+  /** When it was marked (ISO 8601). */
+  since: string;
+  /** Set while it is paused (`aoo pause`, or the budget guard): its watchdog does not bring it back and its schedules stay off. */
+  pausedAt?: string;
+  /** Who paused it: the user, or the budget guard. */
+  pausedBy?: 'user' | 'budget';
+  /** Why, in a few words. */
+  pauseReason?: string;
+}
+
 /** What the plugin keeps for one team. The id is the team's stable id (a UUID for an adopted team, else the slug of the team name), which also names the pane group; `name` is for display. */
 export interface Team {
   id: string;
@@ -285,6 +303,8 @@ export interface Team {
   orchestrator?: OrchestratorIdentity;
   /** The approved team, once the user approved a template. */
   charter?: Charter;
+  /** Present: an always-on orchestrator (see `AlwaysOn`). */
+  alwaysOn?: AlwaysOn;
   /** The project the team works on, once the orchestrator recorded it. */
   project?: Project;
   /** The id of the user's message that last confirmed a brief the plugin found unrelated (`launch_member` with `unrelated: true`): one yes confirms once. */

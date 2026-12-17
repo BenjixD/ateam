@@ -13,7 +13,7 @@ const END_ARCHIVE_DELAY_MS = 3_000;
 /** `agent-teams team end`: the CLI asks the plugin in the daemon, which holds the team's state, to end a team. */
 export const endTeamRpc = defineRpc({
   name: 'team.end',
-  input: z.object({ project: z.string().min(1) }),
+  input: z.object({ project: z.string().min(1), confirmAlwaysOn: z.boolean().optional().describe('The user said yes to ending an always-on orchestrator') }),
   output: z.object({
     closed: z.array(z.string()),
     kept: z.array(z.object({ label: z.string(), reason: z.string() })),
@@ -70,12 +70,12 @@ export function endTeamTool(store: TeamStore, retirer: Retirer, archiveDelayMs: 
     name: END_TOOL,
     title: 'End the team',
     description: 'Orchestrator only; only when the user asked to end the team. Retires every member under the same checks as retire_member (their open tasks are canceled), reports what could not be closed and why, and, when everyone closed, archives the team workspace, which closes your own session a few seconds later. If some members stay, nothing else is archived: fix what the answer lists and call it again.',
-    input: z.object({}),
-    execute: async (_input, context) => {
+    input: z.object({ confirmAlwaysOn: z.boolean().optional().describe('Only when this team is always-on and the user said yes to ending it') }),
+    execute: async ({ confirmAlwaysOn }, context) => {
       const team = await orchestratorCaller(identity, END_TOOL, context);
       if (failed(team)) return team;
       try {
-        const outcome = await retirer.endTeam(context.paseo, team.team.id, { archiveAfterMs: archiveDelayMs });
+        const outcome = await retirer.endTeam(context.paseo, team.team.id, { archiveAfterMs: archiveDelayMs, ...(confirmAlwaysOn ? { confirmAlwaysOn } : {}) });
         return { text: JSON.stringify(outcome) };
       } catch (error) {
         return { isError: true, text: (error as Error).message };
