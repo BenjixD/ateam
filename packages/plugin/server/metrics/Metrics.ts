@@ -64,6 +64,8 @@ export interface AgentUsage extends Usage {
   unattributed?: Usage;
   /** Turns of this agent that are in no figure because they had no stable key: the figures are a lower bound by at least this many turns. */
   unrecordedTurns?: number;
+  /** What those turns used, when it could be told: in none of the other figures, so the totals plus this are the whole. */
+  unrecordedTokens?: Tokens;
 }
 
 export interface TaskUsage extends Usage {
@@ -107,6 +109,11 @@ interface UnrecordedRecord {
   agent: string;
   provider: string;
   at: string;
+  /** The session totals read at its end: the next turn's baseline (absent: the next turn has none). */
+  session?: string;
+  totals?: Tokens;
+  /** What it used, when known. Kept apart: in no agent or task figure. */
+  tokens?: Tokens;
 }
 
 type Record_ = TurnRecord | BaselineRecord | UnrecordedRecord;
@@ -163,6 +170,9 @@ function fold(text: string): Folded {
     } else if (record?.k === 'unrecorded' && typeof record.label === 'string') {
       const mine = folded.agents.get(record.label) ?? { ...empty(), agentId: record.agent };
       mine.unrecordedTurns = (mine.unrecordedTurns ?? 0) + 1;
+      if (record.tokens) mine.unrecordedTokens = addTokens(mine.unrecordedTokens, record.tokens);
+      if (record.totals && record.session) folded.last.set(record.agent, { session: record.session, totals: record.totals });
+      else folded.last.delete(record.agent);
       folded.agents.set(record.label, mine);
     } else if (record?.k === 'turn' && typeof record.key === 'string' && Array.isArray(record.tasks) && !folded.keys.has(record.key)) {
       folded.keys.add(record.key);
@@ -280,7 +290,16 @@ export class Metrics {
         key ??= timeline.firstSeq === undefined ? undefined : `${agent.id}:seq${timeline.firstSeq}`;
         if (!key) {
           this.log(`metrics: a turn of ${label} has no turn id and no timeline entry to key it by: it is not recorded`);
-          this.append(teamId, { k: 'unrecorded', label, agent: agent.id, provider: agent.provider, at: new Date(endedAt).toISOString() });
+          // Its tokens are not charged to the next turn: the baseline moves to this turn's end (or goes, if it cannot be read).
+          const reading = await this.read(paseo, agent);
+          const last = this.folded(teamId).last.get(agent.id);
+          const record: UnrecordedRecord = { k: 'unrecorded', label, agent: agent.id, provider: agent.provider, at: new Date(endedAt).toISOString() };
+          if (reading.session && reading.totals) {
+            record.session = reading.session;
+            record.totals = reading.totals;
+            if (last && last.session === reading.session) record.tokens = tokensSince(reading.totals, last.totals);
+          }
+          this.append(teamId, record);
         } else if (!this.folded(teamId).keys.has(key)) {
           const reading = await this.read(paseo, agent);
           const last = this.folded(teamId).last.get(agent.id);
@@ -372,6 +391,7 @@ export class Metrics {
   }
 }
 
+const tokenTotal = (t: Tokens) => t.input + t.output + t.reasoning + t.cacheRead + t.cacheWrite;
 const compact = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(Math.round(n)));
 const duration = (ms: number) => (ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)}h` : ms >= 60_000 ? `${Math.round(ms / 60_000)}m` : `${Math.round(ms / 1000)}s`);
 const count = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
@@ -393,7 +413,7 @@ export function describeUsage(usage: Usage & { elapsedMs?: number }): string {
     parts.push('tokens not available');
   }
   const unrecorded = (usage as { unrecordedTurns?: number }).unrecordedTurns;
-  if (unrecorded) parts.push(`${plural(unrecorded, 'turn')} not recorded (no stable turn id): at least that much is missing`);
+  if (unrecorded) parts.push(`${plural(unrecorded, 'turn')} not recorded (no stable turn id): at least that much is missing${(usage as AgentUsage).unrecordedTokens ? `; they used ${compact(tokenTotal((usage as AgentUsage).unrecordedTokens!))} tokens, in no other figure` : ''}`);
   if (usage.gaps) parts.push(`missing tokens: ${gapsText(usage.gaps)}`);
   if (usage.sharedTurns) parts.push(`${plural(usage.sharedTurns, 'turn')} shared with other tasks: estimates`);
   return parts.join(' · ');

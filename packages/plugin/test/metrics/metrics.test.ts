@@ -402,6 +402,33 @@ describe('a turn without a turn id', () => {
     expect(readFileSync(journal(), 'utf8')).toContain('a-coder:seq1');
   });
 
+  test('an unrecorded turn moves the token baseline: its tokens go to \'unrecorded\', not to the next keyed task', async () => {
+    await metrics.turnStarted(h.paseo.api, agent('coder'));
+    await metrics.turnEnded(h.paseo.api, agent('coder'), 't0');
+    totals.ses_a = tokens(1200, 0, 0);
+    await metrics.turnStarted(h.paseo.api, agent('coder'));
+    await metrics.turnEnded(h.paseo.api, agent('coder'), null);
+    const id = send();
+    totals.ses_a = tokens(1300, 0, 0);
+    await turn('coder', 1000, () => { totals.ses_a = tokens(1300, 0, 0); finish(id); }, 't2');
+    expect(metrics.task('guess', id)).toMatchObject({ tokens: { input: 100 } });
+    expect(metrics.agent('guess', 'coder')).toMatchObject({ unrecordedTurns: 1, unrecordedTokens: { input: 200 }, tokens: { input: 100 } });
+    expect(describeUsage(metrics.agent('guess', 'coder')!)).toContain('they used 200 tokens, in no other figure');
+  });
+
+  test('an unrecorded turn whose end cannot be read drops the baseline: the next turn takes a fresh baseline at its start, never charged from a stale reading', async () => {
+    await turn('coder', 1000, () => { totals.ses_a = tokens(1100, 0, 0); }, 't1');
+    await metrics.turnStarted(h.paseo.api, agent('coder'));
+    totals.ses_a = undefined;
+    await metrics.turnEnded(h.paseo.api, agent('coder'), null);
+    totals.ses_a = tokens(1900, 0, 0);
+    await turn('coder', 1000, () => { totals.ses_a = tokens(2000, 0, 0); }, 't2');
+    const usage = metrics.agent('guess', 'coder')!;
+    expect(usage).toMatchObject({ unrecordedTurns: 1, tokens: { input: 200 } });
+    expect(usage.gaps).toBeUndefined();
+    expect(usage.unrecordedTokens).toBeUndefined();
+  });
+
   test('with no id and no timeline entry it is not guessed: an explicit unrecorded mark, a lower bound, and nothing is counted', async () => {
     const logs: string[] = [];
     const quiet = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: source, now: () => clock, log: m => logs.push(m) });
