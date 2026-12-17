@@ -1,0 +1,27 @@
+Spec G1 v2 (approved)
+Directive: "You are my PR reviewer orchestrator. Have at least two reviewers of two different models ie (sonnett 5.5 / anthropic, gpt-5.6 sol / openrouter)
+
+Have a external communicator, watching the slack channel #epsilon-platform-team for new PRs which people post.
+
+Start from messages from Dec 14, 2026. If I haven't reviewed it and approved it yet, periodically watch them (ie. once every hour) and review them if new or anything has changed.
+
+The general guidelines I think would make your reviews successful
+- summarize the PR and identify the goals for my sake
+- If you aren't able to identify the direction / long term goal, make mention of this to me and either I will help you fill in the context, or ask for context
+- comment directly on the PR only if both reviewers agree on a major issue
+- raise to me other concerns without commenting on the PR.
+- Every issue has a code so we can easily reference it
+- Categorize PRs as a matrix of (change, new) x  (contractual, core, behavioral, security, compliancy). You can tag each PR with more than one of these tuples (ie. a PR can be both (new, behavioral), (change, core))"
+Why: Benjamin keeps up with team PRs without reading each in full -> he approves or pushes back faster with fewer misses.
+Outcome: every open, unapproved PR from the channel has a current two-model review digest.
+Signal: reports/pr-ledger.md lists each PR with last reviewed SHA = current head SHA, plus a digest per PR.
+Criteria:
+C1 [human; user "summarize the PR and identify the goals for my sake"] each digest opens with summary and goals; how: read digest
+C2 [human; user "If you aren't able to identify the direction / long term goal, make mention of this to me"] unclear direction is flagged; how: read digest
+C3 [grader; user "Immediately post anything that both reviewers agree on as a major issue"] consensus major issues are posted to the PR right away; nothing else is posted without the user's ask; how: compare PR comments with both reviews
+C4 [grader; user "Every issue has a code so we can easily reference it"] every issue has a stable code; how: read digest
+C5 [grader; user "Categorize PRs as a matrix of (change, new) x  (contractual, core, behavioral, security, compliancy)"] each PR has >=1 tag tuple; how: read digest
+C6 [signal; user "periodically watch them (ie. once every hour)"] ledger refreshed hourly; re-review only on new/changed PRs; how: ledger timestamps vs head SHAs
+Not: no Slack posting; no approving/requesting changes on GitHub; no code edits.
+Horizon: ongoing. Review: outcome message.
+Assumed: issue codes are <repo>#<pr>-S<n>/G<n> per reviewer, C<n> for consensus; "approved" means Benjamin's GitHub review state is APPROVED.

@@ -62,7 +62,14 @@ const quotesIn = (text: string): string[] => (text.match(QUOTE) ?? []).map(unquo
 const trimEnd = (text: string): string => text.replace(/[\s.;,·|]+$/g, '').replace(/^[\s.;,·|:]+/, '').trim();
 const split = (text: string, separator: RegExp): string[] => text.split(separator).map(trimEnd).filter(Boolean);
 
-/** The lines of each `Spec G<n> v<m>` section: from its header to the next blank line, heading or spec header. */
+/** A label that comes after the directive: once the body has one, the directive is over and a blank line ends the section. */
+const AFTER_DIRECTIVE = /(?:^|[\s.;·|*-])\**(?:Why|Outcome|Signal|Criteria)\**(?:\s*\([^)\n]*\))?\s*:/i;
+
+/**
+ * The lines of each `Spec G<n> v<m>` section: from its header to the next heading or spec header, or to the first blank line after the
+ * directive. The directive is the user's own message, whole (docs/goals.md), so it may hold blank lines: until a `Why:`, `Outcome:`,
+ * `Signal:` or `Criteria` label has been read, a blank line does not end the section.
+ */
 export function specSections(text: string): Array<{ header: RegExpMatchArray; body: string }> {
   const lines = text.split(/\r?\n/);
   const out: Array<{ header: RegExpMatchArray; body: string }> = [];
@@ -70,15 +77,36 @@ export function specSections(text: string): Array<{ header: RegExpMatchArray; bo
     const header = lines[index]!.match(HEADER);
     if (!header) continue;
     const body = [lines[index]!.slice(header[0].length)];
-    while (index + 1 < lines.length && lines[index + 1]!.trim() !== '' && !/^\s*#{1,6}\s/.test(lines[index + 1]!) && !HEADER.test(lines[index + 1]!)) body.push(lines[++index]!);
+    for (;;) {
+      let next = index + 1;
+      if (next < lines.length && lines[next]!.trim() === '' && !AFTER_DIRECTIVE.test(body.join('\n'))) {
+        while (next < lines.length && lines[next]!.trim() === '') next++;
+      }
+      const line = lines[next];
+      if (line === undefined || line.trim() === '' || /^\s*#{1,6}\s/.test(line) || HEADER.test(line)) break;
+      while (index < next) body.push(lines[++index]!);
+    }
     out.push({ header, body: body.join('\n') });
   }
   return out;
 }
 
+/**
+ * `masked`, and a directive that holds a blank line blanked whole, up to the label that starts a later line: the directive is the user's message, which may hold blank
+ * lines and quotes inside quotes, so its quote marks cannot be paired; what follows the directive is read as before.
+ */
+function maskedDirective(body: string): string {
+  const start = body.search(/Directives?\s*:/i);
+  const end = body.search(/\n[ \t>*-]*\**(?:Why|Outcome|Signal|Criteria)\b/i);
+  if (start < 0 || end < start) return masked(body);
+  const from = start + body.slice(start).indexOf(':') + 1;
+  if (!/\n[ \t]*\n/.test(body.slice(from, end))) return masked(body);
+  return body.slice(0, from) + body.slice(from, end).replace(/[^\n]/g, '\u0001') + masked(body.slice(end));
+}
+
 /** The body cut at its labels (`Signal:`, `Criteria (at most 7):` ...), found outside quotes. */
 function fields(body: string): Map<string, string> {
-  const hidden = masked(body);
+  const hidden = maskedDirective(body);
   const found = [...hidden.matchAll(new RegExp(`(?:^|[\\s.;·|*-])\\**(${LABELS})\\**(?:\\s*\\([^)\\n]*\\))?\\s*:\\**`, 'gi'))];
   const out = new Map<string, string>();
   found.forEach((match, i) => {

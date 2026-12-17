@@ -202,6 +202,16 @@ describe('snapshot.json: what it holds', () => {
     expect(goals[2]).toMatchObject({ id: 'G3', title: 'Old clean-up of the panes, finished last week.', status: 'done', doneAt: '2026-12-16T10:00:00.000Z', criteria: [] });
   });
 
+  test('goals: the real spec of G6 (a directive of several messages, 7 criteria) gives its 7 criteria, version and state (C6)', async () => {
+    const team = h.team();
+    team.project!.goals[0] = { id: 'G6', text: 'G6: an agent-teams sidebar' };
+    team.project!.goalFiles = { G6: { spec: { text: readFileSync(join(__dirname, '../fixtures/specs/G6-sidebar-v6.txt'), 'utf8'), version: 6, updatedAt: '2026-12-17T08:00:00.000Z', log: [] }, questions: [] } };
+    h.store.save(team);
+    const g6 = (await build()).goals[0]!;
+    expect(g6).toMatchObject({ id: 'G6', specVersion: 6, specState: 'approved' });
+    expect(g6.criteria.map(c => `${c.id} ${c.kind}/${c.by}`)).toEqual(['C1 human/user', 'C2 human/user', 'C3 grader/approved', 'C4 grader/approved', 'C5 grader/approved', 'C6 human/user', 'C7 human/user']);
+  });
+
   test('the questions of a done goal do not wait on the user, and its budget is not the budget', async () => {
     const team = h.team();
     team.project!.goals[0].status = 'done';

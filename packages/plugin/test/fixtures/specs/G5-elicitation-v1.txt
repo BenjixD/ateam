@@ -1,0 +1,16 @@
+Spec G5 v1 (proposed)
+Directive: "Run a self-improving loop on building goal engineering. Build a process for guiding the user from directive to goal that is incremental, doesn't ask too many questions at once (is a good experience). Have this process bake into project context so that this can improve the agent and orchestrator's accuracy on what the user wants built.
+
+Build evals, implement concrete workflows, design the shared project context file structure, update skills and prompts as necessary - you have $100 worth of credits to run overnight on getting this behavior. If you end up spending more, then wrap up the on going work."
+Why: a guided, incremental directive-to-goal process -> the orchestrator and members know what the user actually wants -> built work matches intent with fewer corrections.
+Outcome: by morning, merged prompts/skills/workflows and a project-context structure, plus an eval showing elicitation accuracy improved across loop iterations, within $100.
+Signal: the eval report's intent-match score per iteration (baseline -> each iteration) and questions-per-turn, read at a glance in reports/G5-loop.md.
+Criteria:
+C1 [signal; user "Build evals"] an eval runs directive->goal elicitation against simulated users with a hidden intent (seeded from the user's own past requests plus synthetic cases) and scores intent-match, questions per turn and turns to an agreed goal; how: the eval command and its report.
+C2 [human; user "doesn't ask too many questions at once"] no turn asks more than 3 questions (draft number; the user earlier allowed up to 5), each with a proposed answer; how: eval transcripts metric.
+C3 [human; user "incremental"] elicitation spreads over turns while work starts on the draft; no turn blocks on an answer except a costly irreversible fork; how: eval transcripts.
+C4 [grader; user "bake into project context"] elicited goals, answers, corrections and lessons persist in a designed shared project-context file structure that later briefs and specs read; how: docs + PROJECT.md layout, and an eval case where a later directive benefits from earlier context.
+C5 [signal; draft] intent-match on held-out scenarios rises from the baseline across loop iterations; how: reports/G5-loop.md table.
+C6 [signal; user "you have $100 worth of credits"] recorded spend stays within $100; past it, ongoing work is wrapped up, no new iterations; how: reports/budget.md ledger.
+C7 [grader; user "update skills and prompts as necessary"] prompt/skill/workflow changes land as PRs approved by both reviewers; how: merged PRs.
+Not: no next-ask predictions shown to the user; no overnight question blocks work; nothing posted outside the team; no change to unrelated team behaviour (pane/metrics work stays its own PRs). Horizon: one-off overnight loop, then ongoing use. Review: PRs + a morning outcome report. Alternatives: (a) tune only prompts against the eval, no code; (b) a separate /goal-style command the user invokes explicitly. Questions: Q1 does the $100 cover the members' own model usage or only eval runs? (proposed: everything, measured where possible, estimated otherwise); Q2 merge overnight on two reviewer approvals without you? (proposed: yes); Q3 use your past requests as ground-truth intents for simulated users? (proposed: yes, plus synthetic cases).
