@@ -4,9 +4,10 @@
 // written to the new one with its next change; `agent-teams team migrate` moves the rest of its files.
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readRetire, renderProjectFile, renderTeamFile } from '../model';
+import { readRetire, renderTeamFile } from '../model';
 import type { Team } from '../model';
 import { legacyTeamsDir, slugify, teamsDir, writeFileAtomic } from '../shared';
+import { renderProject, writeProjectFiles } from './projectFiles';
 
 /** A charter member or start failure written before `agent` was renamed `provider`, and a member before `id` was renamed `label`. */
 type OldNames = { agent?: string; provider?: string; id?: string; label?: string };
@@ -66,6 +67,11 @@ export class TeamStore {
     return join(this.folder(id), 'PROJECT.md');
   }
 
+  /** The folder of PROJECT.md and the files beside it (goals/G<n>.md, project/memory.md). */
+  projectFolder(id: string): string {
+    return this.folder(id);
+  }
+
   private read(dir: string, id: string): Team | undefined {
     try {
       return upgrade(JSON.parse(readFileSync(join(dir, id, 'team.json'), 'utf8')) as Team);
@@ -106,7 +112,8 @@ export class TeamStore {
     mkdirSync(this.folder(team.id), { recursive: true });
     writeFileAtomic(join(this.folder(team.id), 'team.json'), JSON.stringify(team, null, 2) + '\n');
     writeFileAtomic(this.teamFilePath(team.id), renderTeamFile(team, this.teamFilePath(team.id)));
-    writeFileAtomic(this.projectFilePath(team.id), renderProjectFile(team));
+    writeFileAtomic(this.projectFilePath(team.id), renderProject(team));
+    writeProjectFiles(this.folder(team.id), team);
   }
 
   /** Changes a team in place and saves it; does nothing for an unknown team. */

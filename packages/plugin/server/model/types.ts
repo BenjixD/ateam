@@ -175,7 +175,7 @@ export interface ProjectItem {
  * The project behind a team's work (docs/glossary.md): its context, its goals and the outcomes it expects. One per team, kept in
  * team.json and rendered into PROJECT.md beside TEAM.md. The user and the orchestrator change it (`project_update`), without a yes.
  */
-export interface Project {
+export interface Project extends ProjectGoalState {
   /** The full context behind the work, and what was already done before the team. */
   context?: string;
   goals: ProjectItem[];
@@ -183,6 +183,84 @@ export interface Project {
   /** What changed and when, one line each. */
   changes?: string[];
   updatedAt?: string;
+}
+
+/** The few questions that are tacit or costly to get wrong, as a fixed vocabulary; anything else is `other`, identified by its text. */
+export const QUESTION_KEYS = ['loss-acceptable', 'who-are-users', 'goal-priority', 'merge-without-me', 'irreversible-fork', 'scale', 'other'] as const;
+export type QuestionKey = (typeof QUESTION_KEYS)[number];
+export type QuestionCost = 'high' | 'med' | 'low';
+export type QuestionStatus = 'open' | 'asked' | 'answered' | 'assumed' | 'dropped';
+
+/** One record of a goal's question queue (goals/G<n>.md). `qid` says which question it is: the key, or `other:<its text, normalised>`. */
+export interface GoalQuestion {
+  /** `Q1`, `Q2`, ... within the goal; stays when others close. */
+  id: string;
+  key: QuestionKey;
+  qid: string;
+  text: string;
+  proposed: string;
+  cost: QuestionCost;
+  /** The task or step that depends on the answer. */
+  needAt?: string;
+  status: QuestionStatus;
+  createdAt: string;
+  askedAt?: string;
+  /** The read counter (the turn clock) when it was marked asked. */
+  askedRead?: number;
+  closedAt?: string;
+  /** Closed by the plugin, not by the orchestrator: asked and not answered in two further reads. */
+  auto?: boolean;
+  answer?: string;
+  quote?: string;
+}
+
+/** A goal's current spec (the `Spec G<n> vN` format of docs/goals.md) and the one-line log of its versions. */
+export interface GoalSpec {
+  text: string;
+  version: number;
+  updatedAt: string;
+  log: string[];
+}
+
+/** What is kept per goal: the spec and the question queue. */
+export interface GoalFile {
+  spec?: GoalSpec;
+  questions: GoalQuestion[];
+}
+
+export type MemorySection = 'answers' | 'preferences' | 'lessons' | 'glossary';
+
+/** One line of project/memory.md. The user's own words (`quote`) back every answer, preference and lesson. */
+export interface MemoryEntry {
+  /** `A1`, `P1`, `L1`, `W1`. */
+  id: string;
+  section: MemorySection;
+  /** The answer, rule, lesson or term. */
+  text: string;
+  quote?: string;
+  goal?: string;
+  /** Answers: the question it answers (`key`, `qid`, and its text). */
+  key?: string;
+  qid?: string;
+  question?: string;
+  scope: 'goal' | 'project';
+  at: string;
+  /** The number of the latest goal when it was written or last carried: an answer unused for 5 goals leaves the always-read set. */
+  usedGoal: number;
+}
+
+export interface ProjectMemory {
+  entries: MemoryEntry[];
+}
+
+/** What is kept per project beyond the one-liners; absent in a project that never used goal specs or memory. */
+export interface ProjectGoalState {
+  goalFiles?: Record<string, GoalFile>;
+  memory?: ProjectMemory;
+  /** The turn clock: how many times the orchestrator read the project since the files began. */
+  reads?: number;
+  /** The reads at which questions were marked asked, one per call: the rolling cap counts them. */
+  pauses?: number[];
 }
 
 /** What the plugin keeps for one team. The id is the team's stable id (a UUID for an adopted team, else the slug of the team name), which also names the pane group; `name` is for display. */

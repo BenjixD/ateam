@@ -1,43 +1,112 @@
-// project_update: the orchestrator reads and changes the project behind the team's work (context, goals, outcomes; PROJECT.md).
+// project_update: the orchestrator reads and changes the project behind the team's work: its context, goals and outcomes (PROJECT.md),
+// each goal's spec and question queue (goals/G<n>.md) and what the user said that outlasts a goal (project/memory.md).
 // The user and the orchestrator may change it, so no yes is asked for (unlike the charter, amend_team).
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
-import { applyProjectUpdate, emptyProject, renderProjectFile } from '../model';
+import { AnswerKnown, applyProjectUpdate, emptyProject, goalFileOf, MEMORY_SECTIONS, QUESTION_KEYS, tickRead, touchEntry, usesFiles } from '../model';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { PROJECT_TOOL } from './prompt';
+import { renderProject, renderRead } from './projectFiles';
 import type { TeamStore } from './store';
+
+/** The context's advised size: the detail belongs in the goal specs and the memory, not in one blob that is resent whole. */
+export const CONTEXT_ADVISED = 3_000;
+
+const goalRef = z.string().min(1).describe('G1, G2, ... or "new" for the goal added in the same call');
+const scope = z.enum(['goal', 'project']);
+
+/** Every field the tool takes, for the rules' drift test (test/team/projectToolDrift.test.ts). */
+export const projectInput = z.object({
+  context: z.string().optional().describe('The whole context, replacing the old one; an empty string clears it'),
+  add: z.array(z.object({ kind: z.enum(['goal', 'outcome']), text: z.string().min(1).describe('One line') })).optional(),
+  change: z.array(z.object({ id: z.string().min(1).describe('G1, O2, ...'), text: z.string().min(1) })).optional(),
+  remove: z.array(z.string().min(1)).optional().describe('Ids of goals or outcomes to drop'),
+  goal: z.object({
+    id: goalRef,
+    spec: z.string().min(1).describe('The whole spec of the goal, at most 4,000 characters and 7 criteria'),
+    version: z.number().int().describe('One more than the spec has now (1 for the first)'),
+  }).optional(),
+  ask: z.array(z.object({
+    goal: goalRef,
+    key: z.enum(QUESTION_KEYS).describe('One of the fixed keys; "other" for anything else'),
+    text: z.string().min(1).describe('The question, in a sentence'),
+    proposed: z.string().min(1).describe('The answer you are assuming'),
+    cost: z.enum(['high', 'med', 'low']).describe('Rework if wrong times how hard it is to undo'),
+    needAt: z.string().optional().describe('The task or step that depends on the answer'),
+  })).optional(),
+  asked: z.array(z.object({ goal: goalRef, key: z.string().min(1).describe('The question\'s key, or its id (Q3) when a goal has several "other"') })).optional(),
+  close: z.array(z.object({
+    goal: goalRef,
+    key: z.string().min(1).describe('The question\'s key, or its id (Q3)'),
+    status: z.enum(['answered', 'assumed', 'dropped']),
+    answer: z.string().optional().describe('answered: the answer'),
+    quote: z.string().optional().describe('answered: the user\'s own words, verbatim'),
+    scope: scope.optional().describe('answered: only this goal, or the whole project (the default)'),
+  })).optional(),
+  note: z.array(z.object({
+    section: z.enum(MEMORY_SECTIONS as [string, ...string[]]),
+    text: z.string().min(1),
+    quote: z.string().optional().describe('The user\'s own words, verbatim; required except for the glossary'),
+    goal: z.string().optional(),
+    key: z.enum(QUESTION_KEYS).optional(),
+    scope,
+  })).optional(),
+  forget: z.array(z.object({ section: z.enum(MEMORY_SECTIONS as [string, ...string[]]), id: z.string().min(1).describe('A1, P1, L1, W1') })).optional(),
+  why: z.string().optional().describe('Why, in a few words: recorded with the change'),
+});
+
+export const projectDescription = [
+  'Orchestrator only. The project behind the team\'s work: PROJECT.md (its context, goals and the outcomes it expects), goals/G<n>.md (a goal\'s spec and question queue) and project/memory.md (what the user said that outlasts a goal). Record them from the user\'s request before launching members, and keep them current when the user changes them or the work shows they should change. No yes from the user is needed.',
+  'With no input it reads: PROJECT.md, then the preferences, the glossary, the answers still in scope and the goal files; it also counts as one turn, and a question asked and not closed after two further reads becomes assumed.',
+  '`context` replaces the context (empty clears it; about 3,000 characters is advised); `add` takes [{kind: goal|outcome, text}]; `change` takes [{id, text}] (G1, O2); `remove` takes ids.',
+  '`goal` takes {id, spec, version}: it replaces the goal\'s whole spec, and version must be one more than the spec has (a rejected call says the current version and the spec\'s hash).',
+  '`ask` queues questions [{goal, key, text, proposed, cost, needAt}]: key is one of the fixed keys (loss-acceptable, who-are-users, goal-priority, merge-without-me, irreversible-fork, scale) or other; a question the memory already answers is refused with the answer. `asked` marks queued questions as put to the user now [{goal, key}] (at most 3 per call). `close` ends a question [{goal, key, status: answered|assumed|dropped, answer, quote, scope}]; an answer needs the user\'s own words in quote and goes to the memory.',
+  '`note` appends to the memory [{section: answers|preferences|lessons|glossary, text, quote, goal, key, scope: goal|project}]; `forget` removes an entry [{section, id}]; `why` records the reason, in a few words. In `goal`, `ask`, `asked`, `close` and `note`, a goal is its id, or "new" for the goal added in the same call.',
+].join(' ');
 
 export function projectUpdateTool(store: TeamStore, identity: Identity = new Identity({ store }), now: () => Date = () => new Date()) {
   return defineAgentTool({
     name: PROJECT_TOOL,
     title: 'Update the project',
-    description: 'Orchestrator only. The project behind the team\'s work, in PROJECT.md: its context (the full background, and what was done before), its goals and the outcomes it expects. Record them from the user\'s request before launching members, and keep them current when the user changes them or the work shows they should change. With no input it only reads. context replaces the context (empty clears it); add takes [{kind: goal|outcome, text}]; change takes [{id, text}] (G1, O2); remove takes ids. No yes from the user is needed.',
-    input: z.object({
-      context: z.string().optional().describe('The whole context, replacing the old one; an empty string clears it'),
-      add: z.array(z.object({ kind: z.enum(['goal', 'outcome']), text: z.string().min(1).describe('One line') })).optional(),
-      change: z.array(z.object({ id: z.string().min(1).describe('G1, O2, ...'), text: z.string().min(1) })).optional(),
-      remove: z.array(z.string().min(1)).optional().describe('Ids of goals or outcomes to drop'),
-      why: z.string().optional().describe('Why, in a few words: recorded with the change'),
-    }),
+    description: projectDescription,
+    input: projectInput,
     execute: async (input, context) => {
       const caller = await orchestratorCaller(identity, PROJECT_TOOL, context);
       if (failed(caller)) return caller;
       const { team } = caller;
+      const at = now().toISOString();
+      const reading = ['context', 'add', 'change', 'remove', 'goal', 'ask', 'asked', 'close', 'note', 'forget'].every(field => (input as Record<string, unknown>)[field] === undefined);
       let did: string[] = [];
+      let assumed: string[] = [];
       let error: string | undefined;
+      let carried: AnswerKnown | undefined;
       const saved = store.update(team.id, current => {
         const copy = structuredClone(current.project ?? emptyProject());
         try {
-          did = applyProjectUpdate(copy, input, now().toISOString());
+          if (reading) assumed = tickRead(copy, at);
+          else did = applyProjectUpdate(copy, input as Parameters<typeof applyProjectUpdate>[1], at);
         } catch (thrown) {
           error = (thrown as Error).message;
+          if (thrown instanceof AnswerKnown) carried = thrown;
           return;
         }
-        if (did.length) current.project = copy;
+        if (did.length || assumed.length || (reading && usesFiles(copy))) current.project = copy;
       });
+      // An answer that was asked for again is carried: it counts as used (and stays in the always-read set).
+      if (carried) store.update(team.id, current => { if (current.project) touchEntry(current.project, (carried as AnswerKnown).entryId); });
       if (error) return { isError: true, text: `Not changed: ${error}` };
       if (!saved) return { isError: true, text: `Team ${team.name} is not recorded.` };
-      return { text: `${did.length ? `Project updated: ${did.join(', ')}. ` : ''}${store.projectFilePath(team.id)}:\n\n${renderProjectFile(saved)}` };
+      if (reading) {
+        return { text: `${assumed.length ? `Assumed since you last read it: ${assumed.join('; ')}.\n\n` : ''}${store.projectFilePath(team.id)}:\n\n${renderRead(saved)}` };
+      }
+      const project = saved.project!;
+      const queued = Object.keys(project.goalFiles ?? {}).flatMap(id => (goalFileOf(project, id)?.questions ?? []).filter(q => q.status === 'open' || q.status === 'asked').map(q => `${id} ${q.id} ${q.key} [${q.status === 'open' ? 'queued' : 'asked'}]`));
+      const long = input.context !== undefined && input.context.trim().length > CONTEXT_ADVISED
+        ? `The context is ${input.context.trim().length} characters; about ${CONTEXT_ADVISED} is advised. Keep the detail in the goal specs and the memory. `
+        : '';
+      return {
+        text: `${did.length ? `Project updated: ${did.join(', ')}. ` : ''}${long}${queued.length ? `Open questions: ${queued.join('; ')}. ` : ''}${store.projectFilePath(team.id)}:\n\n${renderProject(saved)}`,
+      };
     },
   });
 }
