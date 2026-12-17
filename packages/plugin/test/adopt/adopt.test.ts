@@ -35,6 +35,12 @@ class FakePaseo implements AdoptPaseo {
   reloadError?: string;
   /** The import makes the agent, then fails (a dropped connection). */
   importThenFail?: string;
+  /** The next import fails; later ones work. */
+  importErrorOnce?: string;
+  /** The metadata update fails. */
+  metadataError?: string;
+  /** The import makes a new agent instead of restoring the old one. */
+  importNewAgent = false;
   server = 'srv_1';
   next = 1;
   async serverId() { return this.server; }
@@ -48,7 +54,8 @@ class FakePaseo implements AdoptPaseo {
   async importSession(input: { sessionId: string; cwd: string; labels: Record<string, string> }) {
     this.calls.push('import');
     if (this.importError) throw new Error(this.importError);
-    const old = [...this.agents.values()].find(a => a.sessionId === input.sessionId);
+    if (this.importErrorOnce) { const message = this.importErrorOnce; this.importErrorOnce = undefined; throw new Error(message); }
+    const old = this.importNewAgent ? undefined : [...this.agents.values()].find(a => a.sessionId === input.sessionId);
     const agent: AgentInfo = { ...(old ?? { id: `ag_${this.next++}`, metadata: {} }), provider: ADOPT_PROVIDER, cwd: input.cwd, workspaceId: 'ws_1', status: 'idle', archived: false, sessionId: input.sessionId, labels: input.labels };
     this.agents.set(agent.id, agent);
     if (this.importThenFail) throw new Error(this.importThenFail);
@@ -57,7 +64,7 @@ class FakePaseo implements AdoptPaseo {
   /** Where each agent's timeline ends; grows when a test says the conversation went on. */
   seqs = new Map<string, number>();
   async timelineSeq(id: string) { return this.seqs.get(id) ?? 7; }
-  async setMetadata(id: string, patch: Record<string, unknown>) { this.calls.push('setMetadata'); const a = this.agents.get(id)!; a.metadata = { ...a.metadata, ...patch }; }
+  async setMetadata(id: string, patch: Record<string, unknown>) { this.calls.push('setMetadata'); if (this.metadataError) throw new Error(this.metadataError); const a = this.agents.get(id)!; a.metadata = { ...a.metadata, ...patch }; }
   async setWorkspaceMetadata() { this.calls.push('setWorkspaceMetadata'); }
   async reload(id: string) {
     this.calls.push(`reload ${id}`);
@@ -352,14 +359,67 @@ describe('attach', () => {
     expect(paseo.calls).toContain('reload ag_1');
   });
 
-  test('a closed agent whose reload fails is archived and restored by importing the session again', async () => {
+  const closedWithBrokenBridge = async () => {
     const paseo = new FakePaseo();
     await adopted(paseo);
     paseo.agents.get('ag_1')!.status = 'closed';
     paseo.reloadError = 'agent_refresh_failed: Cannot connect the Paseo tool bridge to OpenCode';
-    const out = await attachTeam({ ...deps(paseo, { directory: project }), scheduleActivation: () => { throw new Error('no'); }, timing: { sleep: async () => {}, pollMs: 1, timeoutMs: 50 } }, { sessionId: SES });
+    return paseo;
+  };
+  const recovering = (paseo: FakePaseo) => attachTeam({ ...deps(paseo, { directory: project }), scheduleActivation: () => { throw new Error('no'); }, timing: { sleep: async () => {}, pollMs: 1, timeoutMs: 50 } }, { sessionId: SES, recover: true });
+  const recordBefore = () => readFileSync(join(store.folder(ID), 'team.json'), 'utf8');
+
+  test('a closed agent whose reload fails is left alone unless the user asks for recovery', async () => {
+    const paseo = await closedWithBrokenBridge();
+    const before = recordBefore();
+    await expect(attachTeam(deps(paseo, { directory: project }), { sessionId: SES })).rejects.toThrow(/Nothing was changed.*attach --recover/s);
+    expect(paseo.calls.filter(c => /^(archive|import)/.test(c))).toEqual([]);
+    expect(paseo.agents.get('ag_1')!.archived).toBe(false);
+    expect(recordBefore()).toBe(before);
+  });
+
+  test('with --recover a closed agent whose reload fails is archived and restored by importing the session again', async () => {
+    const paseo = await closedWithBrokenBridge();
+    const out = await recovering(paseo);
     expect(out).toMatchObject({ action: 'restored', agentId: 'ag_1', ok: true });
     expect(paseo.calls.filter(c => /^(reload|archive|import)/.test(c))).toEqual(['reload ag_1', 'archive ag_1', 'import']);
+  });
+
+  test('recovery whose import fails puts the archived record back and leaves team.json as it was', async () => {
+    const paseo = await closedWithBrokenBridge();
+    const before = recordBefore();
+    paseo.importErrorOnce = 'import refused';
+    await expect(recovering(paseo)).rejects.toThrow(/reload failed.*restoring it failed too \(import refused\).*put back as it was/s);
+    expect(paseo.calls.filter(c => /^(archive|import)/.test(c))).toEqual(['archive ag_1', 'import', 'import']);
+    expect(paseo.agents.get('ag_1')!.archived).toBe(false);
+    expect(recordBefore()).toBe(before);
+  });
+
+  test('recovery that fails after the import, in the metadata, leaves team.json as it was and the agent restored', async () => {
+    const paseo = await closedWithBrokenBridge();
+    const before = recordBefore();
+    paseo.metadataError = 'metadata refused';
+    await expect(recovering(paseo)).rejects.toThrow(/metadata refused/);
+    expect(recordBefore()).toBe(before);
+    expect(paseo.agents.get('ag_1')!.archived).toBe(false);
+  });
+
+  test('an import that returns a different agent changes team.json only after that agent is set up', async () => {
+    const paseo = await closedWithBrokenBridge();
+    const before = recordBefore();
+    paseo.importNewAgent = true;
+    paseo.metadataError = 'metadata refused';
+    await expect(recovering(paseo)).rejects.toThrow(/metadata refused/);
+    expect(recordBefore()).toBe(before);
+    expect(teamOf(store, ID)!.orchestrator!.agentId).toBe('ag_1');
+  });
+
+  test('an import that returns a different agent, set up fully, becomes the orchestrator', async () => {
+    const paseo = await closedWithBrokenBridge();
+    paseo.importNewAgent = true;
+    const out = await recovering(paseo);
+    expect(out).toMatchObject({ action: 'imported', agentId: 'ag_2' });
+    expect(teamOf(store, ID)!.orchestrator!.agentId).toBe('ag_2');
   });
 
   test('a closed agent that cannot be reopened either way says why, with both reasons', async () => {
@@ -368,7 +428,7 @@ describe('attach', () => {
     paseo.agents.get('ag_1')!.status = 'closed';
     paseo.reloadError = 'bridge bind failed';
     paseo.importError = 'import refused';
-    await expect(attachTeam(deps(paseo, { directory: project }), { sessionId: SES })).rejects.toThrow(/ag_1 is closed.*reload failed \(bridge bind failed\).*restoring it failed too/s);
+    await expect(recovering(paseo)).rejects.toThrow(/ag_1 is closed.*reload failed \(bridge bind failed\).*restoring it failed too/s);
   });
 
   test('an archived agent is restored by importing it again, and the record is repaired', async () => {

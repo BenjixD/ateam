@@ -20,6 +20,11 @@ export interface AttachInput {
   sessionId?: string;
   /** A team id, when the session is not the one in team.json (a plain session attaching a team by id). */
   teamId?: string;
+  /**
+   * Allows the one destructive repair: a closed or errored orchestrator that Paseo cannot reload has its record archived and the
+   * session imported again. Never done on its own; the user asks for it (`attach --recover`).
+   */
+  recover?: boolean;
 }
 
 export interface AttachDeps {
@@ -72,11 +77,32 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
       } catch (error) {
         throw explainImportError(error as Error, sessionId);
       }
-      action = team.orchestrator!.agentId === restored.id ? 'restored' : 'imported';
-      current = writeTeam(deps, { teamId: team.id, request: requestOf(store, team, sessionId), agent: restored, serverId, boundarySeq: await paseo.timelineSeq(restored.id), previous: team });
+      // Everything that can fail comes before team.json changes: it names the new agent only once that agent is set up.
+      const boundarySeq = await paseo.timelineSeq(restored.id);
       await paseo.setMetadata(restored.id, adoptMetadata(team.id));
       if (restored.workspaceId) await paseo.setWorkspaceMetadata(restored.workspaceId, { team: { project: team.id } });
+      current = writeTeam(deps, { teamId: team.id, request: requestOf(store, team, sessionId), agent: restored, serverId, boundarySeq, previous: team });
+      action = team.orchestrator!.agentId === restored.id ? 'restored' : 'imported';
       return restored;
+    };
+
+    // Archive, then import again, which binds the session from scratch. If that fails the team is put back as it was: the archived
+    // record is imported again (the same operation), and team.json is rewritten from the copy taken before.
+    const recover = async (old: AgentInfo, reloadError: unknown): Promise<AgentInfo> => {
+      const before = structuredClone(team);
+      try {
+        await paseo.archive(old.id);
+        return await restore({ ...old, archived: true });
+      } catch (restoreError) {
+        store.save(before);
+        let rollback = 'its record was put back as it was';
+        try {
+          await paseo.importSession({ sessionId, cwd: session.directory, labels: adoptLabels(team.id) });
+        } catch (importError) {
+          rollback = `it could not be put back either (${safeMessage(importError)}); run \`agent-teams team attach\` again to restore the archived record`;
+        }
+        throw new Error(`the orchestrator ${old.id} is ${old.status} and could not be reopened: reload failed (${safeMessage(reloadError)}); restoring it failed too (${safeMessage(restoreError)}); ${rollback}. If the bridge cannot bind, the opencode server may still hold an old Paseo tool definition: see "Recovery" in the README.`);
+      }
     };
 
     if (!agent || agent.archived) {
@@ -89,18 +115,15 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
         action = 'reloaded';
         reopened = await waitIdle(paseo, agent.id, deps.timing);
       } else if (agent.status === 'closed' || agent.status === 'error') {
-        // Nothing is running in it, so nothing is interrupted and nothing is waited for: reopen it now. If Paseo cannot reload it
-        // (the bridge could not bind), archive the record and import the session again, which binds it from scratch.
+        // Nothing is running in it, so nothing is interrupted and nothing is waited for: reopen it now.
         try {
           await paseo.reload(agent.id);
           action = 'reloaded';
         } catch (reloadError) {
-          try {
-            await paseo.archive(agent.id);
-            agent = await restore({ ...agent, archived: true });
-          } catch (restoreError) {
-            throw new Error(`the orchestrator ${agent.id} is ${agent.status} and could not be reopened: reload failed (${safeMessage(reloadError)}); restoring it failed too (${safeMessage(restoreError)}). If the bridge cannot bind, the opencode server may still hold an old Paseo tool definition: see "Recovery" in the README.`);
+          if (!input.recover) {
+            throw new Error(`the orchestrator ${agent.id} is ${agent.status} and Paseo could not reload it (${safeMessage(reloadError)}). Nothing was changed. If the bridge could not bind, the opencode server may still hold an old Paseo tool definition: see "Recovery" in the README. To archive the record and import the session again, run \`agent-teams team attach --recover\`.`);
           }
+          agent = await recover(agent, reloadError);
         }
         reopened = await waitIdle(paseo, agent.id, { ...deps.timing, timeoutMs: deps.timing?.timeoutMs ?? REOPEN_WAIT_MS });
       } else {

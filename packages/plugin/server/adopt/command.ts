@@ -136,14 +136,14 @@ export async function runAdopt(args: AdoptArgs, ctx: CommandContext): Promise<Cl
   }
 }
 
-export async function runAttach(args: { team?: string; session?: string }, ctx: CommandContext): Promise<CliResult> {
+export async function runAttach(args: { team?: string; session?: string; recover?: boolean }, ctx: CommandContext): Promise<CliResult> {
   const sessionId = sessionOf(args.session, ctx.env);
   if (!sessionId && !args.team) return { code: 2, err: `${NO_SESSION}\n` };
   try {
     const outcome = await attachTeam({
       readSession, connect: () => connectPaseo(ctx.url), store: adoptStore(ctx.env),
       scheduleActivation: (teamId, options) => spawnActivation(ctx, teamId, options),
-    }, { sessionId: args.team ? undefined : sessionId, teamId: args.team });
+    }, { sessionId: args.team ? undefined : sessionId, teamId: args.team, recover: args.recover });
     return { code: outcome.ok ? 0 : 1, out: describeAttach(outcome), json: outcome };
   } catch (error) {
     return { code: 1, err: `${safeMessage(error)}\n` };

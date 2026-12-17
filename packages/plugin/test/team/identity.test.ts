@@ -72,6 +72,37 @@ describe('the resolver', () => {
     expect(await identity.resolve(paseo.api, agentOf('agent-coder', 'coder', 'Big change'))).toBeUndefined();
   });
 
+  describe('a member whose metadata carries the team name', () => {
+    const other = (id: string, name: string, serverId = 'srv_1'): Team => adopted({
+      id, name, orchestrator: { ...ORCH, sessionId: `ses_${id}`, agentId: `agent-${id}` },
+      members: [{ label: 'coder', serverId, agentId: 'agent-coder', provider: 'claude', addedAt: 'now' }],
+    });
+
+    test('is found only on the team of exactly that name, not on another team that lists the same agent and label', async () => {
+      store.save(other('uuid-0', 'Aaa older team'));
+      expect(await identity.resolve(paseo.api, agentOf('agent-coder', 'coder', 'Big change'))).toMatchObject({ team: { id: 'uuid-1' } });
+      expect(await identity.resolve(paseo.api, agentOf('agent-coder', 'coder', 'Aaa older team'))).toMatchObject({ team: { id: 'uuid-0' } });
+    });
+
+    test('a project that names no team gives nothing, even though the agent and label are on some team', async () => {
+      expect(await identity.resolve(paseo.api, agentOf('agent-coder', 'coder', 'Another name'))).toBeUndefined();
+    });
+
+    test('two teams of that name that both list the agent and label are ambiguous: nobody', async () => {
+      store.save(other('uuid-2', 'Big change'));
+      expect(await identity.resolve(paseo.api, agentOf('agent-coder', 'coder', 'Big change'))).toBeUndefined();
+      store.update('uuid-2', team => { team.endedAt = 'now'; });
+      expect(await identity.resolve(paseo.api, agentOf('agent-coder', 'coder', 'Big change'))).toMatchObject({ team: { id: 'uuid-1' } });
+    });
+
+    test('a roster entry on another server does not match, and one on this server beside it still does', async () => {
+      store.save(other('uuid-3', 'Remote team', 'srv_other'));
+      expect(await identity.resolve(paseo.api, agentOf('agent-coder', 'coder', 'Remote team'))).toBeUndefined();
+      store.save(other('uuid-4', 'Big change', 'srv_other'));
+      expect(await identity.resolve(paseo.api, agentOf('agent-coder', 'coder', 'Big change'))).toMatchObject({ team: { id: 'uuid-1' } });
+    });
+  });
+
   test('a roster entry labelled orchestrator on an adopted team is nobody', async () => {
     store.update('uuid-1', team => { team.members.push({ label: 'orchestrator', serverId: 'srv_1', agentId: 'evil', provider: 'opencode', addedAt: 'now' }); });
     expect(await identity.resolve(paseo.api, agentOf('evil', 'orchestrator'))).toBeUndefined();
