@@ -3,7 +3,7 @@
 // `pane list` shows it. Used after an unarchive (resume), after a reload that healed a dead agent, and by the sweep that runs once
 // when the plugin starts and meets its first Paseo client.
 import type { PaseoApi } from '@getpaseo/client';
-import { charterMemberOf, isRemote, type RosterMember, type Team } from '../model';
+import { charterMemberOf, isAdopted, isRemote, type RosterMember, type Team } from '../model';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { teamMetaValue } from './meta';
 import { isOpencode } from './providers';
@@ -40,9 +40,9 @@ export class Panes {
     this.now = deps.now ?? Date.now;
   }
 
-  /** Whether this member gets a pane at all: a local opencode member, and the setting says yes. */
+  /** Whether this member gets a pane at all: a local opencode member (the orchestrator only of a spawned team: an adopted one is the user's own session), and the setting says yes. */
   private async wanted(team: Team, entry: RosterMember): Promise<boolean> {
-    if (entry.label === ORCHESTRATOR_LABEL || isRemote(team, entry) || !isOpencode(entry.provider)) return false;
+    if ((entry.label === ORCHESTRATOR_LABEL && isAdopted(team)) || isRemote(team, entry) || !isOpencode(entry.provider)) return false;
     return (await (this.deps.openPanes?.() ?? true)) !== false;
   }
 
@@ -79,7 +79,7 @@ export class Panes {
     const label = entry.label;
     const meta = { teamId: team.id, label };
     if (!(await this.wanted(team, entry))) {
-      if (!isRemote(team, entry) && label !== ORCHESTRATOR_LABEL) await paseo.agents.ref(entry.agentId).setMetadata({ team: teamMetaValue(meta) });
+      if (!isRemote(team, entry) && !(label === ORCHESTRATOR_LABEL && isAdopted(team))) await paseo.agents.ref(entry.agentId).setMetadata({ team: teamMetaValue(meta) });
       return undefined;
     }
     const recorded = this.deps.store.get(team.id)?.members.find(m => m.label === label)?.paneSessionId ?? entry.paneSessionId;
@@ -88,7 +88,7 @@ export class Panes {
       if (!live || live.has(recorded)) return { paneId: recorded, opened: false };
     }
     await paseo.agents.ref(entry.agentId).setMetadata({ team: teamMetaValue(meta) });
-    const paneId = await this.deps.windows.open(paseo, { agentId: entry.agentId, group: team.id, title: label, cwd: await this.directoryOf(paseo, team, entry, options.cwd) });
+    const paneId = await this.deps.windows.open(paseo, { agentId: entry.agentId, group: team.id, title: label, cwd: await this.directoryOf(paseo, team, entry, options.cwd), ...(label === ORCHESTRATOR_LABEL ? { spawn: true } : {}) });
     if (!paneId) return undefined;
     this.deps.store.update(team.id, current => {
       const onRoster = current.members.find(m => m.label === label);

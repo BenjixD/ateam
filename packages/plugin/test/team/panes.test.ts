@@ -30,6 +30,8 @@ beforeEach(() => {
   h.paseo.addAgent('a-orchestrator');
   h.paseo.addAgent('a-coder').cwd = '/agent/cwd';
   h.paseo.addAgent('a-reviewer');
+  // adopted by default (the usual team); the spawned-orchestrator tests take the adoption away
+  h.store.update('guess', team => { team.orchestrator = { sessionId: 'ses_user', agentId: 'a-orchestrator', serverId: 'srv_1', adoptedAt: 'now' }; });
   live = new Set();
   opened = [];
   setting = true;
@@ -83,7 +85,7 @@ describe('ensure', () => {
     expect(opened[0].cwd).toBe('/wt/again');
   });
 
-  test('no pane for a non-opencode member, a remote one, the orchestrator, or when the setting says no', async () => {
+  test('no pane for a non-opencode member, a remote one, an adopted orchestrator, or when the setting says no', async () => {
     h.store.update('guess', team => {
       team.members.find(m => m.label === 'coder')!.provider = 'claude';
       team.members.find(m => m.label === 'reviewer')!.serverId = 'srv_remote';
@@ -144,6 +146,35 @@ describe('the sweep when the plugin starts', () => {
     expect(await panes.sweepOnce(h.paseo.api)).toEqual([]);
     clock += 61_000;
     expect((await panes.sweepOnce(h.paseo.api)).sort()).toEqual(['guess/coder', 'guess/reviewer']);
+  });
+});
+
+describe('the orchestrator', () => {
+  const spawned = () => h.store.update('guess', team => { delete team.orchestrator; });
+  const orchestrator = () => h.store.get('guess')!.members.find(m => m.label === 'orchestrator')!;
+
+  test('the sweep restores the pane of a spawned orchestrator (no adoption record), opened with spawn', async () => {
+    spawned();
+    h.store.update('guess', team => { team.members.find(m => m.label === 'orchestrator')!.paneSessionId = 'pane-gone'; });
+    live = new Set();
+    expect(await panes.sweepOnce(h.paseo.api)).toEqual(['guess/orchestrator', 'guess/coder', 'guess/reviewer']);
+    const opening = opened.find(o => o.title === 'orchestrator') as { spawn?: boolean } | undefined;
+    expect(opening?.spawn).toBe(true);
+    expect(opened.filter(o => (o as { spawn?: boolean }).spawn)).toHaveLength(1);
+    expect(orchestrator().paneSessionId).toMatch(/^pane-/);
+  });
+
+  test('the sweep opens no pane for an adopted orchestrator, the user\'s own session, and still restores the workers', async () => {
+    expect(await panes.sweepOnce(h.paseo.api)).toEqual(['guess/coder', 'guess/reviewer']);
+    expect(opened.some(o => o.title === 'orchestrator')).toBe(false);
+    expect(orchestrator().paneSessionId).toBeUndefined();
+  });
+
+  test('a spawned orchestrator whose pane is still there keeps it', async () => {
+    spawned();
+    h.store.update('guess', team => { team.members.find(m => m.label === 'orchestrator')!.paneSessionId = 'pane-live'; });
+    live = new Set(['pane-live']);
+    expect(await panes.ensure(h.paseo.api, h.team(), orchestrator())).toEqual({ paneId: 'pane-live', opened: false });
   });
 });
 
