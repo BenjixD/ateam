@@ -1,5 +1,5 @@
 /**
- * Who has to look at which task. A task change that the other side must act on is recorded here for that member, and
+ * Task updates, per member: who has to look at which task. A task change that the other side must act on is recorded here for that member, and
  * stays "unread" until the member reads the task (task_get, task_list, task_wait) or is told about it in a prompt.
  * `agent.turn.after` points a member at what it still has unread, so a change is never lost, and reading, not being
  * pointed at, clears it.
@@ -8,7 +8,7 @@
  * finds them with task_list.
  */
 
-interface MailItem {
+interface UpdateItem {
   /** Order of changes in the team: the item is unread while this is above `readSeq`. */
   changedSeq: number;
   readSeq: number;
@@ -16,7 +16,7 @@ interface MailItem {
   pushes: number;
 }
 
-export interface UnreadItem extends MailItem {
+export interface UnreadItem extends UpdateItem {
   taskId: string;
 }
 
@@ -28,19 +28,19 @@ function idList(taskIds: string[]): string {
 }
 
 /** The one line that tells a member what needs it: unread tasks (ids only) and tasks it stopped on while they are still open. */
-export function mailText(unreadIds: string[], openIds: string[] = []): string {
+export function updatesText(unreadIds: string[], openIds: string[] = []): string {
   const parts: string[] = [];
   if (unreadIds.length) parts.push(`${unreadIds.length} ${unreadIds.length === 1 ? 'task needs' : 'tasks need'} you (${idList(unreadIds)}): task_list`);
   if (openIds.length) parts.push(`${idList(openIds)} ${openIds.length === 1 ? 'is' : 'are'} open and you stopped: task_update ${openIds.length === 1 ? 'it' : 'each'}`);
   return `[agent-teams] ${parts.join('; ')}`;
 }
 
-export class MailBox {
+export class UpdateBox {
   private seq = 0;
   /** team -> label -> taskId -> item */
-  private readonly items = new Map<string, Map<string, Map<string, MailItem>>>();
+  private readonly items = new Map<string, Map<string, Map<string, UpdateItem>>>();
 
-  private mine(teamId: string, label: string): Map<string, MailItem> {
+  private mine(teamId: string, label: string): Map<string, UpdateItem> {
     let team = this.items.get(teamId);
     if (!team) this.items.set(teamId, (team = new Map()));
     let mine = team.get(label);

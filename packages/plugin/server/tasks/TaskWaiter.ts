@@ -42,7 +42,7 @@ export class TaskWaiter {
   async wait(caller: Caller, args: Args, signal?: AbortSignal) {
     const result = await this.waitFrom(caller, args, signal);
     const position = typeof result.cursor === 'string' ? decodeCursor(result.cursor) : undefined;
-    // Only a wait on everything the caller watches moves its place: one on named tasks passes news about the others.
+    // Only a wait on everything the caller watches moves its place: one on named tasks passes updates to the others.
     const named = Array.isArray(args.taskIds) && args.taskIds.length > 0;
     if (position !== undefined && !named) this.deps.cursors?.set(caller.team.id, caller.label, position);
     return result;
@@ -67,7 +67,7 @@ export class TaskWaiter {
     let seen = start;
     const truncatedFlag = truncated ? { truncated: true } : {};
 
-    // A named task that is already settled is news on the first call without a cursor.
+    // A named task that is already settled is an update on the first call without a cursor.
     const alreadySettled = given === undefined && watch.named
       ? [...watch.named].map(id => store.get(teamId, id)).filter(exists).filter(settled)
       : [];
@@ -133,7 +133,7 @@ export class TaskWaiter {
       if (update.by === watch.caller.label) continue;
       const relevant = watch.named ? watch.named.has(update.taskId) : this.watchesByDefault(watch, update.from, update.to);
       if (!relevant) continue;
-      // The orchestrator's default watch is outcomes: a worker moving to `working` (without a message) is not news, and
+      // The orchestrator's default watch is outcomes: a worker moving to `working` (without a message) is not an update, and
       // does not end its wait. Tasks to it, and tasks it names, always are.
       if (!watch.named && watch.caller.label === ORCHESTRATOR_LABEL && update.to !== watch.caller.label && !update.summary
         && (update.status.state === 'TASK_STATE_WORKING' || update.status.state === 'TASK_STATE_SUBMITTED')) continue;
@@ -154,7 +154,7 @@ export class TaskWaiter {
     return ids.length ? { pending: ids } : {};
   }
 
-  /** Without a cursor, a wait starts after the caller's own latest change (or from now), so news that came in since is not missed. */
+  /** Without a cursor, a wait starts after the caller's own latest change (or from now), so updates that came in since is not missed. */
   private baseline(teamId: string, label: string): number {
     const all = this.deps.store.events(teamId).entries();
     for (let i = all.length - 1; i >= 0; i--) {

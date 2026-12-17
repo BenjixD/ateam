@@ -1,6 +1,6 @@
 /**
  * What the plugin knows about each agent's turns, from `agent.turn.before` and `agent.turn.after` and from its own
- * task_wait calls: whether it is running, whether it is blocked in task_wait (and so gets news in the tool result),
+ * task_wait calls: whether it is running, whether it is blocked in task_wait (and so gets task updates in the tool result),
  * and whether the next turn it starts is one the plugin asked for. All keyed by agent id.
  */
 export class Presence {

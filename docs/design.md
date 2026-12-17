@@ -125,7 +125,7 @@ Keep the A2A data model: Task, states, messages, artifacts, Agent Cards. Change 
 | Caller from the calling pane or a member token | `execute`'s `agent`, resolved to a label through `metadata.team` and the team's roster. A tool has no `from` argument |
 | Assignee told by typing into its pane, or by opencode's API | `paseo.agents.ref(id)` → send a prompt with `{ activeTurnBehavior: "queue", sourceAgentId }` (S4: without `queue` each send interrupts the running turn). The prompt carries the whole task text and the `task_update` hint. Queued messages arrive in order, but opencode and Codex answer several in one turn, so nothing assumes one reply per message: the assignee reports through `task_update`. The eval counts such answers as `mergedReplies` |
 | Waiting: `task_wait`, Stop hook, pane monitor | `task_wait` (default 50 s, max 60) with a cursor over `events.jsonl`; `agent.turn.after` instead of the Stop hook and pane monitor (below) |
-| Agent Card per member, on disk | `agent_card` tool (orchestrator): built from the charter member and the roster entry, same shape. Mail (the unread-news pointer) is in memory and lost on a plugin restart |
+| Agent Card per member, on disk | `agent_card` tool (orchestrator): built from the charter member and the roster entry, same shape. Unread task updates (`UpdateBox`) is in memory and lost on a plugin restart |
 | Remote agents over A2A HTTP with expiring tokens | Paseo agents on other machines: section 6.5. Agents outside Paseo that speak A2A: **deferred** (decision D3) |
 
 Data. A task file `tasks/<id>.json` in the team's folder (`~/.agent-teams/teams/<id>/`; before 6.7 `~/.local/state/agent-teams/teams/<team>/`, still read) is a plain A2A task. The plugin's own fields (`from`, `to` labels, `fromRef` / `toRef` = `{serverId, agentId}`, `createdAt`) are under `metadata["https://github.com/BenjixD/agent-teams/a2a/extensions/team/v1"]` instead of iterm-mcp's `itermMeta`. `events.jsonl` (`task.updated`, cursor `{v:2, s}`) and `a2a-log.md` sit beside them; the eval's grader reads these as the task log.
@@ -136,7 +136,7 @@ Links. A member may `task_send` only to the orchestrator and to its links in the
 
 Notices (replace the Stop hook and the pane monitor), all queued sends:
 - When the assignee sets input-required, auth-required, completed, failed or rejected, the sender is told (and the assignee when the sender cancels). A sender inside `task_wait` gets it in the tool result; a running sender gets it at its `agent.turn.after`; an idle sender at once.
-- `agent.turn.after` also points a member at unread mail and reminds it once about open tasks that were already open before the turn.
+- `agent.turn.after` also points a member at unread task updates and reminds it once about open tasks that were already open before the turn.
 - A turn nobody asked for on a worker (the user typed into its pane) is noted for the orchestrator as "The user is steering <label>"; a launch's first turn is not.
 
 ### 6.3 Permissions and external posting
@@ -396,7 +396,7 @@ From the file list; not every file has been read, so treat the last column as a 
 | `mcp/` (2.0k) | **Stays, slimmed** | Keep the `io`, `panes`, `sessions` handlers; drop `agents`, `projects`, `orchestratorPane`, `workerGuard`, task and token tools; rewrite `instructions.ts` |
 | `agents/` (2.1k) | **Replaced by Paseo** | `AgentLauncher`, `commandLine`, `opencodeApi`, `opencodeCaller`, `ModelSwitcher`, `BriefWatcher`, `agentSessions`. `brief.ts` and `approval.ts` move, rewritten |
 | `a2a/` (2.8k) | **Mostly replaced** | HTTP server, JSON-RPC, SSE, daemon, client, keychain go unless A2A agents outside Paseo come back (D3), or remote members use option c (6.5). `stopHook*` → `agent.turn.after` |
-| `tasks/` (2.0k) | **Moves** | `TaskService`, `TaskStore`, `TaskWaiter`, `MailBox`, `views`. `WorkerMonitor`, `paneTasks` → Paseo status and hooks |
+| `tasks/` (2.0k) | **Moves** | `TaskService`, `TaskStore`, `TaskWaiter`, `UpdateBox`, `views`. `WorkerMonitor`, `paneTasks` → Paseo status and hooks |
 | `projects/` (1.3k) | **Moves** | `Member.sessionId` becomes `serverId` + `agentId` plus an optional `paneSessionId` (6.6) |
 | `teams/` (0.6k) | **Moves as is** | Pure code |
 | `worktrees/` (0.6k) | **Moves, smaller (built, phase 5)** | `prepare` → Paseo worktrees (`server/worktrees/prepare.ts` names and creates them); retire checks, cleanup and `history` stay |

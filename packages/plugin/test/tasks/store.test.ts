@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { TaskStore } from '../../server/tasks/TaskStore';
-import { MailBox, mailText } from '../../server/tasks/MailBox';
+import { UpdateBox, updatesText } from '../../server/tasks/UpdateBox';
 import { decodeCursor, encodeCursor } from '../../server/tasks/EventLog';
 
 let root: string;
@@ -73,21 +73,21 @@ describe('cursors', () => {
   });
 });
 
-describe('MailBox', () => {
+describe('UpdateBox', () => {
   test('a change is unread until read; a new change makes it unread again', () => {
-    const mail = new MailBox();
-    mail.notify('t', 'a', 'T-1');
-    expect(mail.unread('t', 'a').map(i => i.taskId)).toEqual(['T-1']);
-    mail.markRead('t', 'a', ['T-1']);
-    expect(mail.unread('t', 'a')).toEqual([]);
-    mail.notify('t', 'a', 'T-1');
-    expect(mail.unread('t', 'a')).toHaveLength(1);
-    expect(mail.unread('t', 'b')).toEqual([]);
+    const updates = new UpdateBox();
+    updates.notify('t', 'a', 'T-1');
+    expect(updates.unread('t', 'a').map(i => i.taskId)).toEqual(['T-1']);
+    updates.markRead('t', 'a', ['T-1']);
+    expect(updates.unread('t', 'a')).toEqual([]);
+    updates.notify('t', 'a', 'T-1');
+    expect(updates.unread('t', 'a')).toHaveLength(1);
+    expect(updates.unread('t', 'b')).toEqual([]);
   });
 
-  test('mailText names the tasks, shortening long lists', () => {
-    expect(mailText(['T-1'])).toBe('[agent-teams] 1 task needs you (T-1): task_list');
-    expect(mailText(['T-1', 'T-2', 'T-3', 'T-4', 'T-5', 'T-6'])).toContain('T-1, T-2, T-3, T-4, T-5 +1 more');
-    expect(mailText([], ['T-2'])).toContain('T-2 is open and you stopped');
+  test('updatesText names the tasks, shortening long lists', () => {
+    expect(updatesText(['T-1'])).toBe('[agent-teams] 1 task needs you (T-1): task_list');
+    expect(updatesText(['T-1', 'T-2', 'T-3', 'T-4', 'T-5', 'T-6'])).toContain('T-1, T-2, T-3, T-4, T-5 +1 more');
+    expect(updatesText([], ['T-2'])).toContain('T-2 is open and you stopped');
   });
 });

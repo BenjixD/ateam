@@ -1,12 +1,12 @@
 // What the plugin keeps so that a wake survives a restart of the daemon: which tasks the orchestrator (the user's own session) has
-// not read yet, and when it was last woken. Only changes (a task news item, a read, a wake) write it, so nothing is written, and
+// not read yet, and when it was last woken. Only changes (a task updates item, a read, a wake) write it, so nothing is written, and
 // nothing is waited for, while the team is quiet.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from '../shared';
 
 interface Wake {
-  /** Tasks with news for the orchestrator that it has neither read nor been told about. */
+  /** Tasks with updates for the orchestrator that it has neither read nor been told about. */
   pending: string[];
   /** When the orchestrator was last sent a wake prompt (ms since the epoch). */
   lastWakeAt?: number;
