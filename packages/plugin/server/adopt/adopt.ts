@@ -166,7 +166,7 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
 const pick = <K extends string>(value: string | undefined, key: K): Partial<Record<K, string>> => (value?.trim() ? ({ [key]: value } as Record<K, string>) : {});
 
 /** team.json for the adopted session: a new team, or the old record of the same session made current. */
-export function writeTeam(deps: Pick<AdoptDeps, 'store' | 'now'>, args: { teamId: string; request: AdoptRequest; agent: AgentInfo; serverId: string; boundarySeq: number; previous?: AdoptedTeam; title?: string; onBuilt?: (team: AdoptedTeam) => void }): AdoptedTeam {
+export function writeTeam(deps: Pick<AdoptDeps, 'store' | 'now'>, args: { teamId: string; request: AdoptRequest; agent: AgentInfo; serverId: string; boundarySeq: number; previous?: AdoptedTeam; title?: string; onBuilt?: (built: { preimage: AdoptedTeam; wrote: AdoptedTeam }) => void }): AdoptedTeam {
   const at = (deps.now?.() ?? new Date()).toISOString();
   const { teamId, request, agent, serverId, previous } = args;
   const same = previous?.orchestrator?.sessionId === request.sessionId && previous.orchestrator.agentId === agent.id;
@@ -186,7 +186,8 @@ export function writeTeam(deps: Pick<AdoptDeps, 'store' | 'now'>, args: { teamId
       orchestrator: { sessionId: request.sessionId, agentId: agent.id, serverId, adoptedAt: same ? previous.orchestrator!.adoptedAt : at, boundarySeq: same && previous.orchestrator!.boundarySeq !== undefined ? previous.orchestrator!.boundarySeq : args.boundarySeq },
     };
     delete team.endedAt;
-    args.onBuilt?.(structuredClone(team));
+    // The record the builder read under the lock, and the one it made: a rollback restores the first, where the second is still there.
+    if (from) args.onBuilt?.({ preimage: structuredClone(from), wrote: structuredClone(team) });
     return team;
   }) as AdoptedTeam;
 }
