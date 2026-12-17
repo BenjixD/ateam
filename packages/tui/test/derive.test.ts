@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isStuck, memberRows, memberSummary, needsYou, prView, prViews, runHealth, spendView, type GhPr } from '../src/derive';
+import { isStuck, memberRows, memberSummary, needsYou, prView, prViews, recordsView, runHealth, spendView, type GhPr } from '../src/derive';
 import { ROW_WIDTH } from '../src/format';
 import { memberRight, needLine, prRight } from '../src/rows';
 import { member, NOW, snapshot } from './fixtures';
@@ -68,10 +68,10 @@ describe('spend and footer', () => {
     expect(spendView(snapshot({ cost: cost(12) }))).toMatchObject({ text: '$12.0', level: 'ok' });
     expect(spendView(snapshot({ cost: { members: [] } }))).toBeUndefined();
   });
-  it('is one short line: running, stuck, PRs, spend', () => {
+  it('is one short line: needs you, running, stuck, PRs, spend', () => {
     const s = snapshot();
     const line = runHealth(s, prViews(s, {}).open, NOW);
-    expect(line).toBe('▶1 · ⚠1 · 2 PR · $82.4/$100');
+    expect(line).toBe('!1 ▶1 ⚠1 ⎇2 $82.4/$100');
     expect(line.length).toBeLessThanOrEqual(ROW_WIDTH);
   });
   it('says how old the data is once it is old', () => {
@@ -95,5 +95,26 @@ describe('row text fits 36 columns', () => {
   it('names the member only when the text does not', () => {
     expect(needLine({ member: 'coder-1', text: 'coder-1 asks' })).toBe('coder-1 asks');
     expect(needLine({ member: 'coder-1', text: 'asks' })).toBe('coder-1: asks');
+  });
+});
+
+describe('team notes are not Needs you (C7 of the Needs you fix)', () => {
+  const records = { decisions: [{ id: 'D4', text: 'the stricter review wins', at: 'x' }], followUps: [{ id: 'F9', text: 'restart each server', at: 'x' }, { id: 'F13', text: 'run the tally', at: 'x' }] };
+  const empty = { permissions: [], decisions: [], questions: [], followUps: [] };
+  it('never lists a decision or follow-up under Needs you, whatever the poll says', () => {
+    const s = snapshot({ needsYou: empty, teamRecords: records });
+    expect(needsYou(s, [])).toEqual([]);
+    const { open } = prViews(s, { 'https://github.com/o/r/pull/46': gh() });
+    expect(needsYou(s, open).map(n => n.text)).toEqual(['#46 ready to merge']);
+    expect(needsYou(s, open).map(n => n.text).join(' ')).not.toMatch(/stricter|restart|tally/);
+  });
+  it('counts them apart, as "Team notes"', () => {
+    expect(recordsView(snapshot({ needsYou: empty, teamRecords: records }))).toMatchObject({ total: 3, summary: '1 dec, 2 f/u' });
+    expect(recordsView(snapshot())).toBeUndefined();
+  });
+  it('keeps the footer alert count to Needs you items only', () => {
+    const s = snapshot({ needsYou: empty, teamRecords: records });
+    expect(runHealth(s, [], NOW)).toBe('▶1 ⚠1 ⎇0 $82.4/$100');
+    expect(runHealth(snapshot(), [], NOW)).toMatch(/^!1 /);
   });
 });

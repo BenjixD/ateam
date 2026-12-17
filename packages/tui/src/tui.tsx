@@ -9,7 +9,7 @@ import { SidebarContent, SidebarFooter, type Sections } from './view';
 
 const sectionsOf = (options: Readonly<Record<string, any>>): Sections => {
   const off = Array.isArray(options.hide) ? new Set<string>(options.hide) : new Set<string>();
-  return { needs: !off.has('needs'), members: !off.has('members'), prs: !off.has('prs'), spend: !off.has('spend'), footer: !off.has('footer') };
+  return { needs: !off.has('needs'), members: !off.has('members'), prs: !off.has('prs'), spend: !off.has('spend'), notes: !off.has('notes'), footer: !off.has('footer') };
 };
 
 const minutes = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value * 60_000 : DEFAULT_GH_INTERVAL_MS);

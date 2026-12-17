@@ -24,6 +24,7 @@ export function rawSnapshot(overrides: Record<string, unknown> = {}): Record<str
       { url: 'https://github.com/o/r/pull/47', repo: 'o/r', number: 47, member: 'coder-1', source: 'artifact' },
     ],
     needsYou: { permissions: [{ member: 'coder-1', text: 'coder-1 asks to run rm' }], decisions: [], questions: [], followUps: [] },
+    teamRecords: { decisions: [], followUps: [] },
     goals: [],
     mergeOrder: [],
     cost: { members: [], totalUsd: 82.4, budget: { usd: 100, goal: 'G1' } },

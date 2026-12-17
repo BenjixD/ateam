@@ -15,10 +15,15 @@ describe('parseSnapshot', () => {
     expect(s.spend).toEqual({ total: 82.4, cap: 100 });
   });
 
-  it('lists permissions and the goals\' questions, and counts the decisions and follow-ups', () => {
+  it('lists what waits on the user as needs, and keeps the team\'s own records apart', () => {
     const decision = { id: 'D1', text: 'pick', at: 'x' };
-    const s = snapshot({ needsYou: { permissions: [{ text: 'rm' }], decisions: [decision, { ...decision, id: 'D2' }], questions: [{ goal: 'G1', id: 'Q1', text: 'which?', proposed: 'a', cost: 'low', status: 'open' }], followUps: [{ id: 'F1', text: 'x', at: 'x' }] } });
-    expect(s.needsYou.map(n => [n.kind, n.text])).toEqual([['permission', 'rm'], ['question', 'G1 Q1: which? (proposed: a)'], ['decision', '2 open decisions'], ['follow-up', '1 open follow-up']]);
+    const s = snapshot({
+      needsYou: { permissions: [{ text: 'rm' }], decisions: [decision], questions: [{ goal: 'G1', id: 'Q1', text: 'which?', proposed: 'a', cost: 'low', status: 'open' }], followUps: [{ id: 'F1', text: 'merge it', for: 'user', at: 'x' }] },
+      teamRecords: { decisions: [{ ...decision, id: 'D2' }, { ...decision, id: 'D3' }], followUps: [{ id: 'F2', text: 'x', at: 'x' }] },
+    });
+    expect(s.needsYou.map(n => [n.kind, n.text])).toEqual([['permission', 'rm'], ['question', 'G1 Q1: which? (proposed: a)'], ['decision', 'D1: pick'], ['follow-up', 'F1: merge it']]);
+    expect(s.records.decisions.map(d => d.id)).toEqual(['D2', 'D3']);
+    expect(s.records.followUps.map(d => d.id)).toEqual(['F2']);
   });
 
   it('keeps only active members, and has no spend when nothing was measured', () => {
