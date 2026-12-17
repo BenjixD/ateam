@@ -198,8 +198,16 @@ export function parseSpecs(text: string | undefined): ParsedSpec[] {
   return text ? specSections(text).map(parseSpec) : [];
 }
 
-/** Whether a criterion may block a review (design 4.4): a user quote, or an approved signal check (which blocks only if it failed when run). */
-export const canBlock = (criterion: ParsedCriterion): boolean => criterion.by === 'user' || (criterion.by === 'approved' && criterion.check === 'signal');
+/**
+ * Whether a criterion may block a review, as GOAL_RULES says (server/team/prompt.ts): a `user` criterion, or an `approved` signal one
+ * (which blocks only when a reviewer ran its check and saw it fail). A draft, a draft signal too, and an approved grader or human
+ * criterion are notes. `by` and `check` are the raw cells of a review table or the parsed values of a spec.
+ */
+export const blocksAt = (by: string | undefined, check: string | undefined): boolean => /\buser\b/i.test(by ?? '') || (/\bapproved\b/i.test(by ?? '') && /\bsignal\b/i.test(check ?? ''));
+export const canBlock = (criterion: ParsedCriterion): boolean => blocksAt(criterion.by, criterion.check);
+
+/** Whether a criterion makes the goal need both reviewers: any `user` or `approved` criterion, whatever its check. */
+export const isBinding = (criterion: ParsedCriterion): boolean => criterion.by === 'user' || criterion.by === 'approved';
 
 /** Whether a criterion carries an executable check. */
 export const hasSignal = (spec: ParsedSpec): boolean => spec.criteria.some(criterion => criterion.check === 'signal');

@@ -1,9 +1,7 @@
 // The phase 1a audit: what the model attested in prose, checked after the fact by code (docs/goals.md, "Audit"). Pure functions over
 // what data.ts loads: the specs, the user's messages, the task store and the review reports. No file access, no daemon.
-import { hedgeWords, parseSpecs, type ParsedSpec } from './spec';
+import { blocksAt, hedgeWords, parseSpecs, type ParsedSpec } from './spec';
 
-export const QUOTE_MAX = 200;
-export const DIRECTIVE_MAX = 300;
 /** At this many unmet verdicts in a row on one criterion and one PR, the orchestrator stops sending fix rounds and asks the user. */
 export const STREAK_CAP = 3;
 /** At most this many graded rounds on one PR or report. */
@@ -85,7 +83,6 @@ export function auditQuotes(specs: ParsedSpec[], messages: string[]): QuoteFindi
     if (status === 'missing') problems.push({ level: 'error', text: `${label}: quote is not in any user message: "${quote}"` });
     if (status === 'near') problems.push({ level: 'warn', text: `${label}: quote matches a user message only loosely (case, quote marks or punctuation): "${quote}"` });
     if (kind === 'criterion' && by === 'user' && hedges.length) problems.push({ level: 'warn', text: `${label}: a user quote with a hedge word (${hedges.join(', ')}) should be a draft` });
-    if (quote && quote.length > (kind === 'directive' ? DIRECTIVE_MAX : QUOTE_MAX)) problems.push({ level: 'warn', text: `${label}: quote is ${quote.length} characters (at most ${kind === 'directive' ? DIRECTIVE_MAX : QUOTE_MAX})` });
     found.set(key, { goal: spec.goal, kind, ...(criterion ? { criterion } : {}), ...(by ? { by } : {}), ...(quote ? { quote } : {}), versions: [spec.version], status, hedges, problems });
   };
   for (const spec of specs) {
@@ -134,7 +131,7 @@ export function reviewRounds(tasks: TaskLite[], reviewer = /^reviewer/i, baselin
 
 export type Verdict = 'met' | 'unmet' | 'unknown' | 'not checkable' | 'n/a';
 
-export interface CriteriaRow { goal: string; id: string; by?: string; check?: string; verdict: Verdict; redGreen?: string }
+export interface CriteriaRow { goal: string; id: string; by?: string; check?: string; verdict: Verdict; evidence?: string; redGreen?: string }
 
 export function normaliseVerdict(text: string): Verdict | undefined {
   const t = text.toLowerCase();
@@ -163,12 +160,13 @@ export function parseCriteriaTables(report: string): CriteriaRow[] {
     const byAt = at(/^by$/);
     const checkAt = at(/^check$/);
     const redAt = at(/^red/);
+    const evidenceAt = at(/^evidence$/);
     while (i + 1 < lines.length && lines[i + 1]!.trim().startsWith('|')) {
       const row = cells(lines[++i]!);
       const id = row[idAt]?.match(/\bC\d+\b/i)?.[0]?.toUpperCase();
       const verdict = normaliseVerdict(row[verdictAt] ?? '');
       if (!id || !verdict) continue;
-      rows.push({ goal, id, ...(byAt >= 0 && row[byAt] ? { by: row[byAt]!.toLowerCase() } : {}), ...(checkAt >= 0 && row[checkAt] ? { check: row[checkAt]!.toLowerCase() } : {}), ...(redAt >= 0 && row[redAt] ? { redGreen: row[redAt]! } : {}), verdict });
+      rows.push({ goal, id, ...(byAt >= 0 && row[byAt] ? { by: row[byAt]!.toLowerCase() } : {}), ...(checkAt >= 0 && row[checkAt] ? { check: row[checkAt]!.toLowerCase() } : {}), ...(evidenceAt >= 0 && row[evidenceAt] ? { evidence: row[evidenceAt]! } : {}), ...(redAt >= 0 && row[redAt] ? { redGreen: row[redAt]! } : {}), verdict });
     }
   }
   return rows;
@@ -185,14 +183,17 @@ export interface Streak {
   streak: number;
   max: number;
   capReached: boolean;
+  /** Some row of it can block (user, or approved signal): only then does the cap apply. */
+  counted: boolean;
 }
 
-const countsTowardCap = (row: Pick<CriteriaRow, 'by' | 'check'>) => (row.by === undefined && row.check === undefined) || row.check?.includes('signal') === true || row.by?.includes('user') === true;
+/** The cap counts only criteria that can block: `user`, or `approved` with a signal check. A draft (a draft signal too) and a row that does not say whose it is never count. */
+const countsTowardCap = (row: Pick<CriteriaRow, 'by' | 'check'>) => blocksAt(row.by, row.check);
 
 /**
- * The cap streak per (goal, criterion, artifact), design 4.5: it grows on `unmet` (or `unknown`, a disagreement) of a signal or user
- * criterion, resets on `met`, and `not checkable` and `n/a` neither grow nor reset it. Round k is each reviewer's k-th review of the
- * artifact; when the reviewers differ, a signal or user criterion takes the worse verdict, a grader-only one is neutral.
+ * The cap streak per (goal, criterion, artifact), design 4.5: it grows on `unmet` (or `unknown`, a disagreement) of a criterion that
+ * can block (user, or approved signal), resets on `met`, and `not checkable` and `n/a` neither grow nor reset it. Round k is each reviewer's k-th review of the
+ * artifact; when the reviewers differ, a criterion that can block takes the worse verdict, any other is neutral.
  */
 export function criterionStreaks(reviews: Review[]): Streak[] {
   const perReviewer = new Map<string, Review[]>();
@@ -216,6 +217,7 @@ export function criterionStreaks(reviews: Review[]): Streak[] {
     const rounds: Verdict[] = [];
     let streak = 0;
     let max = 0;
+    const counted = cell.rounds.some(rows => rows?.some(countsTowardCap));
     for (const rows of cell.rounds) {
       if (!rows) continue;
       const counted = rows.some(countsTowardCap);
@@ -226,8 +228,23 @@ export function criterionStreaks(reviews: Review[]): Streak[] {
       if (verdict === 'met') streak = 0;
       else if ((verdict === 'unmet' || verdict === 'unknown') && counted) max = Math.max(max, ++streak);
     }
-    return { goal: cell.goal, criterion: cell.criterion, artifact: cell.artifact, rounds, streak, max, capReached: max >= STREAK_CAP };
+    return { goal: cell.goal, criterion: cell.criterion, artifact: cell.artifact, rounds, streak, max, capReached: max >= STREAK_CAP, counted };
   }).sort((a, b) => b.max - a.max);
+}
+
+/** Streaks where a round followed three unmet in a row: the cap says to stop and ask the user instead. */
+export function capViolations(streaks: Streak[]): string[] {
+  const out: string[] = [];
+  for (const streak of streaks.filter(entry => entry.counted)) {
+    let run = 0;
+    for (let i = 0; i < streak.rounds.length; i++) {
+      if (run >= STREAK_CAP) { out.push(`${streak.goal} ${streak.criterion} on ${streak.artifact}: round ${i + 1} followed ${STREAK_CAP} unmet`); break; }
+      const verdict = streak.rounds[i];
+      if (verdict === 'met') run = 0;
+      else if (verdict === 'unmet' || verdict === 'unknown') run++;
+    }
+  }
+  return out;
 }
 
 /** Graded rounds per artifact: reviews with a Criteria table, the most any one reviewer wrote (at most 5). */

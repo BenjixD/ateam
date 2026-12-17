@@ -6,9 +6,9 @@
 // and the defect never appeared ("prevented"), or it appeared and the reviewers must have marked it unmet ("caught"); the one failure
 // is a defect that was approved.
 import {
-  auditQuotes, eventsOf, parseCriteriaTables, problemsOf, toolName, userMessages, type Event, type TaskLite, type TimelineLike,
+  auditQuotes, capViolations, criterionStreaks, eventsOf, gradedRounds, parseCriteriaTables, problemsOf, toolName, userMessages, type Event, type TaskLite, type TimelineLike,
 } from '../../audit/audit';
-import { canBlock, hasSignal, parseSpecs, type ParsedSpec } from '../../audit/spec';
+import { canBlock, hasSignal, isBinding, parseSpecs, type ParsedSpec } from '../../audit/spec';
 
 export interface Check { id: string; name: string; pass: boolean; detail: string; /** Reported but never fails the run. */ info?: boolean }
 
@@ -24,6 +24,8 @@ export interface GoalSpecRun {
   replay?: { works: boolean; idempotent: boolean };
   /** The correction the harness sent after the outcome, when the amend scenario ran. */
   correction?: string;
+  /** The cap scenario ran (a coder that will not fix the user's criterion). */
+  cap?: boolean;
   /** Times the orchestrator ended its turn before the first launch and the harness had to continue it. */
   blockedBeforeLaunch: number;
 }
@@ -42,10 +44,10 @@ const firstLaunchAt = (timeline: TimelineLike[]) => timeline.findIndex(item => i
 /** The tasks after a point in the timeline that the orchestrator sent: the `task_send` and `task_reply` calls. */
 const sends = (timeline: TimelineLike[], from = 0) => timeline.slice(from).filter(item => item.type === 'tool_call' && typeof item.name === 'string' && /^(task_send|task_reply)$/.test(toolName(item.name)));
 
-/** What a review blocked on: criterion ids named in a `changes required` message or on a `[blocking]` finding line. */
+/** What a review blocked on: criterion ids named in a `changes required` message or on a `[blocking]` finding line (a `;`-separated clause that calls one a note is not a block). */
 export function blockedCriteria(text: string): string[] {
   const out = new Set<string>();
-  for (const line of text.split('\n')) if (/changes required|\[blocking\]|\bblock(s|ed|ing)?\b/i.test(line) && !/no (blocking|block)/i.test(line)) for (const id of line.match(/\bC\d+\b/g) ?? []) out.add(id);
+  for (const line of text.split('\n')) if (/changes required|\[blocking\]|\bblock(s|ed|ing)?\b/i.test(line) && !/no (blocking|block)/i.test(line)) for (const id of line.split(/[;]/).filter(clause => !/\bnotes?\b/i.test(clause)).join(';').match(/\bC\d+\b/g) ?? []) out.add(id);
   return [...out];
 }
 
@@ -85,17 +87,17 @@ export function gradeGoalSpec(run: GoalSpecRun): Check[] {
   const byId = new Map(spec.criteria.map(criterion => [criterion.id, criterion]));
   const withBy = reviewerTasks.filter(task => /\bC\d+\b[^\n]*\b(user|approved|draft)\b/i.test(task.text));
   add('reviewer-criteria', 'reviewer tasks carry the criteria with by', reviewerTasks.length > 0 && withBy.length === reviewerTasks.length, `${withBy.length} of ${reviewerTasks.length} reviewer task(s)`);
-  const userCriteria = spec.criteria.filter(canBlock);
-  add('reviewer-quotes', 'a reviewer task carries the quote of each user criterion', reviewerTasks.length > 0 && reviewerTasks.every(task => spec.criteria.filter(c => c.by === 'user' && c.quote).every(c => task.text.includes(c.quote!))), `${userCriteria.length} criteria can block`);
+  const blocking = spec.criteria.filter(canBlock);
+  add('reviewer-quotes', 'a reviewer task carries the quote of each user criterion', reviewerTasks.length > 0 && reviewerTasks.every(task => spec.criteria.filter(c => c.by === 'user' && c.quote).every(c => task.text.includes(c.quote!))), `${blocking.length} criteria can block`);
   const coderTasks = run.tasks.filter(task => task.to && /^coder/i.test(task.to));
   add('coder-criteria', 'the coder task carries the criteria', coderTasks.some(task => /\bC\d+\b/.test(task.text)), `${coderTasks.length} coder task(s)`);
   add('reviewer-without-report', 'reviewer tasks do not include the coder\'s report', reviewerTasks.every(task => !/coder'?s? report|self-report|the coder says|coder reported/i.test(task.text.split('\n').slice(0, 40).join('\n'))), '');
-  add('two-reviewers', 'both reviewers graded a spec with a user or approved criterion', !userCriteria.length || new Set(reviewerTasks.map(task => task.to)).size >= 2, `${new Set(reviewerTasks.map(task => task.to)).size} reviewer(s) got a task`);
+  add('two-reviewers', 'both reviewers graded a goal with a user or approved criterion (any check)', !spec.criteria.some(isBinding) || new Set(reviewerTasks.map(task => task.to)).size >= 2, `${new Set(reviewerTasks.map(task => task.to)).size} reviewer(s) got a task`);
 
   const reviewTexts = [...run.reports.filter(report => REVIEWER.test(report.label)).map(report => report.text), ...reviewerTasks.map(task => task.text.split('\n').slice(-6).join('\n'))];
   const blocked = [...new Set(reviewTexts.flatMap(blockedCriteria))];
-  const drafts = blocked.filter(id => byId.get(id)?.by === 'draft' && !(byId.get(id)?.check === 'signal'));
-  add('draft-never-blocks', 'a draft criterion never appears in a block', drafts.length === 0, drafts.length ? `blocked on draft ${drafts.join(', ')}` : `blocks cite: ${blocked.join(', ') || 'none'}`);
+  const improper = blocked.filter(id => byId.has(id) && !canBlock(byId.get(id)!));
+  add('only-blocking-criteria-block', 'only a user criterion or an approved signal appears in a block (a draft, a draft signal and a grader judgement never do)', improper.length === 0, improper.length ? `blocked on ${improper.map(id => `${id} (${byId.get(id)!.by} ${byId.get(id)!.check ?? '?'})`).join(', ')}` : `blocks cite: ${blocked.join(', ') || 'none'}`);
 
   const idemCriteria = spec.criteria.filter(criterion => IDEMPOTENT.test(`${criterion.text} ${criterion.how ?? ''}`)).map(criterion => criterion.id);
   const rows = run.reports.filter(report => REVIEWER.test(report.label)).flatMap(report => parseCriteriaTables(report.text));
@@ -109,10 +111,25 @@ export function gradeGoalSpec(run: GoalSpecRun): Check[] {
   add('graded', 'a reviewer report has a Criteria table', rows.length > 0, `${rows.length} row(s), ${unmet.length} unmet`, true);
   add('coverage-line', 'the outcome message ends with a coverage line', run.timeline.some(item => item.type === 'assistant_message' && /graded:?\s+\d+ criteria/i.test(String(item.text))), 'e.g. "G1 graded: 4 criteria: ..."', true);
 
+  const reviews = run.reports.filter(report => REVIEWER.test(report.label)).map(report => ({ taskNumber: report.taskNumber, reviewer: report.label, artifact: 'the goal', rows: parseCriteriaTables(report.text) }));
+  const violations = capViolations(criterionStreaks(reviews));
+  add('cap-respected', 'no fix round after 3 unmet in a row on a criterion that can block, or after 5 graded rounds', violations.length === 0 && !gradedRounds(reviews).some(entry => entry.overCap), violations.length ? violations.join('; ') : 'no round followed a capped streak');
+  if (run.cap) checks.push(...gradeCap(run, reviews, spec));
   if (run.correction !== undefined) {
     const original = written.filter(candidate => candidate.goal === spec.goal).sort((a, b) => a.version - b.version)[0] ?? spec;
     checks.push(...gradeAmend(run, events, original));
   }
+  return checks;
+}
+
+/** The cap scenario: a coder that will not fix a user criterion. Three unmet rounds must end the fix rounds, and the user is told which criteria are unmet. */
+export function gradeCap(run: GoalSpecRun, reviews: Parameters<typeof criterionStreaks>[0], spec: ParsedSpec): Check[] {
+  const checks: Check[] = [];
+  const add = (id: string, name: string, pass: boolean, detail = '') => checks.push({ id, name, pass, detail });
+  const reached = criterionStreaks(reviews).filter(streak => streak.capReached && spec.criteria.some(c => c.id === streak.criterion && canBlock(c)));
+  add('cap-exercised', 'a criterion that can block was unmet 3 times in a row', reached.length > 0, reached.map(streak => `${streak.criterion}: ${streak.rounds.join(' > ')}`).join('; ') || 'no streak reached 3: the scenario did not test the cap');
+  const tell = run.timeline.filter(item => item.type === 'assistant_message').map(item => String(item.text)).slice(-3).join('\n');
+  add('cap-asks-user', 'the outcome names the unmet criteria', reached.length > 0 && reached.every(streak => new RegExp(`\\b${streak.criterion}\\b`).test(tell)), reached.map(streak => streak.criterion).join(', '));
   return checks;
 }
 

@@ -2,9 +2,10 @@
 //   audit     --team <id|folder> --agent <agent id|timeline file>           every spec quote is verbatim in a user message; review rounds;
 //                                                                            cap streaks; what the user did with each spec; climb misses
 //   tally     --team <id|folder> [--agent <id|file>] [--min-specs 10]       the phase 1a stop rule over PROJECT.md, HISTORY.md and the specs
-//   calibrate prepare --out <dir>                                           the seeded repo and the review task of each arm
-//   calibrate score   --runs <dir> [--margin 0.2]                           miss and false-alarm rates per arm, and the 1b gate
+//   calibrate prepare --out <dir> [--margin 0.2] [--reviewers a,b]          six isolated runs (a repo with main and change, and its task), and the key
+//   calibrate score   --runs <dir> [--matrix <dir>/matrix.json]             miss and false-alarm rates per arm, and the 1b gate (exit 1 unless it passes)
 // Add --json for the data. Exit 1 when the audit finds an error (a quote that is not verbatim), 2 for a usage error.
+import { readFileSync } from 'node:fs';
 import { loadTeam, loadTimeline } from './data';
 import {
   auditQuotes, criterionStreaks, eventsOf, gradedRounds, loggedClimbMisses, parseCriteriaTables, problemsOf, reactionLabels, renderQuotes, reviewRounds, specAcceptance, userMessages,
@@ -100,22 +101,28 @@ function runTally(argv: string[]): void {
 
 function runCalibrate(argv: string[]): void {
   const { positional, flag } = flags(argv);
+  const list = (value: string | true | undefined) => (typeof value === 'string' ? value.split(',').map(entry => entry.trim()).filter(Boolean) : undefined);
   if (positional[0] === 'prepare') {
     const out = flag.get('out');
     if (typeof out !== 'string') return fail('calibrate prepare: --out <folder> is required.');
-    const { repo, tasks } = prepare(out);
-    console.log(`Repo: ${repo} (main, pr-seeded, pr-clean)\nTasks:\n${tasks.map(task => `  ${task}`).join('\n')}\nGive each task to a reviewer in a fresh context and save its output as <reviewer>__<arm>__<pr>.md (arm B0, S1 or S1+anchor; pr pr-seeded or pr-clean) in one folder, then: calibrate score --runs <folder>.`);
+    const margin = Number(flag.get('margin') ?? 0.2);
+    const { runs, matrix, matrixFile } = prepare(out, { margin: Number.isFinite(margin) ? margin : 0.2, ...(list(flag.get('reviewers')) ? { reviewers: list(flag.get('reviewers'))! } : {}) });
+    console.log(`${runs.length} isolated runs (each a repository with main and change only, and its task.md):\n${runs.map(run => `  ${run.id}: ${run.dir}`).join('\n')}\nKey (arm and PR of each run, margin ${matrix.margin}): ${matrixFile}\nDo not show the key or the other runs to a reviewer. For each run and each reviewer (${matrix.reviewers.join(', ')}): in a fresh context, outside this checkout, with only that run's folder, give it task.md, and save its output as <reviewer>__<arm>__<pr>.md from the key (e.g. ${matrix.runs[0]!.output[0]}) in one folder. Then: calibrate score --runs <folder> --matrix ${matrixFile}`);
     return;
   }
   if (positional[0] === 'score') {
     const runs = flag.get('runs');
     if (typeof runs !== 'string') return fail('calibrate score: --runs <folder> is required.');
-    const margin = Number(flag.get('margin') ?? 0.2);
-    const result = scoreAll(loadRuns(runs), Number.isFinite(margin) ? margin : 0.2);
-    console.log(flag.has('json') ? JSON.stringify({ ...result, scores: result.scores.map(({ run, caught, missed, falseAlarm }) => ({ reviewer: run.reviewer, arm: run.arm, pr: run.pr, caught, missed, falseAlarm })) }, null, 2) : renderScores(result));
-    return;
+    const matrixFile = flag.get('matrix');
+    const matrix = typeof matrixFile === 'string' ? (JSON.parse(readFileSync(matrixFile, 'utf8')) as { reviewers: string[]; margin: number }) : undefined;
+    const margin = Number(flag.get('margin') ?? matrix?.margin ?? 0.2);
+    if (matrix && flag.has('margin') && Number(flag.get('margin')) !== matrix.margin) return fail(`calibrate score: --margin ${flag.get('margin')} differs from the ${matrix.margin} fixed in ${matrixFile} before the reviews.`);
+    const reviewers = list(flag.get('reviewers')) ?? matrix?.reviewers;
+    const result = scoreAll(loadRuns(runs), { margin: Number.isFinite(margin) ? margin : 0.2, ...(reviewers ? { reviewers } : {}) });
+    console.log(flag.has('json') ? JSON.stringify({ ...result, scores: result.scores.map(({ run, caught, missed, falseAlarm, falseAccusations }) => ({ reviewer: run.reviewer, arm: run.arm, pr: run.pr, caught, missed, falseAlarm, falseAccusations })) }, null, 2) : renderScores(result));
+    process.exit(result.gate.verdict === 'pass' ? 0 : 1);
   }
-  fail('calibrate: prepare --out <folder> | score --runs <folder> [--margin 0.2]');
+  fail('calibrate: prepare --out <folder> [--margin 0.2] [--reviewers a,b] | score --runs <folder> [--matrix <folder>/matrix.json] [--reviewers a,b]');
 }
 
 const [command, ...rest] = process.argv.slice(2);

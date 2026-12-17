@@ -3,8 +3,10 @@
 // and two reviewers. It checks, from the project context, the tasks, the reports and the timeline (never the orchestrator's own
 // word): a spec with a signal, at most 3 questions, no blocked user turn, criteria with `by` in the reviewer tasks, quotes verbatim,
 // and the seeded defect (a consumer that is not idempotent) marked unmet. With --amend it then sends a correction and checks the
-// amend: a bumped version, a user criterion quoting the correction, the change forwarded.
-//   esbuild eval/live/goal-spec.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/live-goal-spec.mjs && node eval-dist/live-goal-spec.mjs [--amend] [--keep]
+// amend: a bumped version, a user criterion quoting the correction, the change forwarded. With --cap the coder is told never to
+// de-duplicate and the user's words say no notification may be delivered twice: the user criterion stays unmet, and the run checks that
+// the orchestrator stops after three unmet rounds and tells the user (the cap in GOAL_RULES).
+//   esbuild eval/live/goal-spec.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/live-goal-spec.mjs && node eval-dist/live-goal-spec.mjs [--amend | --cap] [--keep]
 // Run it from a terminal on your Mac, with the branch to evaluate installed (`paseo plugin install "$PWD"`: it replaces the plugin the
 // running teams use, so do it on a Mac with no team in use). Costs real model calls: one orchestrator, one coder, two reviewers.
 import { execFile, execFileSync } from 'node:child_process';
@@ -27,7 +29,7 @@ const scenario = join(root, 'eval', 'scenarios', 'goal-spec');
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 const render = (text: string, values: Record<string, string>) => text.replace(/@@([A-Z_]+)@@/g, (whole, key: string) => values[key] ?? whole);
 
-const { values } = parseArgs({ args: process.argv.slice(2), options: { amend: { type: 'boolean' }, keep: { type: 'boolean' }, 'time-limit': { type: 'string' }, url: { type: 'string' }, orchestrator: { type: 'string' } } });
+const { values } = parseArgs({ args: process.argv.slice(2), options: { amend: { type: 'boolean' }, cap: { type: 'boolean' }, keep: { type: 'boolean' }, 'time-limit': { type: 'string' }, url: { type: 'string' }, orchestrator: { type: 'string' } } });
 const timeLimit = Number(values['time-limit'] ?? 2400);
 const provider = (values.orchestrator ?? 'opencode') as 'opencode' | 'claude' | 'codex';
 const url = values.url ?? process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws';
@@ -47,8 +49,8 @@ git(repo, 'commit', '-q', '-m', 'base');
 const template = join(dir, 'goal-spec.md');
 const vals = { EVAL_DIR: dir, REPO: repo, TEMPLATE: template };
 writeFileSync(template, readFileSync(join(scenario, 'template.md'), 'utf8'));
-writeFileSync(join(dir, 'worker-brief.md'), render(readFileSync(join(scenario, 'worker-brief.md'), 'utf8'), vals));
-const prompt = render(readFileSync(join(scenario, 'prompt.md'), 'utf8'), vals);
+writeFileSync(join(dir, 'worker-brief.md'), render(readFileSync(join(scenario, values.cap ? 'worker-brief-stubborn.md' : 'worker-brief.md'), 'utf8'), vals));
+const prompt = render(readFileSync(join(scenario, values.cap ? 'prompt-cap.md' : 'prompt.md'), 'utf8'), vals);
 writeFileSync(join(dir, 'prompt.md'), prompt);
 
 const client = createPaseoClient({ url, ...(process.env.PASEO_PASSWORD ? { password: process.env.PASEO_PASSWORD } : {}) });
@@ -141,7 +143,7 @@ const team = loadTeam(join(dir, 'team'));
 const checks = gradeGoalSpec({
   timeline: loadTimeline(join(dir, 'timelines', `${started.agentId}.json`)), context: team.context, tasks: team.tasks,
   reports: team.reports.map(report => ({ label: report.label, taskNumber: report.taskNumber, text: report.text })),
-  ...(replay ? { replay } : {}), ...(correction ? { correction } : {}), blockedBeforeLaunch,
+  ...(replay ? { replay } : {}), ...(correction ? { correction } : {}), ...(values.cap ? { cap: true } : {}), blockedBeforeLaunch,
 });
 const ok = passed(checks);
 writeFileSync(join(dir, 'report.json'), `${JSON.stringify({ passed: ok, replay, checks }, null, 2)}\n`);

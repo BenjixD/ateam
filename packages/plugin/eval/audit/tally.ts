@@ -3,7 +3,7 @@
 import { canBlock, hasSignal, parseSpecs, type ParsedSpec } from './spec';
 import { PR30_ROUNDS, type PrRounds, type Reaction, type SpecAcceptance } from './audit';
 
-export interface Thresholds { minSpecs: number; minReaction: number; minBlocking: number; maxUnverifiable: number; maxRejected: number; minTagged: number; baselineRounds: number }
+export interface Thresholds { minSpecs: number; minReaction: number; minBlocking: number; maxUnverifiable: number; maxRejected: number; baselineRounds: number }
 
 /** The thresholds are judgement defaults set before running, not derived (design 10.3). */
 export const THRESHOLDS: Thresholds = {
@@ -17,14 +17,12 @@ export const THRESHOLDS: Thresholds = {
   maxUnverifiable: 0.5,
   /** Harm: more than this share of tagged checklist or criterion findings were rejected as irrelevant. */
   maxRejected: 0.5,
-  /** Tagged findings needed before the harm share means anything. */
-  minTagged: 5,
   /** Harm: review rounds per PR above PR #30's. */
   baselineRounds: PR30_ROUNDS,
 };
 
 export interface TallyInput {
-  /** Every spec text found (PROJECT.md, HISTORY.md, the timeline): the latest version of each goal is the one counted. */
+  /** Every spec text found (PROJECT.md, HISTORY.md, the timeline). Directives are counted over all of them; the rules read the latest version of each goal. */
   specs: ParsedSpec[];
   acceptance: SpecAcceptance[];
   /** HISTORY.md and PROJECT.md text: where a goal is said to end unverifiable. */
@@ -46,7 +44,10 @@ export interface RuleResult {
 }
 
 export interface Tally {
+  /** Spec'd directives: the unit the "about 10 specs" of the stop rule counts (a goal can take many). */
   specs: number;
+  /** Goals those specs make up: the unit of rules (a), (b) and (c), at each goal's latest version. */
+  goalCount: number;
   enough: boolean;
   goals: string[];
   reactions: Record<Reaction | 'unknown', number>;
@@ -63,6 +64,21 @@ export function latestSpecs(specs: ParsedSpec[]): ParsedSpec[] {
   const by = new Map<string, ParsedSpec>();
   for (const spec of specs) { const known = by.get(spec.goal); if (!known || spec.version >= known.version) by.set(spec.goal, spec); }
   return [...by.values()].sort((a, b) => Number(a.goal.slice(1)) - Number(b.goal.slice(1)));
+}
+
+const normal = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * The spec'd directives in everything the orchestrator wrote: each distinct directive quote once, whatever the goal and however often
+ * `project_update` rewrote the same context. A directive attached to an existing goal counts; an amended version of the same does not.
+ */
+export function specdDirectives(specs: ParsedSpec[]): number {
+  const seen = new Set<string>();
+  for (const spec of specs) {
+    if (!spec.directives.length) seen.add(`${spec.goal} v${spec.version}`);
+    for (const directive of spec.directives) seen.add(normal(directive));
+  }
+  return seen.size;
 }
 
 /** Goals that the history says ended unverifiable. */
@@ -92,6 +108,7 @@ const pct = (value: number | undefined) => (value === undefined ? 'no data' : `$
 export function tally(input: TallyInput, t: Thresholds = THRESHOLDS): Tally {
   const specs = latestSpecs(input.specs);
   const n = specs.length;
+  const directives = specdDirectives(input.specs);
   const gaps: string[] = [];
   const reactions: Tally['reactions'] = { ok: 0, edit: 0, answer: 0, ignore: 0, unknown: 0 };
   for (const spec of specs) reactions[input.acceptance.find(entry => entry.goal === spec.goal)?.reaction ?? 'unknown']++;
@@ -116,18 +133,18 @@ export function tally(input: TallyInput, t: Thresholds = THRESHOLDS): Tally {
       detail: `${blocking} of ${n} specs have a criterion that can block (by user, or approved with a signal check)` },
     { id: 'c', name: 'ended unverifiable', value: share(unverifiable, n), threshold: `> ${pct(t.maxUnverifiable)} of goals`, tripped: n ? unverifiable / n > t.maxUnverifiable : undefined,
       detail: `${unverifiable} of ${n} goals have no signal criterion (${noSignal.length}) or are said to end unverifiable in the history (${unverifiableHistory.size})` },
-    { id: 'harm-findings', name: 'findings rejected as irrelevant', ...(tagged ? { value: findings.rejected / tagged } : {}), threshold: `> ${pct(t.maxRejected)} of tagged findings (at least ${t.minTagged})`,
-      ...(tagged >= t.minTagged ? { tripped: findings.rejected / tagged > t.maxRejected } : {}), detail: `${findings.rejected} of ${tagged} tagged findings rejected-irrelevant, ${findings.accepted} accepted` },
+    { id: 'harm-findings', name: 'findings rejected as irrelevant', ...(tagged ? { value: findings.rejected / tagged } : {}), threshold: `> ${pct(t.maxRejected)} of tagged findings`,
+      ...(tagged > 0 ? { tripped: findings.rejected / tagged > t.maxRejected } : {}), detail: `${findings.rejected} of ${tagged} tagged findings rejected-irrelevant, ${findings.accepted} accepted` },
     { id: 'harm-rounds', name: 'review rounds per PR', ...(roundsMean !== undefined ? { value: roundsMean } : {}), threshold: `> ${t.baselineRounds} (PR #30)`,
       ...(roundsMean !== undefined ? { tripped: roundsMean > t.baselineRounds } : {}), detail: roundsMean === undefined ? 'no review tasks with a PR' : `mean ${roundsMean.toFixed(1)} rounds over ${input.prRounds.length} PRs, most ${Math.max(...input.prRounds.map(pr => pr.rounds))}` },
   ];
-  if (tagged < t.minTagged) gaps.push(`only ${tagged} findings are tagged checklist:<item> or criterion:<id> with accepted or rejected-irrelevant (need ${t.minTagged}): the harm rule on findings has no data`);
+  if (!tagged) gaps.push('no findings are tagged checklist:<item> or criterion:<id> with accepted or rejected-irrelevant: the harm rule on findings has no data');
   if (!input.prRounds.length) gaps.push('no review tasks per PR: pass --team');
 
   const tripped = rules.filter(rule => rule.tripped);
-  const enough = n >= t.minSpecs;
+  const enough = directives >= t.minSpecs;
   return {
-    specs: n, enough, goals: specs.map(spec => spec.goal), reactions, climbMisses: input.acceptance.reduce((sum, entry) => sum + entry.climbMisses.length, 0), rules, gaps,
+    specs: directives, goalCount: n, enough, goals: specs.map(spec => spec.goal), reactions, climbMisses: input.acceptance.reduce((sum, entry) => sum + entry.climbMisses.length, 0), rules, gaps,
     provisional: enough ? [] : tripped.map(rule => rule.name),
     verdict: !enough ? 'not enough specs yet' : tripped.length ? 'fall back to B0 + coverage line' : 'continue',
   };
@@ -138,7 +155,7 @@ export const specsFrom = (...texts: Array<string | undefined>): ParsedSpec[] => 
 
 export function renderTally(result: Tally, t: Thresholds = THRESHOLDS): string {
   const lines = [
-    `Stop rule (design 10.3): ${result.specs} specs${result.goals.length ? ` (${result.goals.join(', ')})` : ''}; applied from ${t.minSpecs}.`,
+    `Stop rule (design 10.3): ${result.specs} spec'd directives over ${result.goalCount} goals${result.goals.length ? ` (${result.goals.join(', ')})` : ''}; applied from ${t.minSpecs} directives.`,
     `Climb misses: ${result.climbMisses}.`,
   ];
   for (const rule of result.rules) lines.push(`  ${rule.tripped === undefined ? 'no data' : rule.tripped ? 'TRIPPED' : 'ok     '}  (${rule.id}) ${rule.name}: ${rule.id === 'harm-rounds' ? (rule.value === undefined ? 'no data' : rule.value.toFixed(1)) : pct(rule.value)}  [trips ${rule.threshold}]  ${rule.detail}`);

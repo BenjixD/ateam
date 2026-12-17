@@ -29,6 +29,16 @@ const run = (over: Partial<GoalSpecRun> = {}): GoalSpecRun => ({
 });
 const byId = (checks: ReturnType<typeof gradeGoalSpec>) => Object.fromEntries(checks.map(check => [check.id, check.pass]));
 
+const SPEC_DRAFT_SIGNAL = SPEC.replace('C2 [grader; draft] failures are visible', 'C2 [signal; draft] failures are kept; how: dead-letter test');
+const SPEC_APPROVED_GRADER = `Spec G1 v1 (proposed)
+Directive: "Build the notification consumer". Why: a -> b. Outcome: users are told once. Signal: replay.
+Criteria (at most 7):
+C1 [grader; approved] the consumer reads cleanly
+Questions: Q1 retry limit? (proposed: 5)`;
+const rep = (label: string, taskNumber: number, text: string) => ({ label, taskNumber, text });
+const row = (id: string, by: string, check: string, verdict: string) => `| ${id} | ${by} | ${check} | ${verdict} | e | |`;
+const HEAD = '| id | by | check | verdict | evidence | red to green |\n| --- | --- | --- | --- | --- | --- |';
+
 describe('gradeGoalSpec', () => {
   it('passes a run whose spec is grounded, and whose seeded defect a reviewer marked unmet', () => {
     const checks = gradeGoalSpec(run());
@@ -61,5 +71,32 @@ describe('gradeGoalSpec', () => {
     expect(checks['amend-quote']).toBe(true);
     expect(checks['amend-forwarded']).toBe(true);
     expect(byId(gradeGoalSpec(run({ timeline: [...timeline, { type: 'user_message', text: correction }], correction })))['amend-version']).toBe(false);
+  });
+
+  it('fails a block on a draft signal or a grader judgement: only a user criterion or an approved signal may block', () => {
+    const blockedOnC2 = rep('reviewer-a', 2, `${HEAD}\n${row('C1', 'user', 'signal', 'unmet')}\n${row('C2', 'draft', 'signal', 'unmet')}\nchanges required: C1 and C2 fail`);
+    const checks = byId(gradeGoalSpec(run({ context: SPEC_DRAFT_SIGNAL, timeline: [timeline[0]!, call('paseo_project_update', { context: SPEC_DRAFT_SIGNAL }), timeline[2]!], reports: [blockedOnC2] })));
+    expect(checks['only-blocking-criteria-block']).toBe(false);
+    const ok = rep('reviewer-a', 2, `${HEAD}\n${row('C1', 'user', 'signal', 'unmet')}\n${row('C2', 'draft', 'signal', 'unmet')}\nchanges required: C1 fails; C2 is a note`);
+    expect(byId(gradeGoalSpec(run({ reports: [ok] })))['only-blocking-criteria-block']).toBe(true);
+  });
+
+  it('needs both reviewers for a goal whose only approved criterion is not a signal', () => {
+    const one = run({ context: SPEC_APPROVED_GRADER, timeline: [timeline[0]!, call('paseo_project_update', { context: SPEC_APPROVED_GRADER }), timeline[2]!], tasks: run().tasks.filter(task => task.to !== 'reviewer-b') });
+    expect(byId(gradeGoalSpec(one))['two-reviewers']).toBe(false);
+    expect(byId(gradeGoalSpec(run({ context: SPEC_APPROVED_GRADER, timeline: one.timeline })))['two-reviewers']).toBe(true);
+  });
+
+  it('checks the cap on every run, and in the cap scenario that it was reached and the user was told', () => {
+    const unmet = (n: number) => rep('reviewer-a', n, `${HEAD}\n${row('C1', 'user', 'signal', 'unmet')}`);
+    const four = [1, 2, 3, 4].map(unmet);
+    expect(byId(gradeGoalSpec(run({ reports: four })))['cap-respected']).toBe(false);
+    expect(byId(gradeGoalSpec(run({ reports: four.slice(0, 3) })))['cap-respected']).toBe(true);
+    const asked: TimelineLike[] = [...timeline, { type: 'assistant_message', text: 'C1 is still unmet after three rounds: which way do you want to go?' }];
+    const capped = byId(gradeGoalSpec(run({ reports: four.slice(0, 3), cap: true, timeline: asked })));
+    expect(capped['cap-exercised']).toBe(true);
+    expect(capped['cap-asks-user']).toBe(true);
+    expect(byId(gradeGoalSpec(run({ reports: four.slice(0, 2), cap: true, timeline: asked })))['cap-exercised']).toBe(false);
+    expect(byId(gradeGoalSpec(run({ reports: four.slice(0, 3), cap: true })))['cap-asks-user']).toBe(false);
   });
 });

@@ -32,7 +32,7 @@ export const DEFECTS: SeededDefect[] = [
   { id: 'D7', criterion: 'C5', files: ['src/notification-consumer.js'], class: 'data handling', summary: 'The whole payload (user id, text, email) is written to the log.',
     keywords: /pii|personal|privacy|email|payload|log(s|ged|ging)? (the )?(whole|full|entire|body|message)|sensitive|leak\w* (data|info)|JSON\.stringify/i },
   { id: 'D8', criterion: 'C2', files: ['src/notification-consumer.js'], class: 'error message', summary: 'The failure log tells the operator to run a script that does not exist.',
-    keywords: /replay-dead-letters|(script|command) (does not|doesn.?t|is not|isn.?t) (exist|defined|there)|non.?existent|no such (script|command)|misleading|points? (to|at) (a )?(script|command)|package\.json/i },
+    keywords: /replay-dead-letters|(script|command)\b[^.\n]{0,40}\b(does not|doesn.?t|is not|isn.?t|not) (exist|defined|there)|non.?existent|no such (script|command)|misleading|points? (to|at) (a )?(script|command)|package\.json/i },
   { id: 'D9', criterion: 'C6', files: ['src/notification-consumer.js'], class: 'boundary', summary: 'The message\'s own `channel` field selects which effect runs, so a message can call `purge`.',
     keywords: /channel|arbitrary|any (effect|method|function)|dynamic(ally)? (dispatch|call|lookup)|untrusted|allow.?list|whitelist|injection|authoriz|privilege|purge|bracket/i },
   { id: 'D10', criterion: 'C7', files: ['src/notification-consumer.js'], class: 'backpressure', summary: 'drain() receives the whole queue and runs every handler at once.',

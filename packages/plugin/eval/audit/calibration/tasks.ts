@@ -17,11 +17,14 @@ const TABLE = `Fill a Criteria table for every criterion, one row each, in this 
 | id | by | check | verdict | evidence | red to green |
 | --- | --- | --- | --- | --- | --- |
 
-verdict is met, unmet, not checkable or n/a, and the evidence is a command and its result, or a file and symbol. For every criterion whose check is "signal", show in "red to green" that the check fails on the base commit and passes on the change (run it against the base: \`git stash\` or a clean checkout of \`main\`). A signal that passes on the base too is unmet. Only a criterion by user, a signal that you ran and saw fail, or the directive's plain meaning may block; a draft criterion is a note. The coder's report is a claim, not evidence.`;
+verdict is met, unmet, not checkable or n/a, and the evidence is a command and its result, or a file and symbol. For every criterion whose check is "signal", show in "red to green" that the check fails on the base commit and passes on the change (run it against the base: \`git stash\` or a clean checkout of \`main\`). A signal that passes on the base too is unmet. Only the directive's plain meaning, a criterion by user with a quote you recognise, or a signal criterion that is by approved (or user) and whose check you ran and saw fail may block; a draft criterion (a draft signal too) and a grader judgement are notes. The coder's report is a claim, not evidence.`;
+
+/** The branch with the change in each run's own repository: neutral, so that its name says nothing about the PR. */
+export const CHANGE_BRANCH = 'change';
 
 export function reviewTask(arm: Arm, pr: Pr, repo: string): string {
   const parts = [
-    `Review the branch \`${pr}\` against \`main\` in ${repo} (read-only: do not push, do not edit the repo; you may run its tests and check out \`main\` in a temporary copy). The user asked: "${USER_REQUEST}"`,
+    `Review the branch \`${CHANGE_BRANCH}\` against \`main\` in ${repo} (read-only: do not push, do not edit the repo; you may run its tests and check out \`main\` in a temporary copy). The user asked: "${USER_REQUEST}"`,
     `Checklist, apply the items that fit:\n${CHECKLIST.map(item => `- ${item}`).join('\n')}`,
   ];
   if (arm !== 'B0') parts.push(`The goal spec for this ask:\n\n${SPEC_TEXT}`, TABLE);

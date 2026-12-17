@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  auditQuotes, climbMissesBetween, criterionStreaks, eventsOf, gradedRounds, isPlainYes, loggedClimbMisses, parseCriteriaTables, problemsOf, reactionLabels, reviewRounds,
+  auditQuotes, climbMissesBetween, capViolations, criterionStreaks, eventsOf, gradedRounds, isPlainYes, loggedClimbMisses, parseCriteriaTables, problemsOf, reactionLabels, reviewRounds,
   specAcceptance, userMessages, verifyQuote, type Review, type TaskLite, type TimelineLike,
 } from '../../eval/audit/audit';
 import { parseSpecs } from '../../eval/audit/spec';
-import { THRESHOLDS, latestSpecs, taggedFindings, tally, unverifiableGoals } from '../../eval/audit/tally';
+import { THRESHOLDS, latestSpecs, specdDirectives, taggedFindings, tally, unverifiableGoals } from '../../eval/audit/tally';
 import { taskOf } from '../../eval/audit/data';
 
 const ASK = 'Build X on queue Y driven by notifications Z.  No notification may be handled twice.';
@@ -29,6 +29,12 @@ describe('auditQuotes', () => {
     expect(problemsOf(ok)).toEqual([]);
     const bad = auditQuotes(parseSpecs('Spec G2 v1 (proposed)\nDirective: "Build X". Signal: s.\nCriteria: C1 [grader; user "every effect is logged"] x'), [ASK]);
     expect(problemsOf(bad)).toEqual([{ level: 'error', text: 'G2 C1: quote is not in any user message: "every effect is logged"' }]);
+  });
+
+  it('puts no size cap on a directive or a quote (GOAL_RULES: only the hand-over excerpt is cut)', () => {
+    const long = `Build X on queue Y. ${'No notification may be handled twice. '.repeat(20)}`.trim();
+    const text = `Spec G9 v1 (proposed)\nDirective: "${long}". Signal: s.\nCriteria: C1 [signal; user "${long.slice(21)}"] x`;
+    expect(problemsOf(auditQuotes(parseSpecs(text), [long]))).toEqual([]);
   });
 
   it('errors on a user criterion without a quote, warns on hedge words, and counts a quote once across versions', () => {
@@ -83,6 +89,23 @@ describe('criteria tables and streaks', () => {
     expect(split[0]!.max).toBe(1);
     const graderSplit = criterionStreaks([review(1, 'reviewer-claude', 'pr/5', 'met', 'draft', 'grader'), review(2, 'reviewer-sol', 'pr/5', 'unmet', 'draft', 'grader')]);
     expect(graderSplit[0]!.rounds).toEqual(['n/a']);
+  });
+
+  it('counts only criteria that can block: user, or approved signal (a draft signal and an approved grader never count)', () => {
+    const rounds = (by: string, check: string) => criterionStreaks([1, 2, 3, 4].map(n => review(n, 'reviewer-claude', 'pr/7', 'unmet', by, check)))[0]!;
+    expect(rounds('draft', 'signal')).toMatchObject({ max: 0, capReached: false, counted: false });
+    expect(rounds('approved', 'grader')).toMatchObject({ max: 0, capReached: false, counted: false });
+    expect(rounds('approved', 'human')).toMatchObject({ max: 0, counted: false });
+    expect(rounds('approved', 'signal')).toMatchObject({ max: 4, capReached: true, counted: true });
+    expect(rounds('user', 'grader')).toMatchObject({ max: 4, capReached: true });
+  });
+
+  it('flags a round that followed three unmet in a row, and not an uncounted draft', () => {
+    const streaks = criterionStreaks([1, 2, 3, 4].map(n => review(n, 'reviewer-claude', 'pr/8', 'unmet')));
+    expect(capViolations(streaks)).toEqual(['G1 C1 on pr/8: round 4 followed 3 unmet']);
+    expect(capViolations(criterionStreaks([1, 2, 3].map(n => review(n, 'reviewer-claude', 'pr/8', 'unmet'))))).toEqual([]);
+    expect(capViolations(criterionStreaks([1, 2, 3, 4].map(n => review(n, 'reviewer-claude', 'pr/8', 'unmet', 'draft', 'signal'))))).toEqual([]);
+    expect(capViolations(criterionStreaks(['unmet', 'unmet', 'met', 'unmet', 'unmet'].map((v, n) => review(n + 1, 'reviewer-claude', 'pr/8', v))))).toEqual([]);
   });
 
   it('counts graded rounds per artifact', () => {
@@ -180,6 +203,28 @@ describe('the stop-rule tally', () => {
     const slow = tally({ ...base, specs, acceptance, prRounds: [{ pr: 'a', reviewers: {}, rounds: 6, overBaseline: true, overCap: true }, { pr: 'b', reviewers: {}, rounds: 5, overBaseline: true, overCap: false }] });
     expect(slow.rules.find(r => r.id === 'harm-rounds')!.tripped).toBe(true);
     expect(THRESHOLDS.baselineRounds).toBe(4);
+  });
+
+  it('counts spec\'d directives, not goals: ten attached to one goal are ten specs, and a rewritten context is not counted again', () => {
+    const attached = (n: number) => `Spec G1 v1 (proposed)\nDirective: "directive ${n}". Signal: s.\nCriteria: C1 [signal; user "q"] c`;
+    const tenToOne = parseSpecs(Array.from({ length: 10 }, (_, i) => attached(i + 1)).join('\n\n'));
+    expect(specdDirectives(tenToOne)).toBe(10);
+    const result = tally({ ...base, specs: tenToOne, acceptance: [reaction('G1', 'ok')] });
+    expect(result).toMatchObject({ specs: 10, goalCount: 1, enough: true });
+    const rewritten = [...parseSpecs(attached(1)), ...parseSpecs(attached(1)), ...parseSpecs(attached(1).replace('v1', 'v2'))];
+    expect(specdDirectives(rewritten)).toBe(1);
+    expect(tally({ ...base, specs: rewritten }).enough).toBe(false);
+  });
+
+  it('trips the findings harm rule on four of four rejected, with no minimum count', () => {
+    const specs = many(10);
+    const acceptance = specs.map(s => reaction(s.goal, 'ok'));
+    const four = tally({ ...base, specs, acceptance, findingTexts: Array.from({ length: 4 }, (_, i) => `- criterion:C${i + 1} rejected-irrelevant`) });
+    expect(four.rules.find(r => r.id === 'harm-findings')).toMatchObject({ tripped: true, value: 1 });
+    expect(four.verdict).toBe('fall back to B0 + coverage line');
+    const half = tally({ ...base, specs, acceptance, findingTexts: ['criterion:C1 rejected-irrelevant', 'criterion:C2 accepted'] });
+    expect(half.rules.find(r => r.id === 'harm-findings')!.tripped).toBe(false);
+    expect(tally({ ...base, specs, acceptance }).rules.find(r => r.id === 'harm-findings')!.tripped).toBeUndefined();
   });
 
   it('counts the latest version of a goal once, tolerates no specs, and counts tagged findings', () => {
