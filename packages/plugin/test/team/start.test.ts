@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { firstPrompt, orchestratorConfig, startTeam } from '../../server/team/start';
 import { fakePaseo } from '../helpers/fakes';
 
-const input = { directory: '/repo', project: 'Big change' };
+const input = { directory: '/repo', name: 'Big change' };
 
 describe('orchestratorConfig', () => {
   test('opencode: mode, model and thinking are all passed explicitly', () => {
@@ -32,7 +32,7 @@ describe('startTeam', () => {
       metadata: { team: { id: 'Big change', label: 'orchestrator' } },
       prompt: expect.stringContaining('template \"feature-team\"'),
     })]);
-    expect(started).toEqual({ project: 'Big change', workspaceId: 'wks_1', agentId: 'agent-1', provider: 'opencode/anthropic/claude-opus-5-5' });
+    expect(started).toEqual({ name: 'Big change', workspaceId: 'wks_1', agentId: 'agent-1', provider: 'opencode/anthropic/claude-opus-5-5' });
   });
 
   test('--unattended marks only the orchestrator, so approve_team does not wait for a user (the eval); by default it is not set', async () => {

@@ -1,5 +1,5 @@
 // The team template file: a strict markdown subset (front matter, then one `## <id>` section per member), parsed and checked here.
-import { DEFAULT_EXTERNAL_TOOLS, type Destinations, inferRoleKind, isDestinationKey, readDestinations, readRetire, type Retire, ROLE_KINDS, type RoleKind } from '../projects';
+import { DEFAULT_EXTERNAL_TOOLS, type Destinations, inferRoleKind, isDestinationKey, readDestinations, readRetire, type Retire, ROLE_KINDS, type RoleKind } from '../model';
 
 const APPROVALS = ['approve-all', 'orchestrator-only', 'everywhere'] as const;
 const PROVIDERS = ['claude', 'opencode', 'codex'] as const;

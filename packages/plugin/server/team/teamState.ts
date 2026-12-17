@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import type { PaseoApi } from '@getpaseo/client';
 import { isTerminalState, messageText, type Task, toTaskStateName } from '../protocol';
-import type { RosterMember, Team, WorktreeInfo } from '../projects';
+import type { RosterMember, Team, WorktreeInfo } from '../model';
 import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared';
 import type { TaskService } from '../tasks';
 import type { TeamStore } from './store';

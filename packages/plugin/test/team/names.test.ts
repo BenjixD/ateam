@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { Team } from '../../server/projects';
+import type { Team } from '../../server/model';
 import { agentName, MAX_SUMMARY_WORDS, Namer, nameForTask, orchestratorSummary, summarize } from '../../server/team/names';
 import { fakePaseo } from '../helpers/fakes';
 

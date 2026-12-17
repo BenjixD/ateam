@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Charter } from '../../server/projects';
+import type { Charter } from '../../server/model';
 
 /** What expandMember reads of a team. */
 type Project = { charter?: Charter };

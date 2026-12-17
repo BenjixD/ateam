@@ -8,7 +8,7 @@ import { classifyQuestion, commitmentFor, normalise } from '../../eval/rules';
 import { loadRun, parseAnswers } from '../../eval/runData';
 import { toolBase } from '../../eval/timeline';
 import { TaskStore } from '../../server/tasks';
-import type { Team } from '../../server/projects';
+import type { Team } from '../../server/model';
 
 const dirs: string[] = [];
 afterEach(() => { while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true }); });

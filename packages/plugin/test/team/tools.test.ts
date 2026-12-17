@@ -7,7 +7,7 @@ import { TeamStore } from '../../server/team/store';
 import { readTeamMeta } from '../../server/team/meta';
 import { afterAdoption } from '../../server/team/confirm';
 import { approveTeamTool } from '../../server/team/tools';
-import type { Team } from '../../server/projects';
+import type { Team } from '../../server/model';
 import { fakePaseo, hookAgent } from '../helpers/fakes';
 
 let root: string;

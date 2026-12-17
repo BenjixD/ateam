@@ -1,5 +1,5 @@
 // The approved team of a project (its charter): built from a template, and the state of its members.
-import { type Charter, type CharterMemberState, describeDestinationChanges, type ResumeInfo, type RosterMember } from '../projects';
+import { type Charter, type CharterMemberState, describeDestinationChanges, type ResumeInfo, type RosterMember } from '../model';
 import type { Template, TemplateMember } from './format';
 
 /** What a draft changed against the template it was copied from, one short phrase each. */

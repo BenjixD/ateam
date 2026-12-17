@@ -22,7 +22,7 @@ import { endTeamTool, resumeMemberTool, retireMemberTool } from '../server/team/
 import { approveTeamTool } from '../server/team/tools';
 import { buildCharter, markCharterMember } from '../server/teams';
 import { parseTemplate } from '../server/teams/format';
-import type { Team } from '../server/projects';
+import type { Team } from '../server/model';
 
 const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
 const tokens = (n: number) => Math.round(n / 4);

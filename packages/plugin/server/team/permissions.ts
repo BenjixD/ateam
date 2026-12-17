@@ -5,8 +5,8 @@
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
-import { charterMemberOf, isAdopted, orchestratorMember, type Team } from '../projects';
-import { resolveRoleKind } from '../projects/roleKind';
+import { charterMemberOf, isAdopted, orchestratorMember, type Team } from '../model';
+import { resolveRoleKind } from '../model/roleKind';
 import type { NoticeBox } from '../tasks/NoticeBox';
 import { Identity, type Principal } from './identity';
 import { readTeamMeta } from './meta';

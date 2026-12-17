@@ -1,6 +1,6 @@
 // A change to an approved charter: add, remove or change a member, or replace a running one with a new agent. Only the members and
 // their fields change; the team's approval mode, outside-posting rules and destinations are not here, so an amendment cannot widen them.
-import { type Provider, type Charter, type CharterMember, inferRoleKind, parseRoleKind, readRetire, type Retire } from '../projects';
+import { type Provider, type Charter, type CharterMember, inferRoleKind, parseRoleKind, readRetire, type Retire } from '../model';
 import { isAnthropicModel } from './format';
 
 export const OPS = ['add', 'remove', 'change', 'replace'] as const;

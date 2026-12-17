@@ -6,7 +6,7 @@
 // A setting this cannot apply is an error, so that the member is not started: a member that could post to Slack without
 // the plugin ever seeing the request must not run.
 import type { AgentSessionConfig } from '@getpaseo/protocol/agent-types';
-import type { ApprovalMode } from '../projects/types';
+import type { ApprovalMode } from '../model/types';
 import type { PolicyProvider } from './policy';
 
 type Options = Record<string, unknown>;

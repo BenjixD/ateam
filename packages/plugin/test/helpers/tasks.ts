@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentToolContext, AgentToolDefinition } from '@getpaseo/plugin/server';
-import type { Charter, CharterMember, RosterMember, Team } from '../../server/projects';
+import type { Charter, CharterMember, RosterMember, Team } from '../../server/model';
 import { TaskService, type TaskServiceDeps, TaskStore } from '../../server/tasks';
 import { taskTools } from '../../server/team/taskTools';
 import { TeamStore } from '../../server/team/store';

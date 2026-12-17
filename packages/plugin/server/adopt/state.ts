@@ -1,7 +1,7 @@
 // What adopt keeps for a team besides team.json: the request it was started with, and the identity the Paseo agent carries.
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Team } from '../projects';
+import type { Team } from '../model';
 import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared';
 import { teamMetaValue } from '../team/meta';
 import type { TeamStore } from '../team/store';

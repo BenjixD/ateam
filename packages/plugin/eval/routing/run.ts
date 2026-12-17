@@ -23,7 +23,7 @@ import { startTeam, type OrchestratorProvider } from '../../server/team/start';
 import { TeamStore } from '../../server/team/store';
 import { buildCharter, markCharterMember } from '../../server/teams';
 import { parseTemplate } from '../../server/teams/format';
-import type { Team } from '../../server/projects';
+import type { Team } from '../../server/model';
 import type { TimelineItem } from '../timeline';
 import { costOf, decide, inputTokensOf, orchestratorSteps, overBudget, passes, type Context, type Outcome, type Scenario, type Usage } from './classify';
 
@@ -251,7 +251,7 @@ async function runOne(shared: Shared, provider: OrchestratorProvider, scenario: 
   const prompt = scenario.prompt.replaceAll('@@R@@', shared.repos);
   const started = Date.now();
   const team = await startTeam(shared.client, {
-    directory: dir, project, provider, model: options.models[provider], prompt,
+    directory: dir, name: project, provider, model: options.models[provider], prompt,
     ...(provider === 'opencode' ? {} : { mcpServers: itermServer(options) }),
   });
   let why = 'end';

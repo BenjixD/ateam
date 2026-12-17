@@ -1,7 +1,7 @@
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import type { CursorStore } from './CursorStore';
-import { describeLinks, isAdopted, isRemote, linksOf, orchestratorMember, type RosterMember, type Team } from '../projects';
+import { describeLinks, isAdopted, isRemote, linksOf, orchestratorMember, type RosterMember, type Team } from '../model';
 import { type Args, ORCHESTRATOR_LABEL, sleep, str, textOrFile, truncate } from '../shared';
 import {
   isInterruptedState, isTerminalState, type MemberRef, type Task, TASK_STATE_NAMES, type TaskState, type TaskStateName,

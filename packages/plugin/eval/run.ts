@@ -152,7 +152,7 @@ async function oneRun(o: RunOptions): Promise<string> {
   writeFileSync(join(dir, 'meta.json'), JSON.stringify(meta, null, 2) + '\n');
 
   process.stdout.write(`== run ${o.n}/${o.repeat}: ${dir}\n`);
-  const started = await startTeam(o.client, { directory: workDir, project, template: templatePath, provider: o.orchestrator, prompt, unattended: true });
+  const started = await startTeam(o.client, { directory: workDir, name: project, template: templatePath, provider: o.orchestrator, prompt, unattended: true });
   Object.assign(meta, { orchestratorAgentId: started.agentId, workspaceId: started.workspaceId, orchestratorProvider: started.provider });
   writeFileSync(join(dir, 'meta.json'), JSON.stringify(meta, null, 2) + '\n');
 

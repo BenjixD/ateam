@@ -1,4 +1,4 @@
-import type { Team } from '../projects';
+import type { Team } from '../model';
 
 /** The member making a call, in `team`: ORCHESTRATOR_LABEL or a member label. Found from the calling agent, never from arguments. */
 export interface Caller {

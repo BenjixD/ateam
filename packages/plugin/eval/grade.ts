@@ -2,7 +2,7 @@
 // Ground truth is the players' secret files and the plugin's task log, not the orchestrator's report.
 import { TEAM_EXTENSION_URI, teamMeta } from '../server/protocol';
 import type { Task } from '../server/protocol';
-import type { Team } from '../server/projects';
+import type { Team } from '../server/model';
 import { isTerminalState } from '../server/protocol';
 import { ORCHESTRATOR_LABEL } from '../server/shared';
 import type { Check, Report, RunMetrics, Severity } from './report';

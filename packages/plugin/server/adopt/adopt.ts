@@ -5,7 +5,7 @@
 // Every step is safe to repeat. Nothing here reloads or archives the session it is running in: that interrupts the turn.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import type { RosterMember } from '../projects';
+import type { RosterMember } from '../model';
 import { ORCHESTRATOR_LABEL, projectDir, safeMessage } from '../shared';
 import type { TeamStore } from '../team/store';
 import { checkProjectDir, realish } from './dirs';

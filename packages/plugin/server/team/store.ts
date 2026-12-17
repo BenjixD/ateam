@@ -4,8 +4,8 @@
 // written to the new one with its next change; `agent-teams team migrate` moves the rest of its files.
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readRetire, renderProjectFile, renderTeamFile } from '../projects';
-import type { Team } from '../projects';
+import { readRetire, renderProjectFile, renderTeamFile } from '../model';
+import type { Team } from '../model';
 import { legacyTeamsDir, slugify, teamsDir, writeFileAtomic } from '../shared';
 
 /** A charter member or start failure written before `agent` was renamed `provider`, and a member before `id` was renamed `label`. */

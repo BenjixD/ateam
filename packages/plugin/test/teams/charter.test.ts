@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { Charter, RosterMember } from '../../server/projects';
+import type { Charter, RosterMember } from '../../server/model';
 import { buildCharter, markCharterMember } from '../../server/teams';
 import { parseTemplate } from '../../server/teams/format';
 

@@ -5,8 +5,8 @@ import type { AgentToolContext, AgentToolDefinition, PluginSessionOpenRequest } 
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { z } from 'zod';
-import type { OrchestratorIdentity, Team } from '../../server/projects';
-import { orchestratorMember, orchestratorOf } from '../../server/projects';
+import type { OrchestratorIdentity, Team } from '../../server/model';
+import { orchestratorMember, orchestratorOf } from '../../server/model';
 import { Identity } from '../../server/team/identity';
 import { launchMemberTool } from '../../server/team/launch';
 import { TeamPlugin } from '../../server/team/plugin';

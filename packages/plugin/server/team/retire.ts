@@ -7,7 +7,7 @@ import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { messageText } from '../protocol';
 import { agentName, type Namer, summarize } from './names';
-import { charterMemberOf, isRemote, linksOf, retireOf, type ResumeInfo, type RosterMember, type Team, type WorktreeInfo } from '../projects';
+import { charterMemberOf, isRemote, linksOf, retireOf, type ResumeInfo, type RosterMember, type Team, type WorktreeInfo } from '../model';
 import { ORCHESTRATOR_LABEL, oneSentence } from '../shared';
 import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';

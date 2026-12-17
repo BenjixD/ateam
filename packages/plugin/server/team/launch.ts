@@ -7,7 +7,7 @@ import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { readTextFile, sleep as defaultSleep } from '../shared';
 import { agentName, summarize } from './names';
-import { orchestratorMember, type Provider, type CharterMember, destinationsBrief, type RosterMember, type Team, WORKERS_DONT_ORCHESTRATE, type WorktreeInfo } from '../projects';
+import { orchestratorMember, type Provider, type CharterMember, destinationsBrief, type RosterMember, type Team, WORKERS_DONT_ORCHESTRATE, type WorktreeInfo } from '../model';
 import type { TaskService } from '../tasks';
 import { createMemberWorktree, explainWorktreeError, planWorktree, type Git, runGit, worktreeSource } from '../worktrees';
 import { failed, Identity, orchestratorCaller } from './identity';

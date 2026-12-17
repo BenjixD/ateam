@@ -5,7 +5,7 @@
 // the roster entry {label, serverId, agentId} of every other member. A label alone is never enough.
 import type { PaseoApi } from '@getpaseo/client';
 import type { AgentToolContext, PluginHookAgent } from '@getpaseo/plugin/server';
-import { orchestratorOf, type RosterMember, type Team } from '../projects';
+import { orchestratorOf, type RosterMember, type Team } from '../model';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { readTeamMeta } from './meta';
 import type { TeamStore } from './store';

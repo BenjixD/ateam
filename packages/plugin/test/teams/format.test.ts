@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { grantedServices, serverServices } from '../../server/projects';
+import { grantedServices, serverServices } from '../../server/model';
 import { buildCharter } from '../../server/teams';
 import { parseTemplate } from '../../server/teams/format';
 

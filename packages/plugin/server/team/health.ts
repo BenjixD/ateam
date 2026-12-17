@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs';
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
-import { charterMemberOf, isRemote, type RosterMember, type Team, type WorktreeInfo } from '../projects';
+import { charterMemberOf, isRemote, type RosterMember, type Team, type WorktreeInfo } from '../model';
 import { teamMeta, type Task } from '../protocol';
 import { ORCHESTRATOR_LABEL, sleep as defaultSleep } from '../shared';
 import type { TaskService } from '../tasks';

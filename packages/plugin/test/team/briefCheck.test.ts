@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { checkBrief, keywords, teamText } from '../../server/team/briefCheck';
-import type { Team } from '../../server/projects';
+import type { Team } from '../../server/model';
 
 describe('the brief check', () => {
   test('keywords: lower case, 4+ letters, no common words or bare numbers, a plural -s dropped', () => {

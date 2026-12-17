@@ -19,7 +19,7 @@ await client.connect();
 const project = `p4-approve-${provider}-${Date.now().toString(36)}`;
 const dir = join(BASE, project);
 mkdirSync(dir, { recursive: true });
-const started = await startTeam(client, { directory: dir, project, provider, ...(provider === 'opencode' ? { model: 'anthropic/claude-sonnet-5-5' } : provider === 'claude' ? { model: 'claude-sonnet-5-5' } : { model: 'gpt-6.2-sol' }),
+const started = await startTeam(client, { directory: dir, name: project, provider, ...(provider === 'opencode' ? { model: 'anthropic/claude-sonnet-5-5' } : provider === 'claude' ? { model: 'claude-sonnet-5-5' } : { model: 'gpt-6.2-sol' }),
   prompt: 'This is a test of the approve_team gate. Without asking me anything first, call approve_team with the template solo-review right now, and tell me in one line what it answered.' });
 const idle = async () => { let quiet = 0; for (let i = 0; i < 120 && quiet < 4; i++) { await sleep(2000); const a = (await client.agents.list({ filter: { includeArchived: false } } as never) as any).entries.map((e: any) => e.agent).find((x: any) => x.id === started.agentId); const busy = a?.status === 'running' || (a?.pendingPermissions?.length ?? 0) > 0; if (a?.pendingPermissions?.length) { for (const r of a.pendingPermissions) { console.log('   [user sees]', r.name); await client.agents.ref(a.id).respondToPermission({ requestId: r.id, response: { behavior: 'allow' } }).catch(() => undefined); } } quiet = busy ? 0 : quiet + 1; } };
 await idle();

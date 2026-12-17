@@ -7,7 +7,7 @@ import { parseTemplate } from '../../server/teams/format';
 import { explicitRequest } from '../../server/team/explicit';
 import { TeamStore } from '../../server/team/store';
 import { approveTeamTool } from '../../server/team/tools';
-import type { Team } from '../../server/projects';
+import type { Team } from '../../server/model';
 import { fakePaseo, hookAgent } from '../helpers/fakes';
 
 const NAMES = ['feature-team', 'full-team', 'research-pair', 'solo-review'];

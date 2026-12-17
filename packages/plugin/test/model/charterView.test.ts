@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { describeLinks, linksOf, renderCharter, renderHierarchy } from '../../server/projects/charterView';
+import { describeLinks, linksOf, renderCharter, renderHierarchy } from '../../server/model/charterView';
 import { parseTemplate } from '../../server/teams/format';
 import { buildCharter } from '../../server/teams';
 

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { readTeamMeta, readWorkspaceTeam, teamMetaValue } from '../../server/team/meta';
 import { TeamStore } from '../../server/team/store';
-import type { Team } from '../../server/projects';
+import type { Team } from '../../server/model';
 
 describe('team metadata', () => {
   test('reads metadata.team and ignores anything malformed', () => {

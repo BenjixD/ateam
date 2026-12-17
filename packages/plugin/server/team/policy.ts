@@ -2,8 +2,8 @@
 // leave it to the user? A pure function over the team's approval mode, the member's policy class, its provider and what the request
 // is, so the whole table is testable without Paseo. The hook (permissions.ts) applies the verdict.
 import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
-import { DEFAULT_EXTERNAL_TOOLS, grantedServices, serverServices } from '../projects/destinations';
-import type { ApprovalMode, Charter, DestinationService } from '../projects/types';
+import { DEFAULT_EXTERNAL_TOOLS, grantedServices, serverServices } from '../model/destinations';
+import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
 import { AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, PROJECT_TOOL } from './prompt';
 import { TEAM_STATE_TOOL } from './teamState';

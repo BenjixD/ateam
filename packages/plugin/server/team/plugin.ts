@@ -4,7 +4,7 @@ import type { PluginHookAgent, PluginHookRequests, PluginHookResult, PluginSessi
 import type { AgentToolDefinition } from '@getpaseo/plugin/server';
 import type { JsonValue } from '@getpaseo/protocol/agent-types';
 import { slugify, ORCHESTRATOR_LABEL } from '../shared';
-import { orchestratorOf, type RosterMember, type Team, type WorktreeInfo } from '../projects';
+import { orchestratorOf, type RosterMember, type Team, type WorktreeInfo } from '../model';
 import { readWorkspaceWorktree } from '../worktrees';
 import { Identity } from './identity';
 import { recordMember } from './roster';

@@ -3,7 +3,7 @@ import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { ORCHESTRATOR_LABEL, truncate } from '../shared';
 import type { PaseoApi } from '@getpaseo/client';
-import type { Team } from '../projects';
+import type { Team } from '../model';
 import { buildCharter, markCharterMember } from '../teams';
 import { amendCharter, type Change, OPS } from '../teams/amend';
 import { basename } from 'node:path';

@@ -1,6 +1,6 @@
 // Fills a member launch entry from the charter member it names.
 import { readTextFile } from '../shared';
-import { type Provider, type ApprovalMode, type Charter, destinationsBrief, type ResumeInfo, type RoleKind, WORKERS_DONT_ORCHESTRATE } from '../projects';
+import { type Provider, type ApprovalMode, type Charter, destinationsBrief, type ResumeInfo, type RoleKind, WORKERS_DONT_ORCHESTRATE } from '../model';
 
 /** The fields of a launch entry that the team decides. */
 interface MemberSpec {

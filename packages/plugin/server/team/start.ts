@@ -8,10 +8,10 @@ import { agentName, orchestratorSummary } from './names';
 export type OrchestratorProvider = 'opencode' | 'claude' | 'codex';
 
 export interface StartTeamInput {
-  /** The project's directory; the workspace is made on it. */
+  /** The team's directory (its project folder); the workspace is made on it. */
   directory: string;
-  /** The project name; also the team id (slugified) and the pane group. */
-  project: string;
+  /** The team name; also the team id (slugified) and the pane group. */
+  name: string;
   /** A template name for the orchestrator to propose to the user. */
   template?: string;
   /** What the user asked for, passed on by the session that suggested the team (design D9): the orchestrator's first prompt carries it. */
@@ -36,7 +36,7 @@ export interface StartTeamInput {
 }
 
 export interface StartedTeam {
-  project: string;
+  name: string;
   workspaceId: string;
   agentId: string;
   provider: string;
@@ -72,13 +72,13 @@ export async function startTeam(paseo: PaseoApi, input: StartTeamInput): Promise
   const config = orchestratorConfig(input);
   const prompt = input.prompt ?? firstPrompt(input.template, input.task);
 
-  const workspace = await paseo.workspaces.create({ source: { kind: 'directory', path: input.directory }, title: input.project });
-  await workspace.setMetadata({ team: { id: input.project } });
+  const workspace = await paseo.workspaces.create({ source: { kind: 'directory', path: input.directory }, title: input.name });
+  await workspace.setMetadata({ team: { id: input.name } });
   const agent = await workspace.agents.create({
     config,
-    title: agentName(ORCHESTRATOR_LABEL, orchestratorSummary(input.project, input.task)),
-    metadata: { team: teamMetaValue({ teamId: input.project, label: ORCHESTRATOR_LABEL, ...(input.unattended ? { unattended: true } : {}) }) },
+    title: agentName(ORCHESTRATOR_LABEL, orchestratorSummary(input.name, input.task)),
+    metadata: { team: teamMetaValue({ teamId: input.name, label: ORCHESTRATOR_LABEL, ...(input.unattended ? { unattended: true } : {}) }) },
     ...(prompt ? { prompt } : {}),
   });
-  return { project: input.project, workspaceId: workspace.id, agentId: agent.id, provider: config.provider };
+  return { name: input.name, workspaceId: workspace.id, agentId: agent.id, provider: config.provider };
 }

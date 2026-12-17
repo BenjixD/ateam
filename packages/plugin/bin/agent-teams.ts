@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// agent-teams CLI: `agent-teams team start [<template>]` and `agent-teams team end [<project>]`. Paseo 0.20.3 has no plugin CLI
+// agent-teams CLI: `agent-teams team start [<template>]` and `agent-teams team end [<team>]`. Paseo 0.20.3 has no plugin CLI
 // commands, so this talks to the daemon through the SDK; the plugin (installed in the daemon) does the rest: `start` from its
 // hooks, `end` as an RPC it serves.
 import { createPaseoClient } from '@getpaseo/client';
@@ -23,7 +23,7 @@ import { describeResults, installSkills, removeSkills, SKILL_TARGETS, skillsDirO
 const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the session you are in becomes the orchestrator)
        agent-teams team attach [<team id>] [--session <ses_...>] [--recover] [--url <ws-url>] [--json]
        agent-teams team start [<template>] [--spawn] [options]
-       agent-teams team end [<project>] [--url <ws-url>] [--json]
+       agent-teams team end [<team>] [--url <ws-url>] [--json]
        agent-teams team migrate <team id> | --all [--dry-run] [--json]
        agent-teams skills install|remove [--for claude,opencode,codex|all] [--dir <skills folder>] [--copy] [--force] [--replace-iterm] [--dry-run]
        agent-teams agent install|remove [--dir <agents folder>] [--bin <folder>] [--no-bin] [--copy] [--force] [--dry-run]
@@ -47,7 +47,7 @@ migrate: copies teams from ~/.local/state/agent-teams/teams (left untouched, rea
 end:   every member retires under the same checks as retire_member (its worktree clean and pushed), what could not be closed
        is listed with the reason (exit 1), and when everyone closed the team's workspace is archived. For a team whose
        orchestrator is your own session, the session is unbound and is a plain session again; the team's folder and history
-       stay. Project: --project, else the current directory's name.
+       stay. Team: the name given, else --name, else the current directory's name.
 
 skills: install (or remove) the plugin's skills (team-start, team-status, team-end) as links to this checkout.
   --for <list>          Where: claude (default; ~/.claude/skills, which opencode reads too), opencode (~/.config/opencode/skills), codex (~/.codex/skills), or all.
@@ -80,11 +80,11 @@ templates: the built-in templates and the ones in ~/.config/agent-teams/template
 Options:
   --dir <path>          Project directory (default: ~/.agent-teams/projects/<id>). $HOME, the current directory, / and temp folders are refused
   --allow-dir           Use --dir even if it is one of those
-  --name <name>         adopt: the team's display name (default: the session's title)
+  --name <name>         adopt: the team's display name (default: the session's title); --spawn: the team's name (default: the
+                        folder's name). --project is the old spelling and still works
   --session <ses_...>   adopt, attach: the session (default: $OPENCODE_SESSION_ID)
   --recover             attach: a closed orchestrator that cannot be reloaded has its record archived and the session imported again (only when asked)
   --spawn               start: open a new orchestrator pane instead of adopting this session (see above)
-  --project <name>      --spawn: project name (default: the folder's name)
   --provider <p>        --spawn: opencode (default, gets a pane), claude or codex (no pane)
   --model <m>           --spawn: default anthropic/claude-opus-5-5 for opencode, else the provider's default
   --mode <m>            --spawn: default orchestrator for opencode
@@ -130,7 +130,8 @@ async function main(argv: string[]): Promise<number> {
   }
   const url = values.url ?? process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws';
   const context = { env: process.env, cwd: process.cwd(), url, bundle: fileURLToPath(import.meta.url) };
-  if (action === 'end') return endTeam(template ?? values.project ?? basename(resolve(values.dir ?? process.cwd())), url, values.json ?? false, context);
+  const teamName = values.name ?? values.project;
+  if (action === 'end') return endTeam(template ?? teamName ?? basename(resolve(values.dir ?? process.cwd())), url, values.json ?? false, context);
   if (action === 'proceed') return (await runProceed({ team: template }, context)).code;
   if (action === 'unbind') return (await runUnbind({ team: template }, context)).code;
   if (action === 'migrate') return print(runMigrate({ team: template, all: values.all, dryRun: values['dry-run'] }, context), values.json);
@@ -162,7 +163,7 @@ async function main(argv: string[]): Promise<number> {
 
   let directory: string;
   try {
-    directory = values.dir ? checkProjectDir(values.dir, { allowDir: values['allow-dir'] }) : defaultSpawnDir(values.project);
+    directory = values.dir ? checkProjectDir(values.dir, { allowDir: values['allow-dir'] }) : defaultSpawnDir(teamName);
   } catch (error) {
     process.stderr.write(`agent-teams: ${safeMessage(error)}\n`);
     return 2;
@@ -177,7 +178,7 @@ async function main(argv: string[]): Promise<number> {
   try {
     const started = await withDeadline(() => startTeam(client, {
       directory,
-      project: values.project ?? basename(directory),
+      name: teamName ?? basename(directory),
       template,
       ...(values['prompt-file'] ? { prompt: readFileSync(values['prompt-file'], 'utf8') } : {}),
       ...(values.task || values['task-file'] ? { task: values.task ?? readFileSync(values['task-file']!, 'utf8') } : {}),
@@ -189,7 +190,7 @@ async function main(argv: string[]): Promise<number> {
     }), callTimeoutMs('start'), 'the team start', url);
     if (values.json) process.stdout.write(JSON.stringify(started) + '\n');
     else {
-      process.stdout.write(`Team ${started.project}: workspace ${started.workspaceId}, orchestrator ${started.agentId} (${started.provider}).\n`);
+      process.stdout.write(`Team ${started.name}: workspace ${started.workspaceId}, orchestrator ${started.agentId} (${started.provider}).\n`);
     }
     return 0;
   } finally {
@@ -205,9 +206,9 @@ function print(result: CliResult, json?: boolean): number {
   return result.code;
 }
 
-/** The folder of a spawned team without --dir: ~/.agent-teams/projects/<project slug>, or a new UUID. Never the cwd. */
-function defaultSpawnDir(project?: string): string {
-  const dir = projectDir(project ? slugify(project) : randomUUID());
+/** The folder of a spawned team without --dir: ~/.agent-teams/projects/<team name slug>, or a new UUID. Never the cwd. */
+function defaultSpawnDir(teamName?: string): string {
+  const dir = projectDir(teamName ? slugify(teamName) : randomUUID());
   mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -247,10 +248,10 @@ function agent(action: 'install' | 'remove', values: { dir?: string; bin?: strin
 }
 
 /** Asks the plugin in the daemon to end the team, and prints what it closed and what stays (exit 1 when something stays). */
-async function endTeam(project: string, url: string, json: boolean, context: Parameters<typeof unbindAfterEnd>[1]): Promise<number> {
-  const outcome = await endTeamViaDaemon(project, url);
-  const unbound = outcome.kept.length ? undefined : await unbindAfterEnd(project, context).catch(error => `The orchestrator session could not be unbound (${safeMessage(error)}): run \`agent-teams team unbind\` later.`);
-  process.stdout.write(json ? JSON.stringify({ ...outcome, ...(unbound ? { unbind: unbound } : {}) }) + '\n' : describeEnd(project, outcome) + (unbound ? unbound + '\n' : ''));
+async function endTeam(team: string, url: string, json: boolean, context: Parameters<typeof unbindAfterEnd>[1]): Promise<number> {
+  const outcome = await endTeamViaDaemon(team, url);
+  const unbound = outcome.kept.length ? undefined : await unbindAfterEnd(team, context).catch(error => `The orchestrator session could not be unbound (${safeMessage(error)}): run \`agent-teams team unbind\` later.`);
+  process.stdout.write(json ? JSON.stringify({ ...outcome, ...(unbound ? { unbind: unbound } : {}) }) + '\n' : describeEnd(team, outcome) + (unbound ? unbound + '\n' : ''));
   return outcome.kept.length ? 1 : 0;
 }
 

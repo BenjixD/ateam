@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { RosterMember, Team } from '../../server/projects';
-import { renderTeamFile } from '../../server/projects/teamFile';
+import type { RosterMember, Team } from '../../server/model';
+import { renderTeamFile } from '../../server/model/teamFile';
 import { buildCharter, markCharterMember } from '../../server/teams';
 import { parseTemplate } from '../../server/teams/format';
 

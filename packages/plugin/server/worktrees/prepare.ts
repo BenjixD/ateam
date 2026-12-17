@@ -6,7 +6,7 @@ import { basename, dirname, resolve } from 'node:path';
 import type { PaseoApi } from '@getpaseo/client';
 import type { JsonValue } from '@getpaseo/protocol/agent-types';
 import { expandHome, slugify } from '../shared';
-import type { WorktreeInfo } from '../projects';
+import type { WorktreeInfo } from '../model';
 import { type Git, listWorktrees, realPath, runGit } from './git';
 
 export interface WorktreePlan {

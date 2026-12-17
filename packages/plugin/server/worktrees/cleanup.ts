@@ -2,7 +2,7 @@
 // Ported from iterm-mcp's worktrees/cleanup.ts, with the same reasons; the Paseo workspace of the worktree is archived by the caller.
 import { existsSync } from 'node:fs';
 import { sep } from 'node:path';
-import type { WorktreeInfo } from '../projects';
+import type { WorktreeInfo } from '../model';
 import { type Git, listWorktrees, realPath, runGit } from './git';
 
 export interface CleanupOptions {

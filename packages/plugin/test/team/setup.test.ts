@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import type { ApprovalMode, Team } from '../../server/projects';
+import type { ApprovalMode, Team } from '../../server/model';
 import { TeamPlugin } from '../../server/team/plugin';
 import { approvalSetup, needsStrictSetup } from '../../server/team/setup';
 import { TeamStore } from '../../server/team/store';

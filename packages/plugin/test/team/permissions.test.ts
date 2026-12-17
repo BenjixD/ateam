@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'vitest';
-import type { ApprovalMode, Charter } from '../../server/projects';
+import type { ApprovalMode, Charter } from '../../server/model';
 import { permissionNotice, describeRequest, PermissionPolicy } from '../../server/team/permissions';
 import { NoticeBox } from '../../server/tasks/NoticeBox';
 import { hookAgent, type FakePaseo } from '../helpers/fakes';

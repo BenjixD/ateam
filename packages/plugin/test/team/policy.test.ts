@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { classify, decide, DEFAULT_RULES, isExternalRead, mcpIdentity, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyClass, type PolicyRules } from '../../server/team/policy';
 import { isGhWrite, isReadOnlyShell } from '../../server/team/shellCommands';
-import type { ApprovalMode, Charter } from '../../server/projects';
+import type { ApprovalMode, Charter } from '../../server/model';
 
 const PROVIDERS: PolicyProvider[] = ['opencode', 'claude', 'codex'];
 const ROLES: PolicyClass[] = ['orchestrator', 'communicator', 'member'];

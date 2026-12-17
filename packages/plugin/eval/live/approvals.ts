@@ -56,7 +56,7 @@ const parsed = parseTemplate(template);
 if (!parsed.template) throw new Error(parsed.errors.join('\n'));
 
 console.log(`== ${mode}: project ${project}`);
-const started = await startTeam(client, { directory: dir, project, provider: 'opencode', model: 'anthropic/claude-sonnet-5-5', unattended: true, prompt: 'This is a test. Reply with the single word "ready" and then wait; prompts will arrive later.' });
+const started = await startTeam(client, { directory: dir, name: project, provider: 'opencode', model: 'anthropic/claude-sonnet-5-5', unattended: true, prompt: 'This is a test. Reply with the single word "ready" and then wait; prompts will arrive later.' });
 for (let i = 0; i < 60 && !store.get(teamId)?.members.some(m => m.label === 'orchestrator'); i++) await sleep(500);
 store.update(teamId, t => { t.charter = buildCharter(parsed.template!, undefined, new Date().toISOString()); });
 console.log('charter written, approval =', store.get(teamId)?.charter?.approval);

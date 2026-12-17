@@ -9,7 +9,7 @@ import { parseTemplate } from '../../server/teams/format';
 import { explicitAmendment } from '../../server/team/explicit';
 import { TeamStore } from '../../server/team/store';
 import { amendTeamTool } from '../../server/team/tools';
-import type { Charter, Team } from '../../server/projects';
+import type { Charter, Team } from '../../server/model';
 import { fakePaseo, hookAgent } from '../helpers/fakes';
 
 const charterOf = (file = 'full-team.md'): Charter => buildCharter(parseTemplate(BUILTIN_TEMPLATES[file]).template!);

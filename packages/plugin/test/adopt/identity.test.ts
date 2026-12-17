@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { adoptTeam } from '../../server/adopt/adopt';
 import { teamIdForSession } from '../../server/adopt/ids';
 import { teamOf } from '../../server/adopt/state';
-import { orchestratorOf } from '../../server/projects';
+import { orchestratorOf } from '../../server/model';
 import { projectDir } from '../../server/shared';
 import { TaskService, TaskStore } from '../../server/tasks';
 import { NoticeBox } from '../../server/tasks/NoticeBox';

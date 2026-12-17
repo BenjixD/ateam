@@ -4,7 +4,7 @@
 // member's tasks with its final message (it has no task tools), and its permission requests go through the permission policy.
 import type { PaseoApi } from '@getpaseo/client';
 import type { JsonValue } from '@getpaseo/protocol/agent-types';
-import { isRemote, type RosterMember, type Team } from '../projects';
+import { isRemote, type RosterMember, type Team } from '../model';
 import type { TaskService } from '../tasks';
 import type { PermissionPolicy } from './permissions';
 import { teamMetaValue } from './meta';

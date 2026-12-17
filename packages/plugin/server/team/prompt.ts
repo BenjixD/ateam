@@ -1,6 +1,6 @@
 // The text the plugin adds to a team member's system prompt: its place on the team, the charter's rules and its brief.
-import { charterMemberOf, describeLinks, projectSummary, renderCharter, resolveRoleKind, WORKERS_DONT_ORCHESTRATE } from '../projects';
-import type { Team } from '../projects';
+import { charterMemberOf, describeLinks, projectSummary, renderCharter, resolveRoleKind, WORKERS_DONT_ORCHESTRATE } from '../model';
+import type { Team } from '../model';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { dirname } from 'node:path';
 import type { TeamMeta } from './meta';

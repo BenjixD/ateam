@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { inferRoleKind, parseRoleKind, resolveRetire, resolveRoleKind, ROLE_KINDS, roleTitle, type RoleKind } from '../../server/projects/roleKind';
+import { inferRoleKind, parseRoleKind, resolveRetire, resolveRoleKind, ROLE_KINDS, roleTitle, type RoleKind } from '../../server/model/roleKind';
 
 describe('inferRoleKind', () => {
   test.each([

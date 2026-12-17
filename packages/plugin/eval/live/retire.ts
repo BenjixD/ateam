@@ -102,7 +102,7 @@ async function until(what: string, fn: () => boolean | Promise<boolean>, seconds
 }
 
 console.log(`== ${project}: repo ${repo}`);
-const started = await startTeam(client, { directory: repo, project, provider: 'opencode', model: 'anthropic/claude-sonnet-5-5', unattended: true, prompt: 'This is a test. Reply with the single word "ready" and then wait; instructions will arrive later.' });
+const started = await startTeam(client, { directory: repo, name: project, provider: 'opencode', model: 'anthropic/claude-sonnet-5-5', unattended: true, prompt: 'This is a test. Reply with the single word "ready" and then wait; instructions will arrive later.' });
 const orchestratorId = started.agentId;
 await until('the orchestrator on the roster', () => !!rosterOf('orchestrator'), 60);
 store.update(teamId, t => { t.charter = buildCharter(parsed.template!, undefined, new Date().toISOString()); });
