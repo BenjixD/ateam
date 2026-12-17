@@ -96,7 +96,7 @@ An orchestrator and its project can run like a daemon on this machine, for impor
 agent-teams aoo enable <team> [--budget 3]   # mark an existing team (it needs an approved charter)
 agent-teams aoo list                         # the always-on teams, their state and budget
 agent-teams aoo status [<team>]              # one team, and the inbox entries since you last attached
-agent-teams aoo attach [<team>]              # print the inbox, then `opencode attach --session <its session>`; quitting leaves it running
+agent-teams aoo attach [<team>]              # print the inbox, then opens its session in opencode (`opencode --session <id>`, in the team's folder); quitting leaves it running
 agent-teams aoo pause|resume [<team>]        # a paused team is not brought back and its schedules stay off
 agent-teams aoo disable <team>
 ```

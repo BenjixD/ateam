@@ -34,6 +34,8 @@ export interface InboxQuery {
 
 export interface MarkRead {
   team?: string;
+  /** Only entries of this kind (`budget`, ...). */
+  kind?: string;
   /** Everything written up to and including this time. */
   upTo?: Date | string | number;
 }
@@ -137,6 +139,7 @@ export class Inbox {
   /** Marks entries read (the file is rewritten whole, atomically); nothing selected marks nothing. Returns how many changed. */
   async markRead(which: MarkRead): Promise<number> {
     if (which.team === undefined && which.upTo === undefined) return 0;
+    const kind = which.kind?.toLowerCase();
     const upTo = which.upTo === undefined ? undefined : millis(which.upTo);
     return this.locked(() => {
       const all = this.readAll();
@@ -144,6 +147,7 @@ export class Inbox {
       const next = all.map(entry => {
         const picked = !entry.read
           && (which.team === undefined || entry.team === which.team)
+          && (kind === undefined || entry.kind === kind)
           && (upTo === undefined || Date.parse(entry.at) <= upTo);
         if (!picked) return entry;
         changed++;
