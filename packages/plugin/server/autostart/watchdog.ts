@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentTeamsHome, legacyTeamsDir, teamsDir } from '../shared';
 import { TeamStore } from '../team/store';
+import { isPaused, listAlwaysOnTeams } from '../team/alwaysOn';
 import type { Exec } from './exec';
 
 export interface AlwaysOnTeam {
@@ -12,6 +13,8 @@ export interface AlwaysOnTeam {
   agentId: string;
   /** The team's folder: where the plugin leaves the record of the tools it gave the orchestrator. */
   folder: string;
+  /** Paused by the user or the budget guard: not watched, and not reopened by anything else either. */
+  paused?: boolean;
 }
 
 /** What the plugin writes in the team's folder every time the orchestrator's session opens: the tools it handed to Paseo then. */
@@ -46,19 +49,13 @@ export function writeToolsRecord(folder: string, agentId: string, tools: string[
   }
 }
 
-/**
- * The live teams flagged always-on, with their orchestrators. Until the `alwaysOn` field and its helper land (G7 phase 1, item 1)
- * this reads the flag from the team record itself; the call site does not change when that helper replaces this.
- */
+/** The live always-on teams (`listAlwaysOnTeams`), paused ones marked: a paused team is left exactly as it is. */
 export function alwaysOnTeams(env: NodeJS.ProcessEnv = process.env): AlwaysOnTeam[] {
   const store = new TeamStore(teamsDir(env), legacyTeamsDir(env));
   const out: AlwaysOnTeam[] = [];
-  for (const team of store.list()) {
-    if (team.endedAt) continue;
-    const flagged = (team as { alwaysOn?: unknown; charter?: { alwaysOn?: unknown } });
-    if (flagged.alwaysOn !== true && flagged.charter?.alwaysOn !== true) continue;
+  for (const team of listAlwaysOnTeams(store)) {
     const agentId = team.orchestrator?.agentId ?? team.members.find(m => m.label === 'orchestrator')?.agentId;
-    if (agentId) out.push({ team: team.id, agentId, folder: store.folder(team.id) });
+    if (agentId) out.push({ team: team.id, agentId, folder: store.folder(team.id), ...(isPaused(team) ? { paused: true } : {}) });
   }
   return out;
 }
@@ -84,6 +81,9 @@ export interface AttachResult {
   ok: boolean;
   detail: string;
 }
+
+/** What Paseo says when the opencode server cannot give the reopened session its tools (`team attach` quotes it). */
+export const BRIDGE_ERROR = /tool bridge|agent_refresh_failed/i;
 
 export interface WatchLimits {
   inspectMs: number;
@@ -134,8 +134,10 @@ export interface WatchDeps {
   now: () => number;
   log: (line: string) => void;
   paseo: string;
-  /** `team attach` for the team: rebinds the orchestrator and runs its checks. */
-  attach: (team: string) => Promise<AttachResult>;
+  /** `team attach` for the team: rebinds the orchestrator and runs its checks. `recover` is `--recover`: archive and import the session again. */
+  attach: (team: string, options?: { recover?: boolean }) => Promise<AttachResult>;
+  /** Restarts the opencode server and waits for it (true when it answers again). Called at most once per run. */
+  restartServer?: () => Promise<boolean>;
   readTools?: (folder: string) => ToolsRecord | undefined;
   memory?: Memory;
   limits?: Partial<WatchLimits>;
@@ -148,6 +150,8 @@ export interface WatchOutcome {
   repaired: string[];
   /** Not repaired, or repaired without the tools showing up. */
   failed: string[];
+  /** Whether the opencode server was restarted on the way: every other orchestrator lost its binding with it. */
+  restarted: boolean;
 }
 
 const firstLine = (text: string): string => (text.split('\n').map(l => l.trim()).find(Boolean) ?? '').slice(0, 200);
@@ -161,7 +165,7 @@ export async function watchAlwaysOn(deps: WatchDeps, teams: AlwaysOnTeam[], opti
   const limits = { ...WATCH_LIMITS, ...deps.limits };
   const readTools = deps.readTools ?? readToolsRecord;
   const memory = deps.memory ?? { get: () => undefined, set: () => undefined };
-  const outcome: WatchOutcome = { healthy: [], repaired: [], failed: [] };
+  const outcome: WatchOutcome = { healthy: [], repaired: [], failed: [], restarted: false };
 
   const hasTools = (team: AlwaysOnTeam, since?: number): boolean => {
     const record = readTools(team.folder);
@@ -192,11 +196,36 @@ export async function watchAlwaysOn(deps: WatchDeps, teams: AlwaysOnTeam[], opti
 
     const began = deps.now();
     deps.log(`always-on ${team.team}: ${why}; reopening ${team.agentId} (paseo agent reload, then team attach)`);
-    const reload = await deps.exec(deps.paseo, ['agent', 'reload', team.agentId], { timeoutMs: limits.reloadMs });
-    if (reload.code !== 0) deps.log(`always-on ${team.team}: reload ${reload.timedOut ? 'timed out' : `failed (exit ${reload.code})`}: ${firstLine(reload.stderr || reload.stdout)}; team attach goes on`);
-    const attached = await deps.attach(team.team);
-    deps.log(`always-on ${team.team}: team attach ${attached.ok ? 'ok' : 'failed'}: ${attached.detail}`);
-
+    const reopen = async (recover = false): Promise<AttachResult & { bridge: boolean }> => {
+      if (!recover) {
+        const reload = await deps.exec(deps.paseo, ['agent', 'reload', team.agentId], { timeoutMs: limits.reloadMs });
+        if (reload.code !== 0) {
+          const text = firstLine(reload.stderr || reload.stdout);
+          deps.log(`always-on ${team.team}: reload ${reload.timedOut ? 'timed out' : `failed (exit ${reload.code})`}: ${text}`);
+          // A bridge error is not helped by attaching: the caller restarts the server first.
+          if (BRIDGE_ERROR.test(text)) return { ok: false, detail: text, bridge: true };
+          deps.log(`always-on ${team.team}: team attach goes on`);
+        }
+      }
+      const attached = await deps.attach(team.team, recover ? { recover: true } : undefined);
+      deps.log(`always-on ${team.team}: team attach${recover ? ' --recover' : ''} ${attached.ok ? 'ok' : 'failed'}: ${attached.detail}`);
+      return { ...attached, bridge: !attached.ok && BRIDGE_ERROR.test(attached.detail) };
+    };
+    let attached = await reopen();
+    if (attached.bridge) {
+      // The opencode server may hold an old Paseo tool definition: a restart (once per run) is the cure, then one more try, then --recover.
+      if (deps.restartServer && !outcome.restarted) {
+        deps.log(`always-on ${team.team}: the Paseo tool bridge could not connect to OpenCode; restarting the opencode server once`);
+        outcome.restarted = true;
+        const up = await deps.restartServer();
+        deps.log(`always-on ${team.team}: opencode server ${up ? 'restarted, retrying the reopen' : 'did not come back; retrying anyway'}`);
+        attached = await reopen();
+      }
+      if (attached.bridge) {
+        deps.log(`always-on ${team.team}: the bridge still fails; falling back to team attach --recover (archives the orchestrator record and imports the session again)`);
+        attached = await reopen(true);
+      }
+    }
     // The plugin writes the record when the session opens: wait for one from this repair.
     let verified = false;
     const deadline = deps.now() + limits.toolsWaitMs;

@@ -44,9 +44,9 @@ function which(name: string, env: NodeJS.ProcessEnv = process.env): string | und
 }
 
 /** `team attach <team> --json` of this same bundle, run as a child so its own Paseo connection and timeouts stay its own. */
-function attachVia(exec: Exec, node: string, bundle: string, env: NodeJS.ProcessEnv): (team: string) => Promise<AttachResult> {
-  return async team => {
-    const result = await exec(node, [bundle, 'team', 'attach', team, '--json'], { timeoutMs: WATCH_LIMITS.attachMs, env });
+function attachVia(exec: Exec, node: string, bundle: string, env: NodeJS.ProcessEnv): (team: string, options?: { recover?: boolean }) => Promise<AttachResult> {
+  return async (team, options) => {
+    const result = await exec(node, [bundle, 'team', 'attach', team, ...(options?.recover ? ['--recover'] : []), '--json'], { timeoutMs: WATCH_LIMITS.attachMs, env });
     if (result.timedOut) return { ok: false, detail: 'timed out' };
     let failed = '';
     try {
@@ -56,7 +56,7 @@ function attachVia(exec: Exec, node: string, bundle: string, env: NodeJS.Process
       // the text below says what there is
     }
     const text = (result.stderr || result.stdout).split('\n').map(l => l.trim()).find(Boolean) ?? '';
-    return { ok: result.code === 0, detail: result.code === 0 ? 'checks passed' : (failed ? `failed checks: ${failed}` : text).slice(0, 300) || `exit ${result.code}` };
+    return { ok: result.code === 0, detail: result.code === 0 ? 'checks passed' : (failed ? `failed checks: ${failed}` : text).slice(0, 600) || `exit ${result.code}` };
   };
 }
 

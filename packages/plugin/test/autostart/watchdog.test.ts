@@ -150,6 +150,86 @@ describe('the watchdog: always-on teams', () => {
   });
 });
 
+const BRIDGE = 'the orchestrator ag_w is closed and Paseo could not reload it (Cannot connect the Paseo tool bridge to OpenCode ... agent_refresh_failed). Nothing was changed.';
+
+describe('the watchdog: the Paseo tool bridge cannot connect', () => {
+  /** `paseo agent reload` fails with the bridge error until the server was restarted (`restart`); `team attach --recover` works when `recover` is set. */
+  const bridgeWorld = (agents: Record<string, string>, fix: { restart?: boolean; recover?: boolean }, teams: AlwaysOnTeam[]) => {
+    const m = machine({ opencode: true, agents });
+    let restarts = 0;
+    const exec: RunDeps['exec'] = async (file, args, o) => {
+      const cmd = args.join(' ');
+      if (file === 'opencode' && cmd === 'service restart') { restarts++; m.calls.push('opencode service restart'); return ok(); }
+      if (file === 'paseo' && /^agent reload /.test(cmd) && !(fix.restart && restarts > 0)) { m.calls.push(`paseo ${cmd}`); return fail(1, BRIDGE); }
+      return m.exec(file, args, o);
+    };
+    const attach = async (t: string, options?: { recover?: boolean }) => {
+      m.calls.push(`team attach ${t}${options?.recover ? ' --recover' : ''}`);
+      const team = teams.find(x => x.team === t)!;
+      if (options?.recover ? fix.recover : fix.restart && restarts > 0) { giveTools(team, m.tick.now + 1); return { ok: true, detail: 'checks passed' }; }
+      return { ok: false, detail: BRIDGE };
+    };
+    return { m, exec, attach, restarts: () => restarts };
+  };
+  const steps = (calls: string[]) => calls.filter(c => /service restart|agent reload|team attach/.test(c));
+
+  test('reload fails with the bridge error: the server is restarted once, the reload retried, then team attach', async () => {
+    const team = teamAt(root, 'watch', 'ag_w');
+    const w = bridgeWorld({ ag_w: 'closed' }, { restart: true }, [team]);
+    const outcome = await runAutostart(base(w.m, [team], { exec: w.exec, attach: w.attach }));
+    expect(steps(w.m.calls)).toEqual(['paseo agent reload ag_w', 'opencode service restart', 'paseo agent reload ag_w', 'team attach watch']);
+    expect(outcome.alwaysOn.repaired).toEqual(['watch']);
+    expect(lines.join('\n')).toMatch(/tool bridge could not connect to OpenCode; restarting the opencode server once/);
+  });
+
+  test('still a bridge error after the restart and retry: it runs team attach <team> --recover, and logs each step', async () => {
+    const team = teamAt(root, 'watch', 'ag_w');
+    const w = bridgeWorld({ ag_w: 'closed' }, { recover: true }, [team]);
+    const outcome = await runAutostart(base(w.m, [team], { exec: w.exec, attach: w.attach }));
+    expect(steps(w.m.calls)).toEqual(['paseo agent reload ag_w', 'opencode service restart', 'paseo agent reload ag_w', 'team attach watch --recover']);
+    expect(outcome.alwaysOn.repaired).toEqual(['watch']);
+    const log = lines.join('\n');
+    expect(log).toMatch(/restarting the opencode server once/);
+    expect(log).toMatch(/bridge still fails; falling back to team attach --recover/);
+    expect(log).toMatch(/team attach --recover ok/);
+    expect(log).toMatch(/back, team tools verified/);
+  });
+
+  test('nothing works: it is reported failed, and the server was restarted only once for two teams', async () => {
+    const one = teamAt(root, 'one', 'ag_1');
+    const two = teamAt(root, 'two', 'ag_2');
+    const w = bridgeWorld({ ag_1: 'closed', ag_2: 'closed' }, {}, [one, two]);
+    const outcome = await runAutostart(base(w.m, [one, two], { exec: w.exec, attach: w.attach }));
+    expect(outcome).toMatchObject({ ok: false, alwaysOn: { failed: ['one', 'two'] } });
+    expect(w.restarts()).toBe(1);
+    expect(steps(w.m.calls)).toEqual([
+      'paseo agent reload ag_1', 'opencode service restart', 'paseo agent reload ag_1', 'team attach one --recover',
+      'paseo agent reload ag_2', 'team attach two --recover',
+    ]);
+  });
+
+  test('a restart by the watchdog loses every binding: the healthy always-on team and the normal teams are reopened too', async () => {
+    const sick = teamAt(root, 'sick', 'ag_s');
+    const fine = teamAt(root, 'fine', 'ag_f');
+    giveTools(fine, T0 - 1);
+    const w = bridgeWorld({ ag_s: 'closed', ag_f: 'idle', ag_n: 'idle' }, { restart: true }, [sick, fine]);
+    const attach = async (t: string, o?: { recover?: boolean }) => { const r = await w.attach(t, o); if (r.ok) giveTools(teamAt(root, t, t === 'sick' ? 'ag_s' : 'ag_f'), w.m.tick.now + 1); return r; };
+    const outcome = await runAutostart({ ...base(w.m, [fine, sick], { exec: w.exec, attach }), orchestrators: () => [{ team: 'n', agentId: 'ag_n' }, { team: 'sick', agentId: 'ag_s' }, { team: 'fine', agentId: 'ag_f' }] });
+    expect(outcome.alwaysOn.repaired.sort()).toEqual(['fine', 'sick']);
+    expect(outcome.reloaded).toEqual(['ag_n']);
+    expect(w.m.calls).toContain('paseo agent reload ag_f');
+  });
+
+  test('a paused always-on team is not inspected, reloaded or attached, even when a server was started', async () => {
+    const m = machine({ opencode: false, agents: { ag_p: 'closed' } });
+    const paused = { ...teamAt(root, 'paused', 'ag_p'), paused: true };
+    const outcome = await runAutostart({ ...base(m, [paused]), orchestrators: () => [{ team: 'paused', agentId: 'ag_p' }] });
+    expect(m.calls.filter(c => /ag_p|attach/.test(c))).toEqual([]);
+    expect(outcome.alwaysOn).toEqual({ healthy: [], repaired: [], failed: [] });
+    expect(lines.join('\n')).toMatch(/paused, left alone/);
+  });
+});
+
 describe('the tools record and the always-on list', () => {
   test('the plugin writes it, the watchdog reads it; a broken file reads as none', () => {
     writeToolsRecord(join(root, 'x'), 'ag_1', ['task_send'], new Date('2026-12-17T12:00:00Z'));
@@ -159,13 +239,14 @@ describe('the tools record and the always-on list', () => {
     expect(readToolsRecord(join(root, 'missing'))).toBeUndefined();
   });
 
-  test('alwaysOnTeams lists live teams flagged always-on, not ended or normal ones', () => {
+  test('alwaysOnTeams lists live always-on teams (paused ones marked), not ended or normal ones', () => {
     const teams = join(root, 'teams');
-    writeTeam(teams, 'a', { alwaysOn: true });
-    writeTeam(teams, 'b', { charter: { alwaysOn: true } });
+    writeTeam(teams, 'a', { alwaysOn: { dailyBudget: 5, since: 'x' } });
+    writeTeam(teams, 'b', { alwaysOn: { dailyBudget: 5, since: 'x', pausedAt: 'y' } });
     writeTeam(teams, 'c');
-    writeTeam(teams, 'd', { alwaysOn: true, endedAt: 'now' });
-    expect(alwaysOnTeams({ AGENT_TEAMS_HOME: root, XDG_STATE_HOME: join(root, 'xdg') }).map(t => t.team).sort()).toEqual(['a', 'b']);
+    writeTeam(teams, 'd', { alwaysOn: { dailyBudget: 5, since: 'x' }, endedAt: 'now' });
+    const found = alwaysOnTeams({ AGENT_TEAMS_HOME: root, XDG_STATE_HOME: join(root, 'xdg') });
+    expect(found.map(t => [t.team, t.paused ?? false]).sort()).toEqual([['a', false], ['b', true]]);
   });
 });
 
@@ -199,7 +280,7 @@ esac`);
     writeFileSync(join(dir, 'bundle.mjs'), `import { writeFileSync } from 'node:fs';
 writeFileSync(${JSON.stringify(join(dir, 'home', 'teams', 'watch', TOOLS_FILE))}, JSON.stringify({ agentId: 'ag_watch', at: new Date().toISOString(), tools: ['task_send'] }));
 console.log(JSON.stringify({ ok: true, checks: [] }));`);
-    writeTeam(join(dir, 'home', 'teams'), 'watch', { alwaysOn: true }, 'ag_watch');
+    writeTeam(join(dir, 'home', 'teams'), 'watch', { alwaysOn: { dailyBudget: 5, since: 'x' } }, 'ag_watch');
     writeFileSync(join(dir, 'state', 'agent'), 'idle\n');
     writeFileSync(join(dir, 'state', 'oc-up'), '');
     env = { PATH: '/usr/bin:/bin', AGENT_TEAMS_HOME: join(dir, 'home'), XDG_STATE_HOME: join(dir, 'xdg'), AGENT_TEAMS_PASEO_BIN: join(dir, 'bin', 'paseo'), AGENT_TEAMS_OPENCODE_BIN: join(dir, 'bin', 'opencode') };

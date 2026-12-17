@@ -6,7 +6,7 @@
 import { legacyTeamsDir, teamsDir } from '../shared';
 import { TeamStore } from '../team/store';
 import type { Exec, ExecResult } from './exec';
-import { type AlwaysOnTeam, type AttachResult, type Memory, type WatchLimits, watchAlwaysOn } from './watchdog';
+import { type AlwaysOnTeam, type Memory, type WatchDeps, type WatchLimits, watchAlwaysOn } from './watchdog';
 
 /** How long each step may take (the job as a whole is bounded by their sum). */
 const LIMITS = { probeMs: 30_000, paseoStartMs: 150_000, opencodeStartMs: 60_000, opencodeUpWaitMs: 30_000, reloadMs: 60_000, settleMs: 3_000, pollMs: 1_000, restartRecheckMs: 5_000 };
@@ -28,7 +28,7 @@ export interface RunDeps {
   /** The always-on teams (default none). Their orchestrators are the watchdog's, and are left out of `orchestrators`' reopening. */
   alwaysOn?: () => AlwaysOnTeam[];
   /** `team attach` for an always-on team (default: reports it could not run). */
-  attach?: (team: string) => Promise<AttachResult>;
+  attach?: WatchDeps['attach'];
   memory?: Memory;
   watchLimits?: Partial<WatchLimits>;
   paseo?: string;
@@ -125,6 +125,12 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
       await sleep(Math.min(limits.pollMs, Math.max(0, deadline - now())));
     }
   };
+  const restartOpencode = async (): Promise<boolean> => {
+    const restarted = await exec(opencode, ['service', 'restart'], { timeoutMs: limits.opencodeStartMs });
+    if (restarted.timedOut) log(`opencode server: restart did not finish within ${Math.round(limits.opencodeStartMs / 1000)}s`);
+    else if (restarted.code !== 0) log(`opencode server: restart failed (exit ${restarted.code}): ${firstOutputLine(restarted.stderr || restarted.stdout)}`);
+    return waitUntilUp();
+  };
   const first = await opencodeUrl();
   if (first.url) {
     opencodeState = 'running';
@@ -143,10 +149,7 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
         log(`opencode server: at ${first.url}, slow to answer but up; left alone`);
       } else {
         log(`opencode server: listed at ${first.url} but not answering (3 tries), and ${alwaysOn.length} always-on team(s) need it: restarting it (opencode service restart)`);
-        const restarted = await exec(opencode, ['service', 'restart'], { timeoutMs: limits.opencodeStartMs });
-        if (restarted.timedOut) log(`opencode server: restart did not finish within ${Math.round(limits.opencodeStartMs / 1000)}s`);
-        else if (restarted.code !== 0) log(`opencode server: restart failed (exit ${restarted.code}): ${firstOutputLine(restarted.stderr || restarted.stdout)}`);
-        opencodeState = (await waitUntilUp()) ? 'started' : 'failed';
+        opencodeState = (await restartOpencode()) ? 'started' : 'failed';
         log(opencodeState === 'started' ? 'opencode server: restarted' : 'opencode server: still not up');
       }
     }
@@ -167,14 +170,11 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
   const reloadFailed: string[] = [];
   const started = paseoState === 'started' || opencodeState === 'started';
   const up = paseoState !== 'failed' && paseoState !== 'unknown' && opencodeState !== 'failed' && opencodeState !== 'unknown';
-  const watched = new Set(alwaysOn.map(t => t.team));
-  if (!started) {
-    log('nothing was started: no orchestrator is reopened');
-  } else if (!up) {
-    log('Paseo or opencode is not up: no orchestrator is reopened');
-  } else {
-    await sleep(limits.settleMs);
-    for (const { team, agentId } of deps.orchestrators().filter(o => !watched.has(o.team))) {
+  // An always-on team is the watchdog's (a paused one is nobody's: it stays as it is).
+  const owned = new Set(alwaysOn.map(t => t.team));
+  const watched = alwaysOn.filter(t => !t.paused);
+  const reopenNormal = async () => {
+    for (const { team, agentId } of deps.orchestrators().filter(o => !owned.has(o.team))) {
       const result = await exec(paseo, ['agent', 'reload', agentId], { timeoutMs: limits.reloadMs });
       if (result.code === 0) {
         reloaded.push(agentId);
@@ -184,22 +184,44 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
         log(`team ${team}: orchestrator ${agentId} not reopened (${result.timedOut ? 'timed out' : `exit ${result.code}`}): ${firstOutputLine(result.stderr || result.stdout)}`);
       }
     }
+  };
+  if (!started) {
+    log('nothing was started: no orchestrator is reopened');
+  } else if (!up) {
+    log('Paseo or opencode is not up: no orchestrator is reopened');
+  } else {
+    await sleep(limits.settleMs);
+    await reopenNormal();
     if (!reloaded.length && !reloadFailed.length && !alwaysOn.length) log('no live team to reopen');
   }
 
   /* ---- the always-on teams (the watchdog) ---- */
   const watch: RunOutcome['alwaysOn'] = { healthy: [], repaired: [], failed: [] };
   if (alwaysOn.length) {
+    const paused = alwaysOn.filter(t => t.paused);
+    if (paused.length) log(`always-on: ${paused.map(t => t.team).join(', ')} paused, left alone`);
     if (!up) {
-      log(`Paseo or opencode is not up: ${alwaysOn.length} always-on team(s) cannot be checked`);
-      watch.failed.push(...alwaysOn.map(t => t.team));
-    } else {
+      log(`Paseo or opencode is not up: ${watched.length} always-on team(s) cannot be checked`);
+      watch.failed.push(...watched.map(t => t.team));
+    } else if (watched.length) {
       if (started) await sleep(limits.settleMs);
-      Object.assign(watch, await watchAlwaysOn({
+      const watchDeps: WatchDeps = {
         exec, sleep, now, log, paseo,
         attach: deps.attach ?? (async () => ({ ok: false, detail: 'team attach is not available to this job' })),
+        restartServer: async () => { log('opencode server: restarting it for an always-on orchestrator (opencode service restart)'); return restartOpencode(); },
         memory: deps.memory, limits: deps.watchLimits,
-      }, alwaysOn, { force: started }));
+      };
+      const first = await watchAlwaysOn(watchDeps, watched, { force: started });
+      Object.assign(watch, { healthy: first.healthy, repaired: first.repaired, failed: first.failed });
+      if (first.restarted && !started) {
+        // The restart lost every binding, not only the sick team's: the ones passed as healthy before it, and the normal teams, are reopened too.
+        log('the opencode server was restarted by the watchdog: reopening the other orchestrators too');
+        await reopenNormal();
+        const again = await watchAlwaysOn({ ...watchDeps, restartServer: undefined }, watched.filter(t => first.healthy.includes(t.team)), { force: true });
+        watch.healthy = again.healthy;
+        watch.repaired.push(...again.repaired);
+        watch.failed.push(...again.failed);
+      }
     }
   }
 
