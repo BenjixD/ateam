@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { worktreeProblems } from '../../server/worktrees';
 import { launchMember, launchMemberTool, memberProvider, withModel } from '../../server/team/launch';
 import { hookAgent } from '../helpers/fakes';
-import { makeRepo } from '../helpers/repo';
+import { git, makeRepo } from '../helpers/repo';
 import { harness, member, type Harness } from '../helpers/tasks';
 
 let h: Harness;
@@ -51,6 +51,26 @@ describe('launch_member with a worktree', () => {
     await run('orchestrator', { member: 'tester', worktree: false });
     const calls = h.paseo.calls.agentCreate as any[];
     expect(calls.map(c => c.workspaceId)).toEqual(['wks_2', 'wks_1']);
+  });
+
+  test('branch continues an existing branch: it is checked out in the worktree, and the member is told it is existing work', async () => {
+    const r = await setup([member('coder', { role: 'codes', state: 'planned' })]);
+    git(r.repo, 'branch', 'fix/login');
+    const result = await run('orchestrator', { member: 'coder', branch: 'fix/login' });
+    expect(result.isError).toBeUndefined();
+    const [workspace] = h.paseo.calls.workspaceCreate as any[];
+    expect(workspace).toMatchObject({ source: { kind: 'worktree', cwd: r.repo, action: 'checkout', refName: 'fix/login', worktreeSlug: 'coder' } });
+    const [call] = h.paseo.calls.agentCreate as any[];
+    expect(call.prompt).toContain('on the branch fix/login');
+    expect(call.prompt).toContain('fix/login is existing work you continue');
+    expect(JSON.parse(result.text!)).toMatchObject({ worktree: { branch: 'fix/login' } });
+  });
+
+  test('branch is refused with worktree: false, and for the default branch; no agent is created', async () => {
+    await setup();
+    expect((await run('orchestrator', { member: 'coder', branch: 'fix/login', worktree: false })).text).toMatch(/branch needs coder in its own worktree/);
+    expect((await run('orchestrator', { member: 'coder', branch: 'main' })).text).toMatch(/default branch/);
+    expect(h.paseo.calls.agentCreate).toHaveLength(0);
   });
 
   test('a directory that is not a git repository fails with the reason, and no agent is created', async () => {

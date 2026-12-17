@@ -1,6 +1,6 @@
 # Migration status
 
-Where the move from iterm-mcp orchestration to agent-teams on Paseo stands, and what is left. Updated 2026-12-16.
+Where the move from iterm-mcp orchestration to agent-teams on Paseo stands, and what is left. Updated 2026-12-17.
 
 ## Done
 
@@ -22,6 +22,8 @@ Where the move from iterm-mcp orchestration to agent-teams on Paseo stands, and 
 | 12 Outcomes-only orchestrator reporting; one-line notices | #16 |
 | 13 `autostart install`, `uninstall` and `status` (launchd), and the README setup guide | #17, #18 |
 | 14 Resume restores the bound `task_update`; a member Paseo re-archives during resume is not counted as back | #19 |
+| 15 Glossary (`docs/glossary.md`); the project record (`project_update`, `PROJECT.md`) and the brief check; the renames (`[permission]`, `provider:`, team, task update, `label`, `retire: auto`, permission policy, replace and resume, policy class) | #34, #35 |
+| 16 `launch_member` continues an existing branch (`branch`), fetched from `origin` when it is not local | this branch |
 
 Results: `docs/results/baseline-v1.2.6-2026-12-14.md` (routing 178/180, guess-game 5/12 under heavy load), `docs/results/routing-agent-teams-2026-12-15.md` (Claude 90/90, opencode 90/90, Codex 24/30).
 
@@ -55,7 +57,6 @@ No importer exists; start a new team with a handoff note:
 
 ## Known gaps
 
-- `launch_member` always makes a new `feat/<label>` branch; continuing an existing branch (one with an open PR) is not supported.
 - Codex routing: 6 lookup scenarios propose a team instead of answering (not tuned).
 - `approve_team` gate is a text match on the user's last message.
 - Remote members: approvals answered after B raises them; archive on B by hand isn't noticed; S7/S8 tested only with a second daemon on the same Mac.
