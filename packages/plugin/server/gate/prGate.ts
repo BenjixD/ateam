@@ -107,7 +107,7 @@ const writeState = (folder: string, state: GateState) => writeFileAtomic(join(fo
 /** What changed between two sightings of one pull request, in the order a reader wants it. `before` undefined: first sighting after the baseline. */
 export function diff(before: PrSnapshot | undefined, after: PrSnapshot): GateEvent[] {
   const at = (kind: GateEvent['kind'], text: string): GateEvent => ({ pr: after, kind, text });
-  if (!before) return [at('new', `new pull request to review: ${after.title} (by ${after.author}).`)];
+  if (!before) return [at('new', 'new on your review list.')];
   const events: GateEvent[] = [];
   if (after.state === 'merged') events.push(at('merged', 'merged.'));
   else if (after.state === 'closed') events.push(at('closed', 'closed without merging.'));
