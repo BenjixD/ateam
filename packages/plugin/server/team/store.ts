@@ -81,11 +81,14 @@ export class TeamStore {
   }
 
   /**
-   * The not ended team that has this agent on its roster under this label, whatever its metadata says about the team: a member
-   * started before teams were keyed by id carries the team's name (a slug that is not the folder of an adopted team's UUID).
+   * A member started before teams were keyed by id carries the team's name in its metadata, not the id the team is stored under.
+   * It is found only on a not ended team of exactly that name that lists this agent under this label (and, when `server` is given,
+   * on that server); two or more such teams are ambiguous and nobody is found.
    */
-  findByMember(agentId: string, label: string): Team | undefined {
-    return this.list().find(team => !team.endedAt && team.members.some(m => m.agentId === agentId && m.label === label));
+  findByLegacyName(name: string, agentId: string, label: string, server?: string): Team | undefined {
+    const hits = this.list().filter(team => !team.endedAt && team.name === name
+      && team.members.some(m => m.agentId === agentId && m.label === label && (server === undefined || m.serverId === server)));
+    return hits.length === 1 ? hits[0] : undefined;
   }
 
   save(team: Team): void {

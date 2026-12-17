@@ -1,9 +1,10 @@
 // The team's durable state: what the orchestrator records survives a restart, the members' tasks, worktrees, branches, PRs, activity
 // and agent status are read live, and team_state shows it in a few lines.
-import { existsSync, readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TaskService, TaskStore } from '../../server/tasks';
 import { CursorStore } from '../../server/tasks/CursorStore';
 import { TEAM_STATE_TOOL, TeamNotes, TeamState } from '../../server/team/teamState';
@@ -203,7 +204,7 @@ describe('the wait cursor', () => {
     expect(next.changed.map(t => t.id)).not.toContain(third);
     const nothing = await restarted.wait(await asOrchestrator(restarted), { timeoutSeconds: 0 });
     expect(nothing.changed).toEqual([]);
-    expect(JSON.parse(readFileSync(join(h.store.folder('guess'), 'cursors.json'), 'utf8')).orchestrator).toBeGreaterThan(0);
+    expect(new CursorStore(id => h.store.folder(id)).get('guess', 'orchestrator')).toBeGreaterThan(0);
   });
 
   test('a wait on named tasks does not move the cursor past news about the others', async () => {
@@ -217,5 +218,300 @@ describe('the wait cursor', () => {
     expect(cursors.get('guess', 'orchestrator')).toBeUndefined();
     const all = await service.wait(caller, { timeoutSeconds: 0 });
     expect(all.changed.map(t => t.id)).toEqual([b.taskId]);
+  });
+
+  describe('the persisted cursors', () => {
+    const folder = () => h.store.folder('guess');
+    const store = () => new CursorStore(id => h.store.folder(id));
+
+    test('a cursor only moves forward: an older or overlapping wait does not take it back', () => {
+      const cursors = store();
+      cursors.set('guess', 'orchestrator', 10);
+      cursors.set('guess', 'orchestrator', 8);
+      expect(cursors.get('guess', 'orchestrator')).toBe(10);
+      cursors.set('guess', 'orchestrator', 12);
+      expect(store().get('guess', 'orchestrator')).toBe(12);
+    });
+
+    test('two stores that interleave writes for different labels keep both places', () => {
+      const a = store();
+      const b = store();
+      expect(a.get('guess', 'orchestrator')).toBeUndefined();
+      expect(b.get('guess', 'watcher')).toBeUndefined();
+      a.set('guess', 'orchestrator', 5);
+      b.set('guess', 'watcher', 3);
+      a.set('guess', 'orchestrator', 6);
+      expect(store().get('guess', 'watcher')).toBe(3);
+      expect(b.get('guess', 'orchestrator')).toBe(6);
+    });
+
+    test('a stale store, or an append from a process that does not know the others, cannot take back what was written', () => {
+      const a = store();
+      a.set('guess', 'orchestrator', 4);
+      store().set('guess', 'orchestrator', 9);
+      a.set('guess', 'orchestrator', 5);
+      appendFileSync(join(folder(), 'cursors.0.log'), '\n' + JSON.stringify({ l: 'orchestrator', s: 2 }));
+      expect(store().get('guess', 'orchestrator')).toBe(9);
+    });
+
+    test('writers in many processes at once: every append lands and the highest number wins', async () => {
+      const script = `const fs=require('fs');const [dir,label,from]=process.argv.slice(1);for(let i=0;i<200;i++)fs.appendFileSync(dir+'/cursors.0.log',JSON.stringify({l:label,s:Number(from)+i})+'\\n');`;
+      mkdirSync(folder(), { recursive: true });
+      await Promise.all([['a', 0], ['b', 100], ['a', 50], ['c', 0]].map(([label, from]) => new Promise<void>((resolve, reject) => {
+        const child = spawn(process.execPath, ['-e', script, folder(), String(label), String(from)]);
+        child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`writer exited ${code}`))));
+      })));
+      const lines = readFileSync(join(folder(), 'cursors.0.log'), 'utf8').split('\n').filter(Boolean);
+      expect(lines).toHaveLength(800);
+      expect(lines.every(line => JSON.parse(line).l)).toBe(true);
+      const cursors = store();
+      expect([cursors.get('guess', 'a'), cursors.get('guess', 'b'), cursors.get('guess', 'c')]).toEqual([249, 299, 199]);
+    });
+
+    test('a torn last line is skipped, and a cursors.json from the earlier version is a starting point', () => {
+      mkdirSync(folder(), { recursive: true });
+      writeFileSync(join(folder(), 'cursors.json'), JSON.stringify({ orchestrator: 7, watcher: 2 }));
+      writeFileSync(join(folder(), 'cursors.0.log'), JSON.stringify({ l: 'watcher', s: 5 }) + '\n{"l":"orches');
+      const cursors = store();
+      expect(cursors.get('guess', 'orchestrator')).toBe(7);
+      expect(cursors.get('guess', 'watcher')).toBe(5);
+      cursors.set('guess', 'orchestrator', 8);
+      expect(store().get('guess', 'orchestrator')).toBe(8);
+    });
+
+    describe('compaction', () => {
+      vi.setConfig({ testTimeout: 30_000 });
+      type Hooks = NonNullable<ConstructorParameters<typeof CursorStore>[1]>['hooks'];
+      const small = (hooks?: Hooks) => new CursorStore(id => h.store.folder(id), { maxSegmentBytes: 300, hooks });
+      const files = () => readdirSync(folder()).filter(name => name.startsWith('cursors.')).sort();
+      const bytes = () => files().reduce((sum, name) => sum + statSync(join(folder(), name)).size, 0);
+      const read = () => store();
+      const labels = ['orchestrator', 'watcher', 'coder-1', 'coder-2'];
+
+      test('the files stay a few and small however long the history, and no label loses its place', () => {
+        const cursors = small();
+        for (let i = 1; i <= 1000; i++) cursors.set('guess', labels[i % labels.length], i);
+        expect(files().length).toBeLessThanOrEqual(7);
+        expect(bytes()).toBeLessThan(2500);
+        expect(labels.map(label => read().get('guess', label))).toEqual([1000, 997, 998, 999]);
+      }, 30_000);
+
+      test('a writer that appends while a compaction runs loses nothing, whichever point it lands on', () => {
+        for (const point of ['afterRotate', 'beforeSnapshot', 'afterSnapshot'] as const) {
+          rmSync(folder(), { recursive: true, force: true });
+          const writer = store();
+          let fired = false;
+          const compactor = small({ [point]: () => { if (!fired) { fired = true; writer.set('guess', 'late', 500); writer.set('guess', 'orchestrator', 900); } } });
+          for (let i = 1; i <= 30; i++) compactor.set('guess', 'orchestrator', i);
+          expect(fired).toBe(true);
+          expect(read().get('guess', 'late')).toBe(500);
+          expect(read().get('guess', 'orchestrator')).toBe(900);
+          // and still after the next compactions have reclaimed the old files
+          for (let i = 1; i <= 100; i++) small().set('guess', 'coder-1', i);
+          expect(read().get('guess', 'late')).toBe(500);
+          expect(read().get('guess', 'orchestrator')).toBe(900);
+        }
+      });
+
+      test('two compactors racing, one inside the other, leave every maximum', () => {
+        const a = store();
+        let inner = false;
+        const racing = small({ beforeSnapshot: dir => { if (!inner) { inner = true; a.set('guess', 'x', 77); small().compact(dir); } } });
+        for (let i = 1; i <= 30; i++) racing.set('guess', 'orchestrator', i);
+        expect(inner).toBe(true);
+        expect(read().get('guess', 'x')).toBe(77);
+        expect(read().get('guess', 'orchestrator')).toBe(30);
+        for (let i = 31; i <= 300; i++) small().set('guess', 'orchestrator', i);
+        expect(read().get('guess', 'x')).toBe(77);
+        expect(read().get('guess', 'orchestrator')).toBe(300);
+      });
+
+      test('a crash after the rotation, or after the snapshot and before the reclaiming, loses nothing and the next compaction finishes it', () => {
+        for (const point of ['afterRotate', 'beforeSnapshot', 'afterSnapshot'] as const) {
+          rmSync(folder(), { recursive: true, force: true });
+          let crashed = false;
+          const crashing = small({ [point]: () => { if (!crashed) { crashed = true; throw new Error('crash'); } } });
+          for (let i = 1; i <= 40; i++) crashing.set('guess', 'orchestrator', i);
+          expect(crashed).toBe(true);
+          expect(read().get('guess', 'orchestrator')).toBe(40);
+          for (let i = 41; i <= 300; i++) small().set('guess', 'orchestrator', i);
+          expect(read().get('guess', 'orchestrator')).toBe(300);
+          expect(files().length).toBeLessThanOrEqual(7);
+        }
+      });
+
+      test('a crash while the snapshot is being written leaves a temporary file that is neither read nor kept', () => {
+        mkdirSync(folder(), { recursive: true });
+        writeFileSync(join(folder(), 'cursors.9.snap.123.abc.tmp'), '{"orchestrator": 9999');
+        utimesSync(join(folder(), 'cursors.9.snap.123.abc.tmp'), new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
+        const cursors = small();
+        for (let i = 1; i <= 40; i++) cursors.set('guess', 'orchestrator', i);
+        expect(read().get('guess', 'orchestrator')).toBe(40);
+        expect(files().filter(name => name.endsWith('.tmp'))).toEqual([]);
+      });
+
+      test('a torn last record followed by a compaction: the torn line is not in the snapshot and later appends still count', () => {
+        const cursors = small();
+        cursors.set('guess', 'orchestrator', 3);
+        appendFileSync(join(folder(), 'cursors.0.log'), '\n{"l":"orchestrator","s":99');
+        for (let i = 4; i <= 40; i++) cursors.set('guess', 'orchestrator', i);
+        expect(read().get('guess', 'orchestrator')).toBe(40);
+        expect(files().some(name => name.endsWith('.snap'))).toBe(true);
+      });
+
+      test('cursors.json and the earlier journal, with records from the new one, are folded into a snapshot and then not needed', () => {
+        mkdirSync(folder(), { recursive: true });
+        writeFileSync(join(folder(), 'cursors.json'), JSON.stringify({ orchestrator: 7, watcher: 2 }));
+        writeFileSync(join(folder(), 'cursors.log'), '\n' + JSON.stringify({ l: 'watcher', s: 5 }) + '\n' + JSON.stringify({ l: 'old', s: 4 }));
+        const cursors = small();
+        for (let i = 1; i <= 60; i++) cursors.set('guess', 'coder-1', i);
+        expect(files()).not.toContain('cursors.log');
+        rmSync(join(folder(), 'cursors.json'));
+        for (let i = 61; i <= 300; i++) small().set('guess', 'coder-1', i);
+        expect([read().get('guess', 'orchestrator'), read().get('guess', 'watcher'), read().get('guess', 'old'), read().get('guess', 'coder-1')]).toEqual([7, 5, 4, 300]);
+      });
+
+      describe('an append that was confirmed is never lost', () => {
+        /** A writer that picked epoch 0 long ago and appends only now. */
+        const stale = (hooks: Hooks = {}) => new CursorStore(id => h.store.folder(id), { maxSegmentBytes: 300, hooks: { ...hooks, epoch: () => 0 } });
+        const advanceTo = (epoch: number) => {
+          const cursors = store();
+          let dir = '';
+          cursors.set('guess', 'orchestrator', 1);
+          dir = folder();
+          for (let i = 0; i < epoch; i++) cursors.compact(dir);
+          return { cursors, dir };
+        };
+
+        test('the compactor read its state before the late append, the writer confirms it, and the compactor reclaims the old segment', () => {
+          const { cursors, dir } = advanceTo(1);
+          expect(files()).toContain('cursors.0.log');
+          let confirmed: number | undefined;
+          const compactor = new CursorStore(id => h.store.folder(id), { hooks: { beforeSnapshot: () => {
+            stale().set('guess', 'late', 999);
+            confirmed = read().get('guess', 'late');
+          } } });
+          compactor.compact(dir);
+          expect(confirmed).toBe(999);
+          expect(files()).not.toContain('cursors.0.log');
+          expect(read().get('guess', 'late')).toBe(999);
+          cursors.compact(dir);
+          cursors.compact(dir);
+          expect(read().get('guess', 'late')).toBe(999);
+          expect(read().get('guess', 'orchestrator')).toBe(1);
+        });
+
+        test('a late writer does not bring back a segment that was reclaimed: it appends on the newest epoch', () => {
+          const { cursors, dir } = advanceTo(3);
+          expect(files()).not.toContain('cursors.0.log');
+          stale().set('guess', 'late', 999);
+          expect(files()).not.toContain('cursors.0.log');
+          expect(read().get('guess', 'late')).toBe(999);
+          cursors.compact(dir);
+          cursors.compact(dir);
+          expect(read().get('guess', 'late')).toBe(999);
+          expect(files().length).toBeLessThanOrEqual(7);
+        });
+
+        test('an append that lands in the segment after it was renamed away is read by the compactor; a raw write after that is gone with the file (a writer\'s own read-back never counts it)', () => {
+          const { cursors, dir } = advanceTo(1);
+          const held = openSync(join(dir, 'cursors.0.log'), 'a');
+          const compactor = new CursorStore(id => h.store.folder(id), { hooks: {
+            afterRename: () => { writeSync(held, '\n' + JSON.stringify({ l: 'between', s: 41 })); },
+            beforeDelete: () => {
+              writeSync(held, '\n' + JSON.stringify({ l: 'after', s: 42 }));
+            },
+          } });
+          compactor.compact(dir);
+          closeSync(held);
+          expect(read().get('guess', 'between')).toBe(41);
+          expect(read().get('guess', 'after')).toBeUndefined();
+          cursors.compact(dir);
+          expect(read().get('guess', 'between')).toBe(41);
+        });
+
+        const POINTS = ['afterRotate', 'beforeSnapshot', 'afterTemporary', 'afterSnapshot', 'afterRename', 'beforeDelete'] as const;
+
+        test.each(POINTS)('a compactor that dies at %s: a number confirmed before, or between the snapshot and the rename, is visible at once to a fresh store, and recovered for good', point => {
+          rmSync(folder(), { recursive: true, force: true });
+          const { cursors, dir } = advanceTo(1);
+          stale().set('guess', 'early', 700);
+          let crashed = false;
+          let confirmed: number | undefined;
+          const crash = (at: (typeof POINTS)[number]) => () => {
+            if (at === 'afterSnapshot') { stale().set('guess', 'late', 999); confirmed = read().get('guess', 'late'); }
+            if (at === point && !crashed) { crashed = true; throw new Error('crash'); }
+          };
+          const hooks = Object.fromEntries(POINTS.map(at => [at, crash(at)]));
+          expect(() => new CursorStore(id => h.store.folder(id), { hooks }).compact(dir)).toThrow('crash');
+          const wrote = point === 'afterSnapshot' || point === 'afterRename' || point === 'beforeDelete';
+          if (wrote) expect(confirmed).toBe(999);
+          // a fresh store, at once: no compact(), no clock
+          const fresh = read();
+          expect(fresh.get('guess', 'early')).toBe(700);
+          expect(fresh.get('guess', 'orchestrator')).toBe(1);
+          if (wrote) expect(fresh.get('guess', 'late')).toBe(999);
+          // and for good: the clock passes, compactions run, the leftovers are reclaimed
+          let clock = Date.now() + 120_000;
+          const later = new CursorStore(id => h.store.folder(id), { now: () => clock });
+          later.compact(dir);
+          clock += 120_000;
+          later.compact(dir);
+          cursors.compact(dir);
+          cursors.compact(dir);
+          expect(files().some(name => name.endsWith('.dead') || name.endsWith('.tmp'))).toBe(false);
+          expect(read().get('guess', 'early')).toBe(700);
+          expect(read().get('guess', 'orchestrator')).toBe(1);
+          if (wrote) expect(read().get('guess', 'late')).toBe(999);
+        });
+
+        test('a number written into a renamed-away file never counts for the writer, though readers see it until the file is gone', () => {
+          const { dir } = advanceTo(1);
+          const compactor = new CursorStore(id => h.store.folder(id), { hooks: { afterRename: () => {
+            const held = readdirSync(dir).find(name => name.endsWith('.dead'))!;
+            appendFileSync(join(dir, held), '\n' + JSON.stringify({ l: 'raw', s: 5 }));
+            expect(read().get('guess', 'raw')).toBe(5);
+            // a writer wanting 5 for 'raw' does not take that as written: it appends on the live segment
+            store().set('guess', 'raw', 5);
+          } } });
+          compactor.compact(dir);
+          expect(read().get('guess', 'raw')).toBe(5);
+        });
+
+        test('a compactor that dies between the rename and the delete: what the file holds comes back when its leftover is a minute old', () => {
+          const { cursors, dir } = advanceTo(1);
+          stale().set('guess', 'late', 999);
+          let crashed = false;
+          const dying = new CursorStore(id => h.store.folder(id), { hooks: { afterRename: () => { if (!crashed) { crashed = true; throw new Error('crash'); } } } });
+          expect(() => dying.compact(dir)).toThrow('crash');
+          expect(files().some(name => name.endsWith('.dead'))).toBe(true);
+          let clock = Date.now();
+          const later = new CursorStore(id => h.store.folder(id), { now: () => clock });
+          later.compact(dir);
+          expect(files().some(name => name.endsWith('.dead'))).toBe(true);
+          clock += 120_000;
+          later.compact(dir);
+          expect(files().some(name => name.endsWith('.dead'))).toBe(false);
+          expect(read().get('guess', 'late')).toBe(999);
+          cursors.compact(dir);
+          expect(read().get('guess', 'late')).toBe(999);
+        });
+      });
+
+      test('a writer whose segment was reclaimed under it appends again, so its number can be read back', () => {
+        let reclaimed = false;
+        const cursors = small({ afterAppend: dir => { if (!reclaimed) { reclaimed = true; for (const name of readdirSync(dir)) if (name.endsWith('.log')) rmSync(join(dir, name)); } } });
+        cursors.set('guess', 'orchestrator', 5);
+        expect(reclaimed).toBe(true);
+        expect(read().get('guess', 'orchestrator')).toBe(5);
+      });
+    });
+
+    test('in memory only, it also only moves forward', () => {
+      const cursors = new CursorStore();
+      cursors.set('guess', 'orchestrator', 7);
+      cursors.set('guess', 'orchestrator', 3);
+      expect(cursors.get('guess', 'orchestrator')).toBe(7);
+    });
   });
 });

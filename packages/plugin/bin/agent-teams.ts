@@ -21,7 +21,7 @@ import { agentsDirOf, defaultBinDir, installAgent, onPath, removeAgent } from '.
 import { describeResults, installSkills, removeSkills, SKILL_TARGETS, skillsDirOf, type SkillTarget } from '../server/skills/install';
 
 const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the session you are in becomes the orchestrator)
-       agent-teams team attach [<team id>] [--session <ses_...>] [--url <ws-url>] [--json]
+       agent-teams team attach [<team id>] [--session <ses_...>] [--recover] [--url <ws-url>] [--json]
        agent-teams team start [<template>] [--spawn] [options]
        agent-teams team end [<project>] [--url <ws-url>] [--json]
        agent-teams team migrate <team id> | --all [--dry-run] [--json]
@@ -82,6 +82,7 @@ Options:
   --allow-dir           Use --dir even if it is one of those
   --name <name>         adopt: the team's display name (default: the session's title)
   --session <ses_...>   adopt, attach: the session (default: $OPENCODE_SESSION_ID)
+  --recover             attach: a closed orchestrator that cannot be reloaded has its record archived and the session imported again (only when asked)
   --spawn               start: open a new orchestrator pane instead of adopting this session (see above)
   --project <name>      --spawn: project name (default: the folder's name)
   --provider <p>        --spawn: opencode (default, gets a pane), claude or codex (no pane)
@@ -104,7 +105,7 @@ async function main(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       dir: { type: 'string' }, project: { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' },
-      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, recover: { type: 'boolean' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   const [group, action, template, ...extra] = positionals;
@@ -133,7 +134,7 @@ async function main(argv: string[]): Promise<number> {
   if (action === 'proceed') return (await runProceed({ team: template }, context)).code;
   if (action === 'unbind') return (await runUnbind({ team: template }, context)).code;
   if (action === 'migrate') return print(runMigrate({ team: template, all: values.all, dryRun: values['dry-run'] }, context), values.json);
-  if (action === 'attach') return print(await runAttach({ team: template, session: values.session }, context), values.json);
+  if (action === 'attach') return print(await runAttach({ team: template, session: values.session, recover: values.recover }, context), values.json);
   if (action === 'activate') return (await runActivate({ team: template, sendRequest: !values['no-request'] }, context)).code;
 
   const provider = values.provider ?? 'opencode';
