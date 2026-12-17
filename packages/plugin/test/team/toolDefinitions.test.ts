@@ -22,7 +22,7 @@ describe('member tool definitions', () => {
       task_update: 'd00dda823e0579cb',
       task_reply: '8ce6b228475a0a96',
       task_cancel: '8e13030ffac5fe96',
-      task_wait: 'e11f8813d57815a3',
+      task_wait: 'b6ef779d4ce035c9',
     });
   });
 });

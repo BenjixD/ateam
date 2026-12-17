@@ -57,6 +57,7 @@ No importer exists; start a new team with a handoff note:
 
 ## Known gaps
 
+- The evals (`eval:routing`, `eval:guess-game`) have not been run since the prompt and tool wording changed in #34 to #37; run them on the Mac after the next restart of opencode.
 - Codex routing: 6 lookup scenarios propose a team instead of answering (not tuned).
 - `approve_team` gate is a text match on the user's last message.
 - Remote members: approvals answered after B raises them; archive on B by hand isn't noticed; S7/S8 tested only with a second daemon on the same Mac.

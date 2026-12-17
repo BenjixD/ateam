@@ -32,7 +32,7 @@ describe('completion reaches the sender', () => {
     expect(sendsTo('orchestrator')).toHaveLength(1);
   });
 
-  test('a sender blocked in task_wait gets the news in the result and no prompt', async () => {
+  test('a sender blocked in task_wait gets the task update in the result and no prompt', async () => {
     const waiting = h.call('orchestrator', 'task_wait', { timeoutSeconds: 5 });
     await new Promise(resolve => setTimeout(resolve, 20));
     await h.call('p1', 'task_update', { taskId: 'T-1', state: 'completed', message: '[q1] yes' });
@@ -44,7 +44,7 @@ describe('completion reaches the sender', () => {
     expect(sendsTo('orchestrator')).toHaveLength(0);
   });
 
-  test('a working update is not news for the sender; input-required is', async () => {
+  test('a working update is not a task update for the sender; input-required is', async () => {
     await h.call('p1', 'task_update', { taskId: 'T-1', state: 'working', message: 'on it' });
     expect(sendsTo('orchestrator')).toHaveLength(0);
     await h.call('p1', 'task_update', { taskId: 'T-1', state: 'input-required', message: 'which range?' });

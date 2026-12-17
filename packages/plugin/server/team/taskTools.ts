@@ -112,10 +112,8 @@ export function taskTools(service: TaskService): AgentToolDefinition[] {
     }),
     defineAgentTool({
       name: 'task_wait',
-      // "news" is the old word for task updates (docs/glossary.md), kept here: a member tool's definition is bound by a running
-      // opencode server, and changing it needs an opencode restart (toolDefinitions.test.ts).
-      title: 'Wait for task news',
-      description: `Waits up to ${MAX_WAIT_SECONDS} s for news on your open tasks (orchestrator: all); returns when one changes or on timeout. Returns { changed: [{ id, from, to, state, lastMessage, artifacts }], timedOut?, cursor }; pass the cursor to the next call.`,
+      title: 'Wait for task updates',
+      description: `Waits up to ${MAX_WAIT_SECONDS} s for updates on your open tasks (orchestrator: all); returns when one changes or on timeout. Returns { changed: [{ id, from, to, state, lastMessage, artifacts }], timedOut?, cursor }; pass the cursor to the next call.`,
       input: z.object({
         taskIds: z.array(z.string()).optional().describe('Default: all open.'),
         returnWhen: z.enum(['any', 'all']).optional().describe('Default "any": first change; "all": every task finished or needs input.'),

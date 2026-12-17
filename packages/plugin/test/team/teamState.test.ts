@@ -207,7 +207,7 @@ describe('the wait cursor', () => {
     expect(new CursorStore(id => h.store.folder(id)).get('guess', 'orchestrator')).toBeGreaterThan(0);
   });
 
-  test('a wait on named tasks does not move the cursor past news about the others', async () => {
+  test('a wait on named tasks does not move the cursor past task updates about the others', async () => {
     const cursors = new CursorStore();
     const service = new TaskService({ store: new TaskStore(id => h.store.folder(id)), teams: h.store, pollMs: 5, cursors });
     const caller = await asOrchestrator(service);
