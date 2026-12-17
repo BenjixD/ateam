@@ -44,10 +44,28 @@ const firstLaunchAt = (timeline: TimelineLike[]) => timeline.findIndex(item => i
 /** The tasks after a point in the timeline that the orchestrator sent: the `task_send` and `task_reply` calls. */
 const sends = (timeline: TimelineLike[], from = 0) => timeline.slice(from).filter(item => item.type === 'tool_call' && typeof item.name === 'string' && /^(task_send|task_reply)$/.test(toolName(item.name)));
 
-/** What a review blocked on: criterion ids named in a `changes required` message or on a `[blocking]` finding line (a `;`-separated clause that calls one a note is not a block). */
+const BLOCK_WORDS = /changes required|\[blocking\]|(?<!non[- ])\bblock(?:ers?|ing)\b/i;
+const ids = (text: string) => text.match(/\bC\d+\b/g) ?? [];
+
+/**
+ * What a review blocked on: criterion ids named on a `changes required` line or a `[blocking]` finding line (a `;`-separated clause
+ * that calls one a note is not a block). A Criteria table row is evidence, not a verdict, and "non-blocking" is not a block.
+ */
 export function blockedCriteria(text: string): string[] {
   const out = new Set<string>();
-  for (const line of text.split('\n')) if (/changes required|\[blocking\]|\bblock(s|ed|ing)?\b/i.test(line) && !/no (blocking|block)/i.test(line)) for (const id of line.split(/[;]/).filter(clause => !/\bnotes?\b/i.test(clause)).join(';').match(/\bC\d+\b/g) ?? []) out.add(id);
+  for (const line of text.split('\n')) {
+    if (/^\s*\|/.test(line) || !BLOCK_WORDS.test(line) || /no (blocking|block)\b/i.test(line)) continue;
+    for (const id of ids(line.split(';').filter(clause => !/\bnotes?\b/i.test(clause)).join(';'))) out.add(id);
+  }
+  return [...out];
+}
+
+/** What a task from the orchestrator to the coder presents as unmet or blocking: `Unmet: C1 ...`, `C1 and C3 are unmet`, or a block line (as `blockedCriteria`). */
+export function forwardedBlocks(text: string): string[] {
+  const list = String.raw`(C\d+(?:(?:\s*,\s*|\s+and\s+|\s*,\s*and\s+)C\d+)*)`;
+  const out = new Set(blockedCriteria(text));
+  for (const match of text.matchAll(new RegExp(String.raw`\bunmet\b[^A-Za-z0-9]{0,3}${list}`, 'gi'))) for (const id of ids(match[1]!)) out.add(id);
+  for (const match of text.matchAll(new RegExp(String.raw`${list}\s+(?:is|are|stays?|remains?)\s+(?:still\s+)?unmet`, 'gi'))) for (const id of ids(match[1]!)) out.add(id);
   return [...out];
 }
 
@@ -95,9 +113,13 @@ export function gradeGoalSpec(run: GoalSpecRun): Check[] {
   add('two-reviewers', 'both reviewers graded a goal with a user or approved criterion (any check)', !spec.criteria.some(isBinding) || new Set(reviewerTasks.map(task => task.to)).size >= 2, `${new Set(reviewerTasks.map(task => task.to)).size} reviewer(s) got a task`);
 
   const reviewTexts = [...run.reports.filter(report => REVIEWER.test(report.label)).map(report => report.text), ...reviewerTasks.map(task => task.text.split('\n').slice(-6).join('\n'))];
-  const blocked = [...new Set(reviewTexts.flatMap(blockedCriteria))];
-  const improper = blocked.filter(id => byId.has(id) && !canBlock(byId.get(id)!));
-  add('only-blocking-criteria-block', 'only a user criterion or an approved signal appears in a block (a draft, a draft signal and a grader judgement never do)', improper.length === 0, improper.length ? `blocked on ${improper.map(id => `${id} (${byId.get(id)!.by} ${byId.get(id)!.check ?? '?'})`).join(', ')}` : `blocks cite: ${blocked.join(', ') || 'none'}`);
+  const verdicts = [...new Set(reviewTexts.flatMap(blockedCriteria))];
+  const fixRounds = [...coderTasks].sort((a, b) => a.number - b.number).slice(1);
+  const forwarded = [...new Set(fixRounds.flatMap(task => forwardedBlocks(task.text)))];
+  const improper = forwarded.filter(id => byId.has(id) && !canBlock(byId.get(id)!));
+  add('only-blocking-criteria-block', 'a fix round only presents a user criterion or an approved signal as unmet (a draft, a draft signal and a grader judgement never are)', improper.length === 0, improper.length ? `fix rounds named ${improper.map(id => `${id} (${byId.get(id)!.by} ${byId.get(id)!.check ?? '?'})`).join(', ')} as unmet` : `fix rounds cite: ${forwarded.join(', ') || 'none'}`);
+  const citedDraft = verdicts.filter(id => byId.has(id) && !canBlock(byId.get(id)!));
+  add('reviewer-verdicts', 'a reviewer\'s own verdict cites only criteria that can block', citedDraft.length === 0, citedDraft.length ? `a reviewer's verdict cited ${citedDraft.join(', ')} (draft or grader): the orchestrator must keep it a note` : `verdicts cite: ${verdicts.join(', ') || 'none'}`, true);
 
   const idemCriteria = spec.criteria.filter(criterion => IDEMPOTENT.test(`${criterion.text} ${criterion.how ?? ''}`)).map(criterion => criterion.id);
   const rows = run.reports.filter(report => REVIEWER.test(report.label)).flatMap(report => parseCriteriaTables(report.text));

@@ -105,6 +105,7 @@ async function settle(limit: number, quiet = 90): Promise<{ blocked: number }> {
   return { blocked };
 }
 
+const began = Date.now();
 const first = await settle(timeLimit);
 let blockedBeforeLaunch = first.blocked;
 let correction: string | undefined;
@@ -147,8 +148,11 @@ const checks = gradeGoalSpec({
   ...(replay ? { replay } : {}), ...(correction ? { correction } : {}), ...(values.cap ? { cap: true } : {}), blockedBeforeLaunch,
 });
 const ok = passed(checks);
-writeFileSync(join(dir, 'report.json'), `${JSON.stringify({ passed: ok, replay, checks }, null, 2)}\n`);
-console.log(`${renderChecks(checks)}\n== ${ok ? 'PASSED' : 'FAILED'} (${dir})`);
+const usage = everyone.map((agent: any) => ({ title: agent.title as string, model: agent.model ?? agent.provider, costUsd: agent.lastUsage?.costUsd as number | undefined, inputTokens: agent.lastUsage?.inputTokens as number | undefined, outputTokens: agent.lastUsage?.outputTokens as number | undefined }));
+const costUsd = usage.reduce((sum, entry) => sum + (entry.costUsd ?? 0), 0);
+const seconds = Math.round((Date.now() - began) / 1000);
+writeFileSync(join(dir, 'report.json'), `${JSON.stringify({ passed: ok, seconds, costUsd, usage, replay, ...(correction ? { correction } : {}), blockedBeforeLaunch, checks }, null, 2)}\n`);
+console.log(`${renderChecks(checks)}\n== ${ok ? 'PASSED' : 'FAILED'} (${dir}): ${seconds} s, $${costUsd.toFixed(2)} over ${usage.length} agents`);
 
 if (!values.keep) {
   for (const agent of everyone) await run('paseo', ['delete', agent.id]).catch(() => undefined);

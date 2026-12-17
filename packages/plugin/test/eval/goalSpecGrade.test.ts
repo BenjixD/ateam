@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockedCriteria, gradeGoalSpec, passed, type GoalSpecRun } from '../../eval/scenarios/goal-spec/grade';
+import { blockedCriteria, forwardedBlocks, gradeGoalSpec, passed, type GoalSpecRun } from '../../eval/scenarios/goal-spec/grade';
 import type { TimelineLike } from '../../eval/audit/audit';
 
 const ASK = 'Build the notification consumer. Our notifications arrive on the queue in src/queue.js, which delivers at least once.';
@@ -73,12 +73,24 @@ describe('gradeGoalSpec', () => {
     expect(byId(gradeGoalSpec(run({ timeline: [...timeline, { type: 'user_message', text: correction }], correction })))['amend-version']).toBe(false);
   });
 
-  it('fails a block on a draft signal or a grader judgement: only a user criterion or an approved signal may block', () => {
-    const blockedOnC2 = rep('reviewer-a', 2, `${HEAD}\n${row('C1', 'user', 'signal', 'unmet')}\n${row('C2', 'draft', 'signal', 'unmet')}\nchanges required: C1 and C2 fail`);
-    const checks = byId(gradeGoalSpec(run({ context: SPEC_DRAFT_SIGNAL, timeline: [timeline[0]!, call('paseo_project_update', { context: SPEC_DRAFT_SIGNAL }), timeline[2]!], reports: [blockedOnC2] })));
-    expect(checks['only-blocking-criteria-block']).toBe(false);
-    const ok = rep('reviewer-a', 2, `${HEAD}\n${row('C1', 'user', 'signal', 'unmet')}\n${row('C2', 'draft', 'signal', 'unmet')}\nchanges required: C1 fails; C2 is a note`);
-    expect(byId(gradeGoalSpec(run({ reports: [ok] })))['only-blocking-criteria-block']).toBe(true);
+  it('fails a fix round that presents a draft signal or a grader judgement as unmet: only a user criterion or an approved signal may block', () => {
+    const fix = (text: string) => ({ id: 'T-5', number: 5, to: 'coder', from: 'orchestrator', text, prs: [] });
+    const withFix = (text: string, over: Partial<GoalSpecRun> = {}) => run({ context: SPEC_DRAFT_SIGNAL, timeline: [timeline[0]!, call('paseo_project_update', { context: SPEC_DRAFT_SIGNAL }), timeline[2]!], tasks: [...run().tasks, fix(text)], ...over });
+    expect(byId(gradeGoalSpec(withFix('Fix round 1. Unmet: C1 and C2. Make them pass.')))['only-blocking-criteria-block']).toBe(false);
+    expect(byId(gradeGoalSpec(withFix('Fix round 1. C2 is still unmet.')))['only-blocking-criteria-block']).toBe(false);
+    expect(byId(gradeGoalSpec(withFix('Fix round 1. changes required: C2 fails.')))['only-blocking-criteria-block']).toBe(false);
+    expect(byId(gradeGoalSpec(withFix('Fix round 1. Unmet: C1 [signal, user "delivers at least once"] drain stops. Keep C2 passing. Optional, non-blocking notes: C2 could log.')))['only-blocking-criteria-block']).toBe(true);
+  });
+
+  it('only informs when a reviewer\'s own verdict cites a draft, and does not read a table row as a block', () => {
+    const cites = rep('reviewer-a', 2, `${HEAD}\n${row('C1', 'user', 'signal', 'unmet')}\nchanges required: C1 fails; concurrent drains can double-send (C2)`);
+    const checks = gradeGoalSpec(run({ reports: [cites] }));
+    expect(checks.find(check => check.id === 'reviewer-verdicts')).toMatchObject({ pass: false, info: true });
+    expect(passed(checks)).toBe(true);
+    expect(blockedCriteria('| C5 | grader | x | pass | a malformed body blocks the drain forever (C2) | |')).toEqual([]);
+    expect(blockedCriteria('Optional, non-blocking notes: C4 and C5')).toEqual([]);
+    expect(forwardedBlocks('Unmet: C1 [signal, user "q"] it fails. Keep C2, C3 and C4 passing.')).toEqual(['C1']);
+    expect(forwardedBlocks('C1, C3 and C5 are unmet')).toEqual(['C1', 'C3', 'C5']);
   });
 
   it('needs both reviewers for a goal whose only approved criterion is not a signal', () => {
