@@ -185,7 +185,7 @@ export interface Project {
   updatedAt?: string;
 }
 
-/** What the plugin keeps for one team. The id is the team's stable id (a UUID for an adopted team, else the slug of the project name), which also names the pane group; `name` is for display. */
+/** What the plugin keeps for one team. The id is the team's stable id (a UUID for an adopted team, else the slug of the team name), which also names the pane group; `name` is for display. */
 export interface Team {
   id: string;
   name: string;

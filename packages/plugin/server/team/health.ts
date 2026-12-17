@@ -273,8 +273,8 @@ export class Health {
       const open = this.deps.tasks.openTasksOf(team.id, label).map(task => task.id);
       let worktree = planned.checkout;
       if (worktree && !existsSync(worktree.path) && !(planned.resume && isRemote(team, planned.resume))) {
-        const plan = await planWorktree({ directory: worktree.repo, label, project: team.name, branch: worktree.branch }, this.deps.git ?? runGit);
-        made = await createMemberWorktree(paseo, plan, { project: team.name, label, directory: worktree.repo });
+        const plan = await planWorktree({ directory: worktree.repo, label, teamName: team.name, branch: worktree.branch }, this.deps.git ?? runGit);
+        made = await createMemberWorktree(paseo, plan, { teamId: team.id, teamName: team.name, label, directory: worktree.repo });
         worktree = made;
       }
       const resume = planned.resume;

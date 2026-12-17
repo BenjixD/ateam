@@ -21,7 +21,7 @@ Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchest
 | [`packages/plugin/agents/orchestrator.md`](packages/plugin/agents/orchestrator.md) | The `orchestrator` opencode agent, installed by `agent-teams agent install` |
 | [`docs/orchestrator-agent.md`](docs/orchestrator-agent.md) | Why the orchestrator agent says what it says |
 | [`docs/status.md`](docs/status.md) | What is done, what this machine runs, known gaps |
-| [`docs/glossary.md`](docs/glossary.md) | The words agent-teams uses, one meaning each, and the renames still to do |
+| [`docs/glossary.md`](docs/glossary.md) | The words agent-teams uses, one meaning each, and the renames made |
 | [`packages/plugin/eval/`](packages/plugin/eval) | The guess-game eval (`npm run eval:guess-game`), the routing eval (`npm run eval:routing`), the retire and resume live check (`npm run live:retire`), the remote members live check (`npm run live:remote`) and the token measure (`npm run measure`); see `docs/evals.md`; results are in [`docs/results/`](docs/results) |
 | [`spikes/plugin/`](spikes/plugin) | Throwaway Paseo plugin for the spikes. Not the real plugin |
 
@@ -116,7 +116,7 @@ For an unattended run (an eval, a Claude Code or Codex orchestrator, a session t
 
 ```sh
 agent-teams team start --spawn feature-team            # from your project's folder
-agent-teams team end [<project>]                       # retire the members and archive the team's workspace
+agent-teams team end [<team>]                       # retire the members and archive the team's workspace
 ```
 
 ### 6. Where things live
@@ -177,7 +177,7 @@ Paseo 0.20.3 has no way for a plugin to add a CLI command, so `agent-teams` is a
 cd ~/my-project
 node /path/to/agent-teams/packages/plugin/dist/agent-teams.mjs team start --spawn feature-team
 #   --provider claude|codex   pane-less orchestrator (default: opencode, Opus 5.5, medium, in a pane)
-#   --project <name> --dir <path> --model --mode --thinking --url
+#   --name <name> --dir <path> --model --mode --thinking --url
 #   --task <text> | --task-file <path>   what you asked for; it is in the orchestrator's first prompt
 #   --prompt-file <path>      your own first prompt instead of the template proposal (implies --spawn)
 #   --unattended              the eval only: approve_team does not wait for your yes
@@ -214,7 +214,7 @@ When a member completes its task and has nothing else open, the plugin applies t
 **Members that die silently.** A task moves from `submitted` to `working` by itself when its assignee starts a turn (no `task_update` needed; the sender is not woken), and `agent_card` shows each member's worktree, branch, last turn (`lastActivityAt`), whether a turn is running and its open tasks by state, so the orchestrator needs no git inspection. The plugin judges a member by its Paseo agent's real status, never by a task still being open: an agent that is closed or in error is dead; one that is `idle` with a task `submitted` for five minutes, and that has done nothing for five minutes either (no turn seen, no change Paseo reports), is silent. A `running` agent, or one waiting for a permission, is never touched, so a member that commits for an hour without calling `task_update` is left alone. This is noticed by the plugin: a check runs 15 seconds after any `task_send` (so a dead member is found before a peer waits on it) and again every minute while a member holds open tasks (nothing runs otherwise), soon after Paseo closes a member's agent, and whenever `launch_member` or `resume_member` meets a roster entry whose agent is dead (they used to refuse with "already on the team"). The plugin reloads the agent and sends its open tasks again; if it does not start working, a fresh member with the same label replaces it (same worktree and branch, same tasks, the charter's model, else the provider's default) and the old agent is archived. The orchestrator is told one line, "Replacing X with a new worker", for the user to relay; the reason is in `HISTORY.md`. If no member can be started the open tasks become `input-required` with the reason. A peer is raised the same way: when a worker's `task_send` to an allowed peer cannot be queued, the worker is told the peer is unreachable and to carry on (the task is kept, and delivered once the peer is back; it must not work around it), the orchestrator gets a "peer unreachable: X" notice in its next tool result (no prompt), and the same reload or replace runs at once; a task a worker sent that is still `submitted` after two minutes (five for the orchestrator's) raises it too. `launch_member` also watches a new agent for ten seconds and fails with Paseo's error, the model and the provider's models when it is refused, leaving nothing running.
 
 ```sh
-agent-teams team end [<project>]      # or the orchestrator's end_team tool
+agent-teams team end [<team>]      # or the orchestrator's end_team tool
 ```
 
 Ends the team (an adopted session is unbound and is a plain session again; the folder and `HISTORY.md` stay): every member retires under the same checks, what could not be closed is listed with the reason (exit 1; the team keeps running), and when everyone closed the team's workspace is archived. A worktree with uncommitted or unpushed work is never deleted. `HISTORY.md` in the team's folder gets a line for each retire and for the end.

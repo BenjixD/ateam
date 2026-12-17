@@ -162,8 +162,8 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
   if (!worktree && (input.worktree ?? planned.worktree)) {
     // The repository is part of what the user approved (the charter's `repo`): the team's own folder is only one for a team started in a repo.
     const source = worktreeSource(planned, charter, team.directory);
-    const plan = await planWorktree({ directory: source, label: planned.label, project: team.name }, deps.git ?? runGit).catch(error => { throw explainWorktreeError(error, source, team.directory, planned.label); });
-    worktree = await createMemberWorktree(paseo, plan, { project: team.name, label: planned.label, directory: source });
+    const plan = await planWorktree({ directory: source, label: planned.label, teamName: team.name }, deps.git ?? runGit).catch(error => { throw explainWorktreeError(error, source, team.directory, planned.label); });
+    worktree = await createMemberWorktree(paseo, plan, { teamId: team.id, teamName: team.name, label: planned.label, directory: source });
   }
   const prompt = firstPromptOf(team, planned.label, input, deps.store.teamFilePath(team.id), worktree);
 

@@ -41,9 +41,9 @@ export class TeamStore {
     private readonly legacyDir: string | undefined = dir === teamsDir() ? legacyTeamsDir() : undefined,
   ) {}
 
-  /** The team id for a project name. A team id (a UUID, or an old slug) is its own project key, so a name and an id both find the team. */
-  idOf(project: string): string {
-    return slugify(project);
+  /** The team id for a team name. A team id (a UUID, or an old slug) is its own key, so a name and an id both find the team. */
+  idOf(nameOrId: string): string {
+    return slugify(nameOrId);
   }
 
   folder(id: string): string {

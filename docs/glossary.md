@@ -2,7 +2,7 @@
 
 The words agent-teams uses, one meaning each. Docs, prompts, tool descriptions and code comments use these words this way. Agreed 2026-12-17.
 
-Some names in the code still use an older word: the **Today** column lists them. They are left as they are until each one is renamed (see "Renames still to do" at the end). Until then, read the older name with the meaning given here.
+The **Today** column gives the names the code uses, and the older words that stored data, old templates or old notes may still carry; read those with the meaning given here. The renames are listed at the end.
 
 ## People and agents
 
@@ -13,7 +13,7 @@ Some names in the code still use an older word: the **Today** column lists them.
 | **Adopted orchestrator** | The user's own opencode session, made into the orchestrator by `team adopt`. It gets no pane, because the user is already in it. | | |
 | **Spawned orchestrator** | A new orchestrator agent made by `team start --spawn`, for unattended and eval runs and for Claude or Codex orchestrators. | | |
 | **Member** | A seat in the charter, such as `coder-1`. Its state is `planned`, `active` or `retired`. A member stays the same member over the life of the team, even when the agent running it changes. | | |
-| **Worker** | Any member other than the orchestrator. Used only in that sense. | Also "a fresh worker" in `amend_team` (means a new agent), and the fallback kind title "Worker". | Not a new agent. |
+| **Worker** | Any member other than the orchestrator. Used only in that sense. | The fallback kind title "Worker". Formerly also "a fresh worker" in `amend_team` (a new agent). | Not a new agent. |
 | **Agent** | A Paseo agent: one running instance of a provider. An agent runs a member, or is the orchestrator. One member can be run by several agents over time (after replace or resume). | | Not the provider, and not an opencode agent profile. |
 | **Agent ref** | The pair `{ serverId, agentId }` that identifies an agent. Always the pair, never the agent id alone. | `fromRef`, `toRef`, "the pair" | |
 | **Provider** | What runs an agent: `claude`, `opencode` or `codex`. The charter field `provider:` (its old name `agent:` is still read). | | |
@@ -24,19 +24,19 @@ Some names in the code still use an older word: the **Today** column lists them.
 
 | Term | Meaning | Today | Not |
 | --- | --- | --- | --- |
-| **Label** | A member's stable handle: `coder-1`, `reviewer`. Unique in the team. Used in tasks, links, branches and pane titles. | `CharterMember.id`, `id` in the charter | Not called an id. |
+| **Label** | A member's stable handle: `coder-1`, `reviewer`. Unique in the team. Used in tasks, links, branches and pane titles. | `CharterMember.label`, `label:` in a template (formerly `id`, still read) | Not called an id. |
 | **Display name** | The name shown for an agent: `<Label>: <what it is doing, at most 6 words>`, or `Orchestrator: <team> · <current task>`. Set at launch, on resume and on every `task_send`. Cosmetic. | name, title | |
 | **Role** | The member's free-text sentence from the template: "Reviews coders' PRs against the task and the rules". | `role:` | Not the kind. |
 | **Kind** | The member's category, one of `developer`, `research`, `reviewer`, `communicator`, `watcher` (`orchestrator` is the orchestrator's kind and is refused for a member). Given in the template, or guessed from the label and role. Sets the retire default and who may post outside the team. | `kind:`, `RoleKind` | Not the role. |
 | **Communicator** | A member whose kind is `communicator`: the only member that may post outside the team. A label like `communicator` is not enough. | | |
-| **Policy class** | The group the permission policy puts an agent in: orchestrator, communicator, or other member. | "Roles" in design 6.3 | Not a role. |
+| **Policy class** | The group the permission policy puts an agent in: orchestrator, communicator, or other member. | `PolicyClass` (formerly "Roles") | Not a role. |
 
 ## The team
 
 | Term | Meaning | Today | Not |
 | --- | --- | --- | --- |
-| **Team** | The unit: an orchestrator, a charter, its members and its tasks. Identified by a UUID, the **team id**. | "project" (`metadata.team.project`, `projectId`, `--project`) | Not the project. |
-| **Team name** | A team's human-readable name. | `--project <name>`, `project` | |
+| **Team** | The unit: an orchestrator, a charter, its members and its tasks. Identified by a UUID, the **team id**. | `metadata.team.id`, `teamId` (formerly "project": `metadata.team.project` and `projectId`, still read) | Not the project. |
+| **Team name** | A team's human-readable name. | `--name <name>` (`--project` still works), `{{teamName}}` | |
 | **State folder** | `~/.agent-teams/teams/<team id>/`: the team's durable record (`team.json`, `TEAM.md`, `HISTORY.md`, `tasks/`, `events.jsonl`, `reports/`). Teams from before adoption are still read from `~/.local/state/agent-teams/teams/<team>/`. | "the team folder" | |
 | **Team state** | What the state folder holds about the team: the charter, the roster, the orchestrator's record and the wait cursor. Read and recorded with the `team_state` tool. | | |
 | **Roster** | Which agent runs which member right now. | | Not the charter. |
@@ -82,7 +82,7 @@ Some names in the code still use an older word: the **Today** column lists them.
 | **Task** | An A2A task between two agents of the team, with an id `T-n`, a state, messages and artifacts. Stored in `tasks/T-n.json`. | | Not a goal. |
 | **Task state** | The A2A states: `submitted`, `working`, `input-required`, `auth-required`, `completed`, `failed`, `rejected`, `canceled`. A task is **open** until it is completed, failed, rejected or canceled. | | |
 | **Artifact** | A file or result attached to a task, such as `reports/T-3-reviewer.md`. | | |
-| **Task update** | A change to a task: a new state or message. Written to `events.jsonl` and returned by `task_wait`. | "task news", "news", "mail", "unread" | |
+| **Task update** | A change to a task: a new state or message. Written to `events.jsonl` and returned by `task_wait`. | `UpdateBox` (formerly "news", "mail", "unread"; `task_wait`'s own description still says "news", see below) | |
 | **Wait cursor** | Where an agent is in `events.jsonl`, passed between `task_wait` calls. The orchestrator's is kept in the team state. | `cursor` | |
 | **Agent Card** | A member's A2A description, built from its charter member and roster entry (`agent_card`). | | |
 | **Notice** | A prompt the plugin sends an agent: a task update, a permission prompt waiting for the user, a member the user is steering, a retire. For an adopted orchestrator, held until the user's next message or its next `task_wait`. | "notes" (in `task_wait`'s result) | |
@@ -92,7 +92,7 @@ Some names in the code still use an older word: the **Today** column lists them.
 
 | Term | Meaning | Today | Not |
 | --- | --- | --- | --- |
-| **Permission policy** | How the plugin answers the permission requests of a team's agents: allow, deny, or leave to the user. Set by the approval mode and the external-posting settings. | "approval policy", "approvals" | Not team approval. |
+| **Permission policy** | How the plugin answers the permission requests of a team's agents: allow, deny, or leave to the user. Set by the approval mode and the external-posting settings. | Formerly "approval policy", "approvals" | Not team approval. |
 | **Approval mode** | The team setting that decides who must answer action requests (shell, edit, other MCP tools): `approve-all`, `orchestrator-only` (default) or `everywhere`. | `approval` | |
 | **Permission prompt** | A request the plugin leaves to the user. The orchestrator is told with a `[permission]` notice. | | |
 | **External posting** | Anything that reaches outside the team: a tool of a server in `externalTools`, or a `gh` write. Only the communicator may, and where `destinations` allows. | `external`, `externalTools`, `externalRead`, `destinations` | |
@@ -119,22 +119,24 @@ Some names in the code still use an older word: the **Today** column lists them.
 | **Retire policy** | Whether a member retires on its own when its work is done: `auto` or `keep`. Defaults by kind: developer and research `auto`, the rest `keep`. A member retires on its own only with no open task and a clean, pushed worktree. | `close` for `auto` | |
 | **Archive** | Only the Paseo action on an agent. Retire archives; the user can also archive an agent by hand, which keeps its open tasks. | | Not retire. |
 | **Resume** | Bring a retired or archived member back with its conversation and branch (`resume_member`, Paseo's unarchive). | "reload" | |
-| **Replace** | An amendment that runs a member on a new agent, keeping its worktree and open tasks. | "a fresh worker" | |
+| **Replace** | An amendment that runs a member on a new agent, keeping its worktree and open tasks. | Formerly "a fresh worker" | |
 | **Recovery** | What the orchestrator does, without asking, about a member that is stuck: resume, retire then resume, launch a replacement, or amend. | | |
 | **Adopt** | Make the user's session the orchestrator (`team adopt`). | | |
 | **Attach** | Rebind an adopted orchestrator after a Paseo or opencode restart (`team attach`). | "reopen" | |
 | **End** | Finish a team (`team end`, `end_team`): members retire, open tasks are canceled, and an adopted session becomes a plain one again. The state folder and history are kept. | | |
 
-## Renames still to do
+## Renames done
 
-These words are agreed; the code, prompts and formats in the table below still use the old ones. Done: `[team approval]` → `[permission]`, and the charter field `agent:` → `provider:` (type `Provider`; `agent:` and `amend_team`'s `agent` are still read, and a saved team with `agent` loads as `provider`). Each change to a prompt or to the charter format is followed by an eval run (`docs/evals.md`).
+All the renames agreed with this glossary are made. Old names are still read wherever they were stored or typed:
 
-| # | From | To | Where |
-| --- | --- | --- | --- |
-| 1 | "project" for the team | team, team id, team name; "project" is then kept for the project, and `~/.agent-teams/projects/<team id>` stays as the project folder | `metadata.team.project`, `projectId`, `--project`, `{{projectName}}`, docs |
-| 2 | "news", "mail", "unread" | task update | `server/tasks/`, tool descriptions, prompts |
-| 3 | `CharterMember.id` | label | `server/projects/types.ts`, charter format |
-| 4 | `retire: close` | `retire: auto` (`close` still read) | template format, `server/projects/roleKind.ts` |
-| 5 | "approval policy", "approvals" for the permission policy | permission policy | README, `docs/design.md`, prompts |
-| 6 | "a fresh worker", "reload" | replace, resume | `server/teams/amend.ts`, `server/team/prompt.ts` |
-| 7 | "Roles" in the permission rules | policy class | `docs/design.md` 6.3, `server/team/policy.ts` |
+- `[team approval]` → `[permission]`.
+- The charter field `agent:` → `provider:` (`agent:`, `amend_team`'s `agent` and a saved team's `agent` are still read).
+- "project" for the team → team, team id, team name: agent and workspace metadata `metadata.team.id` (was `project`), task metadata and events `teamId` (was `projectId`), the brief's `{{teamName}}` (`{{projectName}}` is still filled in), the CLI's `--name` (`--project` still works) and `team end [<team>]`. The module `server/projects` is now `server/model`. "Project" now means only the project, and `~/.agent-teams/projects/<team id>` is the project folder.
+- "news", "mail", "unread" → task update (`UpdateBox`). `task_wait`'s title and description keep "news": they are part of the member tool definitions that a running opencode server binds, and changing them needs an opencode restart (`test/team/toolDefinitions.test.ts`).
+- `CharterMember.id` → `label` (a template's or a saved team's `id` is still read).
+- `retire: close` → `retire: auto` (`close` is still read).
+- "approval policy", "approvals" → permission policy.
+- "a fresh worker", "reload" → replace, resume. Paseo's own agent reload keeps its name.
+- "Roles" in the permission rules → policy class (`PolicyClass`).
+
+Each change to a prompt or to the charter format is followed by an eval run (`docs/evals.md`).

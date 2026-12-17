@@ -195,9 +195,9 @@ export async function runUnbind(args: { team?: string }, ctx: CommandContext): P
  * After `team end` closed everyone: an adopted team's orchestrator is the user's own session, so it is unbound (its agent archived).
  * From that session's own turn a helper does it once the turn is over; from anywhere else it is done now. Returns a line to print.
  */
-export async function unbindAfterEnd(project: string, ctx: CommandContext): Promise<string | undefined> {
+export async function unbindAfterEnd(teamName: string, ctx: CommandContext): Promise<string | undefined> {
   const store = adoptStore(ctx.env);
-  const team = store.get(project) ?? store.list().find(t => t.name === project);
+  const team = store.get(teamName) ?? store.list().find(t => t.name === teamName);
   const orchestrator = (team as { orchestrator?: { sessionId: string } } | undefined)?.orchestrator;
   if (!team || !orchestrator) return undefined;
   if (ctx.env.OPENCODE_SESSION_ID === orchestrator.sessionId) {

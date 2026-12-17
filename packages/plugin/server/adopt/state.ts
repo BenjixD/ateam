@@ -29,8 +29,8 @@ export const LABEL_NONCE = 'agent-teams.nonce';
 /** The labels the import carries: a hint for people reading `paseo ls`, never an authority (the team.json record is). */
 export const adoptLabels = (teamId: string, nonce?: string): Record<string, string> => ({ [LABEL_TEAM]: teamId, [LABEL_ROLE]: ORCHESTRATOR_LABEL, ...(nonce ? { [LABEL_NONCE]: nonce } : {}) });
 
-/** `metadata.team` of the adopted orchestrator: `project` is the team id. */
-export const adoptMetadata = (teamId: string) => ({ team: teamMetaValue({ teamId: teamId, label: ORCHESTRATOR_LABEL }) });
+/** `metadata.team` of the adopted orchestrator. */
+export const adoptMetadata = (teamId: string) => ({ team: teamMetaValue({ teamId, label: ORCHESTRATOR_LABEL }) });
 
 const requestFile = (store: TeamStore, id: string) => join(store.folder(id), 'request.json');
 

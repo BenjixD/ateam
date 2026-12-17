@@ -68,8 +68,8 @@ async function setup(options: Options = {}): Promise<void> {
   team.charter!.retire = options.retire ?? 'auto';
   team.directory = r.repo;
   for (const label of labels) {
-    const plan = await planWorktree({ directory: r.repo, label, project: 'Guess' });
-    const worktree = await createMemberWorktree(h.paseo.api, plan, { project: 'Guess', label, directory: r.repo });
+    const plan = await planWorktree({ directory: r.repo, label, teamName: 'Guess' });
+    const worktree = await createMemberWorktree(h.paseo.api, plan, { teamId: 'guess', teamName: 'Guess', label, directory: r.repo });
     h.paseo.addAgent(`a-${label}`, { provider: options.provider ?? 'opencode' });
     team.members.push({ label, serverId: 'srv_1', agentId: `a-${label}`, provider: options.provider ?? 'opencode', roleKind: 'developer', paneSessionId: 'PANE-1', worktree, addedAt: 'now' });
     const planned = team.charter!.members.find(m => m.label === label)!;

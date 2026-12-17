@@ -113,7 +113,7 @@ describe('launch_member with a worktree', () => {
       const charter = h.store.get('guess')!.charter!;
       charter.members[1].repo = join(root, 'nope');
       charter.members[3].repo = r.repo;
-      const problems = await worktreeProblems(charter, { teamDirectory: folder, project: 'Guess' });
+      const problems = await worktreeProblems(charter, { teamDirectory: folder, teamName: 'Guess' });
       expect(problems).toHaveLength(1);
       expect(problems[0]).toMatch(/^b: .*does not exist/);
     });

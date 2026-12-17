@@ -421,8 +421,8 @@ export class Retirer {
     try {
       let worktree = planned.checkout;
       if (worktree && !existsSync(worktree.path)) {
-        const plan = await planWorktree({ directory: worktree.repo, label, project: team.name, branch: worktree.branch }, this.git);
-        madeWorktree = await createMemberWorktree(paseo, plan, { project: team.name, label, directory: worktree.repo });
+        const plan = await planWorktree({ directory: worktree.repo, label, teamName: team.name, branch: worktree.branch }, this.git);
+        madeWorktree = await createMemberWorktree(paseo, plan, { teamId: team.id, teamName: team.name, label, directory: worktree.repo });
         worktree = madeWorktree;
       }
 

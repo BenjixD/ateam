@@ -71,11 +71,11 @@ export class TeamPlugin {
       throw new Error(`The orchestrator of team ${claimed.teamId} is the user's own session; it cannot be created again. Start members with launch_member.`);
     }
     if (!claimed) {
-      const project = await this.workspaceTeam(request, paseo);
-      if (!project) return undefined;
-      const label = this.freeLabel(this.deps.store.idOf(project), request.config.title ?? '', request.config.provider);
-      this.log(`agent created in the workspace of team ${project}: joins as ${label}`);
-      metadata = { ...metadata, team: teamMetaValue({ teamId: project, label }) };
+      const teamId = await this.workspaceTeam(request, paseo);
+      if (!teamId) return undefined;
+      const label = this.freeLabel(this.deps.store.idOf(teamId), request.config.title ?? '', request.config.provider);
+      this.log(`agent created in the workspace of team ${teamId}: joins as ${label}`);
+      metadata = { ...metadata, team: teamMetaValue({ teamId, label }) };
     }
     return {
       config: await this.teamConfig(request.config, paseo, readTeamMeta(metadata)!),

@@ -61,4 +61,4 @@ No importer exists; start a new team with a handoff note:
 - Remote members: approvals answered after B raises them; archive on B by hand isn't noticed; S7/S8 tested only with a second daemon on the same Mac.
 - Pending task notices are in memory; a plugin restart drops them (tasks are on disk).
 - Plugin settings have no UI in Paseo 0.20.3.
-- Running `team start --spawn --project <name>` for a team that already exists: behaviour not checked.
+- Running `team start --spawn --name <name>` for a team that already exists: behaviour not checked.
