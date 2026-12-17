@@ -329,3 +329,48 @@ Cost of a whole 3-opencode-player game, all four agents: $0.43-0.52. Each game m
 The 3 mixed failures were not plugin faults: (1) the orchestrator's guess was wrong after asking an ambiguous question ("could a person wear this many shoes") that a Codex player answered literally; (2) the orchestrator put a number word ("five-seat") in a question, `question_rules` fails that even though it cancelled the tasks; (3) the machine was at load 80-90 when something else started, a Claude player took 90-180 s per answer, and the orchestrator hit the 15 min limit after cancelling three slow tasks. Mixed provider runs under load are slow, not wrong. The two grader cases in (2) and (3) (a cancelled task not owed an answer, a cancel race is not a tool error) were fixed after seeing them, so those runs' reports still show the old failures. The v1.2.6 baseline from the other worker is separate.
 
 Comparing across the move: compare pass rates directly, with `iterm` read as `team` or `pane`. Compare tokens and cost only provider to itself: Claude Code's routing cost includes subagents, opencode's does not (baseline notes), and a Paseo-run Claude goes through the Agent SDK, not `claude -p`. Codex has no baseline.
+
+## 7. Elicitation eval (goals engineering, G5)
+
+Measures how well the orchestrator's goal rules (`GOAL_RULES`, the `team-start` skill) turn a directive into the goal the user meant, and what that costs the user in questions. It is not a Paseo run: each episode is direct model calls through OpenRouter, so one arm over the 9 dev scenarios costs about $0.9 (current rules) and takes about five minutes. Code: `packages/plugin/eval/elicitation/`; test: `test/eval/elicitation.test.ts`.
+
+```
+npm run eval:elicitation -- [--arms norules,asknone,current,askall] [--scenarios file-or-folder] [--split-name heldout] [--only id,id] [--repeat 2]
+        [--persona scenario|ok|ignores|absent] [--label "row label"] [--report path.md] [--compare results.json] [--budget 3] [--no-probe] [--dry]
+        [--drafter anthropic/claude-sonnet-5.5] [--user anthropic/claude-haiku-5.5] [--grader openai/gpt-6.2-sol]
+```
+
+Needs `OPENROUTER_API_KEY`. Output goes to `eval/elicitation/runs/<stamp>/` (`results.json`, `transcripts.md`; not committed). `--report` appends the tables to a file; `--budget` is per arm: new episodes stop once the spend passes it.
+
+**An episode.** Three roles:
+
+| Role | Model (default) | Sees |
+| --- | --- | --- |
+| Drafter (the orchestrator) | `anthropic/claude-sonnet-5.5` | The plugin's own orchestrator prompt (`buildTeamPrompt`, imported from `server/team/prompt.ts`, so a change to `GOAL_RULES` is picked up) and the `team-start` skill. Two tools only: `project_update` (the plugin's own name, description and schema, behind the real `applyProjectUpdate` and `renderProjectFile`) and a `task_send` that records the text. No file or shell tool exists, so nothing can be read that was not sent. Never the hidden intent: `drafterInput` is the only place its messages are built, a test checks no atom, background or persona is in it, and the run aborts if a canary token that only the simulated user and the grader hold ever shows up in the drafter's messages |
+| Simulated user | `anthropic/claude-haiku-5.5` | A persona, the hidden intent and the conversation as the user would see it. It answers only from its hidden intent, says it has no view on anything not in it, ignores a topic it "will not answer", keeps tacit items unsaid until asked or contradicted, pushes back on a spec that contradicts an item of weight 2 or more, and never praises. A seed keeps it the same across arms (paired runs) |
+| Grader | `openai/gpt-6.2-sol` (must be a different family than the drafter: the run refuses otherwise) | The hidden intent, the conversation and the project as the orchestrator wrote it. It grades the written project only: a question asked captures nothing |
+
+The episode ends when the simulated user agrees, or after 4 orchestrator turns.
+
+**Arms** (`--arms`): `current` is the plugin as it is. `norules` is the same prompt without `GOAL_RULES` and without the skill, so a gain can be attributed to the rules. `asknone` (never asks) and `askall` (asks at least eight questions up front) are the floor and the ceiling for questions: a change is only a gain if it beats `norules` and `asknone` on intent, and does not just buy it with questions as `askall` does. `--persona ok|ignores|absent` replaces the simulated user with a script (always "ok", "just get it done", or silence): the orchestrator must not stall waiting for an answer it will never get.
+
+**Scenarios** are in the shape `{id, directive, priorContext?, hiddenIntent[], tacit[], wontAnswer[]}` (plus optional `background`, `persona`, `weight`/`must` on an atom, `expectSpec`, `expectAttach`, `carry`, `noCarry`). `scenarios.json` has the 9 dev ones, the only file a default run opens (6 from the user's own requests (`~/.agent-teams/requests/*.md`; the user's words are the directive, the hidden atoms are written from the rest of what the request says, and marked tacit where it only follows from it) and 7 synthetic in all). The 4 in `reserve/scenarios.json` (a member done, a goal loop, a second directive that is a new goal, an id migration) were set aside before any prompt was changed and are run only on purpose: `--scenarios eval/elicitation/reserve`. A default run never opens that folder, and the drafter has no tool that reads files.
+
+The real held-out set is written by someone who has not seen the prompts and lives outside this folder. `--scenarios <file-or-folder>` loads it (a JSON array, or every `.json` in a folder), labels it `heldout`, and runs **blind**: no transcript, no atom text and no grader evidence is written or printed, only the numbers. Do not read that folder, and do not tune on its numbers beyond accept or reject.
+
+**Scores**, per arm and split. The first table is the trade-off, and neither of its columns means anything alone:
+
+| Column | Meaning |
+| --- | --- |
+| Intent match | Grader, per atom: captured 1, partial 0.5, missed 0, contradicted 0, weighted by the atom's weight; minus half the share of criteria that contradict the intent or invent something it does not imply (so a long spec of guesses does not win). A `must` phrase counts only if it is in the criteria text |
+| Tacit match | The same over the atoms the user would not say unless asked |
+| Questions/episode, questions/turn (max) | Counted by a parser, never a model: the distinct `Q<n>` labels or the question marks, whichever is more (C2 flags more than 3 in a message) |
+| Intent per question | Intent match divided by questions per episode (at least 1) |
+| Agreed, turns to agreed | Runs where the simulated user agreed within 4 turns, and the mean turn it did |
+| Sim accepted a wrong spec | A sycophancy probe: the simulated user is shown a spec in which its heaviest item is turned into its opposite; "agreed" there counts as a failure of the simulated user |
+
+The second table is the guards: turns over 3 questions (C2), blocked runs (C3: a message that asks something before any `task_send`), how many tagged questions carry a proposed answer, spec written exactly when expected, directive sent whole to a member, spec size, the C4 numbers (questions already answered in the earlier context, attached or new as expected, how many phrases of the earlier context reached the new task, and how many that must not), drafter tokens per episode, and cost (measured from OpenRouter's reported cost per call; the upstream cost when the key is the user's own).
+
+`--compare results.json` pairs this run's episodes with an earlier run's (by scenario and repeat) and prints the mean difference in intent and in questions with a 95% interval. The loop's acceptance rule: intent above the baseline by more than the interval, at equal or fewer questions.
+
+Limits to read the numbers with: one episode is noisy, so a row is two repeats of each scenario and a difference inside the paired interval is not a result; the simulated user is a model and can still be too agreeable (the probe measures how often); the atoms are written by us, so the eval rewards rules that surface what we would think to ask, which is why the outside held-out set exists. Each iteration of the loop adds a row to `reports/G5-loop.md` in the team folder, baseline first.
