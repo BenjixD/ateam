@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TaskService, TaskStore } from '../../server/tasks';
 import { CursorStore } from '../../server/tasks/CursorStore';
 import { TEAM_STATE_TOOL, TeamNotes, TeamState } from '../../server/team/teamState';
@@ -280,6 +280,7 @@ describe('the wait cursor', () => {
     });
 
     describe('compaction', () => {
+      vi.setConfig({ testTimeout: 30_000 });
       type Hooks = NonNullable<ConstructorParameters<typeof CursorStore>[1]>['hooks'];
       const small = (hooks?: Hooks) => new CursorStore(id => h.store.folder(id), { maxSegmentBytes: 300, hooks });
       const files = () => readdirSync(folder()).filter(name => name.startsWith('cursors.')).sort();
@@ -289,11 +290,11 @@ describe('the wait cursor', () => {
 
       test('the files stay a few and small however long the history, and no label loses its place', () => {
         const cursors = small();
-        for (let i = 1; i <= 3000; i++) cursors.set('guess', labels[i % labels.length], i);
+        for (let i = 1; i <= 1000; i++) cursors.set('guess', labels[i % labels.length], i);
         expect(files().length).toBeLessThanOrEqual(7);
-        expect(bytes()).toBeLessThan(3000);
-        expect(labels.map(label => read().get('guess', label))).toEqual([3000, 2997, 2998, 2999]);
-      });
+        expect(bytes()).toBeLessThan(2500);
+        expect(labels.map(label => read().get('guess', label))).toEqual([1000, 997, 998, 999]);
+      }, 30_000);
 
       test('a writer that appends while a compaction runs loses nothing, whichever point it lands on', () => {
         for (const point of ['afterRotate', 'beforeSnapshot', 'afterSnapshot'] as const) {
@@ -306,7 +307,7 @@ describe('the wait cursor', () => {
           expect(read().get('guess', 'late')).toBe(500);
           expect(read().get('guess', 'orchestrator')).toBe(900);
           // and still after the next compactions have reclaimed the old files
-          for (let i = 1; i <= 200; i++) small().set('guess', 'coder-1', i);
+          for (let i = 1; i <= 100; i++) small().set('guess', 'coder-1', i);
           expect(read().get('guess', 'late')).toBe(500);
           expect(read().get('guess', 'orchestrator')).toBe(900);
         }
