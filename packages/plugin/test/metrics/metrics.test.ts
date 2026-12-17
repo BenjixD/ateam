@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { describeUsage, Metrics, opencodeTokens, type Tokens, type TokenSource } from '../../server/metrics';
 import { toTaskState } from '../../server/protocol';
 import { Identity } from '../../server/team/identity';
+import { onTurnEnd } from '../../server/team/turnEnd';
 import { TeamNotes, TeamState } from '../../server/team/teamState';
 import { hookAgent } from '../helpers/fakes';
 import { harness, member, type Harness } from '../helpers/tasks';
@@ -339,5 +340,110 @@ describe('the opencode token source', () => {
     expect(await read('opencode', 'ses_none')).toBeUndefined();
     expect(await opencodeTokens({ run: async () => { throw new Error('no sqlite3'); } })('opencode', 'ses_abc')).toBeUndefined();
     expect(await opencodeTokens({ run: async () => 'not json' })('opencode', 'ses_abc')).toBeUndefined();
+  });
+});
+
+describe('the final turn of a member that retires', () => {
+  /** The hook as index.server.ts runs it; the retirer takes the member off the roster, as Retirer does. */
+  const hook = (label: string, turnId: string | null) => onTurnEnd({
+    tasks: { turnAfter: async () => {} },
+    metrics,
+    retirer: { onTurnEnd: async () => { h.store.update('guess', team => { team.members = team.members.filter(m => m.label !== label); }); } },
+    safely: (_name, run) => run(),
+  }, h.paseo.api, agent(label), 'completed', turnId);
+
+  test('is recorded, with its task and its task.metrics event, before the member leaves the roster', async () => {
+    const id = send();
+    await metrics.turnStarted(h.paseo.api, agent('coder'));
+    totals.ses_a = tokens(1200, 0, 0);
+    finish(id);
+    clock += 3000;
+    await hook('coder', 't1');
+    expect(h.store.get('guess')!.members.some(m => m.label === 'coder')).toBe(false);
+    expect(another().agent('guess', 'coder')).toMatchObject({ turns: 1, activeMs: 3000, tokens: { input: 200 } });
+    expect(another().task('guess', id)).toMatchObject({ turns: 1, activeMs: 3000 });
+    expect(h.service.store.events('guess').entries().filter(e => e.name === 'task.metrics')).toHaveLength(1);
+  });
+
+  test('the order is tasks, then metrics, then retire', async () => {
+    const order: string[] = [];
+    await onTurnEnd({
+      tasks: { turnAfter: async () => { order.push('tasks'); } },
+      metrics: { turnEnded: async () => { order.push('metrics'); } },
+      retirer: { onTurnEnd: async () => { order.push('retire'); } },
+      safely: (_n, run) => run(),
+    }, h.paseo.api, agent('coder'), 'completed', 't1');
+    expect(order).toEqual(['tasks', 'metrics', 'retire']);
+  });
+
+  test('a failing step does not stop the next', async () => {
+    const order: string[] = [];
+    await onTurnEnd({
+      tasks: { turnAfter: async () => { throw new Error('x'); } },
+      metrics: { turnEnded: async () => { order.push('metrics'); } },
+      retirer: { onTurnEnd: async () => { order.push('retire'); } },
+      safely: (_n, run) => run().catch(() => {}),
+    }, h.paseo.api, agent('coder'), 'completed', 't1');
+    expect(order).toEqual(['metrics', 'retire']);
+  });
+});
+
+describe('a turn without a turn id', () => {
+  const entries = () => h.paseo.agents.get('a-coder')!.timeline.push(toolCall('c1'), toolCall('c2'));
+
+  test('is keyed by the first timeline entry: the same turn reported again (even by another process) is one turn', async () => {
+    await metrics.turnStarted(h.paseo.api, agent('coder'));
+    entries();
+    clock += 1000;
+    await metrics.turnEnded(h.paseo.api, agent('coder'), null);
+    await metrics.turnEnded(h.paseo.api, agent('coder'), null);
+    await another().turnEnded(h.paseo.api, agent('coder'), null);
+    expect(another().agent('guess', 'coder')).toMatchObject({ turns: 1, toolCalls: 2 });
+    expect(readFileSync(journal(), 'utf8')).toContain('a-coder:seq1');
+  });
+
+  test('with no id and no timeline entry it is not guessed: an explicit unrecorded mark, a lower bound, and nothing is counted', async () => {
+    const logs: string[] = [];
+    const quiet = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: source, now: () => clock, log: m => logs.push(m) });
+    await quiet.turnStarted(h.paseo.api, agent('coder'));
+    await quiet.turnEnded(h.paseo.api, agent('coder'), null);
+    const usage = another().agent('guess', 'coder')!;
+    expect(usage).toMatchObject({ turns: 0, unrecordedTurns: 1 });
+    expect(describeUsage(usage)).toContain('1 turn not recorded (no stable turn id)');
+    expect(logs.join('\n')).toContain('not recorded');
+  });
+});
+
+describe('the task.metrics events', () => {
+  const events = () => h.service.store.events('guess').entries().filter(e => e.name === 'task.metrics');
+
+  test('replaying the turn, or the whole hook, any number of times leaves one event and the figures of one turn', async () => {
+    const id = send();
+    await metrics.turnStarted(h.paseo.api, agent('coder'));
+    finish(id);
+    clock += 2000;
+    for (let i = 0; i < 3; i++) { await metrics.turnEnded(h.paseo.api, agent('coder'), 't1'); await another().turnEnded(h.paseo.api, agent('coder'), 't1'); }
+    expect(events()).toHaveLength(1);
+    expect(events()[0].data).toMatchObject({ taskId: id, turns: 1, activeMs: 2000 });
+    expect(another().task('guess', id)).toMatchObject({ turns: 1, activeMs: 2000 });
+  });
+
+  test('a lost event is repaired by the next turn of anyone in the team, from the journal alone, once', async () => {
+    const id = send();
+    const log = h.service.store.events('guess');
+    const real = log.append.bind(log);
+    let failing = true;
+    log.append = ((name: string, data: Record<string, unknown>, at?: Date) => { if (failing && name === 'task.metrics') throw new Error('disk full'); return real(name, data, at); }) as never;
+    await metrics.turnStarted(h.paseo.api, agent('coder'));
+    finish(id);
+    clock += 1000;
+    await metrics.turnEnded(h.paseo.api, agent('coder'), 't1');
+    expect(events()).toHaveLength(0);
+    failing = false;
+    const fresh = another();
+    await turn('reviewer', 500, () => {}, 'r1');
+    await fresh.turnEnded(h.paseo.api, agent('reviewer'), 'r2');
+    expect(events()).toHaveLength(1);
+    expect(events()[0].data).toMatchObject({ taskId: id, turns: 1, activeMs: 1000 });
   });
 });

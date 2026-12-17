@@ -10,7 +10,13 @@ The plugin records, per agent and per task, the turns, the wall-clock time in tu
 
 ## Durability
 
-A turn is appended to the journal **before the `agent.turn.after` hook returns** (the hook waits for it; a failure is logged and never reaches task flow). The journal is only appended to, each line starting on a new line so a torn last line is skipped, and a reader folds it, ignoring a key it has already seen. So a repeated hook, a retry, a reload, a second plugin process or a crash between steps cannot lose a recorded turn or count one twice, and nothing is read-modify-written. A turn that was not recorded before a crash is missing; it is never half there. The task event is written after the turn is on disk, and the retry of a recorded turn writes it if it is missing (once per task and turn).
+A turn is appended to the journal **before the `agent.turn.after` hook returns** (the hook waits for it; a failure is logged and never reaches task flow). The hook's order is: task bookkeeping, **metrics**, then auto-retire (`server/team/turnEnd.ts`), because a retired member is no longer on the roster: its final turn, the one that finished its task, is recorded first (and the identity noted at the turn's start stands in if the roster has already lost the agent).
+
+The journal is only appended to, each line starting on a new line so a torn last line is skipped, and a reader folds it, ignoring a key it has already seen. So a repeated hook, a retry, a reload, a second plugin process or a crash between steps cannot lose a recorded turn or count one twice, and nothing is read-modify-written. A turn that was not recorded before a crash is missing; it is never half there.
+
+**Turn key**: agent id + Paseo's turn id. With no turn id, the sequence number of the turn's first timeline entry (stable however often it is read). With neither, the turn is **not guessed**: an `unrecorded` line marks it (`unrecordedTurns`, "N turns not recorded"), the figures are a lower bound, and nothing is counted. (A turn with no id and no entries of its own can alias the previous turn's entries; it is then dropped as a repeat, which is the same lower bound.)
+
+**`task.metrics` events are derived, not replayed**: one per finished task that has turns in the journal, written by `reconcile` after every turn (and at a turn start) from the journal alone, after checking events.jsonl for an existing one. Replaying a turn, or a crash between the journal and the event, is repaired by the next turn of anyone in the team, and never writes a second event. The event holds the figures at the time it was written; the journal is the authority.
 
 ## How the figures are made
 

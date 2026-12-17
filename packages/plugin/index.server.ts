@@ -11,6 +11,7 @@ import { agentCardTool, taskTools } from './server/team/taskTools';
 import { amendTeamTool, approveTeamTool } from './server/team/tools';
 import { endTeamRpc, endTeamTool, resumeMemberTool, retireMemberTool } from './server/team/retireTools';
 import { Retirer } from './server/team/retire';
+import { onTurnEnd } from './server/team/turnEnd';
 import { Health } from './server/team/health';
 import { Metrics, opencodeTokens } from './server/metrics';
 import { TeamNotes, TeamState } from './server/team/teamState';
@@ -118,10 +119,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.addHook('agent.turn.after', async ({ agent, outcome, turnId }, { paseo }) => {
     await safely('wakes', async () => tasks.resumeWakes(paseo));
-    await safely('agent.turn.after', () => tasks.turnAfter(paseo, agent, outcome.kind));
-    await safely('agent.turn.after (retire)', () => retirer.onTurnEnd(paseo, agent));
-    // Waited for: the turn is on disk before the hook returns.
-    await safely('metrics', () => metrics.turnEnded(paseo, agent, turnId));
+    await onTurnEnd({ tasks, metrics, retirer, safely }, paseo, agent, outcome.kind, turnId);
     touched(paseo, agent);
   });
   server.addHook('agent.permission.before', async ({ agent, request }, { paseo }) => {
