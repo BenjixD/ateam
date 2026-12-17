@@ -204,6 +204,16 @@ describe('amend_team', () => {
     expect(ids(charter())).toEqual(['coder', 'reviewer']);
   });
 
+  test('replacing or changing a member is operations: no message of the user is needed; adding one still is', async () => {
+    const result = await call([{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }], approved, { why: 'reviewer never started' });
+    expect(result.isError).toBeUndefined();
+    expect(replaced).toHaveLength(1);
+    expect(charter().changes!.at(-1)).toContain('by the orchestrator (operational)');
+    expect(charter().approvedBy).toBe('m-approved');
+    const add = await call([{ op: 'add', id: 'communicator', role: 'Posts', kind: 'communicator' }], approved);
+    expect(add).toMatchObject({ isError: true, text: expect.stringContaining('Not amended') });
+  });
+
   test('a replacement that fails is reported, and the charter keeps the new model for the next launch', async () => {
     const tool = amendTeamTool(store, { replace: async () => { throw new Error('openai/gpt-5.6 is not a model'); } });
     const paseo = fakePaseo('srv_1');

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { AMEND_RULES, buildTeamPrompt, STATE_RULES, STATE_TOOL, PEER_RULE, PROGRESS_RULE, RECOVERY_RULES, REPORTING_RULES, STATUS_RULES } from '../../server/team/prompt';
+import { AMEND_RULES, buildTeamPrompt, OPERATIONS_RULES, STATE_RULES, STATE_TOOL, PEER_RULE, PROGRESS_RULE, RECOVERY_RULES, REPORTING_RULES, STATUS_RULES } from '../../server/team/prompt';
 import { firstPrompt } from '../../server/team/start';
 import { BUILTIN_TEMPLATES } from '../../server/teams/builtin';
 import { buildCharter } from '../../server/teams';
@@ -122,6 +122,21 @@ describe('progress is visible without inspecting git', () => {
     expect(read('skills/team-status/SKILL.md')).toContain(STATUS_RULES);
     expect(STATUS_RULES).toContain('never from git, gh, a worktree or a subagent');
     expect(STATUS_RULES).toContain('working, not dead');
+  });
+});
+
+describe('operations need no approval', () => {
+  test('the orchestrator does them itself and reports one line, in the prompt, the agent and the skill', () => {
+    for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(OPERATIONS_RULES);
+    expect(read('agents/orchestrator.md')).toContain(OPERATIONS_RULES);
+    expect(read('skills/team-status/SKILL.md')).toContain(OPERATIONS_RULES);
+    for (const word of ['replacing a dead, silent or misconfigured member', '`opencode models`', 'closest match', 'reloading the plugin', 're-sending work', 'one line']) expect(OPERATIONS_RULES).toContain(word);
+    expect(OPERATIONS_RULES).toContain('Ask the user only about scope');
+    expect(OPERATIONS_RULES).toContain('posted outside the team');
+    expect(AMEND_RULES).toContain('Replacing a member or fixing its model is operations');
+  });
+  test('members are not told about it', () => {
+    expect(buildTeamPrompt(input('coder-1'))).not.toContain('Operations are yours');
   });
 });
 

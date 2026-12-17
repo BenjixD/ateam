@@ -99,13 +99,14 @@ const changeSchema = z.object({
  * The user's yes to a change of the approved team, recorded: members added, removed, changed, or swapped for a fresh worker. One yes,
  * one message: the user's own explicit request for exactly these changes (`explicitAmendment`) or their yes to the orchestrator's
  * proposal of them, either one after the message that last approved the team or an amendment (`charter.approvedBy`). The team's approval
- * mode, outside posting and destinations are not part of it. Only the orchestrator may call it.
+ * mode, outside posting and destinations are not part of it. Replacing a member or changing one that has not started needs no yes
+ * (operations); adding or removing a member does. Only the orchestrator may call it.
  */
 export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Identity = new Identity({ store }), now: () => Date = () => new Date()) {
   return defineAgentTool({
     name: AMEND_TOOL,
     title: 'Amend the team',
-    description: 'Change the approved team: add a member (a communicator, another reviewer), remove one, change one that has not started, or replace one that has an agent with a fresh worker on a different model (a dead or silent member, or the user wants another model). Existing members, their tasks and worktrees are kept. All the changes of one request go in ONE call. If the user\'s own latest message already asks for exactly these changes (names the member or role and each model), call it at once: the plugin reads that message and approves it. Otherwise put the change to the user in the conversation (name the members), end your turn, and call this after their yes. It refuses when neither happened, and says why. Then launch_member each added member and give it work.',
+    description: 'Change the approved team: add a member (a communicator, another reviewer), remove one, change one that has not started, or replace one that has an agent with a fresh worker on a different model (a dead or silent member, or the user wants another model). Existing members, their tasks and worktrees are kept. All the changes of one request go in ONE call. Replacing a member or changing one that has not started is operations: call it at once, no yes needed. Adding or removing a member needs the user: if their own latest message already asks for exactly these changes (names the member or role and each model), call it at once and the plugin reads that message and approves it; otherwise put the change to the user in the conversation (name the members), end your turn, and call this after their yes. It refuses when neither happened, and says why. Then launch_member each added member and give it work.',
     input: z.object({
       changes: z.array(changeSchema).min(1).describe('The changes, in order'),
       why: z.string().optional().describe('Why, in a few words: recorded with the change'),
@@ -124,7 +125,9 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
         const unattended = team.orchestrator === undefined && readTeamMeta(agent.metadata)?.unattended;
         let anchor: string | undefined;
         let byRequest: { reply: string } | undefined;
-        if (!unattended) {
+        // Replacing or fixing a member (a dead one, a model that does not run) is operations, not scope: the orchestrator does it without the user.
+        const operational = changes.every(change => change.op === 'replace' || change.op === 'change');
+        if (!unattended && !operational) {
           const { orchestrator } = team;
           const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
           const implied = (deps.impliedApproval ? await deps.impliedApproval() : true) ? { check: (text: string) => explicitAmendment(text, changes as Change[], known), lastOnly: true } : undefined;
@@ -148,7 +151,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             stale = (error as Error).message;
             return;
           }
-          const record = `${result.summary.join('; ')}${byRequest ? ` on the user's own request (message ${anchor}): "${truncate(byRequest.reply.replace(/\s+/g, ' '), 120)}"` : anchor ? ` with the user's yes (message ${anchor})` : ''}${why ? ` (${truncate(why, 80)})` : ''}`;
+          const record = `${result.summary.join('; ')}${byRequest ? ` on the user's own request (message ${anchor}): "${truncate(byRequest.reply.replace(/\s+/g, ' '), 120)}"` : anchor ? ` with the user's yes (message ${anchor})` : operational && !unattended ? ' by the orchestrator (operational)' : ''}${why ? ` (${truncate(why, 80)})` : ''}`;
           copy.changes = [...(copy.changes ?? []), record];
           if (anchor) copy.approvedBy = anchor;
           current.charter = copy;
