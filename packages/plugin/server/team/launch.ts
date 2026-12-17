@@ -59,6 +59,8 @@ export interface LaunchInput {
   briefFile?: string;
   /** Its own git worktree and branch; absent: the charter member's `worktree`. */
   worktree?: boolean;
+  /** An existing branch to continue in its worktree (a pull request's head branch) instead of a new `feat/<label>`. */
+  branch?: string;
   /** A connected Paseo host to run it on (label or server id); absent: the charter member's `host`, else this machine. */
   host?: string;
   /** Its directory on that host; absent: the charter member's `cwd`. */
@@ -106,13 +108,14 @@ function memberName(planned: CharterMember, input: Pick<LaunchInput, 'brief' | '
 }
 
 /** The first prompt of a member: who it is, the charter's brief for it, and the orchestrator's additions, with the placeholders filled in. */
-function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'brief' | 'briefFile'>, teamFile: string, worktree?: WorktreeInfo, remoteHost?: string): string {
+function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'brief' | 'briefFile' | 'branch'>, teamFile: string, worktree?: WorktreeInfo, remoteHost?: string): string {
   const member = team.charter!.members.find(m => m.label === memberId)!;
   const given = input.briefFile ? readTextFile(input.briefFile, 'briefFile') : input.brief?.trim();
   const destinations = member.kind === 'communicator' ? destinationsBrief(team.charter!.destinations) : undefined;
   const text = [
     remoteHost ? undefined : `You are {{label}} on {{teamName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`,
     worktree ? `You work in your own git worktree ${worktree.path} on the branch ${worktree.branch}; stay in it. Commit your work and push the branch before you report a task done (and open a pull request when the repository is on GitHub): your worktree is only closed once everything is pushed.` : undefined,
+    worktree && input.branch ? `${worktree.branch} is existing work you continue: read its recent commits (and its pull request, if it has one) before you change anything, push to the same branch, and don't open a second pull request for it.` : undefined,
     remoteHost ? undefined : `Finish every task with task_update completed: one sentence of result and, for a deliverable (review, findings, plan), the path of its file in ${dirname(teamFile)}/reports/ as an artifact. Never only in chat.${worktree ? ` Report your worktree (${worktree.path}) and branch as artifacts of your task_update as soon as you start, and the pull request url when you open it.` : ''}`,
     member.context,
     given,
@@ -154,15 +157,18 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
 
   const orchestrator = orchestratorMember(team);
   const hostName = input.host ?? planned.host;
+  if (input.branch && (hostName || input.worktree === false || options.reuseWorktree)) {
+    throw new Error(`branch needs ${planned.label} in its own worktree on this machine${hostName ? `, not on host ${hostName}` : ''}: drop ${hostName ? 'host' : 'worktree: false'}, or leave out branch.`);
+  }
   if (hostName) return launchRemote(paseo, deps, team, planned, input, hostName, orchestrator?.provider);
   const wanted = memberProvider(planned, orchestrator?.provider);
   const provider = await withModel(paseo, options.defaultModel ? baseProvider(wanted) : wanted);
 
   let worktree: WorktreeInfo | undefined = options.reuseWorktree;
-  if (!worktree && (input.worktree ?? planned.worktree)) {
+  if (!worktree && (input.branch || (input.worktree ?? planned.worktree))) {
     // The repository is part of what the user approved (the charter's `repo`): the team's own folder is only one for a team started in a repo.
     const source = worktreeSource(planned, charter, team.directory);
-    const plan = await planWorktree({ directory: source, label: planned.label, teamName: team.name }, deps.git ?? runGit).catch(error => { throw explainWorktreeError(error, source, team.directory, planned.label); });
+    const plan = await planWorktree({ directory: source, label: planned.label, teamName: team.name, ...(input.branch ? { continueBranch: input.branch } : {}) }, deps.git ?? runGit).catch(error => { throw explainWorktreeError(error, source, team.directory, planned.label); });
     worktree = await createMemberWorktree(paseo, plan, { teamId: team.id, teamName: team.name, label: planned.label, directory: source });
   }
   const prompt = firstPromptOf(team, planned.label, input, deps.store.teamFilePath(team.id), worktree);
@@ -347,12 +353,13 @@ export function launchMemberTool(deps: LaunchDeps) {
   return defineAgentTool({
     name: LAUNCH_TOOL,
     title: 'Start a team member',
-    description: 'Orchestrator only. Starts a charter member as an agent in the team workspace: provider and model from the charter, its brief as the first prompt. A member with `worktree: yes` (or `worktree: true` here) works in its own git worktree on its own branch. With `host` (or the charter\'s `host:`) the member runs on a connected Paseo host instead, in `cwd` there: no worktree, no pane, and it answers a task with its final message. Then give it work with task_send. `brief` adds to the charter\'s brief, and must relate to the project or the team: a brief that shares no meaningful word with them is refused (ask the user; after their yes, unrelated: true launches it: the plugin checks the yes).',
+    description: 'Orchestrator only. Starts a charter member as an agent in the team workspace: provider and model from the charter, its brief as the first prompt. A member with `worktree: yes` (or `worktree: true` here) works in its own git worktree on its own new branch; with `branch` it continues that existing branch instead (a pull request\'s head branch, fetched from origin when it is not local; never the default branch). With `host` (or the charter\'s `host:`) the member runs on a connected Paseo host instead, in `cwd` there: no worktree, no pane, and it answers a task with its final message. Then give it work with task_send. `brief` adds to the charter\'s brief, and must relate to the project or the team: a brief that shares no meaningful word with them is refused (ask the user; after their yes, unrelated: true launches it: the plugin checks the yes).',
     input: z.object({
       member: z.string().min(1).describe('A member id from the charter (coder-1)'),
       brief: z.string().optional().describe('What this member should know beyond the charter'),
       briefFile: z.string().optional().describe('Instead of brief; for more than a few lines'),
       worktree: z.boolean().optional().describe('Give the member its own git worktree and branch (default: what the charter says)'),
+      branch: z.string().optional().describe('Continue this existing branch in the member\'s worktree instead of a new one, e.g. the head branch of an open pull request. Implies worktree'),
       host: z.string().optional().describe('A connected Paseo host to run the member on (its label or server id; default: the charter\'s host, else this machine). No pane, no worktree; see the charter'),
       cwd: z.string().optional().describe('With host: the directory on that host the member works in'),
       unrelated: z.boolean().optional().describe('After the user confirmed in the conversation: launch with a brief the plugin finds unrelated to the project and the team. The plugin checks their yes'),

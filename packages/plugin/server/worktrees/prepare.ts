@@ -16,7 +16,7 @@ export interface WorktreePlan {
   /** The directory's name inside the worktree root, and the Paseo worktree slug. */
   slug: string;
   branch: string;
-  /** The branch exists already: it is the member's own, coming back. */
+  /** The branch exists already: the member's own, coming back, or one the orchestrator asked it to continue. */
   existing: boolean;
 }
 
@@ -28,6 +28,11 @@ export interface PlanInput {
   teamName: string;
   /** A retired member coming back: its branch is checked out again, never a new one. */
   branch?: string;
+  /**
+   * An existing branch the member continues (one with an open pull request, say): checked out instead of a new branch. A
+   * branch only on `origin` is fetched and made a local branch that tracks it.
+   */
+  continueBranch?: string;
 }
 
 const firstGitLine = (text: string | undefined): string => (text ?? '').split('\n')[0].trim();
@@ -35,7 +40,8 @@ const firstGitLine = (text: string | undefined): string => (text ?? '').split('\
 /**
  * Decides the worktree for `label`. A new worktree starts from the HEAD of `directory`. A branch is never silently
  * reused: if `feat/<label>` (or its path) exists, `feat/<team>-<label>` is tried, and if that is taken too the launch
- * fails. Only a member coming back (`branch`) checks out an existing branch. Throws, with the reason, when `directory`
+ * fails. Only a member coming back (`branch`) or one told to continue a branch (`continueBranch`) checks out an existing
+ * branch. Throws, with the reason, when `directory`
  * is not in a git repository (or in a bare one), or when every name is taken.
  */
 export async function planWorktree(input: PlanInput, git: Git = runGit): Promise<WorktreePlan> {
@@ -61,6 +67,14 @@ export async function planWorktree(input: PlanInput, git: Git = runGit): Promise
   const team = slugify(input.teamName);
   const names = [{ slug: label, branch: `feat/${label}` }, ...(team ? [{ slug: `${team}-${label}`, branch: `feat/${team}-${label}` }] : [])];
   const reasons: string[] = [];
+  if (input.continueBranch) {
+    const branch = await continuable(git, repo, input.continueBranch, label);
+    const used = listed.worktrees.find(item => item.branch === branch);
+    if (used) throw new Error(`Branch ${branch} is already checked out in ${used.path}, and a branch can be checked out in only one place. Switch that checkout to another branch first, or leave ${label} on a new branch.`);
+    const slug = names.find(name => !inUse(name.slug))?.slug;
+    if (!slug) throw new Error(`No worktree name free for ${label}: ${names.map(name => name.slug).join(', ')} are in use.`);
+    return { repo, base, slug, branch, existing: true };
+  }
   if (input.branch) {
     if (!(await branchExists(input.branch))) throw new Error(`Branch ${input.branch} of ${label} is gone, so its worktree cannot come back.`);
     const used = listed.worktrees.find(item => item.branch === input.branch);
@@ -75,6 +89,26 @@ export async function planWorktree(input: PlanInput, git: Git = runGit): Promise
     return { repo, base, ...name, existing: false };
   }
   throw new Error(`No worktree for ${label}: ${reasons.join('; ')}.${team ? '' : ' (Without a team name there is no second name to try.)'} Use another label, or remove what is in the way.`);
+}
+
+/**
+ * The local branch for `continueBranch`: the branch itself when it is local, else one made from `origin/<branch>` (fetched
+ * first) that tracks it. Refuses a name that is not a branch name, and the default branch of `origin`: a member works on its
+ * own branch, never on the one everyone merges into.
+ */
+async function continuable(git: Git, repo: string, wanted: string, label: string): Promise<string> {
+  const branch = wanted.trim().replace(/^refs\/heads\//, '').replace(/^origin\//, '');
+  if (!branch || !(await git(repo, ['check-ref-format', '--branch', branch])).ok) throw new Error(`"${wanted}" is not a branch name.`);
+  const originHead = await git(repo, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
+  const defaults = originHead.ok ? [originHead.stdout.trim().replace(/^origin\//, '')] : ['main', 'master'];
+  if (defaults.includes(branch)) throw new Error(`${branch} is the repository's default branch: ${label} works on its own branch, not on ${branch}. Give the branch of the work to continue (a pull request's head branch), or leave ${label} on a new branch.`);
+  const has = async (ref: string) => (await git(repo, ['show-ref', '--verify', '--quiet', ref])).ok;
+  if (await has(`refs/heads/${branch}`)) return branch;
+  await git(repo, ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
+  if (!(await has(`refs/remotes/origin/${branch}`))) throw new Error(`Branch ${branch} is neither in ${repo} nor on its origin, so ${label} cannot continue it. Check the name (a pull request's head branch), or leave ${label} on a new branch.`);
+  const made = await git(repo, ['branch', '--track', branch, `origin/${branch}`]);
+  if (!made.ok) throw new Error(`Could not make a local branch ${branch} from origin/${branch}: ${firstGitLine(made.error)}`);
+  return branch;
 }
 
 /**

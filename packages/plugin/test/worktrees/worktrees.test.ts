@@ -48,6 +48,33 @@ describe('worktree naming', () => {
     await expect(planWorktree({ directory: r.repo, label: 'coder', teamName: 'p', branch: 'feat/coder' })).rejects.toThrow(/already checked out/);
   });
 
+  describe('continuing an existing branch (continueBranch)', () => {
+    test('a local branch is checked out as it is', async () => {
+      git(r.repo, 'branch', 'fix/login');
+      expect(await planWorktree({ directory: r.repo, label: 'coder', teamName: 'p', continueBranch: 'fix/login' })).toMatchObject({ slug: 'coder', branch: 'fix/login', existing: true });
+    });
+
+    test('a branch only on origin (a pull request\'s head) is fetched and made a local branch that tracks it', async () => {
+      git(r.repo, 'checkout', '-q', '-b', 'pr/42');
+      commitFile(r.repo, 'pr.txt', true);
+      git(r.repo, 'checkout', '-q', 'main');
+      git(r.repo, 'branch', '-D', 'pr/42');
+      git(r.repo, 'update-ref', '-d', 'refs/remotes/origin/pr/42');
+      const plan = await planWorktree({ directory: r.repo, label: 'coder', teamName: 'p', continueBranch: 'origin/pr/42' });
+      expect(plan).toMatchObject({ branch: 'pr/42', existing: true });
+      expect(git(r.repo, 'rev-parse', '--abbrev-ref', 'pr/42@{upstream}').trim()).toBe('origin/pr/42');
+      expect(git(r.repo, 'show', 'pr/42:pr.txt')).toBe('pr.txt\n');
+    });
+
+    test('refuses the default branch, a branch that is nowhere, a bad name, and one checked out elsewhere', async () => {
+      await expect(planWorktree({ directory: r.repo, label: 'coder', teamName: 'p', continueBranch: 'main' })).rejects.toThrow(/default branch/);
+      await expect(planWorktree({ directory: r.repo, label: 'coder', teamName: 'p', continueBranch: 'feat/nowhere' })).rejects.toThrow(/neither in .* nor on its origin/);
+      await expect(planWorktree({ directory: r.repo, label: 'coder', teamName: 'p', continueBranch: 'bad..name' })).rejects.toThrow(/not a branch name/);
+      git(r.repo, 'worktree', 'add', '-q', '-b', 'fix/busy', join(r.worktrees, 'elsewhere'));
+      await expect(planWorktree({ directory: r.repo, label: 'coder', teamName: 'p', continueBranch: 'fix/busy' })).rejects.toThrow(/already checked out in .*elsewhere/);
+    });
+  });
+
   test('fails for a directory that is not a git repository, a missing one, and a bare repository', async () => {
     const plain = join(root, 'plain');
     mkdirSync(plain);
