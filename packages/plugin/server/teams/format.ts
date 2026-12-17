@@ -2,7 +2,7 @@
 import { DEFAULT_EXTERNAL_TOOLS, type Destinations, inferRoleKind, isDestinationKey, readDestinations, type Retire, ROLE_KINDS, type RoleKind } from '../projects';
 
 const APPROVALS = ['approve-all', 'orchestrator-only', 'everywhere'] as const;
-const AGENTS = ['claude', 'opencode', 'codex'] as const;
+const PROVIDERS = ['claude', 'opencode', 'codex'] as const;
 
 /** A member of a template, after `x<N>` has been expanded. */
 export interface TemplateMember {
@@ -13,8 +13,8 @@ export interface TemplateMember {
   kind?: RoleKind;
   /** Absent: the team's `model`, else the default worker model. */
   model?: string;
-  /** Absent: the orchestrator's provider. Set by `agent:`, or opencode when the model is not Anthropic's. */
-  agent?: (typeof AGENTS)[number];
+  /** Absent: the orchestrator's provider. Set by `provider:` (or its old name `agent:`), or opencode when the model is not Anthropic's. */
+  provider?: (typeof PROVIDERS)[number];
   worktree: boolean;
   /** The git repository its worktree is made from; absent: the template's `repo`. */
   repo?: string;
@@ -170,7 +170,7 @@ export function parseTemplate(source: string): ParseResult {
   if (firstMember < 0) fail(lines.length, 'the template has no member: add "## <id>" sections');
 
   // Expand x<N> and check ids.
-  const memberKeys = new Set(['role', 'kind', 'model', 'agent', 'worktree', 'repo', 'host', 'cwd', 'checks', 'talks-to', 'start', 'retire']);
+  const memberKeys = new Set(['role', 'kind', 'model', 'provider', 'agent', 'worktree', 'repo', 'host', 'cwd', 'checks', 'talks-to', 'start', 'retire']);
   const members: TemplateMember[] = [];
   const checkLines = new Map<string, number>();
   const talkLines = new Map<string, number>();
@@ -189,20 +189,24 @@ export function parseTemplate(source: string): ParseResult {
     } else {
       kind = inferRoleKind(id);
     }
-    const agentField = section.fields.get('agent');
-    let agent: TemplateMember['agent'];
-    if (agentField?.value) {
-      if (!(AGENTS as readonly string[]).includes(agentField.value)) fail(agentField.line, `agent must be ${AGENTS.slice(0, -1).join(', ')} or ${AGENTS[AGENTS.length - 1]} (not "${agentField.value}")`);
-      else agent = agentField.value as TemplateMember['agent'];
+    // `agent:` is the old name of `provider:`, still read.
+    const newField = section.fields.get('provider');
+    const oldField = section.fields.get('agent');
+    if (newField?.value && oldField?.value && newField.value !== oldField.value) fail(oldField.line, `${id} has provider: ${newField.value} and agent: ${oldField.value}: agent is the old name of provider, keep only provider`);
+    const providerField = newField?.value ? newField : oldField;
+    let provider: TemplateMember['provider'];
+    if (providerField?.value) {
+      if (!(PROVIDERS as readonly string[]).includes(providerField.value)) fail(providerField.line, `provider must be ${PROVIDERS.slice(0, -1).join(', ')} or ${PROVIDERS[PROVIDERS.length - 1]} (not "${providerField.value}")`);
+      else provider = providerField.value as TemplateMember['provider'];
     }
     const modelField = section.fields.get('model');
     const model = modelField?.value || teamModel || undefined;
-    if (!agent && model && !isAnthropicModel(model)) agent = 'opencode';
-    if (agent === 'claude' && model && !isAnthropicModel(model)) {
-      fail(modelField?.line ?? line, `agent claude can't run "${model}": use agent: opencode for a non-Anthropic model`);
+    if (!provider && model && !isAnthropicModel(model)) provider = 'opencode';
+    if (provider === 'claude' && model && !isAnthropicModel(model)) {
+      fail(modelField?.line ?? line, `provider claude can't run "${model}": use provider: opencode for a non-Anthropic model`);
     }
-    if (agent === 'codex' && model && /^(claude|anthropic\/|sonnet|opus|haiku)/i.test(model)) {
-      fail(modelField?.line ?? line, `agent codex can't run "${model}": use agent: claude or opencode for an Anthropic model`);
+    if (provider === 'codex' && model && /^(claude|anthropic\/|sonnet|opus|haiku)/i.test(model)) {
+      fail(modelField?.line ?? line, `provider codex can't run "${model}": use provider: claude or opencode for an Anthropic model`);
     }
     const worktreeField = section.fields.get('worktree');
     if (worktreeField?.value && worktreeField.value !== 'yes' && worktreeField.value !== 'no') fail(worktreeField.line, `worktree must be yes or no (not "${worktreeField.value}")`);
@@ -238,7 +242,7 @@ export function parseTemplate(source: string): ParseResult {
         role: role?.value ?? '',
         ...(kind ? { kind } : {}),
         ...(model ? { model } : {}),
-        ...(agent ? { agent } : {}),
+        ...(provider ? { provider } : {}),
         worktree: worktreeField?.value === 'yes',
         ...(repo ? { repo } : {}),
         ...(host ? { host } : {}),

@@ -116,7 +116,7 @@ describe('the user steering a worker', () => {
 
 describe('digest of held notices', () => {
   test('drops repeats, cuts long ones and caps the total; team notices are kept whole', () => {
-    const approval = `[team approval] p1 is waiting for the user's yes or no: ${'x'.repeat(500)}`;
+    const approval = `[permission] p1 is waiting for the user's yes or no: ${'x'.repeat(500)}`;
     const many = Array.from({ length: 20 }, (_, i) => `[agent-teams] note ${i} ${'y'.repeat(150)}`);
     const out = digest([approval, many[0], many[0], ...many]);
     expect(out[0]).toBe(approval);

@@ -1,0 +1,109 @@
+// The project behind a team's work: changes to its context, goals and outcomes, and PROJECT.md. Pure, no file access.
+import type { Project, ProjectItem, Team } from './types';
+
+export type ProjectItemKind = 'goal' | 'outcome';
+
+/** A change to the project, as `project_update` takes it. */
+export interface ProjectUpdate {
+  /** Replaces the context; an empty string clears it. */
+  context?: string;
+  add?: Array<{ kind: ProjectItemKind; text: string }>;
+  /** New text for a goal or outcome, by id (`G1`, `O2`). */
+  change?: Array<{ id: string; text: string }>;
+  /** Ids of goals or outcomes to drop. */
+  remove?: string[];
+  /** Why, in a few words: recorded with the change. */
+  why?: string;
+}
+
+const PREFIX: Record<ProjectItemKind, string> = { goal: 'G', outcome: 'O' };
+const MAX_TEXT = 500;
+const MAX_CONTEXT = 20_000;
+
+export const emptyProject = (): Project => ({ goals: [], outcomes: [] });
+
+const listOf = (project: Project, id: string): ProjectItem[] | undefined =>
+  /^G\d+$/i.test(id) ? project.goals : /^O\d+$/i.test(id) ? project.outcomes : undefined;
+
+const nextId = (items: ProjectItem[], kind: ProjectItemKind): string =>
+  `${PREFIX[kind]}${items.reduce((max, item) => Math.max(max, Number(item.id.slice(1)) || 0), 0) + 1}`;
+
+const clean = (text: string, what: string, max = MAX_TEXT): string => {
+  const out = text.trim();
+  if (!out) throw new Error(`${what}: give some text.`);
+  if (out.length > max) throw new Error(`${what}: at most ${max} characters (it has ${out.length}); put the detail in the context.`);
+  return out;
+};
+
+/**
+ * Applies `update` to `project` in place and says what changed, one short phrase each. Throws at the first change that cannot be
+ * made (an unknown id, empty text), with the project possibly half changed: callers pass a copy and keep it only when nothing threw.
+ */
+export function applyProjectUpdate(project: Project, update: ProjectUpdate, at: string): string[] {
+  const did: string[] = [];
+  if (update.context !== undefined) {
+    const context = update.context.trim();
+    if (context.length > MAX_CONTEXT) throw new Error(`context: at most ${MAX_CONTEXT} characters (it has ${context.length}).`);
+    if (context) project.context = context; else delete project.context;
+    did.push(context ? 'context set' : 'context cleared');
+  }
+  for (const id of update.remove ?? []) {
+    const list = listOf(project, id);
+    const index = list?.findIndex(item => item.id.toLowerCase() === id.toLowerCase()) ?? -1;
+    if (!list || index < 0) throw new Error(`remove ${id}: no such goal or outcome.`);
+    list.splice(index, 1);
+    did.push(`removed ${id.toUpperCase()}`);
+  }
+  for (const { id, text } of update.change ?? []) {
+    const item = listOf(project, id)?.find(entry => entry.id.toLowerCase() === id.toLowerCase());
+    if (!item) throw new Error(`change ${id}: no such goal or outcome.`);
+    item.text = clean(text, `change ${id}`);
+    did.push(`changed ${item.id}`);
+  }
+  for (const { kind, text } of update.add ?? []) {
+    const list = kind === 'goal' ? project.goals : project.outcomes;
+    const id = nextId(list, kind);
+    list.push({ id, text: clean(text, `add ${kind}`) });
+    did.push(`added ${id}`);
+  }
+  if (did.length === 0) return did;
+  const why = update.why?.trim().replace(/\s+/g, ' ').slice(0, 120);
+  project.changes = [...(project.changes ?? []), `${at}: ${did.join(', ')}${why ? ` (${why})` : ''}`].slice(-50);
+  project.updatedAt = at;
+  return did;
+}
+
+/** The project's text for a check or a prompt: the context, then every goal and outcome. */
+export function projectText(project: Project | undefined): string {
+  if (!project) return '';
+  return [project.context, ...project.goals.map(g => g.text), ...project.outcomes.map(o => o.text)].filter(Boolean).join('\n');
+}
+
+/** The goals and outcomes in a few lines, for a prompt: `G1 ...`. Empty when there are none. */
+export function projectSummary(project: Project | undefined): string {
+  if (!project || (project.goals.length === 0 && project.outcomes.length === 0)) return '';
+  return [
+    ...(project.goals.length ? ['Goals:', ...project.goals.map(g => `- ${g.id} ${g.text}`)] : []),
+    ...(project.outcomes.length ? ['Outcomes:', ...project.outcomes.map(o => `- ${o.id} ${o.text}`)] : []),
+  ].join('\n');
+}
+
+/** PROJECT.md: the project's context, goals, outcomes and changes. The plugin writes it; it is changed with `project_update`. */
+export function renderProjectFile(team: Team): string {
+  const project = team.project;
+  const items = (list: ProjectItem[]) => (list.length ? list.map(item => `- **${item.id}** ${item.text}`) : ['None yet.']);
+  return [
+    `# Project of ${team.name}`,
+    '',
+    'The full context behind the team\'s work, its goals and the outcomes it expects. Written by the plugin: the orchestrator changes it with `project_update` (ask it to). History of what was done is in HISTORY.md beside this file.',
+    '',
+    ...(project
+      ? [
+        '## Context', '', project.context ?? 'None yet.', '',
+        '## Goals', '', ...items(project.goals), '',
+        '## Outcomes', '', ...items(project.outcomes), '',
+        ...(project.changes?.length ? ['## Changes', '', ...project.changes.map(line => `- ${line}`), ''] : []),
+      ]
+      : ['Not recorded yet: the orchestrator records the context, goals and outcomes with `project_update`.', '']),
+  ].join('\n');
+}

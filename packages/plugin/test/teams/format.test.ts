@@ -18,17 +18,17 @@ describe('shipped templates', () => {
     expect(parsed.template!.members.length).toBeGreaterThan(0);
   });
 
-  test('full-team expands to nine members, with no model or agent pinned', () => {
+  test('full-team expands to nine members, with no model or provider pinned', () => {
     const { template } = parseTemplate(readFileSync(join(SHIPPED, 'full-team.md'), 'utf8'));
     expect(template!.members.map(m => m.id)).toEqual([
       'coder-1', 'coder-2', 'coder-3', 'researcher', 'research-adversary', 'communicator', 'reviewer-1', 'reviewer-2', 'watcher',
     ]);
     const byId = Object.fromEntries(template!.members.map(m => [m.id, m]));
     expect(byId['coder-2']).toMatchObject({ kind: 'developer', worktree: true, role: expect.stringContaining('work package') });
-    expect(byId['coder-2'].agent).toBeUndefined();
+    expect(byId['coder-2'].provider).toBeUndefined();
     expect(byId['coder-2'].context).toContain('Own only the files your task lists');
     expect(byId['reviewer-2']).toMatchObject({ checks: ['coder-1', 'coder-2', 'coder-3'] });
-    expect(template!.members.filter(m => m.model || m.agent)).toEqual([]);
+    expect(template!.members.filter(m => m.model || m.provider)).toEqual([]);
     expect(byId['research-adversary']).toMatchObject({ kind: 'research', checks: ['researcher'] });
     expect(byId['watcher']).toMatchObject({ kind: 'watcher' });
     expect(template).toMatchObject({ approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
@@ -42,12 +42,12 @@ describe('shipped templates', () => {
 });
 
 describe('parseTemplate', () => {
-  test('defaults: retire close, external ask, slack and atlassian, no agent (the launch default), no worktree', () => {
+  test('defaults: retire close, external ask, slack and atlassian, no provider (the launch default), no worktree', () => {
     const { template, errors } = parseTemplate(`${head()}## a\nrole: does a\n`);
     expect(errors).toEqual([]);
     expect(template).toMatchObject({ approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
     expect(template!.members[0]).toMatchObject({ id: 'a', worktree: false, start: 'now', checks: [], context: '' });
-    expect(template!.members[0].agent).toBeUndefined();
+    expect(template!.members[0].provider).toBeUndefined();
   });
 
   test('host and cwd put a member on a connected host; they reach the charter', () => {
@@ -140,30 +140,40 @@ describe('parseTemplate', () => {
       expect(errorsOf(`${head()}## a\nrole: x\nchecks: ghost\n`)).toEqual(['line 9: a checks "ghost", which is not a member']);
     });
 
-    test('agent claude with a non-Anthropic model', () => {
-      expect(errorsOf(`${head()}## a\nrole: x\nagent: claude\nmodel: openai/gpt-5.6-sol\n`)).toEqual(['line 10: agent claude can\'t run "openai/gpt-5.6-sol": use agent: opencode for a non-Anthropic model']);
-      expect(errorsOf(`${head()}## a\nrole: x\nagent: opencode\nmodel: openai/gpt-5.6-sol\n`)).toEqual([]);
+    test('provider claude with a non-Anthropic model', () => {
+      expect(errorsOf(`${head()}## a\nrole: x\nprovider: claude\nmodel: openai/gpt-5.6-sol\n`)).toEqual(['line 10: provider claude can\'t run "openai/gpt-5.6-sol": use provider: opencode for a non-Anthropic model']);
+      expect(errorsOf(`${head()}## a\nrole: x\nprovider: opencode\nmodel: openai/gpt-5.6-sol\n`)).toEqual([]);
     });
 
-    test('agent codex is allowed, with an OpenAI model or none; not with an Anthropic model', () => {
-      expect(parseTemplate(`${head()}## a\nrole: x\nagent: codex\n`).template!.members[0].agent).toBe('codex');
-      expect(parseTemplate(`${head()}## a\nrole: x\nagent: codex\nmodel: gpt-5.5\n`).template!.members[0]).toMatchObject({ agent: 'codex', model: 'gpt-5.5' });
-      expect(errorsOf(`${head()}## a\nrole: x\nagent: codex\nmodel: claude-opus-4-5\n`)).toEqual(['line 10: agent codex can\'t run "claude-opus-4-5": use agent: claude or opencode for an Anthropic model']);
+    test('provider codex is allowed, with an OpenAI model or none; not with an Anthropic model', () => {
+      expect(parseTemplate(`${head()}## a\nrole: x\nprovider: codex\n`).template!.members[0].provider).toBe('codex');
+      expect(parseTemplate(`${head()}## a\nrole: x\nprovider: codex\nmodel: gpt-5.5\n`).template!.members[0]).toMatchObject({ provider: 'codex', model: 'gpt-5.5' });
+      expect(errorsOf(`${head()}## a\nrole: x\nprovider: codex\nmodel: claude-opus-4-5\n`)).toEqual(['line 10: provider codex can\'t run "claude-opus-4-5": use provider: claude or opencode for an Anthropic model']);
     });
 
-    test('an unknown agent names the three', () => {
-      expect(errorsOf(`${head()}## a\nrole: x\nagent: gemini\n`)).toEqual(['line 9: agent must be claude, opencode or codex (not "gemini")']);
+    test('agent: is read as the old name of provider:', () => {
+      expect(parseTemplate(`${head()}## a\nrole: x\nagent: codex\n`).template!.members[0].provider).toBe('codex');
+      expect(parseTemplate(`${head()}## a\nrole: x\nprovider: codex\nagent: codex\n`).template!.members[0].provider).toBe('codex');
+      expect(errorsOf(`${head()}## a\nrole: x\nagent: claude\nmodel: openai/gpt-5.6-sol\n`)).toEqual(['line 10: provider claude can\'t run "openai/gpt-5.6-sol": use provider: opencode for a non-Anthropic model']);
     });
 
-    test('a non-Anthropic model without an agent line means opencode; no model means no agent', () => {
-      expect(parseTemplate(`${head()}## a\nrole: x\nmodel: openai/gpt-5.6-sol\n`).template!.members[0].agent).toBe('opencode');
-      expect(parseTemplate(`${head('model: gpt-5.2\n')}## a\nrole: x\n`).template!.members[0].agent).toBe('opencode');
-      expect(parseTemplate(`${head()}## a\nrole: x\nmodel: claude-opus-4-5\n`).template!.members[0].agent).toBeUndefined();
+    test('provider: and agent: that disagree are an error', () => {
+      expect(errorsOf(`${head()}## a\nrole: x\nprovider: codex\nagent: claude\n`)).toEqual(['line 10: a has provider: codex and agent: claude: agent is the old name of provider, keep only provider']);
+    });
+
+    test('an unknown provider names the three', () => {
+      expect(errorsOf(`${head()}## a\nrole: x\nprovider: gemini\n`)).toEqual(['line 9: provider must be claude, opencode or codex (not "gemini")']);
+    });
+
+    test('a non-Anthropic model without a provider line means opencode; no model means no provider', () => {
+      expect(parseTemplate(`${head()}## a\nrole: x\nmodel: openai/gpt-5.6-sol\n`).template!.members[0].provider).toBe('opencode');
+      expect(parseTemplate(`${head('model: gpt-5.2\n')}## a\nrole: x\n`).template!.members[0].provider).toBe('opencode');
+      expect(parseTemplate(`${head()}## a\nrole: x\nmodel: claude-opus-4-5\n`).template!.members[0].provider).toBeUndefined();
     });
 
     test('bad values', () => {
       expect(errorsOf(`${head('approval: yolo\n')}## a\nrole: x\n`)).toEqual(['line 5: approval must be approve-all, orchestrator-only, everywhere (not "yolo")']);
-      expect(errorsOf(`${head()}## a\nrole: x\nworktree: maybe\nstart: later\nagent: gemini\nkind: boss\n`)).toHaveLength(4);
+      expect(errorsOf(`${head()}## a\nrole: x\nworktree: maybe\nstart: later\nprovider: gemini\nkind: boss\n`)).toHaveLength(4);
     });
 
     test('a missing name, a wrong format, no members, duplicate ids', () => {

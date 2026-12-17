@@ -5,8 +5,8 @@ import type { Retire, RoleKind } from './roleKind';
 /** How workers' permission prompts are handled; one mode per team (design 6.3). */
 export type ApprovalMode = 'approve-all' | 'orchestrator-only' | 'everywhere';
 
-/** Which Paseo provider runs a member. */
-export type AgentProvider = 'claude' | 'opencode' | 'codex';
+/** Which Paseo provider runs a member (the glossary's provider). */
+export type Provider = 'claude' | 'opencode' | 'codex';
 
 /** Where a charter member is: not started, running, or finished and closed (can be resumed). */
 export type CharterMemberState = 'planned' | 'active' | 'retired';
@@ -14,7 +14,7 @@ export type CharterMemberState = 'planned' | 'active' | 'retired';
 /** A launch that did not start: what the model and agent were, and what Paseo or the provider said. */
 export interface StartFailure {
   model?: string;
-  agent?: string;
+  provider?: string;
   reason: string;
   at: string;
 }
@@ -49,7 +49,7 @@ export interface CharterMember {
   /** Absent: the default worker model. */
   model?: string;
   /** Absent: the orchestrator's provider. */
-  agent?: AgentProvider;
+  provider?: Provider;
   worktree: boolean;
   /**
    * The git repository its worktree is made from (`~` allowed). Absent: the charter's `repo`, else the team's directory, which
@@ -165,6 +165,26 @@ export interface OrchestratorIdentity {
   requestAnchor?: { messageId: string };
 }
 
+/** A goal or an outcome of the project, with a short id (`G1`, `O2`) that stays when its text changes. */
+export interface ProjectItem {
+  id: string;
+  text: string;
+}
+
+/**
+ * The project behind a team's work (docs/glossary.md): its context, its goals and the outcomes it expects. One per team, kept in
+ * team.json and rendered into PROJECT.md beside TEAM.md. The user and the orchestrator change it (`project_update`), without a yes.
+ */
+export interface Project {
+  /** The full context behind the work, and what was already done before the team. */
+  context?: string;
+  goals: ProjectItem[];
+  outcomes: ProjectItem[];
+  /** What changed and when, one line each. */
+  changes?: string[];
+  updatedAt?: string;
+}
+
 /** What the plugin keeps for one team. The id is the team's stable id (a UUID for an adopted team, else the slug of the project name), which also names the pane group; `name` is for display. */
 export interface Team {
   id: string;
@@ -177,6 +197,10 @@ export interface Team {
   orchestrator?: OrchestratorIdentity;
   /** The approved team, once the user approved a template. */
   charter?: Charter;
+  /** The project the team works on, once the orchestrator recorded it. */
+  project?: Project;
+  /** The id of the user's message that last confirmed a brief the plugin found unrelated (`launch_member` with `unrelated: true`): one yes confirms once. */
+  briefConfirmedBy?: string;
   createdAt: string;
   /** Set when the team was wound down (`end_team`). */
   endedAt?: string;

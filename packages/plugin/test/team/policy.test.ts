@@ -264,6 +264,7 @@ describe('request names', () => {
     expect(teamToolOf({ name: 'paseo_task_wait' })).toBe('task_wait');
     expect(teamToolOf({ name: 'mcp__paseo__agent_card' })).toBe('agent_card');
     expect(teamToolOf({ name: 'paseo.launch_member' })).toBe('launch_member');
+    expect(teamToolOf({ name: 'mcp__paseo__project_update' })).toBe('project_update');
     expect(teamToolOf({ name: 'paseo_create_agent' })).toBeUndefined();
     expect(teamToolOf({ name: 'mcp__github__task_send' })).toBeUndefined();
   });

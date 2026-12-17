@@ -384,12 +384,12 @@ describe('agent.open.before: the team in the prompt', () => {
     expect(out.appendSystemPrompt!.at(-1)).toContain('call approve_team');
   });
 
-  test('the orchestrator is told to put the team to the user and what to do with a [team approval] prompt', async () => {
+  test('the orchestrator is told to put the team to the user and what to do with a [permission] prompt', async () => {
     const text = (await plugin.onOpenBefore(openRequest({ metadata: teamMeta('orchestrator') }), paseo.api)).appendSystemPrompt!.at(-1)!;
     expect(text).toContain('propose one to the user in the conversation');
     expect(text).toContain('already names the team');
     expect(text).toContain('The plugin refuses when neither happened');
-    expect(text).toContain('"[team approval]"');
+    expect(text).toContain('"[permission]"');
   });
 
   test('a member is told it cannot post outside the team; the communicator that it may', async () => {

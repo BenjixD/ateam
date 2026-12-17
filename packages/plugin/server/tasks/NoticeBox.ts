@@ -57,17 +57,19 @@ export class NoticeBox {
 }
 
 const NOTICE_MAX = 200;
+
+const isTeamNotice = (text: string) => text.startsWith('[team') || text.startsWith('[permission]');
 const DIGEST_MAX = 800;
 
 /**
  * What the orchestrator reads from the notices it takes: repeats dropped, each notice cut to a line, and the total capped. The
- * team's own notices (`[team ...]`: an approval waiting for the user, a member that did not retire cleanly) are never cut or
+ * team's own notices (`[permission]`: a member waiting for the user's yes or no; `[team ...]`: a member that did not retire cleanly) are never cut or
  * dropped: someone has to act on them.
  */
 export function digest(notices: string[]): string[] {
   const unique = [...new Set(notices)];
-  const kept = unique.filter(text => text.startsWith('[team'));
-  const rest = unique.filter(text => !text.startsWith('[team'));
+  const kept = unique.filter(isTeamNotice);
+  const rest = unique.filter(text => !isTeamNotice(text));
   const out: string[] = [];
   let size = 0;
   let dropped = 0;

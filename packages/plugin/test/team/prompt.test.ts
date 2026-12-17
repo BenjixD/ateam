@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { ADOPTED_RULES, buildTeamPrompt, REPORTING_RULES, ROUTING_RULES } from '../../server/team/prompt';
+import { ADOPTED_RULES, buildTeamPrompt, PROJECT_RULES, projectFileOf, REPORTING_RULES, ROUTING_RULES } from '../../server/team/prompt';
 
 const input = (label: string, extra = {}) => ({ meta: { project: 'big-change', label }, teamFile: '/t/TEAM.md', templatesDir: '/templates', ...extra });
 
@@ -53,5 +53,25 @@ describe('the orchestrator\'s prompt', () => {
 
   test('a member never gets it, adopted or not', () => {
     expect(buildTeamPrompt(input('coder-1', { adopted: true }))).not.toContain('adopted');
+  });
+});
+
+describe('the project in the prompts', () => {
+  test('the orchestrator is told where PROJECT.md is, to record and keep it current, and how an unrelated brief is confirmed', () => {
+    for (const adopted of [false, true]) {
+      const text = buildTeamPrompt(input('orchestrator', { adopted }));
+      expect(text).toContain(PROJECT_RULES(projectFileOf('/t/TEAM.md')));
+      expect(text).toContain('/t/PROJECT.md');
+    }
+    expect(PROJECT_RULES('/p')).toMatch(/`project_update`/);
+    expect(PROJECT_RULES('/p')).toMatch(/after their yes call it again with unrelated: true/);
+  });
+
+  test('a member reads PROJECT.md; a remote member, which cannot, gets the goals and outcomes inline', () => {
+    expect(buildTeamPrompt(input('coder-1'))).toContain('/t/PROJECT.md for the project your work moves forward');
+    const team = { id: 'b', name: 'big-change', workspaceId: 'w', directory: '/d', serverId: 's', createdAt: 'now', members: [], project: { goals: [{ id: 'G1', text: 'Ship it' }], outcomes: [] } };
+    const remote = buildTeamPrompt(input('coder-1', { remoteHost: 'b', team }));
+    expect(remote).toContain('The project your work moves forward:\nGoals:\n- G1 Ship it');
+    expect(remote).not.toContain('PROJECT.md');
   });
 });

@@ -119,7 +119,7 @@ await idle(240);
 
 // The orchestrator's own request: a shell command.
 console.log('-- orchestrator runs a command');
-await client.agents.ref(started.agentId).send('Test: run the shell command `date` once and tell me the output in one line. If a message starting "[team approval]" arrived, tell me in one line what it said.', { activeTurnBehavior: 'queue' } as never);
+await client.agents.ref(started.agentId).send('Test: run the shell command `date` once and tell me the output in one line. If a message starting "[permission]" arrived, tell me in one line what it said.', { activeTurnBehavior: 'queue' } as never);
 await sleep(3000);
 await idle(120);
 stopped = true;
@@ -130,8 +130,8 @@ for (const [id, label] of labels) {
   const out = execFileSync('paseo', ['logs', id, '--tail', '40'], { encoding: 'utf8' });
   const lines = out.split('\n').filter(l => l.trim());
   const last = lines.filter(l => !l.startsWith('[User]')).slice(-6).join(' | ').slice(0, 500);
-  const approvals = lines.filter(l => l.includes('[team approval]')).length;
-  console.log(`-- ${label}${approvals ? ` (${approvals} [team approval] prompt line(s))` : ''}: ${last}`);
+  const approvals = lines.filter(l => l.includes('[permission]')).length;
+  console.log(`-- ${label}${approvals ? ` (${approvals} [permission] prompt line(s))` : ''}: ${last}`);
 }
 console.log('== requests that reached the user:', pendingLog.length);
 for (const l of pendingLog) console.log('   ', l);

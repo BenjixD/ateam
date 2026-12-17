@@ -139,7 +139,7 @@ describe('launch_member with a worktree', () => {
 
 describe('launch_member', () => {
   test('creates the charter member in the team workspace with its provider, model and brief', async () => {
-    h = harness([], [member('p1', { role: 'plays the guess', agent: 'claude', model: 'claude-sonnet-5-5', context: 'Pick a number.', state: 'planned' })]);
+    h = harness([], [member('p1', { role: 'plays the guess', provider: 'claude', model: 'claude-sonnet-5-5', context: 'Pick a number.', state: 'planned' })]);
     const result = await run('orchestrator', { member: 'p1', brief: 'Max is 100.' });
     expect(result.isError).toBeUndefined();
     const [call] = h.paseo.calls.agentCreate as any[];
@@ -153,7 +153,7 @@ describe('launch_member', () => {
   test('its name says what its brief says: a briefFile (which wins over brief) is read, and an unreadable one is still an error', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'agent-teams-brief-'));
     try {
-      writeFileSync(join(dir, 'brief.md'), '# Rename the agents\nlong text follows\n');
+      writeFileSync(join(dir, 'brief.md'), '# Rename the agents\nlong text about the guess game follows\n');
       h = harness([], [member('p1', { role: 'plays the guess', state: 'planned' }), member('p2', { role: 'watches', state: 'planned' })]);
       expect((await run('orchestrator', { member: 'p1', briefFile: join(dir, 'brief.md'), brief: 'ignored' })).isError).toBeUndefined();
       expect((h.paseo.calls.agentCreate as any[])[0].title).toBe('p1: Rename the agents');
@@ -177,7 +177,7 @@ describe('launch_member', () => {
 
   test('the provider is the charter member\'s, else the orchestrator\'s, with a default worker model', () => {
     expect(memberProvider(member('a'), 'opencode-team/anthropic/claude-opus-5-5')).toBe('opencode/anthropic/claude-sonnet-5-5');
-    expect(memberProvider(member('a', { agent: 'codex' }), 'opencode')).toBe('codex');
+    expect(memberProvider(member('a', { provider: 'codex' }), 'opencode')).toBe('codex');
     expect(memberProvider(member('a', { model: 'x/y' }), 'claude-team')).toBe('claude/x/y');
   });
 
@@ -200,5 +200,55 @@ describe('launch_member', () => {
     const out = await launchMember(h.paseo.api, { store: h.store, tasks: h.service, sleep: async () => {} }, real('guess')!, { member: 'p1' });
     expect(out.agentId).toBe('agent-1');
     expect(polls).toBeGreaterThan(3);
+  });
+});
+
+describe('launch_member: the brief must belong to the project or the team', () => {
+  const tokyo = 'Plan my trip to Tokyo and book the flights';
+  const orchestratorSays = (...turns: Array<{ type: string; text: string; messageId?: string }>) => { h.paseo.addAgent('a-orchestrator').timeline = turns; };
+
+  test('a brief that shares a word with the team launches; one that shares none is refused and nothing starts', async () => {
+    h = harness([], [member('p1', { role: 'plays the guess', state: 'planned' }), member('p2', { role: 'plays the guess', state: 'planned' })]);
+    expect((await run('orchestrator', { member: 'p1', brief: 'Guess a number between 1 and 100' })).isError).toBeUndefined();
+    const refused = await run('orchestrator', { member: 'p2', brief: tokyo });
+    expect(refused).toMatchObject({ isError: true, text: expect.stringContaining('does not look like it belongs to this team') });
+    expect(refused.text).toContain('unrelated: true');
+    expect(h.paseo.calls.agentCreate as any[]).toHaveLength(1);
+  });
+
+  test('the project\'s goals count: a brief about a recorded goal launches', async () => {
+    h = harness([], [member('p1', { role: 'plays the guess', state: 'planned' })]);
+    h.store.update('guess', team => { team.project = { goals: [{ id: 'G1', text: 'Plan the Tokyo offsite' }], outcomes: [] }; });
+    expect((await run('orchestrator', { member: 'p1', brief: tokyo })).isError).toBeUndefined();
+  });
+
+  test('unrelated: true needs the user\'s yes after the orchestrator named the member; a yes confirms once', async () => {
+    h = harness([], [member('p1', { role: 'plays the guess', state: 'planned' }), member('p2', { role: 'plays the guess', state: 'planned' })]);
+    orchestratorSays({ type: 'user_message', text: 'start the guess team', messageId: 'm1' });
+    const unasked = await run('orchestrator', { member: 'p1', brief: tokyo, unrelated: true });
+    expect(unasked).toMatchObject({ isError: true, text: expect.stringContaining("needs the user's yes") });
+    expect(unasked.text).toContain('launch_member with unrelated: true');
+
+    orchestratorSays(
+      { type: 'user_message', text: 'start the guess team', messageId: 'm1' },
+      { type: 'assistant_message', text: 'The brief for p1 is about a Tokyo trip, outside the project. Confirm?' },
+      { type: 'user_message', text: 'no, drop it', messageId: 'm2' },
+    );
+    expect((await run('orchestrator', { member: 'p1', brief: tokyo, unrelated: true })).isError).toBe(true);
+
+    orchestratorSays(
+      { type: 'user_message', text: 'start the guess team', messageId: 'm1' },
+      { type: 'assistant_message', text: 'The brief for p1 is about a Tokyo trip, outside the project. Confirm?' },
+      { type: 'user_message', text: 'yes, go ahead', messageId: 'm3' },
+    );
+    expect((await run('orchestrator', { member: 'p1', brief: tokyo, unrelated: true })).isError).toBeUndefined();
+    expect(h.team().briefConfirmedBy).toBe('m3');
+    // The same yes does not confirm a second unrelated brief.
+    expect((await run('orchestrator', { member: 'p2', brief: tokyo, unrelated: true })).isError).toBe(true);
+  });
+
+  test('unrelated: true on a brief that is related needs no yes', async () => {
+    h = harness([], [member('p1', { role: 'plays the guess', state: 'planned' })]);
+    expect((await run('orchestrator', { member: 'p1', brief: 'Guess well', unrelated: true })).isError).toBeUndefined();
   });
 });

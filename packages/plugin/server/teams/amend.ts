@@ -1,6 +1,6 @@
 // A change to an approved charter: add, remove or change a member, or swap a running one for a fresh worker. Only the members and
 // their fields change; the team's approval mode, outside-posting rules and destinations are not here, so an amendment cannot widen them.
-import { type AgentProvider, type Charter, type CharterMember, inferRoleKind, parseRoleKind, type Retire } from '../projects';
+import { type Provider, type Charter, type CharterMember, inferRoleKind, parseRoleKind, type Retire } from '../projects';
 import { isAnthropicModel } from './format';
 
 export const OPS = ['add', 'remove', 'change', 'replace'] as const;
@@ -8,7 +8,7 @@ export type AmendOp = (typeof OPS)[number];
 
 /** The most changes one amendment can carry: more is a new team, put to the user as one. */
 export const MAX_CHANGES = 6;
-const AGENTS: readonly AgentProvider[] = ['claude', 'opencode', 'codex'];
+const PROVIDERS: readonly Provider[] = ['claude', 'opencode', 'codex'];
 
 export interface Change {
   op: AmendOp;
@@ -18,7 +18,7 @@ export interface Change {
   kind?: string;
   /** An empty string clears it: the default worker model. */
   model?: string;
-  agent?: string;
+  provider?: string;
   worktree?: boolean;
   repo?: string;
   checks?: string[];
@@ -41,23 +41,23 @@ export interface Amended {
   notes: string[];
 }
 
-const compatible = (agent: string, model: string | undefined): string | undefined => {
+const compatible = (provider: string, model: string | undefined): string | undefined => {
   if (!model) return undefined;
-  if (agent === 'claude' && !isAnthropicModel(model)) return `agent claude can't run "${model}": use opencode for a non-Anthropic model`;
-  if (agent === 'codex' && /^(claude|anthropic\/|sonnet|opus|haiku)/i.test(model)) return `agent codex can't run "${model}": use claude or opencode for an Anthropic model`;
+  if (provider === 'claude' && !isAnthropicModel(model)) return `provider claude can't run "${model}": use opencode for a non-Anthropic model`;
+  if (provider === 'codex' && /^(claude|anthropic\/|sonnet|opus|haiku)/i.test(model)) return `provider codex can't run "${model}": use claude or opencode for an Anthropic model`;
   return undefined;
 };
 
 /**
- * The agent a member runs on after its model or agent changed: the one given, else the one it has while it still fits the model, else
+ * The provider a member runs on after its model or provider changed: the one given, else the one it has while it still fits the model, else
  * opencode for a model Claude Code cannot run. Throws when the given pair cannot work.
  */
-function agentFor(given: string | undefined, current: AgentProvider | undefined, model: string | undefined, id: string): AgentProvider | undefined {
-  if (given !== undefined && !AGENTS.includes(given as AgentProvider)) throw new Error(`${id}: agent must be ${AGENTS.join(', ')} (not "${given}")`);
+function providerFor(given: string | undefined, current: Provider | undefined, model: string | undefined, id: string): Provider | undefined {
+  if (given !== undefined && !PROVIDERS.includes(given as Provider)) throw new Error(`${id}: provider must be ${PROVIDERS.join(', ')} (not "${given}")`);
   if (given) {
     const problem = compatible(given, model);
     if (problem) throw new Error(`${id}: ${problem}`);
-    return given as AgentProvider;
+    return given as Provider;
   }
   if (!current) return model && !isAnthropicModel(model) ? 'opencode' : undefined;
   return compatible(current, model) ? 'opencode' : current;
@@ -99,10 +99,10 @@ export function amendCharter(charter: Charter, roster: ReadonlySet<string>, chan
       const kind = change.kind ? parseRoleKind(change.kind) : inferRoleKind(id, role);
       if (change.kind && (!kind || kind === 'orchestrator')) throw new Error(`add ${id}: kind "${change.kind}" is not one of developer, research, reviewer, communicator, watcher.`);
       const model = change.model?.trim() || undefined;
-      const agent = agentFor(change.agent, undefined, model, id);
+      const provider = providerFor(change.provider, undefined, model, id);
       const talksTo = change.talksTo?.length ? existing(change.talksTo, id) : undefined;
       charter.members.push({
-        id, role, ...(kind ? { kind } : {}), ...(model ? { model } : {}), ...(agent ? { agent } : {}),
+        id, role, ...(kind ? { kind } : {}), ...(model ? { model } : {}), ...(provider ? { provider } : {}),
         worktree: change.worktree ?? false, ...(change.repo ? { repo: change.repo } : {}),
         checks: existing(change.checks ?? [], id), ...(talksTo ? { talksTo } : {}),
         start: change.start ?? 'now', ...(change.retire ? { retire: change.retire } : {}), ...(change.context ? { context: change.context } : {}),
@@ -128,7 +128,7 @@ export function amendCharter(charter: Charter, roster: ReadonlySet<string>, chan
       continue;
     }
 
-    const structural = change.model !== undefined || change.agent !== undefined || change.worktree !== undefined || change.repo !== undefined;
+    const structural = change.model !== undefined || change.provider !== undefined || change.worktree !== undefined || change.repo !== undefined;
     // A retired member can be replaced too: a fresh agent on its branch, with the charter's new settings. A planned one has nothing
     // to replace (change its settings, then launch_member); one marked active that has no agent is started with launch_member.
     if (change.op === 'replace' && !running && member.state !== 'retired') throw new Error(`replace: ${id} has no agent on the team (it is ${member.state}). ${member.state === 'planned' ? 'Use change to set its model, then launch_member.' : 'Start it with launch_member.'}`);
@@ -136,15 +136,15 @@ export function amendCharter(charter: Charter, roster: ReadonlySet<string>, chan
       throw new Error(`change ${id}: its worktree and repo are fixed once it has started (${member.state}). For another one, retire it if it is running, remove it, and add it again under a new id.`);
     }
     if (change.op === 'change' && structural && (running || member.state !== 'planned')) {
-      throw new Error(`change ${id}: ${running ? 'its agent is running' : `it is ${member.state}`}, and a model, agent, worktree or repo only applies to a new agent. ${member.state === 'active' && !running ? 'Start it with launch_member after the change.' : 'Use replace to swap it for a fresh worker that keeps its worktree and open tasks.'}`);
+      throw new Error(`change ${id}: ${running ? 'its agent is running' : `it is ${member.state}`}, and a model, provider, worktree or repo only applies to a new agent. ${member.state === 'active' && !running ? 'Start it with launch_member after the change.' : 'Use replace to swap it for a fresh worker that keeps its worktree and open tasks.'}`);
     }
-    if (change.op === 'replace' && (change.worktree !== undefined || change.repo !== undefined)) throw new Error(`replace ${id}: its worktree stays; only model, agent, role and the like can change.`);
-    const before = { model: member.model, agent: member.agent, role: member.role };
-    if (change.model !== undefined || change.agent !== undefined) {
+    if (change.op === 'replace' && (change.worktree !== undefined || change.repo !== undefined)) throw new Error(`replace ${id}: its worktree stays; only model, provider, role and the like can change.`);
+    const before = { model: member.model, provider: member.provider, role: member.role };
+    if (change.model !== undefined || change.provider !== undefined) {
       const model = change.model !== undefined ? change.model.trim() || undefined : member.model;
-      const agent = agentFor(change.agent, member.agent, model, id);
+      const provider = providerFor(change.provider, member.provider, model, id);
       if (model) member.model = model; else delete member.model;
-      if (agent) member.agent = agent; else delete member.agent;
+      if (provider) member.provider = provider; else delete member.provider;
     }
     if (change.role?.trim()) member.role = change.role.trim();
     if (change.kind) {
@@ -161,7 +161,7 @@ export function amendCharter(charter: Charter, roster: ReadonlySet<string>, chan
     if (change.context !== undefined) { if (change.context) member.context = change.context; else delete member.context; }
 
     const what = [
-      member.model !== before.model || member.agent !== before.agent ? `${before.model ?? before.agent ?? 'default'} → ${member.model ?? member.agent ?? 'default'}` : undefined,
+      member.model !== before.model || member.provider !== before.provider ? `${before.model ?? before.provider ?? 'default'} → ${member.model ?? member.provider ?? 'default'}` : undefined,
       member.role !== before.role ? 'role' : undefined,
     ].filter(Boolean).join(', ');
     if (change.op === 'replace') {

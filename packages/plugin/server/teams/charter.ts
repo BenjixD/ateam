@@ -21,7 +21,7 @@ function describeChanges(base: Template, draft: Template): string[] {
   for (const [group, now] of after) {
     const was = before.get(group);
     if (!was) { changes.push(`${now.length} ${group} added`); continue; }
-    for (const key of ['model', 'agent', 'worktree', 'repo', 'host', 'cwd', 'start', 'retire'] as const) {
+    for (const key of ['model', 'provider', 'worktree', 'repo', 'host', 'cwd', 'start', 'retire'] as const) {
       if (was[0][key] !== now[0][key]) changes.push(`${group} ${key}: ${was[0][key] ?? 'default'} → ${now[0][key] ?? 'default'}`);
     }
   }
@@ -55,7 +55,7 @@ export function buildCharter(template: Template, base?: Template, approvedAt: st
       role: m.role,
       ...(m.kind ? { kind: m.kind } : {}),
       ...(m.model ? { model: m.model } : {}),
-      ...(m.agent ? { agent: m.agent } : {}),
+      ...(m.provider ? { provider: m.provider } : {}),
       worktree: m.worktree,
       ...(m.repo ? { repo: m.repo } : {}),
       ...(m.host ? { host: m.host } : {}),
@@ -101,7 +101,7 @@ export function markCharterMember(charter: Charter, label: string, state: Charte
       role: launched.role ?? '',
       ...(launched.roleKind ? { kind: launched.roleKind } : {}),
       ...(launched.model ? { model: launched.model } : {}),
-      ...(isProvider(launched.provider) ? { agent: launched.provider } : {}),
+      ...(isProvider(launched.provider) ? { provider: launched.provider } : {}),
       worktree: false,
       checks: [],
       start: 'now',
@@ -120,5 +120,5 @@ const isProvider = (value: string): value is 'claude' | 'opencode' | 'codex' => 
 export function recordStartFailure(charter: Charter, label: string, reason: string, at: string): void {
   const member = charter.members.find(m => m.id === label);
   if (!member || member.state !== 'planned') return;
-  member.startFailure = { ...(member.model ? { model: member.model } : {}), ...(member.agent ? { agent: member.agent } : {}), reason: reason.slice(0, 300), at };
+  member.startFailure = { ...(member.model ? { model: member.model } : {}), ...(member.provider ? { provider: member.provider } : {}), reason: reason.slice(0, 300), at };
 }

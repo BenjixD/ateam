@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import type { ApprovalMode, Charter } from '../../server/projects';
-import { approvalNotice, describeRequest, PermissionPolicy } from '../../server/team/permissions';
+import { permissionNotice, describeRequest, PermissionPolicy } from '../../server/team/permissions';
 import { NoticeBox } from '../../server/tasks/NoticeBox';
 import { hookAgent, type FakePaseo } from '../helpers/fakes';
 import { charter, harness, member, type Harness } from '../helpers/tasks';
@@ -90,7 +90,7 @@ describe('telling the orchestrator what is left to the user', () => {
     await policy.onPermission(paseo.api, agent('coder-1', 'claude-team'), request);
     expect(paseo.sends).toHaveLength(1);
     expect(paseo.sends[0]).toMatchObject({ agentId: 'a-orchestrator', options: { activeTurnBehavior: 'queue' } });
-    expect(paseo.sends[0].text).toMatch(/^\[team approval\] coder-1 is waiting for the user's yes or no: Bash: rm -rf build/);
+    expect(paseo.sends[0].text).toMatch(/^\[permission\] coder-1 is waiting for the user's yes or no: Bash: rm -rf build/);
     expect(paseo.sends[0].text).toContain('You cannot answer it for them');
   });
 
@@ -134,7 +134,7 @@ describe('telling the orchestrator what is left to the user', () => {
     expect(describeRequest({ id: 'r', provider: 'codex', name: 'CodexBash', kind: 'tool', title: 'Run command: ls', input: { command: 'ls' } } as never)).toBe('CodexBash: ls');
     expect(describeRequest({ id: 'r', provider: 'claude', name: 'ExitPlanMode', kind: 'plan', title: 'Plan ready' } as never)).toBe('ExitPlanMode: Plan ready');
     expect(describeRequest({ id: 'r', provider: 'claude', name: 'X', kind: 'tool', input: { command: 'a'.repeat(400) } } as never).length).toBeLessThanOrEqual(240);
-    expect(approvalNotice('p1', claudeBash('ls'), { action: 'user', class: { kind: 'quiet' }, reason: 'because' })).toContain('Why it is the user\'s: because.');
+    expect(permissionNotice('p1', claudeBash('ls'), { action: 'user', class: { kind: 'quiet' }, reason: 'because' })).toContain('Why it is the user\'s: because.');
   });
 });
 
@@ -175,6 +175,6 @@ describe('who is asking comes from the team\'s record', () => {
     policy = new PermissionPolicy({ store: h.store, notices, log: m => logs.push(m) });
     await policy.onPermission(paseo.api, agent('coder-1', 'claude-team'), claudeBash('rm -rf build'));
     expect(paseo.sends).toEqual([]);
-    expect(notices.pending('guess')[0]).toMatch(/^\[team approval\] coder-1 is waiting/);
+    expect(notices.pending('guess')[0]).toMatch(/^\[permission\] coder-1 is waiting/);
   });
 });

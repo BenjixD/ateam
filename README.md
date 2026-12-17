@@ -21,6 +21,7 @@ Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchest
 | [`packages/plugin/agents/orchestrator.md`](packages/plugin/agents/orchestrator.md) | The `orchestrator` opencode agent, installed by `agent-teams agent install` |
 | [`docs/orchestrator-agent.md`](docs/orchestrator-agent.md) | Why the orchestrator agent says what it says |
 | [`docs/status.md`](docs/status.md) | What is done, what this machine runs, known gaps |
+| [`docs/glossary.md`](docs/glossary.md) | The words agent-teams uses, one meaning each, and the renames still to do |
 | [`packages/plugin/eval/`](packages/plugin/eval) | The guess-game eval (`npm run eval:guess-game`), the routing eval (`npm run eval:routing`), the retire and resume live check (`npm run live:retire`), the remote members live check (`npm run live:remote`) and the token measure (`npm run measure`); see `docs/evals.md`; results are in [`docs/results/`](docs/results) |
 | [`spikes/plugin/`](spikes/plugin) | Throwaway Paseo plugin for the spikes. Not the real plugin |
 
@@ -123,7 +124,7 @@ agent-teams team end [<project>]                       # retire the members and 
 | Path | What |
 | --- | --- |
 | `~/.agent-teams/projects/<id>/` | The folder the adopted orchestrator session works in (`<id>` is a UUID made from the session id): its notes and history. Your repositories are not touched; members get their own worktrees |
-| `~/.agent-teams/teams/<id>/` | The plugin's state for a team: `team.json` (members, charter, `endedAt`) and `TEAM.md` (what members read) |
+| `~/.agent-teams/teams/<id>/` | The plugin's state for a team: `team.json` (members, charter, project, `endedAt`), `TEAM.md` (what members read) and `PROJECT.md` (the project's context, goals and outcomes) |
 | `~/.agent-teams/logs/` | `autostart.log` (one line per step, no secrets) and `autostart.launchd.log` |
 | `~/.agent-teams/requests/` | The task text an orchestrator writes for `--task-file` |
 | `~/.config/agent-teams/templates/` | Your templates (step 4) |
@@ -188,9 +189,15 @@ This makes a workspace and a new orchestrator with its pane, and the orchestrato
 
 Members work through tasks, not through Paseo's agent tools. The orchestrator starts a charter member with `launch_member` and gives it work with `task_send`; the member does it and answers with `task_update` (`completed` with the result, or `input-required` with a question); the orchestrator reads answers with `task_wait`. A member may send only to the orchestrator and its links in the charter (reviewer and checked members, `talks-to` pairs). Every prompt the plugin sends is queued (`activeTurnBehavior: "queue"`), so it never cancels a turn running in a pane. The plugin's own tools are allowed without a prompt for every provider; the rest of the approval policy is under Approvals.
 
+### The project and briefs
+
+Each team works on one project: its context (the background, and what was done before), its goals and the outcomes it expects (`docs/glossary.md`). The orchestrator records it from your request with `project_update` before it launches members, and changes it when you ask or when the work shows it should; no yes is needed. It is in `team.json` and in `PROJECT.md` beside `TEAM.md`, which members read; members on another host get the goals and outcomes in their prompt.
+
+A brief (what `launch_member` adds to a member's first prompt) must push the project forward. The plugin checks this loosely: the brief must share at least one meaningful word with the project, your request, the team's name and rules, or a member's id, role or context. A brief that does not is refused, which catches a prompt meant for another session. To take the team in another direction anyway, the orchestrator asks you in one line; after your yes it launches with `unrelated: true`, and the plugin checks your yes in the conversation (one yes confirms once).
+
 ### Approvals
 
-The charter's `approval` mode (`approve-all`, `orchestrator-only`, `everywhere`) is applied in `agent.permission.before`: the plugin allows a request, denies it, or leaves it to you in Paseo and in the opencode pane. Only the communicator may post outside the team (Slack, Jira, Confluence through `externalTools`, and `gh pr comment`, `gh pr review`, `gh issue`, `gh api` writes); it asks you first unless the charter says `external: auto` and the destination is approved. Every other member is denied. When a member waits for you, the orchestrator gets a `[team approval]` prompt and tells you; it cannot answer for you. A spawned orchestrator is created with the mode too (its own shell and edit prompts go to you under the default `orchestrator-only`). An adopted session keeps your own opencode permission rules instead, plus an allowlist the plugin answers: the team's tools, read-only tools, iterm-mcp's read tools and read-only shell such as `git status`, `git log`, `git diff` and `gh pr view`. `approve_team` refuses until you have said yes to the proposal in the orchestrator's conversation (for an adopted session, a yes after the adoption: earlier turns do not count). For this the plugin sets provider options on team members (opencode `permission: ask`; Claude `default` mode with ask rules; Codex `auto`), and does not start a member whose provider settings would hide requests (Claude `bypassPermissions`, Codex `full-access`). The table and the reasons are in `docs/design.md` 6.3. `team start --spawn --unattended` skips the yes check, for the eval only.
+The charter's `approval` mode (`approve-all`, `orchestrator-only`, `everywhere`) is applied in `agent.permission.before`: the plugin allows a request, denies it, or leaves it to you in Paseo and in the opencode pane. Only the communicator may post outside the team (Slack, Jira, Confluence through `externalTools`, and `gh pr comment`, `gh pr review`, `gh issue`, `gh api` writes); it asks you first unless the charter says `external: auto` and the destination is approved. Every other member is denied. When a member waits for you, the orchestrator gets a `[permission]` prompt and tells you; it cannot answer for you. A spawned orchestrator is created with the mode too (its own shell and edit prompts go to you under the default `orchestrator-only`). An adopted session keeps your own opencode permission rules instead, plus an allowlist the plugin answers: the team's tools, read-only tools, iterm-mcp's read tools and read-only shell such as `git status`, `git log`, `git diff` and `gh pr view`. `approve_team` refuses until you have said yes to the proposal in the orchestrator's conversation (for an adopted session, a yes after the adoption: earlier turns do not count). For this the plugin sets provider options on team members (opencode `permission: ask`; Claude `default` mode with ask rules; Codex `auto`), and does not start a member whose provider settings would hide requests (Claude `bypassPermissions`, Codex `full-access`). The table and the reasons are in `docs/design.md` 6.3. `team start --spawn --unattended` skips the yes check, for the eval only.
 
 ### Worktrees, retire and resume
 
@@ -219,7 +226,7 @@ A member can run on another Paseo daemon that this one has saved as a connected 
 ```
 ## reviewer
 role: reviews on the build box
-agent: claude
+provider: claude
 host: build-box        # the label, server id or registration id `paseo host ls` shows
 cwd: /srv/app          # a directory on that host
 worktree: no

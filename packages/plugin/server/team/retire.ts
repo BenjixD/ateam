@@ -430,7 +430,7 @@ export class Retirer {
       const api = await this.apiOf(paseo, resume.serverId);
       const ref = api.agents.ref(resume.agentId);
       await ref.refresh();
-      const provider = ref.current()?.provider ?? planned.agent ?? 'opencode';
+      const provider = ref.current()?.provider ?? planned.provider ?? 'opencode';
       const host = remote ? await this.deps.remote!.hosts.labelOf(paseo, resume.serverId) : undefined;
       const entry: RosterMember = {
         label, serverId: resume.serverId, agentId: resume.agentId, provider: baseProvider(provider),

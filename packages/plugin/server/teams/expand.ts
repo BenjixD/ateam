@@ -1,10 +1,10 @@
 // Fills a member launch entry from the charter member it names.
 import { readTextFile } from '../shared';
-import { type AgentProvider, type ApprovalMode, type Charter, destinationsBrief, type ResumeInfo, type RoleKind, WORKERS_DONT_ORCHESTRATE } from '../projects';
+import { type Provider, type ApprovalMode, type Charter, destinationsBrief, type ResumeInfo, type RoleKind, WORKERS_DONT_ORCHESTRATE } from '../projects';
 
 /** The fields of a launch entry that the team decides. */
 interface MemberSpec {
-  /** A charter member id (`coder-1`): its role, model, agent and worktree fill what the entry leaves out. */
+  /** A charter member id (`coder-1`): its role, model, provider and worktree fill what the entry leaves out. */
   member?: string;
   /** Wants its own git worktree. */
   worktree?: boolean;
@@ -14,7 +14,7 @@ interface MemberSpec {
   roleKind?: RoleKind;
   model?: string;
   /** The Paseo provider; the charter member's, else the orchestrator's. */
-  agent?: AgentProvider;
+  provider?: Provider;
   approval?: ApprovalMode;
   resume?: ResumeInfo;
   brief?: string;
@@ -23,11 +23,11 @@ interface MemberSpec {
 
 /**
  * The entry with the charter member's values filled in (what the entry says wins): label, role, kind, model,
- * agent (the charter member's, else the orchestrator's provider), worktree, and the member's base context put at the top of its brief. A retired member comes back with
+ * provider (the charter member's, else the orchestrator's), worktree, and the member's base context put at the top of its brief. A retired member comes back with
  * its `resume` (its brief is not typed again). The communicator's brief ends with the destinations it may post to, or says it only drafts. Any entry of a project with a charter gets the charter's approval
  * mode. Throws for a member the charter does not list.
  */
-export function expandMember<T extends MemberSpec>(entry: T, team?: { charter?: Charter }, orchestratorProvider?: AgentProvider): T {
+export function expandMember<T extends MemberSpec>(entry: T, team?: { charter?: Charter }, orchestratorProvider?: Provider): T {
   const charter = team?.charter;
   if (!entry.member) return charter ? { ...entry, approval: entry.approval ?? charter.approval } : entry;
   if (!charter) throw new Error(`member "${entry.member}" needs a team with an approved charter.`);
@@ -43,7 +43,7 @@ export function expandMember<T extends MemberSpec>(entry: T, team?: { charter?: 
     role,
     roleKind: entry.roleKind ?? member.kind,
     model: entry.model ?? member.model,
-    ...(entry.agent ?? member.agent ?? orchestratorProvider ? { agent: entry.agent ?? member.agent ?? orchestratorProvider } : {}),
+    ...(entry.provider ?? member.provider ?? orchestratorProvider ? { provider: entry.provider ?? member.provider ?? orchestratorProvider } : {}),
     worktree: entry.worktree ?? member.worktree,
     approval: entry.approval ?? charter.approval,
     ...(resume ? { resume } : {}),

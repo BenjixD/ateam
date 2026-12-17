@@ -64,7 +64,7 @@ describe('an explicit request, roles and models named (Tier 2)', () => {
   });
 
   test('sections of one role (reviewer, reviewer-gpt) count together', () => {
-    const template = draft('## reviewer\nrole: Reviews\nmodel: claude-sonnet-4-6\n\n## reviewer-gpt\nrole: Reviews\nkind: reviewer\nmodel: openrouter/openai/gpt-5.6\nagent: opencode\n');
+    const template = draft('## reviewer\nrole: Reviews\nmodel: claude-sonnet-4-6\n\n## reviewer-gpt\nrole: Reviews\nkind: reviewer\nmodel: openrouter/openai/gpt-5.6\nprovider: opencode\n');
     expect(byDraft(ask, template).ok).toBe(true);
     expect(byDraft('Bring up a reviewer on sonnet', template)).toMatchObject({ ok: false });
   });

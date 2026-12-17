@@ -26,8 +26,8 @@ function headline(text: string): string {
   let fenced = false;
   for (const line of lines) {
     if (line.startsWith('```')) { fenced = !fenced; continue; }
-    if (fenced || !line || /^[-=*_]{3,}$/.test(line) || /^\[(task|team)[^\]]*\]$/.test(line)) continue;
-    return line.replace(/^\[(task|team)[^\]]*\]\s*/, '').replace(/^(?:[-*+>]|\d+[.)])\s+/, '');
+    if (fenced || !line || /^[-=*_]{3,}$/.test(line) || /^\[(task|team|permission)[^\]]*\]$/.test(line)) continue;
+    return line.replace(/^\[(task|team|permission)[^\]]*\]\s*/, '').replace(/^(?:[-*+>]|\d+[.)])\s+/, '');
   }
   return '';
 }

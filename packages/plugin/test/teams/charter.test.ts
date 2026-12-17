@@ -8,7 +8,7 @@ import { parseTemplate } from '../../server/teams/format';
 const shipped = (name: string) => readFileSync(fileURLToPath(new URL(`../../templates/${name}.md`, import.meta.url)), 'utf8');
 const template = (name: string) => parseTemplate(shipped(name)).template!;
 // The built-ins pin no model; these tests need pins to see them change.
-const PIN = 'model: openai/gpt-5.6-sol\nagent: opencode\n';
+const PIN = 'model: openai/gpt-5.6-sol\nprovider: opencode\n';
 const pinnedFull = () => shipped('full-team')
   .replace(/(## research-adversary\n[\s\S]*?)(checks: researcher\n)/, `$1${PIN}$2`)
   .replace(/(## reviewer x2\n[\s\S]*?)(checks: coder-1)/, `$1${PIN}$2`);
@@ -40,15 +40,15 @@ describe('buildCharter', () => {
   test('a draft records what it changed against the installed template', () => {
     const base = parseTemplate(pinnedFull()).template!;
     const draft = parseTemplate(pinnedFull()
-      .replace(/\n## reviewer x2[\s\S]*?(?=\n## watcher)/, '\n## reviewer\nrole: Reviews coders\' PRs\nmodel: openai/gpt-5.6-sol\nagent: opencode\nchecks: coder-1, coder-2, coder-3\n')
+      .replace(/\n## reviewer x2[\s\S]*?(?=\n## watcher)/, '\n## reviewer\nrole: Reviews coders\' PRs\nmodel: openai/gpt-5.6-sol\nprovider: opencode\nchecks: coder-1, coder-2, coder-3\n')
       .replace('approval: orchestrator-only', 'approval: everywhere')).template!;
     expect(buildCharter(draft, base).changes).toEqual(['1 reviewer removed', 'approval: orchestrator-only → everywhere']);
   });
 
   test('a fallback to Claude shows as a change', () => {
     const base = parseTemplate(pinnedFull()).template!;
-    const draft = parseTemplate(pinnedFull().replace(/## research-adversary\n([\s\S]*?)model: openai\/gpt-5.6-sol\nagent: opencode\n/, '## research-adversary\n$1')).template!;
-    expect(buildCharter(draft, base).changes).toEqual(['research-adversary model: openai/gpt-5.6-sol → default', 'research-adversary agent: opencode → default']);
+    const draft = parseTemplate(pinnedFull().replace(/## research-adversary\n([\s\S]*?)model: openai\/gpt-5.6-sol\nprovider: opencode\n/, '## research-adversary\n$1')).template!;
+    expect(buildCharter(draft, base).changes).toEqual(['research-adversary model: openai/gpt-5.6-sol → default', 'research-adversary provider: opencode → default']);
   });
 });
 
@@ -87,7 +87,7 @@ describe('markCharterMember', () => {
   test('appends a launched member the charter does not list', () => {
     const charter = charterOf();
     markCharterMember(charter, 'extra', 'active', undefined, launched('extra', { role: 'Helps', roleKind: 'research', model: 'claude-opus-4-5', provider: 'claude' }));
-    expect(find(charter, 'extra')).toMatchObject({ role: 'Helps', kind: 'research', model: 'claude-opus-4-5', agent: 'claude', state: 'active', worktree: false, serverId: 'srv_1', agentId: 'agent-extra' });
+    expect(find(charter, 'extra')).toMatchObject({ role: 'Helps', kind: 'research', model: 'claude-opus-4-5', provider: 'claude', state: 'active', worktree: false, serverId: 'srv_1', agentId: 'agent-extra' });
   });
 
   test('ignores an unlisted label without details', () => {
