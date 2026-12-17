@@ -61,6 +61,21 @@ describe('amendCharter', () => {
     expect(charter.members.find(m => m.id === 'coder-1')!.role).toBe('Builds the parser');
   });
 
+  test('a retired member can be replaced or have its model changed through replace; no message points to an option that refuses', () => {
+    const charter = charterOf();
+    const retired = charter.members.find(m => m.id === 'reviewer-1')!;
+    retired.state = 'retired';
+    expect(() => amendCharter(structuredClone(charter), roster(), [{ op: 'change', id: 'reviewer-1', model: 'openai/gpt-5.6' }])).toThrow('Use replace');
+    const out = amendCharter(charter, roster(), [{ op: 'replace', id: 'reviewer-1', model: 'openai/gpt-5.6' }]);
+    expect(out.replace).toEqual(['reviewer-1']);
+    expect(retired).toMatchObject({ model: 'openai/gpt-5.6', agent: 'opencode', state: 'retired' });
+    // what replace refuses is not suggested by change
+    expect(() => amendCharter(structuredClone(charter), roster(), [{ op: 'change', id: 'reviewer-1', worktree: true }])).toThrow(/retire it if it is running, remove it, and add it again/);
+    expect(() => amendCharter(structuredClone(charter), roster(), [{ op: 'replace', id: 'coder-1', model: 'x' }])).toThrow('Use change to set its model, then launch_member');
+    charter.members.find(m => m.id === 'coder-1')!.state = 'active';
+    expect(() => amendCharter(structuredClone(charter), roster(), [{ op: 'replace', id: 'coder-1', model: 'x' }])).toThrow('Start it with launch_member');
+  });
+
   test('replace swaps the model of a member that has an agent, switching the agent when the model needs it, and queues the restart', () => {
     const charter = charterOf();
     charter.members.find(m => m.id === 'reviewer-1')!.agent = 'claude';

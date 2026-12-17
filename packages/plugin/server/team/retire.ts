@@ -411,6 +411,7 @@ export class Retirer {
     }
     const planned = charterMemberOf(team.charter, label);
     if (!planned) throw new Error(`${label} is not on the charter, so there is nothing to resume.`);
+    if (planned.state === 'retired' && !planned.resume) throw new Error(`${label} is retired but its session was not saved, so it cannot be resumed: start a fresh agent with amend_team replace.`);
     if (planned.state !== 'retired' || !planned.resume) throw new Error(`${label} is ${planned.state}, not retired${planned.state === 'planned' ? ': start it with launch_member' : ''}.`);
     if (this.busy.has(key)) throw new Error(`${label} is being retired or resumed right now.`);
     this.busy.add(key);

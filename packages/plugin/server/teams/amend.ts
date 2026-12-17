@@ -129,9 +129,14 @@ export function amendCharter(charter: Charter, roster: ReadonlySet<string>, chan
     }
 
     const structural = change.model !== undefined || change.agent !== undefined || change.worktree !== undefined || change.repo !== undefined;
-    if (change.op === 'replace' && !running) throw new Error(`replace: ${id} has no agent on the team (it is ${member.state}). ${member.state === 'planned' ? 'Use change to set its model, then launch_member.' : 'Use resume_member to bring it back with its session.'}`);
+    // A retired member can be replaced too: a fresh agent on its branch, with the charter's new settings. A planned one has nothing
+    // to replace (change its settings, then launch_member); one marked active that has no agent is started with launch_member.
+    if (change.op === 'replace' && !running && member.state !== 'retired') throw new Error(`replace: ${id} has no agent on the team (it is ${member.state}). ${member.state === 'planned' ? 'Use change to set its model, then launch_member.' : 'Start it with launch_member.'}`);
+    if (change.op === 'change' && (change.worktree !== undefined || change.repo !== undefined) && member.state !== 'planned') {
+      throw new Error(`change ${id}: its worktree and repo are fixed once it has started (${member.state}). For another one, retire it if it is running, remove it, and add it again under a new id.`);
+    }
     if (change.op === 'change' && structural && (running || member.state !== 'planned')) {
-      throw new Error(`change ${id}: ${running ? 'its agent is running' : `it is ${member.state}`}, and a model, agent, worktree or repo only applies to a new agent. Use replace to swap it for a fresh worker that keeps its worktree and open tasks.`);
+      throw new Error(`change ${id}: ${running ? 'its agent is running' : `it is ${member.state}`}, and a model, agent, worktree or repo only applies to a new agent. ${member.state === 'active' && !running ? 'Start it with launch_member after the change.' : 'Use replace to swap it for a fresh worker that keeps its worktree and open tasks.'}`);
     }
     if (change.op === 'replace' && (change.worktree !== undefined || change.repo !== undefined)) throw new Error(`replace ${id}: its worktree stays; only model, agent, role and the like can change.`);
     const before = { model: member.model, agent: member.agent, role: member.role };
