@@ -1,3 +1,5 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Core, DEFAULT_GH_INTERVAL_MS, MIN_GH_INTERVAL_MS, type PollCache } from '../src/core';
 import type { GhRunner } from '../src/github';
@@ -185,5 +187,20 @@ describe('the GitHub poll cadence', () => {
     core.tick();
     await settle();
     expect(n).toBe(2);
+  });
+});
+
+describe('a team that ended', () => {
+  it('has no sidebar: a session that only an ended team names is not an orchestrator session', () => {
+    const teams = tmpTeams('ses_orch');
+    const file = path.join(teams.folder, 'team.json');
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const core = new Core({ teamsDir: teams.teamsDir });
+    cores.push(core);
+    core.start();
+    expect(core.teamFor('ses_orch')?.id).toBe(raw.id);
+    fs.writeFileSync(file, JSON.stringify({ ...raw, endedAt: '2026-12-18T16:10:00Z' }));
+    core.rescan();
+    expect(core.teamFor('ses_orch')).toBeUndefined();
   });
 });
