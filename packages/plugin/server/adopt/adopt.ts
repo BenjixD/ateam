@@ -10,6 +10,7 @@ import { ORCHESTRATOR_LABEL, projectDir, safeMessage } from '../shared';
 import type { TeamStore } from '../team/store';
 import { checkProjectDir, realish } from './dirs';
 import { teamIdForSession } from './ids';
+import { importSessionHere, isCwdMismatch } from './import';
 import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from './paseo';
 import type { SessionReader } from './session';
 import { adoptLabels, adoptMetadata, LABEL_NONCE, LABEL_TEAM, type AdoptedTeam, type AdoptRequest, readRequest, teamOf, writeRequest } from './state';
@@ -61,8 +62,9 @@ const ALREADY_IMPORTED = /already imported/i;
 const ALREADY_BOUND = /already bound/i;
 
 /** Paseo's refusals on import, said so that the user knows what to do. Nothing is retried or forced: a binding is never stolen. */
-export function explainImportError(error: Error, sessionId: string): Error {
+export function explainImportError(error: Error, sessionId: string, folder?: string): Error {
   const reason = safeMessage(error);
+  if (isCwdMismatch(error)) return new Error(`session ${sessionId} is imported in Paseo from another folder than the one it is in now${folder ? ` (${folder})` : ''} (${reason}). Open it from its own folder: \`cd <that folder> && opencode -s ${sessionId}\`, or move it with the session.move tool.`);
   if (ALREADY_BOUND.test(error.message)) return new Error(`session ${sessionId} is bound to another Paseo bridge or agent (${reason}). Leave it as it is: archive that agent yourself if it is the one to replace, or attach to it.`);
   if (ALREADY_IMPORTED.test(error.message)) return new Error(`session ${sessionId} is already a Paseo agent (${reason}); look it up with \`agent-teams team attach\`.`);
   return new Error(reason);
@@ -121,12 +123,12 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
     writeRequest(store, teamId, request);
     let agent: AgentInfo;
     try {
-      agent = await paseo.importSession({ sessionId, cwd: session.directory, labels: adoptLabels(teamId, nonce) });
+      agent = await importSessionHere(paseo, { sessionId, cwd: session.directory, labels: adoptLabels(teamId, nonce) });
     } catch (error) {
       // The import may have made the agent before it failed (a dropped connection, a late error): pick it up if it is exactly ours.
       const made = await paseo.findBySession(sessionId).catch(() => undefined);
       if (made && !made.archived && ownsPartialImport(made, { sessionId, teamId, directory: session.directory, nonce })) return await complete(made);
-      throw explainImportError(error as Error, sessionId);
+      throw explainImportError(error as Error, sessionId, session.directory);
     }
     return await complete(agent);
 

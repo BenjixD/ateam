@@ -93,7 +93,7 @@ describe('a daemon that stops answering', () => {
       config: new Proxy({}, { get: () => never }),
       dispose: never,
     } as never;
-    const daemon = { importAgent: never, close: never };
+    const daemon = { importAgent: never, deleteAgent: never, close: never };
     const paseo = adoptPaseoOver(daemon, silent, 'ws://h/ws', () => 40);
     const calls: Array<[string, () => Promise<unknown>]> = [
       ['serverId', () => paseo.serverId()],

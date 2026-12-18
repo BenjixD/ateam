@@ -78,6 +78,7 @@ class FakePaseo implements AdoptPaseo {
     if (agent && agent.status === 'closed') agent.status = 'idle';
   }
   async archive(id: string) { this.calls.push(`archive ${id}`); this.agents.get(id)!.archived = true; }
+  async deleteAgent(id: string) { this.calls.push(`delete ${id}`); this.agents.delete(id); }
   async send(id: string, text: string) { this.calls.push(`send ${id}: ${text}`); }
   async close() { this.calls.push('close'); this.closed = true; }
 }

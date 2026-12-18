@@ -6,11 +6,12 @@ import { legacyTeamsDir, safeMessage, teamsDir } from '../shared';
 import { TeamStore } from '../team/store';
 import { activate, unbind } from './activate';
 import { adoptTeam, type AdoptOutcome } from './adopt';
-import { attachTeam, type AttachOutcome } from './attach';
+import { attachTeam, type AttachInput, type AttachOutcome } from './attach';
 import { lockHeld } from './lock';
 import { migrateTeams, type MigrateResult } from './migrate';
 import { connectPaseo } from './paseo';
 import { proceed } from './proceed';
+import { rehomeTeam, type RehomeOutcome } from './rehome';
 import { readSession } from './session';
 import { SESSION_ID, teamIdForSession } from './ids';
 import type { Check } from './verify';
@@ -91,6 +92,7 @@ export function describeAdopt(outcome: AdoptOutcome, options: { helper?: boolean
 export function describeAttach(outcome: AttachOutcome): string {
   const lines = [`Team ${outcome.teamId}: ${outcome.action === 'none' ? 'nothing needed doing' : outcome.action.replace('-', ' ')}${outcome.agentId ? ` (agent ${outcome.agentId})` : ''}.`];
   for (const check of outcome.checks) lines.push(check.notChecked ? `  n/a  ${check.name}: NOT CHECKED, ${check.notChecked}` : `  ${check.ok ? 'ok  ' : 'FAIL'} ${check.name}${check.ok || !check.detail ? '' : `: ${check.detail}`}`);
+  if (outcome.callerSessionId) lines.push(`Note: this command ran in session ${outcome.callerSessionId}, but the orchestrator of team ${outcome.teamId} is session ${outcome.sessionId}: the tools arrive THERE, not here. Open it with \`opencode -s ${outcome.sessionId}\` from the team's folder, or make this session the orchestrator with \`agent-teams team rehome ${outcome.teamId.slice(0, 8)}\`.`);
   if (outcome.action === 'reload-scheduled') lines.push('The session is busy: a helper reopens it when it is idle. Run attach again afterwards to confirm.');
   if (outcome.action === 'reloaded' || outcome.action === 'restored' || outcome.action === 'imported') lines.push('The orchestrator tools should be there on the next message; the CLI cannot confirm it.');
   return lines.join('\n') + '\n';
@@ -136,14 +138,70 @@ export async function runAdopt(args: AdoptArgs, ctx: CommandContext): Promise<Cl
   }
 }
 
-export async function runAttach(args: { team?: string; session?: string; recover?: boolean }, ctx: CommandContext): Promise<CliResult> {
+/**
+ * What `team attach` is asked: a team id names the team (and `--session` must then be that team's session: a different one is refused,
+ * never silently dropped); with no team id the session names it. A session that only comes from the environment, with a team id given,
+ * is where the command happens to run: attach works on the team's own session and says so.
+ */
+export function attachInput(args: { team?: string; session?: string; recover?: boolean }, env: NodeJS.ProcessEnv): AttachInput {
+  const asked = args.session?.trim() || undefined;
+  const ambient = env.OPENCODE_SESSION_ID?.trim() || undefined;
+  return {
+    teamId: args.team,
+    sessionId: asked ?? (args.team ? undefined : ambient),
+    ...(args.team && !asked && ambient ? { callerSessionId: ambient } : {}),
+    recover: args.recover,
+  };
+}
+
+export function describeRehome(outcome: RehomeOutcome): string {
+  if (outcome.status === 'move-needed') {
+    return [
+      `team: ${outcome.teamId}`,
+      `folder: ${outcome.directory}`,
+      `Session ${outcome.sessionId} has to be in the team's folder first (the orchestrator tools only bind there). Two things are left:`,
+      `1. In this turn, call the opencode session.move tool with directory "${outcome.directory}" (in execute: \`await tools.opencode.session.move({ directory: ${JSON.stringify(outcome.directory)} })\`) and do nothing that depends on the new folder in that call. The move takes effect when this turn ends.`,
+      `2. End this turn with one short line to the user, saying that the team moves here when they write next. In that next turn run \`agent-teams team rehome ${outcome.teamId.slice(0, 8)}\` again.`,
+      '',
+    ].join('\n');
+  }
+  const failed = failedChecks(outcome.checks);
+  return [
+    `Team ${outcome.teamId} now has session ${outcome.sessionId} as its orchestrator (agent ${outcome.agentId}, folder ${outcome.directory}).`,
+    `Before: session ${outcome.previous.sessionId} (agent ${outcome.previous.agentId}), ${outcome.previous.archived ? 'unbound: it is a plain session again (its history stays)' : 'still bound'}.`,
+    ...outcome.warnings.map(w => `Warning: ${w}`),
+    failed.length ? `These checks failed, run \`agent-teams team attach ${outcome.teamId.slice(0, 8)}\` to repair:\n${failed.join('\n')}` : 'The checks the CLI can make passed.',
+    ...(notChecked(outcome.checks).length ? [`Not checked:\n${notChecked(outcome.checks).join('\n')}`] : []),
+    'End your turn now and run nothing else. A helper reopens this session once it is idle (a few seconds); the orchestrator tools arrive with it. If they do not, say so and run `agent-teams team attach`.',
+    '',
+  ].join('\n');
+}
+
+export async function runRehome(args: { team?: string; session?: string }, ctx: CommandContext): Promise<CliResult> {
   const sessionId = sessionOf(args.session, ctx.env);
-  if (!sessionId && !args.team) return { code: 2, err: `${NO_SESSION}\n` };
+  if (!args.team) return { code: 2, err: 'Usage: agent-teams team rehome <team id> [--session <ses_...>]  (run it in the session that should become the orchestrator)\n' };
+  if (!sessionId) return { code: 2, err: `${NO_SESSION}\n` };
+  if (!SESSION_ID.test(sessionId)) return { code: 2, err: `"${sessionId}" is not an opencode session id (ses_...)\n` };
+  try {
+    const outcome = await rehomeTeam({
+      readSession, connect: () => connectPaseo(ctx.url), store: adoptStore(ctx.env),
+      scheduleActivation: (teamId, options) => spawnActivation(ctx, teamId, options),
+    }, { teamId: args.team, sessionId });
+    return { code: outcome.status === 'move-needed' ? 3 : outcome.checks.some(c => !c.ok) ? 1 : 0, out: describeRehome(outcome), json: outcome };
+  } catch (error) {
+    return { code: 1, err: `${safeMessage(error)}\n` };
+  }
+}
+
+export async function runAttach(args: { team?: string; session?: string; recover?: boolean }, ctx: CommandContext): Promise<CliResult> {
+  const input = attachInput(args, ctx.env);
+  if (!input.sessionId && !input.teamId) return { code: 2, err: `${NO_SESSION}\n` };
+  if (input.sessionId && !SESSION_ID.test(input.sessionId)) return { code: 2, err: `"${input.sessionId}" is not an opencode session id (ses_...)\n` };
   try {
     const outcome = await attachTeam({
       readSession, connect: () => connectPaseo(ctx.url), store: adoptStore(ctx.env),
       scheduleActivation: (teamId, options) => spawnActivation(ctx, teamId, options),
-    }, { sessionId: args.team ? undefined : sessionId, teamId: args.team, recover: args.recover });
+    }, input);
     return { code: outcome.ok ? 0 : 1, out: describeAttach(outcome), json: outcome };
   } catch (error) {
     return { code: 1, err: `${safeMessage(error)}\n` };
