@@ -10,5 +10,5 @@
     { "type": "always-on", "budget": 5, "budgetCounts": "all" },
     { "type": "team-file", "file": "gate.json", "json": { "repos": "{{repos}}" } }
   ],
-  "next": "Next: the watcher is a team. Its orchestrator runs on anthropic/claude-sonnet-5-5 (in the template the communicator is on anthropic/claude-haiku-5-5 and reviewer-gpt on openrouter/openai/gpt-6.2-sol). Run `agent-teams team start pr-review-team --spawn --model anthropic/claude-sonnet-5-5`, approve the team, then `agent-teams aoo install pr-review --team <the team's name> --set repos=owner/name,owner/other`."
+  "next": "Next: the watcher is a team. The template sets the models: the orchestrator on anthropic/claude-sonnet-5-5 (its `orchestrator-model`, used by `--spawn`; a bare `team start` adopts the session you run it from, with that session's model), the communicator on anthropic/claude-haiku-5-5 and reviewer-gpt on openrouter/openai/gpt-6.2-sol. Run `agent-teams team start pr-review-team --spawn`, approve the team, then `agent-teams aoo install pr-review --team <the team's name> --set repos=owner/name,owner/other`."
 }

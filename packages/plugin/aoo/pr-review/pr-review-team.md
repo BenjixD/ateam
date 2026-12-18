@@ -6,6 +6,7 @@ approval: orchestrator-only
 retire: keep
 external: ask
 external-tools: github
+orchestrator-model: anthropic/claude-sonnet-5-5
 ---
 Rules: read-only review. No code is changed and no branch is made. A reviewer reads the PR and reviews the code; it runs no test suites, builds
 or package installs on it (CI does that). A reviewer never comments on a GitHub PR on its own: a PR comment is
