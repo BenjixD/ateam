@@ -39,7 +39,6 @@ beforeEach(() => {
   plugin = new TeamPlugin({
     store,
     windows: new WindowManager({ run, poll: { attempts: 3, intervalMs: 0 }, sleep: async () => {} }),
-   
     templatesDir: async () => join(root, 'templates'),
     memberTools: () => [defineAgentTool({ name: 'task_send', description: 'x', input: z.object({}), execute: () => ({ text: '' }) })],
     orchestratorTools: ({ templatesDir }) => [approveTeamTool(store, templatesDir, () => new Date('2026-12-14T10:00:00Z'))],
