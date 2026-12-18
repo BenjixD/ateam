@@ -44,12 +44,11 @@ export function loadTeams(teamsDir: string): TeamRef[] {
 }
 
 /**
- * The team a session is the orchestrator of. A team that ended keeps naming its session (its agent is archived), and a session can be
- * named by two teams (an ended one it was adopted into by mistake, and the team it was moved to): the one that has not ended wins, then
- * the later adoption, so a leftover never makes the dot red for good.
+ * The team a session is the orchestrator of. A team that ended keeps naming its session (its agent is archived) but the session is not
+ * its orchestrator any more: an ended team is never the answer, so a session with only ended teams has no sidebar. A session can be
+ * named by two live teams: the later adoption wins. (An ended one it was adopted into by mistake never outranks the team it was moved to.)
  */
 export function teamForSession(teams: readonly TeamRef[], sessionID: string): TeamRef | undefined {
-  const named = teams.filter(team => team.orchestratorSessionId === sessionID);
-  const rank = (team: TeamRef) => `${team.endedAt ? 0 : 1}${team.adoptedAt ?? ''}`;
-  return named.reduce<TeamRef | undefined>((best, team) => (!best || rank(team) > rank(best) ? team : best), undefined);
+  const named = teams.filter(team => team.orchestratorSessionId === sessionID && !team.endedAt);
+  return named.reduce<TeamRef | undefined>((best, team) => (!best || (team.adoptedAt ?? '') > (best.adoptedAt ?? '') ? team : best), undefined);
 }

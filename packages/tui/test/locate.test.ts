@@ -37,9 +37,10 @@ describe('two teams name one session (the red dot that stayed red)', () => {
     expect(teamForSession([live, ended], 'ses_x')?.id).toBe('b042ae78');
   });
 
-  it('two live teams: the later adoption; a lone ended team is still found; ended and adopted times are read from team.json', () => {
+  it('two live teams: the later adoption; a session with only an ended team has no team (no sidebar); ended and adopted times are read from team.json', () => {
     expect(teamForSession([team('a', { adoptedAt: '2026-12-18T10:00:00Z' }), team('b', { adoptedAt: '2026-12-18T11:00:00Z' })], 'ses_x')?.id).toBe('b');
-    expect(teamForSession([team('e', { endedAt: 'x' })], 'ses_x')?.id).toBe('e');
+    expect(teamForSession([team('e', { endedAt: 'x' })], 'ses_x')).toBeUndefined();
+    expect(teamForSession([team('e', { endedAt: 'x' }), team('f', { endedAt: 'y' })], 'ses_x')).toBeUndefined();
     const { teamsDir, folder } = tmpTeams('ses_orch');
     const file = path.join(folder, 'team.json');
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
