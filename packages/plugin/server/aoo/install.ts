@@ -15,6 +15,9 @@ import { type Definition, findDefinitions, resolveChain, type Step, stepKey } fr
 import { loadRegistry } from './legacy';
 import { hasItem, type Installed, type Item, type Registry, writeRegistry } from './registry';
 
+/** The entry that holds what uninstall left in place and that nothing else owns (the PR gate that was on before it was recorded): `aoo uninstall kept` lets it go. */
+export const KEPT = 'kept';
+
 export interface Result {
   code: number;
   out?: string;
@@ -260,7 +263,7 @@ export async function uninstallAoo(args: UninstallArgs, ctx: InstallContext): Pr
   const dependents = Object.values(registry).filter(e => e.name !== args.name && e.requires.includes(args.name)).map(e => e.name);
   if (dependents.length) return { code: 1, err: `${dependents.join(', ')} ${dependents.length === 1 ? 'needs' : 'need'} ${args.name}. Uninstall ${dependents.length === 1 ? 'it' : 'them'} first.\n` };
 
-  const undo: Array<{ text: string; run: () => Promise<void> }> = [];
+  const undo: Array<{ text: string; run: () => Promise<void>; confirm?: boolean }> = [];
   const kept: string[] = [];
   for (const item of [...entry.added].reverse()) {
     const key = item.key;
@@ -273,12 +276,14 @@ export async function uninstallAoo(args: UninstallArgs, ctx: InstallContext): Pr
       if (!path || !existsSync(path)) continue;
       if (item.sha && sha(readFileSync(path, 'utf8')) !== item.sha) kept.push(`${key}: ${tilde(path)} was edited since; left as it is`);
       else undo.push({ text: `${key}: remove ${tilde(path)}`, run: async () => { rmSync(path, { force: true }); } });
-    } else if (key === 'gate:pr') undo.push({ text: 'gate:pr: turn the PR gate off (the team\'s gate.json and pr-gate.json stay)', run: async () => {} });
+    } else if (key === 'gate:pr') undo.push({ text: 'gate:pr: turn the PR gate off (the team\'s gate.json and pr-gate.json stay)', confirm: false, run: async () => {} });
   }
-  for (const item of entry.adopted) if (item.key !== 'gate:pr') kept.push(`${item.key}: was there before the install; left as it is${item.key === 'launchd' ? ' (remove it with `agent-teams autostart uninstall`)' : ''}`);
+  const keepGate = args.name !== KEPT && entry.adopted.some(item => item.key === 'gate:pr');
+  if (args.name === KEPT) undo.push({ text: 'gate:pr: stop running the PR gate (it was on before agent-teams recorded it; the teams\' gate.json files stay)', run: async () => {} });
+  else for (const item of entry.adopted) kept.push(item.key === 'gate:pr' ? `gate:pr: the PR gate was already on before the install, so it stays on (\`agent-teams aoo uninstall ${KEPT}\` turns it off)` : `${item.key}: was there before the install; left as it is${item.key === 'launchd' ? ' (remove it with `agent-teams autostart uninstall`)' : ''}`);
   const rows = [`Uninstalling ${args.name}:`, ...undo.map(u => `  ${u.text}`), ...kept.map(k => `  kept: ${k}`)];
   if (args.dryRun) return { code: 0, out: lines([...rows, '(dry run: nothing changed)']) };
-  if (undo.some(u => !u.text.startsWith('gate:pr')) && !args.yes) {
+  if (undo.some(u => u.confirm !== false) && !args.yes) {
     if (!ctx.confirm) return { code: 2, err: lines([...rows, 'Nothing was changed. Run it again with --yes to uninstall.']) };
     if (!(await ctx.confirm(rows))) return { code: 1, err: 'Not uninstalled.\n' };
   }
@@ -292,6 +297,7 @@ export async function uninstallAoo(args: UninstallArgs, ctx: InstallContext): Pr
     }
   }
   delete registry[args.name];
+  if (keepGate) registry[KEPT] = { name: KEPT, installedAt: registry[KEPT]?.installedAt ?? entry.installedAt, source: 'left in place by an uninstall', requires: [], added: [], adopted: [{ key: 'gate:pr' }], pending: [] };
   writeRegistry(registry, ctx.env);
   return { code: 0, out: lines([...removed, ...kept.map(k => `kept: ${k}`), `${args.name} is uninstalled.`]), json: { removed, kept } };
 }
@@ -304,8 +310,9 @@ export function availableAoo(ctx: Pick<InstallContext, 'env' | 'store' | 'home'>
     const entry = registry[def.name];
     return { name: def.name, source: def.source, state: entry ? (entry.pending.length ? 'installed, waiting for a team' : 'installed') : 'not installed', requires: def.requires, description: def.description };
   });
-  const text = rows.length
+  const keptGate = registry[KEPT] ? `${KEPT}  the PR gate stays on: it was on before agent-teams recorded it (\`agent-teams aoo uninstall ${KEPT}\` turns it off)\n` : '';
+  const text = keptGate + (rows.length
     ? rows.map(r => `${r.name}  ${r.state}  (${r.source}${r.requires.length ? `, needs ${r.requires.join(' and ')}` : ''})\n    ${r.description}`).join('\n') + '\n'
-    : 'No definitions found.\n';
-  return { code: 0, out: text + found.problems.map(p => `problem: ${p}\n`).join(''), json: { definitions: rows, problems: found.problems } };
+    : 'No definitions found.\n');
+  return { code: 0, out: text + found.problems.map(p => `problem: ${p}\n`).join(''), json: { definitions: rows, problems: found.problems, ...(registry[KEPT] ? { kept: ['gate:pr'] } : {}) } };
 }

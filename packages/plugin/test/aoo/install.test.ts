@@ -8,6 +8,7 @@ import { builtinDefinitionsDir, findDefinitions, parseDefinition, resolveChain }
 import { aooActive, gateOn, loadRegistry } from '../../server/aoo/legacy';
 import { readRegistry, registryFile } from '../../server/aoo/registry';
 import { AooRuntime } from '../../server/aoo/runtime';
+import { signalAoo, watchAoo } from '../../server/aoo/signal';
 import type { Launchd } from '../../server/aoo/install';
 import type { Team } from '../../server/model/types';
 import { TeamStore } from '../../server/team/store';
@@ -276,6 +277,7 @@ describe('an existing always-on setup (the pilot) is recognised, not changed', (
     expect(Object.keys(registry).sort()).toEqual(['pr-gate', 'pr-review', 'watchdog']);
     expect(registry['pr-review']).toMatchObject({ team: 'pr', added: [] });
     expect(registry.watchdog!.added).toEqual([]);
+    expect(registry['pr-gate']).toMatchObject({ added: [], adopted: [{ key: 'gate:pr' }] });
     expect(gateOn({ env, store, home })).toBe(true);
     expect(aooActive({ env, store, home })).toBe(true);
     const written = readFileSync(registryFile(env), 'utf8');
@@ -288,10 +290,27 @@ describe('an existing always-on setup (the pilot) is recognised, not changed', (
     expect(out).toContain('kept: always-on');
     expect(JSON.stringify(store.get('pr'))).toBe(before);
     expect(existsSync(gateFile())).toBe(true);
-    await run('uninstall', { name: 'pr-gate', yes: true });
+    const gate = (await run('uninstall', { name: 'pr-gate', yes: true })).out!;
+    expect(gate).toContain('kept: gate:pr');
+    expect(gateOn({ env, store, home })).toBe(true);
+    expect((await run('available', {})).out).toContain('kept  the PR gate stays on');
     await run('uninstall', { name: 'watchdog', yes: true });
     expect(launchdCalls).toEqual([]);
     expect(existsSync(plistPath(launchAgentsDir(home)))).toBe(true);
+    expect(existsSync(gateFile())).toBe(true);
+    expect(gateOn({ env, store, home })).toBe(true);
+    expect((await run('uninstall', { name: 'kept' })).code).toBe(2);
+    expect((await run('uninstall', { name: 'kept', yes: true })).out).toContain('stop running the PR gate');
+    expect(gateOn({ env, store, home })).toBe(false);
+    expect(existsSync(gateFile())).toBe(true);
+    expect(JSON.stringify(store.get('pr'))).toBe(before);
+  });
+
+  test('a gate that install itself turned on is turned off by uninstall, and is not kept', async () => {
+    await run('install', { name: 'pr-gate', yes: true });
+    expect((await run('uninstall', { name: 'pr-gate', yes: true })).out).not.toContain('kept');
+    expect(gateOn({ env, store, home })).toBe(false);
+    expect(readRegistry(env)).toEqual({});
   });
 
   test('a team marked with aoo enable keeps the budget guard on, but not the gate', async () => {
@@ -350,5 +369,51 @@ describe('the timers', () => {
     await vi.advanceTimersByTimeAsync(5);
     expect(errors).toContain('j');
     jobs.stop();
+  });
+});
+
+describe('a plugin that is running and idle hears about a terminal install', () => {
+  const until = async (what: () => boolean) => {
+    for (let i = 0; i < 100 && !what(); i++) await new Promise(r => setTimeout(r, 50));
+    return what();
+  };
+  let stop: () => void;
+  afterEach(() => stop?.());
+
+  const idlePlugin = () => {
+    const runtime = new AooRuntime({ active: () => aooActive({ env, store, home }), jobs: [{ name: 'j', firstMs: 3_600_000, everyMs: 3_600_000, run: async () => {} }], recheckMs: 3_600_000 });
+    runtime.ensure(true);
+    const unwatch = watchAoo(() => runtime.ensure(true), env, 20);
+    stop = () => { unwatch(); runtime.stop(); };
+    return runtime;
+  };
+
+  test('install arms it and uninstall disarms it, with no reload and no hook (the folder did not exist when it started)', async () => {
+    const runtime = idlePlugin();
+    expect(runtime.running).toBe(false);
+    expect((await run('install', { name: 'watchdog', yes: true })).code).toBe(0);
+    expect(await until(() => runtime.running)).toBe(true);
+    expect((await run('uninstall', { name: 'watchdog', yes: true })).code).toBe(0);
+    expect(await until(() => !runtime.running)).toBe(true);
+  });
+
+  test('so do enable and disable, with the folder already there', async () => {
+    signalAoo(env, () => NOW);
+    const runtime = idlePlugin();
+    expect((await run('enable', { name: 'Plain' })).code).toBe(0);
+    expect(await until(() => runtime.running)).toBe(true);
+    expect((await run('disable', { name: 'Plain' })).code).toBe(0);
+    expect(await until(() => !runtime.running)).toBe(true);
+  });
+
+  test('a dry run does not signal; the watcher stops cleanly', async () => {
+    const runtime = idlePlugin();
+    await run('install', { name: 'watchdog', dryRun: true });
+    await new Promise(r => setTimeout(r, 200));
+    expect(existsSync(join(env.AGENT_TEAMS_HOME!, 'aoo', 'changed'))).toBe(false);
+    expect(runtime.running).toBe(false);
+    stop();
+    signalAoo(env);
+    expect(watchAoo(() => {}, { AGENT_TEAMS_HOME: join(root, 'nowhere', 'deeper') })).toBeTypeOf('function');
   });
 });

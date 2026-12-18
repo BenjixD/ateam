@@ -38,4 +38,8 @@ always-on and bring its own team template and config file; a new kind of check (
 
 A machine that already ran an always-on team before this (the launchd job installed by hand, a team with a `gate.json`) is recognised the first
 time the plugin or the CLI looks: it is recorded as installed (`watchdog`, `pr-gate`, `pr-review`) with everything marked "already there",
-so it keeps running and nothing on the machine is touched. Uninstalling it leaves those pieces in place.
+so it keeps running and nothing on the machine is touched. Uninstalling it leaves those pieces in place, the PR gate too: it stays on under an entry called `kept` (`agent-teams aoo uninstall kept` turns it off; the teams' `gate.json` files stay).
+
+## A running plugin
+
+`install`, `uninstall`, `enable` and `disable` leave a signal file, `~/.agent-teams/aoo/changed`, that the running plugin watches (no timer): it arms or takes down its timers at once, with no reload.

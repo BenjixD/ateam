@@ -24,6 +24,7 @@ import { runGates } from './server/gate/prGate';
 import { repairAfterLoad, REPAIR_AFTER_LOAD_MS } from './server/reload/repair';
 import { aooActive, gateOn } from './server/aoo/legacy';
 import { AooRuntime } from './server/aoo/runtime';
+import { watchAoo } from './server/aoo/signal';
 import { BudgetGuard, RoutedNoticeBox, Teller, tellUserTool } from './server/inbox';
 import { WakeState } from './server/tasks/WakeState';
 import { CursorStore } from './server/tasks/CursorStore';
@@ -162,6 +163,8 @@ export default function contribute(server: PluginServerContext) {
   });
   aooEnsure = () => aoo.ensure();
   aoo.ensure(true);
+  // `agent-teams aoo install|uninstall|enable|disable` run in a terminal, not in this plugin: they leave a signal the plugin is woken by.
+  const unwatchAoo = watchAoo(() => aoo.ensure(true));
 
   // A reload of this plugin strips the team tools from the orchestrators that were open: the always-on ones are reopened without a model turn.
   const loadedAt = Date.now();
@@ -170,6 +173,7 @@ export default function contribute(server: PluginServerContext) {
 
   return () => {
     if (repair) clearTimeout(repair);
+    unwatchAoo();
     aoo.stop();
     stopWatching();
   };

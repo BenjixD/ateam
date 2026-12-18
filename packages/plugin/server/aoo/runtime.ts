@@ -26,12 +26,13 @@ interface Armed {
 
 export class AooRuntime {
   private armed: Armed[] = [];
+  private on = false;
   private checkedAt = Number.NEGATIVE_INFINITY;
 
   constructor(private readonly deps: RuntimeDeps) {}
 
   get running(): boolean {
-    return this.armed.length > 0;
+    return this.on;
   }
 
   /** Arms the timers when something always-on exists and they are not armed, takes them down when nothing does. `force` skips the throttle. */
@@ -50,6 +51,7 @@ export class AooRuntime {
   }
 
   private arm(): void {
+    this.on = true;
     this.armed = this.deps.jobs.map(job => {
       const run = () => void job.run().catch(error => this.deps.onError?.(job.name, error));
       const first = setTimeout(run, job.firstMs);
@@ -66,6 +68,7 @@ export class AooRuntime {
       clearInterval(timers.every);
     }
     this.armed = [];
+    this.on = false;
   }
 
   stop(): void {

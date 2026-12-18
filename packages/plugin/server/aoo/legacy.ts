@@ -34,7 +34,7 @@ export function loadRegistry(deps: LegacyDeps = {}): Registry | undefined {
     const registry: Registry = {};
     if (hasPlist) registry.watchdog = { ...base('watchdog', 'recognised: the launchd job was already installed', []), adopted: [{ key: 'launchd', path: plist }] };
     if (gated.length) {
-      registry['pr-gate'] = { ...base('pr-gate', 'recognised: an always-on team with a gate.json', []), added: [{ key: 'gate:pr' }] };
+      registry['pr-gate'] = { ...base('pr-gate', 'recognised: an always-on team with a gate.json', []), adopted: [{ key: 'gate:pr' }] };
       if (gated.length === 1) {
         const team = gated[0]!;
         registry['pr-review'] = {

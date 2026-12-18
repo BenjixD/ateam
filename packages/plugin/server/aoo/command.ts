@@ -15,8 +15,9 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { launchAgentsDir, plistPath } from '../autostart/plist';
 import { runAutostartCommand } from '../autostart/command';
-import { availableAoo, installAoo, type InstallContext, type Launchd, uninstallAoo } from './install';
+import { availableAoo, installAoo, type InstallContext, type Launchd, type Result, uninstallAoo } from './install';
 import { scaffoldAoo } from './scaffold';
+import { signalAoo } from './signal';
 
 export const AOO_ACTIONS = ['list', 'status', 'pause', 'resume', 'enable', 'disable', 'attach', 'available', 'install', 'uninstall', 'new'] as const;
 export type AooAction = (typeof AOO_ACTIONS)[number];
@@ -148,8 +149,12 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
     const install: InstallContext = { env: ctx.env, store, launchd, findTeam: name => findAooTeam(store, name, false), home, now, ...(ctx.confirm ? { confirm: ctx.confirm } : {}) };
     if (action === 'available') return availableAoo(install);
     if (!args.name) return { code: 2, err: `aoo ${action} <name>: see \`agent-teams aoo available\` for the names.\n` };
-    if (action === 'uninstall') return uninstallAoo({ name: args.name, yes: args.yes, dryRun: args.dryRun }, install);
-    return installAoo({ name: args.name, team: args.team, set: args.set, budget: args.budget, budgetCounts: args.budgetCounts, yes: args.yes, dryRun: args.dryRun }, install);
+    const done = (result: Result): Result => {
+      if (result.code === 0 && !args.dryRun) signalAoo(ctx.env);
+      return result;
+    };
+    if (action === 'uninstall') return done(await uninstallAoo({ name: args.name, yes: args.yes, dryRun: args.dryRun }, install));
+    return done(await installAoo({ name: args.name, team: args.team, set: args.set, budget: args.budget, budgetCounts: args.budgetCounts, yes: args.yes, dryRun: args.dryRun }, install));
   }
 
   if (action === 'enable') {
@@ -159,6 +164,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
     try {
       const team = markAlwaysOn(store, found.team.id, { ...(args.budget !== undefined ? { dailyBudget: args.budget } : {}), ...(args.budgetCounts ? { budgetCounts: args.budgetCounts } : {}), now: now() });
       const out = `${team.name} is an always-on orchestrator: $${dailyBudgetOf(team)}/day${', retire keep, external ask'}. Attach with \`agent-teams aoo attach ${shellArg(team.name)}\`.\n`;
+      signalAoo(ctx.env);
       return { code: 0, out, json: { id: team.id, name: team.name, alwaysOn: team.alwaysOn } };
     } catch (error) {
       return { code: 1, err: `${(error as Error).message}\n` };
@@ -171,6 +177,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
 
   if (action === 'disable') {
     unmarkAlwaysOn(store, team.id);
+    signalAoo(ctx.env);
     return { code: 0, out: `${team.name} is a normal team again (its charter still keeps its members and asks before posting outside).\n` };
   }
   if (action === 'pause') {
