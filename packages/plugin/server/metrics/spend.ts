@@ -4,6 +4,7 @@
 // Trigger: what started a turn. `user` typed it; `task` is a prompt the plugin or another agent sent (a task, an update, a note);
 // `schedule` a Paseo schedule fired; `event` something nobody typed started it (a change-request subscription, a gate, a heartbeat);
 // `plugin-restart` the plugin restarted or replaced the agent and sent its work again; `unknown` the plugin could not tell.
+// A `task` turn carries `origin`: whether the chain of tasks behind it began with a turn nobody asked for (`autonomous`) or one the user typed (`asked`, also when absent); a task turn from an autonomous root counts as autonomous, so a schedule cannot fan out unbudgeted work through its tasks.
 // Autonomous = what runs with nobody asking: schedule, event, plugin-restart (and unknown, which is counted so that a turn the plugin
 // could not read is never a hole in the cap). A line written before turns were tagged has no trigger: it is `untagged`, and is not
 // counted as autonomous (it cannot be shown to be).
@@ -60,6 +61,7 @@ interface Line {
   at?: string;
   label?: string;
   trigger?: string;
+  origin?: string;
   estCost?: unknown;
   tokens?: Record<string, unknown>;
 }
@@ -102,7 +104,8 @@ export function spendOf(metricsText: string, window: SpendWindow = {}): SpendFig
     if (price.estimated) out.estimatedUsd += price.usd;
     const trigger = TRIGGERS.find(t => t === line.trigger);
     if (!trigger) out.untaggedUsd += price.usd;
-    else if (isAutonomous(trigger)) out.autonomousUsd += price.usd;
+    // A task turn is for whoever started the chain of tasks behind it (a schedule or event at the root: nobody asked).
+    else if (isAutonomous(trigger) || (trigger === 'task' && line.origin === 'autonomous')) out.autonomousUsd += price.usd;
     else out.askedUsd += price.usd;
   }
   out.unpricedLabels = [...unpriced].sort((a, b) => b[1] - a[1]).map(([label]) => label);

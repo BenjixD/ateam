@@ -99,6 +99,17 @@ describe('what the budget counts (G7 C4)', () => {
     expect(entry.text).toContain('counts every turn');
   });
 
+  test('tasks sent from an autonomous turn count: a cheap scheduled turn that fans out $6 of member work trips the cap; the same fan-out from a user turn does not', async () => {
+    const cost = (usd: number) => ({ input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: usd });
+    const fanOut = (root: 'schedule' | 'user', origin: 'autonomous' | 'asked') => line({ trigger: root, tokens: cost(0.1) }) + '\n' + line({ trigger: 'task', origin, label: 'coder', tokens: cost(3) }) + '\n' + line({ trigger: 'task', origin, label: 'reviewer', tokens: cost(3) }) + '\n';
+    const scheduled = world({ metrics: false });
+    writeFileSync(join(scheduled.store.folder(scheduled.team.id), 'metrics.jsonl'), fanOut('schedule', 'autonomous'));
+    expect(await scheduled.guard.run()).toMatchObject([{ action: 'paused', spentUsd: 6.1 }]);
+    const typed = world({ metrics: false });
+    writeFileSync(join(typed.store.folder(typed.team.id), 'metrics.jsonl'), fanOut('user', 'asked'));
+    expect(await typed.guard.run()).toMatchObject([{ action: 'ok', spentUsd: 0 }]);
+  });
+
   test('an autonomous-budget team over its cap by autonomous spend pauses, and the note says only autonomous turns are counted', async () => {
     const w = world({ metrics: false });
     writeFileSync(join(w.store.folder(w.team.id), 'metrics.jsonl'), line({ trigger: 'schedule', tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 6 } }) + '\n' + text);

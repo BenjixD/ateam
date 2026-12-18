@@ -37,8 +37,9 @@ import type { Identity } from '../team/identity';
 import type { TeamStore } from '../team/store';
 import { baseProvider } from '../team/providers';
 import { charterMemberOf } from '../model';
+import type { TaskOrigin } from '../protocol';
 import { lacksCost, priceTokens, type RatesSource, rateFor } from './pricing';
-import type { Trigger } from './spend';
+import { isAutonomous, type Trigger } from './spend';
 import { addTokens, type TokenSource, type Tokens, tokensSince } from './tokens';
 import { classifyTurn, type TurnPrompt } from './trigger';
 
@@ -97,6 +98,8 @@ interface TurnRecord {
   tasks: string[];
   /** What started the turn (see spend.ts). Absent: a line from before turns were tagged. */
   trigger?: Trigger;
+  /** For a `task` turn: who the chain of tasks behind it is for. Absent: not known (counted as asked). */
+  origin?: TaskOrigin;
   /** The model the member runs on, from its charter entry: what a rate is looked up by. */
   model?: string;
   /** Dollars worked out from the tokens at a rate the user gave, for a provider that reported no cost. Never both with a reported cost. */
@@ -158,6 +161,11 @@ interface Started {
   who: { teamId: string; label: string };
   /** What the plugin had queued for the agent when the turn began. */
   expected?: 'task' | 'plugin-restart';
+  /** Who the work of that queued prompt is for (the chain of tasks that led to it); absent: not known. */
+  origin?: TaskOrigin;
+  /** Who this turn is for, once worked out: what the tasks it sends inherit. */
+  root?: TaskOrigin;
+  paseo: PaseoApi;
 }
 
 const empty = (): Usage => ({ turns: 0, activeMs: 0, toolCalls: 0 });
@@ -272,13 +280,31 @@ export class Metrics {
     if (!who) return Promise.resolve();
     const teamId = who.team.id;
     const expected = this.deps.expected?.(agent.id) ?? this.deps.tasks.presence.expectedTurn(agent.id);
-    this.started.set(agent.id, { at: this.now(), open: new Set(this.openOf(teamId, who.label).map(task => task.id)), who: { teamId, label: who.label }, ...(expected ? { expected } : {}) });
+    const origin = this.deps.tasks.presence.expectedOriginOf(agent.id);
+    this.started.set(agent.id, { at: this.now(), open: new Set(this.openOf(teamId, who.label).map(task => task.id)), who: { teamId, label: who.label }, paseo, ...(expected ? { expected } : {}), ...(origin ? { origin } : {}) });
     return this.serial(agent.id, async () => {
       this.reconcile(teamId);
       if (this.folded(teamId).last.has(agent.id)) return;
       const reading = await this.read(paseo, agent);
       if (reading.totals && reading.session) this.append(teamId, { k: 'baseline', label: who.label, agent: agent.id, session: reading.session, totals: reading.totals });
     });
+  }
+
+  /**
+   * Who the turn the agent is in now is for, for a task it sends: what its own prompt says (a task, update or reminder from the plugin
+   * carries the origin of the chain that made it; a restart is autonomous), else read from its timeline now (a typed prompt is asked;
+   * a schedule, an event or a timeline that cannot be read is autonomous). Absent: the agent is not in a recorded turn.
+   */
+  async originOf(agentId: string): Promise<TaskOrigin | undefined> {
+    const turn = this.started.get(agentId);
+    if (!turn) return undefined;
+    if (turn.expected === 'plugin-restart') return 'autonomous';
+    if (turn.expected === 'task') return turn.origin ?? 'asked';
+    if (turn.root) return turn.root;
+    const { prompt } = await this.timeline(turn.paseo, agentId, null);
+    const root: TaskOrigin = isAutonomous(classifyTurn(undefined, prompt)) ? 'autonomous' : 'asked';
+    if (this.started.get(agentId) === turn) turn.root = root;
+    return root;
   }
 
   /**
@@ -329,6 +355,7 @@ export class Metrics {
           else if (reading.totals && last && last.session === reading.session) record.tokens = tokensSince(reading.totals, last.totals);
           else record.gap = 'no-baseline';
           record.trigger = classifyTurn(begun?.expected, timeline.prompt);
+          if (record.trigger === 'task' && begun?.origin) record.origin = begun.origin;
           const model = this.modelOf(teamId, label);
           if (model) record.model = model;
           if (record.tokens && lacksCost(record.tokens)) {

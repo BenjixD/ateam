@@ -23,6 +23,11 @@ describe('spendOf', () => {
     expect(countedUsd(figures, 'all')).toBe(127);
   });
 
+  test('a task turn counts for the root of its chain: autonomous origin is autonomous, asked or no origin is asked', () => {
+    const t = text(line({ trigger: 'task', origin: 'autonomous', tokens: tok(2) }), line({ trigger: 'task', origin: 'asked', tokens: tok(4) }), line({ trigger: 'task', tokens: tok(8) }), line({ trigger: 'user', origin: 'autonomous', tokens: tok(16) }));
+    expect(spendOf(t, {})).toMatchObject({ autonomousUsd: 2, askedUsd: 28 });
+  });
+
   test('each turn once; other days, before `since` and after `until` left out', () => {
     const dup = line({ trigger: 'schedule', tokens: tok(1), at: `${DAY}T12:30:00.000Z` });
     const other = line({ trigger: 'schedule', tokens: tok(5), at: '2026-12-16T12:00:00.000Z' });

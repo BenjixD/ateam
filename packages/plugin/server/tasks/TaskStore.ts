@@ -5,7 +5,7 @@ import { writeFileAtomic } from '../shared';
 import { EventLog, type TaskEventData } from './EventLog';
 import {
   type Artifact, isTerminalState, type MemberRef, type Message, messageText, type Part, PART_FIELDS, type Role, type Task, type TaskState,
-  TEAM_EXTENSION_URI, type TeamMessageMeta, type TeamTaskMeta, teamMeta, toTaskStateName,
+  TEAM_EXTENSION_URI, type TaskOrigin, type TeamMessageMeta, type TeamTaskMeta, teamMeta, toTaskStateName,
 } from '../protocol';
 
 /**
@@ -36,6 +36,8 @@ interface CreateTaskInput {
   /** Defaults to a new UUID. */
   contextId?: string;
   referenceTaskIds?: string[];
+  /** The origin of the turn that sends it. */
+  origin?: TaskOrigin;
 }
 
 export interface UpdateTaskInput {
@@ -211,6 +213,7 @@ export class TaskStore {
       ...(input.fromRef ? { fromRef: input.fromRef } : {}),
       ...(input.toRef ? { toRef: input.toRef } : {}),
       createdAt: stamp,
+      ...(input.origin ? { origin: input.origin } : {}),
     };
     const task: Task = {
       id,

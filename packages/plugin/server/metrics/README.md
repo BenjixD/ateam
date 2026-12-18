@@ -10,7 +10,7 @@ The plugin records, per agent and per task, the turns, the wall-clock time in tu
 
 ## What started a turn, and what it cost (G7)
 
-A `turn` line also carries `trigger` (`user`, `task`, `schedule`, `event`, `plugin-restart`, `unknown`; see `spend.ts` and `trigger.ts`), `model` and, for a provider that reports no cost, `estCost` (tokens at a rate in `~/.agent-teams/rates.json`, `pricing.ts`). `spendOf` folds them into autonomous and asked dollars and says when a total is a lower bound; the budget guard, `aoo status` and the team's `idle-cost.py` read that.
+A `turn` line also carries `trigger` (`user`, `task`, `schedule`, `event`, `plugin-restart`, `unknown`; see `spend.ts` and `trigger.ts`), `model` and, for a provider that reports no cost, `estCost` (tokens at a rate in `~/.agent-teams/rates.json`, `pricing.ts`). A `task` turn also has `origin` (`autonomous` or `asked`), inherited through the chain of tasks from the turn that started it (`Metrics.originOf`, kept on the task as `origin`). `spendOf` folds them into autonomous and asked dollars and says when a total is a lower bound; the budget guard, `aoo status` and the team's `idle-cost.py` read that.
 
 ## Durability
 

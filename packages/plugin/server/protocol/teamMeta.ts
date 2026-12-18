@@ -14,6 +14,12 @@ export interface MemberRef {
   agentId: string;
 }
 
+/**
+ * Who the work behind a task is for. A task inherits it from the turn that sent it: a schedule, an event or a plugin restart at the
+ * root of the chain makes it `autonomous` (nobody asked for it), a typed prompt makes it `asked`. The daily budget counts the former.
+ */
+export type TaskOrigin = 'autonomous' | 'asked';
+
 /** What the plugin keeps in `task.metadata[TEAM_EXTENSION_URI]`. */
 export interface TeamTaskMeta {
   /** The team id. Task files written before the rename carry it as `projectId`; {@link teamMeta} reads either. */
@@ -27,6 +33,8 @@ export interface TeamTaskMeta {
   toRef?: MemberRef;
   /** ISO 8601 UTC. */
   createdAt: string;
+  /** The root of the chain that made this task; absent: not known (counted as asked). */
+  origin?: TaskOrigin;
 }
 
 /** What the plugin keeps in `message.metadata[TEAM_EXTENSION_URI]`. */
