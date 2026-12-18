@@ -1,5 +1,5 @@
 // `team start`: a Paseo workspace for the team, and its orchestrator. Runs against any Paseo client (the plugin's or the SDK's).
-// The plugin's hooks do the rest: they move the orchestrator onto the team provider (no Paseo agent tools), record the team and open its pane.
+// The plugin's hooks do the rest: they move the orchestrator onto the team provider (no Paseo agent tools), record the team and open its pane (the one pane the plugin opens on its own: a spawned orchestrator has no other window).
 import type { PaseoApi } from '@getpaseo/client';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { teamMetaValue } from './meta';

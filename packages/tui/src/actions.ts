@@ -1,4 +1,4 @@
-// The two things the sidebar does besides show: open a PR in the browser, and bring a member's iTerm pane to the front.
+// The two things the sidebar does besides show: open a PR in the browser, and open a member's iTerm pane (or bring it to the front).
 import { execFile } from 'node:child_process';
 
 export type Exec = (file: string, args: string[]) => Promise<string>;
@@ -65,8 +65,41 @@ export async function focusPane(rawId: string, cli: string = DEFAULT_ITERM_CLI, 
   await run('osascript', ['-e', focusScript(paneId)]);
 }
 
+export interface OpenedPane {
+  /** False: a pane was open already and was brought to the front. */
+  opened: boolean;
+  /** The member's agent is closed: its last session is shown as text, and nothing was restarted. */
+  readOnly: boolean;
+}
+
+/**
+ * A click on a member, whatever its state (running, idle, closed, retired): its pane, in front. The pane the snapshot names is
+ * focused first (no daemon needed); when that is gone, or none is named, `agent-teams team pane <team> <member>` asks the plugin,
+ * which opens one: opencode on the session, or the last session as read-only text for a closed or retired member. Only a click gets here:
+ * the plugin opens no pane on its own.
+ */
+export async function openMemberPane(team: string, label: string, paneId: string | undefined, options: { itermCli?: string; agentTeamsCli?: string; run?: Exec } = {}): Promise<OpenedPane> {
+  const run = options.run ?? exec;
+  if (paneId) {
+    try {
+      await focusPane(paneId, options.itermCli ?? DEFAULT_ITERM_CLI, run);
+      return { opened: false, readOnly: false };
+    } catch (error) {
+      if (!/not found/i.test((error as Error).message)) throw error;
+    }
+  }
+  const stdout = await run(options.agentTeamsCli ?? 'agent-teams', ['team', 'pane', team, label, '--json']);
+  try {
+    const parsed = JSON.parse(stdout.trim().split('\n').pop() ?? '') as Partial<OpenedPane>;
+    return { opened: parsed.opened !== false, readOnly: parsed.readOnly === true };
+  } catch {
+    return { opened: true, readOnly: false };
+  }
+}
+
 /** What a click or a palette command calls; failures are shown by the caller, never thrown. */
 export interface Actions {
   openPr(url: string): void;
-  focusPane(label: string, paneId?: string): void;
+  /** Opens the member's pane, or brings it to the front (`sessionID` is the orchestrator's session the sidebar is in). */
+  openPane(sessionID: string, label: string, paneId?: string): void;
 }

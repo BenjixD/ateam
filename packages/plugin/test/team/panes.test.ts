@@ -3,7 +3,8 @@
 import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { Health } from '../../server/team/health';
-import { Panes } from '../../server/team/panes';
+import { describePane } from '../../server/team/paneClient';
+import { openPaneRpc, Panes } from '../../server/team/panes';
 import { paneCommand, WindowManager } from '../../server/team/windows';
 import { harness, member, type Harness } from '../helpers/tasks';
 
@@ -223,5 +224,16 @@ describe('nothing else opens a pane', () => {
     expect(opened).toEqual([]);
     expect(recorded()).toBe('pane-gone');
     expect(coder().metadata).toMatchObject({ team: { id: 'guess', label: 'coder' } });
+  });
+});
+
+describe('agent-teams team pane', () => {
+  test('the RPC takes a team and a member, and the line it prints says what happened', () => {
+    expect(openPaneRpc.name).toBe('team.pane');
+    expect(openPaneRpc.input.parse({ project: 'guess', label: 'coder' })).toEqual({ project: 'guess', label: 'coder' });
+    expect(() => openPaneRpc.input.parse({ project: 'guess' })).toThrow();
+    expect(describePane('coder', { paneId: 'P', opened: true, readOnly: false })).toBe('coder: pane opened (P).\n');
+    expect(describePane('coder', { paneId: 'P', opened: false, readOnly: false })).toContain('brought to the front');
+    expect(describePane('coder', { paneId: 'P', opened: true, readOnly: true })).toContain('read only, nothing was restarted');
   });
 });

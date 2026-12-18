@@ -111,7 +111,7 @@ The **Today** column gives the names the code uses, and the older words that sto
 | **Remote member** | A member whose agent runs on another host (`host:` and `cwd:`). | |
 | **Session** | A provider's conversation: an opencode, Claude or Codex session. | Not a pane. |
 | **Plain session** | A session that is not a team's orchestrator. | |
-| **Pane** | The iTerm view of an opencode session, opened by the plugin through iterm-mcp. Only a view: a member may have none. Stored as `paneSessionId` (iterm-mcp's id). | Not a session. |
+| **Pane** | The iTerm view of an opencode session, opened through iterm-mcp when the user clicks the member in the sidebar (the plugin opens none on its own, except a spawned orchestrator's). A closed or retired member's pane shows its last session read only. Only a view: a member may have none. Stored as `paneSessionId` (iterm-mcp's id). | Not a session. |
 | **Worktree** | A member's own git checkout on a branch `feat/<label>`, made as a Paseo workspace. | |
 | **Checkout** | The record of where a member's worktree was (`{ path, branch, repo, workspaceId }`), kept after it retires so it can be resumed. | Not the worktree itself. |
 | **Workspace** | Only Paseo's object: a directory Paseo tracks, a worktree or not. | |
