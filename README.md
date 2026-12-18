@@ -92,6 +92,18 @@ A launchd job makes sure the Paseo daemon and the opencode server are up after a
 
 An orchestrator and its project can run like a daemon on this machine, for important watches (the PR reviews, a Slack workspace): it only watches and tells you, posts nothing outside without your yes, and nothing is deleted. A team is marked always-on in its record (`alwaysOn`: a daily budget, default $5, and a pause), and its charter keeps its members and asks before posting outside.
 
+**Opt-in.** Nothing here is on until you install it: a fresh install has no launchd job and no always-on timer in the plugin. The ready-made ones live in [`packages/plugin/aoo/`](packages/plugin/aoo) (`watchdog`, `pr-gate`, `pr-review`) and you can write your own:
+
+```sh
+agent-teams aoo available                                   # the definitions (built in and yours) and whether each is installed
+agent-teams aoo install pr-review --dry-run                 # the plan: what it would add and what is already there
+agent-teams aoo install pr-review --team <team> --set repos=owner/name   # shows the plan, asks, then installs it and what it needs
+agent-teams aoo uninstall pr-review                         # undoes exactly what install added; never a team, never a file you edited
+agent-teams aoo new my-watcher                              # your own definition in ~/.agent-teams/aoo/my-watcher/ (see packages/plugin/aoo/README.md)
+```
+
+An existing always-on setup (the launchd job installed by hand, a team with a `gate.json`) is recognised the first time and recorded as installed, with everything marked "already there": it keeps running and uninstall leaves it.
+
 ```sh
 agent-teams aoo enable <team> [--budget 3] [--budget-counts autonomous|all]   # mark an existing team (it needs an approved charter); the budget counts only autonomous turns by default
 agent-teams aoo list                         # the always-on teams, their state and budget

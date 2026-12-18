@@ -11,8 +11,14 @@ import { TeamStore } from '../team/store';
 import { clearTerminalAttached, Inbox, markTerminalAttached, type InboxEntry } from '../inbox';
 import { inboxFile } from './inbox';
 import { openOpencode } from './opencode';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { launchAgentsDir, plistPath } from '../autostart/plist';
+import { runAutostartCommand } from '../autostart/command';
+import { availableAoo, installAoo, type InstallContext, type Launchd, uninstallAoo } from './install';
+import { scaffoldAoo } from './scaffold';
 
-export const AOO_ACTIONS = ['list', 'status', 'pause', 'resume', 'enable', 'disable', 'attach'] as const;
+export const AOO_ACTIONS = ['list', 'status', 'pause', 'resume', 'enable', 'disable', 'attach', 'available', 'install', 'uninstall', 'new'] as const;
 export type AooAction = (typeof AOO_ACTIONS)[number];
 
 export interface AooResult {
@@ -33,6 +39,11 @@ export interface AooContext {
   inbox?: Inbox;
   /** Prints before the session opens (the inbox). Default: stdout. */
   print?: (text: string) => void;
+  /** install, uninstall: the CLI bundle (the launchd job runs it), the launchd job (default: `autostart install` and `uninstall`), the user's home, and the question to the user. */
+  bundle?: string;
+  launchd?: Launchd;
+  home?: string;
+  confirm?: (lines: string[]) => Promise<boolean>;
 }
 
 export interface AooArgs {
@@ -42,6 +53,11 @@ export interface AooArgs {
   budget?: number;
   /** enable: what the budget counts. */
   budgetCounts?: 'autonomous' | 'all';
+  /** install: the team a watcher is for, `--set key=value` settings, and the user's yes. */
+  team?: string;
+  set?: string[];
+  yes?: boolean;
+  dryRun?: boolean;
 }
 
 /**
@@ -116,6 +132,24 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
     if (args.json) return { code: 0, json: rows };
     if (!rows.length) return { code: 0, out: 'No always-on orchestrators. Mark a team with `agent-teams aoo enable <team>`.\n' };
     return { code: 0, out: rows.map(r => `${r.name}  ${r.state}  $${r.dailyBudget}/day  ${r.id}`).join('\n') + '\n' };
+  }
+
+  if (action === 'available' || action === 'install' || action === 'uninstall' || action === 'new') {
+    if (action === 'new') return scaffoldAoo(args.name, ctx.env);
+    const home = ctx.home ?? homedir();
+    const launchd: Launchd = ctx.launchd ?? {
+      present: () => existsSync(plistPath(launchAgentsDir(home))),
+      run: async verb => {
+        if (!ctx.bundle) return { ok: false, text: 'the CLI bundle is not known here' };
+        const r = await runAutostartCommand(verb, {}, { env: ctx.env, bundle: ctx.bundle, exec });
+        return { ok: r.code === 0, text: (r.err || r.out || '').trim() };
+      },
+    };
+    const install: InstallContext = { env: ctx.env, store, launchd, findTeam: name => findAooTeam(store, name, false), home, now, ...(ctx.confirm ? { confirm: ctx.confirm } : {}) };
+    if (action === 'available') return availableAoo(install);
+    if (!args.name) return { code: 2, err: `aoo ${action} <name>: see \`agent-teams aoo available\` for the names.\n` };
+    if (action === 'uninstall') return uninstallAoo({ name: args.name, yes: args.yes, dryRun: args.dryRun }, install);
+    return installAoo({ name: args.name, team: args.team, set: args.set, budget: args.budget, budgetCounts: args.budgetCounts, yes: args.yes, dryRun: args.dryRun }, install);
   }
 
   if (action === 'enable') {

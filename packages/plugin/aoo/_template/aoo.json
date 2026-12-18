@@ -1,0 +1,14 @@
+{
+  "name": "my-watcher",
+  "description": "What this always-on watcher keeps an eye on, in one sentence.",
+  "requires": ["watchdog"],
+  "settings": {
+    "topic": { "type": "string", "description": "what to watch (used in watch.json below)" }
+  },
+  "steps": [
+    { "type": "template", "file": "my-watcher-team.md" },
+    { "type": "always-on", "budget": 5 },
+    { "type": "team-file", "file": "watch.json", "json": { "topic": "{{topic}}" } }
+  ],
+  "next": "Next: from an opencode session run `agent-teams team start my-watcher-team`, approve the team, then `agent-teams aoo install my-watcher --team <the team's name> --set topic=...`."
+}
