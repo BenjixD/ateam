@@ -93,7 +93,7 @@ describe('the signals read from the log, the tasks and the inbox', () => {
   });
 
   test('readAooSignals: agents, tasks failed or stalled or moving, and only the asking inbox kinds', () => {
-    const root = mkdtempSync(join(tmpdir(), 'agent-teams-aoo-state-'));
+    const root = mkdtempSync(join(tmpdir(), 'agent-teams-aoo-cmd-'));
     try {
       const folder = (t: string) => join(root, t);
       const tasks = new TaskStore(folder);
@@ -130,7 +130,7 @@ describe('aoo list and status show the state (G7 C9), each one forced through th
   const status = async (extra: Partial<AooContext> = {}) => (await runAoo('status', { name: 'pr' }, ctx(extra))).out!;
 
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'agent-teams-aoo-state-cli-'));
+    root = mkdtempSync(join(tmpdir(), 'agent-teams-aoo-cmd-'));
     env = { AGENT_TEAMS_HOME: root };
     store = new TeamStore(join(root, 'teams'), undefined);
     inbox = new Inbox({ file: join(root, 'inbox.jsonl'), now: () => NOW });
