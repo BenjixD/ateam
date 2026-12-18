@@ -8,15 +8,32 @@
 //      unknown, and the agent's Paseo state decides (a session that opened before the record existed works fine).
 // A record can be stale: a binding lost after the last open (an opencode server restart) leaves the old record in place, so the dot can be
 // green until the watchdog's repair reopens the session and writes a new one. Not visible from here.
+//
+// What a probe costs: every `paseo` command is a new node process (about 0.14 s of CPU for `ls`, 0.25 s for `inspect`), and a machine has
+// a TUI per session. So the agents are read with ONE `paseo ls -a -g --json` for all of them, and the answer is kept in a file in the
+// agent-teams home that every TUI reuses while it is fresh (SHARED_TTL_MS): however many TUIs there are, the machine runs about one
+// `paseo ls` per 30 s. A TUI whose terminal gets the focus refreshes at once (FOCUS_TTL_MS).
+// Cheaper still, and first: the daemon keeps a record per agent in its home (`<home>/agents/<folder>/<agent id>.json`, with the last
+// status and `archivedAt`), and a pid file. While that daemon's pid is alive, the agent's own record is read with no process spawned at
+// all (readLocalAgent). Anything unexpected there (no pid file, no record, an unreadable one) falls through to the `ls` above.
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import type { TeamRef } from './locate';
 
 export const TOOLS_FILE = 'orchestrator-tools.json';
 export const TEAM_TOOL = 'task_send';
-export const PASEO_POLL_MS = 20_000;
+export const PASEO_POLL_MS = 30_000;
+/** How long a probe made by any TUI is reused: shorter than the poll, so a TUI polling every 30 s still sees an answer under 50 s old. */
+export const SHARED_TTL_MS = 20_000;
+/** A terminal that gets the focus refreshes unless the last probe is younger than this. */
+export const FOCUS_TTL_MS = 5_000;
+export const AGENTS_FILE = 'paseo-agents.json';
 const INSPECT_MS = 8_000;
+const LIST_MS = 10_000;
+const LOCK_STALE_MS = 15_000;
+const LOCK_WAIT_MS = 4_000;
 const ATTACH_MS = 150_000;
 
 export interface Ran {
@@ -68,8 +85,13 @@ export function judge(inspected: Ran, agentId: string, record: { agentId?: strin
   } catch {
     return { ok: false, label: 'unreachable', detail: 'paseo agent inspect gave no JSON' };
   }
-  if (info.Archived === true) return { ok: false, label: 'archived', detail: `the orchestrator ${agentId} is archived` };
-  const status = String(info.Status ?? 'unknown');
+  return judgeAgent({ status: String(info.Status ?? 'unknown'), archived: info.Archived === true }, agentId, record);
+}
+
+/** The state of an agent that exists: archived, not idle or running, or lacking the team tools is red. Pure. */
+function judgeAgent(entry: AgentEntry, agentId: string, record: { agentId?: string; tools?: string[] } | undefined): PaseoState {
+  if (entry.archived) return { ok: false, label: 'archived', detail: `the orchestrator ${agentId} is archived` };
+  const status = entry.status;
   if (status !== 'idle' && status !== 'running') return { ok: false, label: status, detail: `the orchestrator ${agentId} is ${status}` };
   if (record && record.agentId === agentId && Array.isArray(record.tools) && !record.tools.includes(TEAM_TOOL)) {
     return { ok: false, label: 'no tools', detail: `the session was opened without the team tools (${TOOLS_FILE} lacks ${TEAM_TOOL})` };
@@ -77,8 +99,184 @@ export function judge(inspected: Ran, agentId: string, record: { agentId?: strin
   return { ok: true, label: 'connected', detail: `bound to ${agentId}, ${status}${record?.agentId === agentId ? ', team tools present' : ''}` };
 }
 
-export async function probe(team: TeamRef, runIt: Run, paseo: string): Promise<PaseoState> {
+export interface AgentEntry {
+  status: string;
+  archived: boolean;
+}
+
+/** What one `paseo ls` said, as the TUIs share it. `error` is the failure itself, kept so a daemon that is down is not asked by every TUI. */
+export interface AgentsRead {
+  at: number;
+  agents?: Record<string, AgentEntry>;
+  error?: { label: string; detail: string };
+}
+
+/** The shared file of the agents, in the agent-teams home (the folder above the teams). */
+export const agentsFile = (teamsDir: string): string => path.join(path.dirname(teamsDir), AGENTS_FILE);
+
+export interface SharedProbe {
+  /** The Paseo home to read the agent's own record from (`~/.paseo`), with no spawn. Unset: not read. */
+  local?: string;
+  file: string;
+  /** Reuse a read at most this old (ms). */
+  ttlMs: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+export const paseoHome = (env: NodeJS.ProcessEnv = process.env): string => env.PASEO_HOME || path.join(os.homedir(), '.paseo');
+
+const recordFiles = new Map<string, string>();
+
+/** One agent as the daemon keeps it on disk, while that daemon runs. undefined: not known from here (ask `paseo`). */
+export function readLocalAgent(home: string, agentId: string): AgentEntry | undefined {
+  try {
+    const pid = Number(JSON.parse(fs.readFileSync(path.join(home, 'paseo.pid'), 'utf8')).pid);
+    if (!Number.isInteger(pid) || pid <= 0) return undefined;
+    process.kill(pid, 0);
+  } catch {
+    return undefined;
+  }
+  const dir = path.join(home, 'agents');
+  const find = (): string | undefined => {
+    try {
+      for (const folder of fs.readdirSync(dir)) {
+        const file = path.join(dir, folder, `${agentId}.json`);
+        if (fs.existsSync(file)) return file;
+      }
+    } catch {
+      /* no agents folder */
+    }
+    return undefined;
+  };
+  const key = `${dir}\0${agentId}`;
+  for (const file of [recordFiles.get(key), undefined]) {
+    const at = file ?? find();
+    if (!at) return undefined;
+    try {
+      const record = JSON.parse(fs.readFileSync(at, 'utf8')) as { id?: unknown; lastStatus?: unknown; archivedAt?: unknown };
+      if (record.id !== agentId || typeof record.lastStatus !== 'string') return undefined;
+      recordFiles.set(key, at);
+      return { status: record.lastStatus, archived: typeof record.archivedAt === 'string' && record.archivedAt.length > 0 };
+    } catch {
+      recordFiles.delete(key);
+    }
+  }
+  return undefined;
+}
+
+function readShared(file: string): AgentsRead | undefined {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return raw && typeof raw.at === 'number' && (raw.agents || raw.error) ? (raw as AgentsRead) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeShared(file: string, read: AgentsRead): void {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(read));
+    fs.renameSync(tmp, file);
+  } catch {
+    /* an unwritable file only means nothing is shared */
+  }
+}
+
+function takeLock(lock: string, now: number): boolean {
+  try {
+    fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+    return true;
+  } catch {
+    try {
+      if (now - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) { fs.rmSync(lock, { force: true }); fs.writeFileSync(lock, String(process.pid), { flag: 'wx' }); return true; }
+    } catch {
+      /* taken, or gone: not ours */
+    }
+    return false;
+  }
+}
+
+/** The agents of `ls -a -g --json`: id, status, archived. undefined when the output is not a list (an older paseo): the caller asks `inspect`. */
+export function parseAgentList(stdout: string): Record<string, AgentEntry> | undefined {
+  let list: unknown;
+  try {
+    list = JSON.parse(stdout);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(list)) return undefined;
+  const agents: Record<string, AgentEntry> = {};
+  for (const item of list as Array<{ id?: unknown; status?: unknown; archivedAt?: unknown }>) {
+    if (typeof item?.id === 'string') agents[item.id] = { status: String(item.status ?? 'unknown'), archived: item.archivedAt != null };
+  }
+  return agents;
+}
+
+/**
+ * The agents as Paseo has them: the shared file when it is fresh, else one `paseo ls -a -g --json` (one TUI at a time: the others wait for
+ * its answer in the file) written for the next. undefined: this paseo does not list the way parseAgentList reads.
+ */
+export async function readAgents(runIt: Run, paseo: string, shared: SharedProbe): Promise<AgentsRead | undefined> {
+  const now = shared.now ?? Date.now;
+  const sleep = shared.sleep ?? pause;
+  const fresh = (): AgentsRead | undefined => {
+    const read = readShared(shared.file);
+    return read && now() - read.at < shared.ttlMs && now() >= read.at - 1000 ? read : undefined;
+  };
+  const cached = fresh();
+  if (cached) return cached;
+  const lock = `${shared.file}.lock`;
+  let held = takeLock(lock, now());
+  for (let waited = 0; !held && waited < LOCK_WAIT_MS; waited += 250) {
+    await sleep(250);
+    const made = fresh();
+    if (made) return made;
+    held = takeLock(lock, now());
+  }
+  try {
+    const ran = await runIt(paseo, ['ls', '-a', '-g', '--json'], LIST_MS);
+    if (ran.error) return finish(shared.file, now, { label: 'unreachable', detail: `paseo did not answer: ${ran.error}` });
+    if (ran.code !== 0) return finish(shared.file, now, { label: 'unreachable', detail: firstLine(ran.stderr || ran.stdout) || `paseo exited ${ran.code}` });
+    const agents = parseAgentList(ran.stdout);
+    if (!agents) return undefined;
+    const read: AgentsRead = { at: now(), agents };
+    writeShared(shared.file, read);
+    return read;
+  } finally {
+    if (held) fs.rmSync(lock, { force: true });
+  }
+}
+
+function finish(file: string, now: () => number, error: { label: string; detail: string }): AgentsRead {
+  const read: AgentsRead = { at: now(), error };
+  writeShared(file, read);
+  return read;
+}
+
+/** The state of one agent from a read of the list. Pure. */
+export function judgeListed(read: AgentsRead, agentId: string, record: { agentId?: string; tools?: string[] } | undefined): PaseoState {
+  if (read.error) return { ok: false, ...read.error };
+  const entry = read.agents?.[agentId];
+  if (!entry) return { ok: false, label: 'not found', detail: `the orchestrator ${agentId} is not known to Paseo` };
+  return judgeAgent(entry, agentId, record);
+}
+
+/** One probe. With `shared` the agents come from the shared list (one `paseo ls` for all TUIs); without it, or when the list cannot be read, `paseo agent inspect <agent>`. */
+export async function probe(team: TeamRef, runIt: Run, paseo: string, shared?: SharedProbe): Promise<PaseoState> {
   if (!team.orchestratorAgentId) return { ok: false, label: 'not bound', detail: 'team.json names no Paseo agent for this session' };
+  if (shared?.local && shared.ttlMs > 0) {
+    const entry = readLocalAgent(shared.local, team.orchestratorAgentId);
+    if (entry) return judgeAgent(entry, team.orchestratorAgentId, readToolsRecord(team.folder));
+  }
+  if (shared) {
+    const read = await readAgents(runIt, paseo, shared);
+    if (read) return judgeListed(read, team.orchestratorAgentId, readToolsRecord(team.folder));
+  }
   const inspected = await runIt(paseo, ['agent', 'inspect', team.orchestratorAgentId, '--json'], INSPECT_MS);
   return judge(inspected, team.orchestratorAgentId, readToolsRecord(team.folder));
 }
@@ -132,6 +330,10 @@ export function reconnectMessage(state: PaseoState | undefined, sessionID: strin
 
 export interface MonitorOptions {
   run?: Run;
+  /** The file the TUIs share their `paseo ls` in (`agentsFile`). Unset: no sharing, one `paseo agent inspect` per probe. */
+  sharedFile?: string;
+  /** The Paseo home whose agent records are read with no spawn (`paseoHome()`); with `sharedFile`. */
+  localHome?: string;
   paseo?: string;
   cli?: string;
   intervalMs?: number;
@@ -139,11 +341,13 @@ export interface MonitorOptions {
   background?: boolean;
 }
 
-/** One probe per watched session every 20 s, the reconnect, and what the sidebar needs to draw them. No Solid and no JSX. */
+/** One probe per watched session every 30 s (the list shared with the other TUIs), the reconnect, and what the sidebar needs to draw them. No Solid and no JSX. */
 export class PaseoMonitor {
   private readonly runIt: Run;
   private readonly paseo: string;
   private readonly cli: string;
+  private readonly sharedFile?: string;
+  private readonly localHome?: string;
   private readonly states = new Map<string, { state?: PaseoState; busy?: string; last?: Reconnect }>();
   private readonly teams = new Map<string, { team: TeamRef; refs: number }>();
   private readonly listeners = new Set<() => void>();
@@ -153,6 +357,8 @@ export class PaseoMonitor {
     this.runIt = options.run ?? run;
     this.paseo = options.paseo ?? 'paseo';
     this.cli = options.cli ?? 'agent-teams';
+    this.sharedFile = options.sharedFile;
+    this.localHome = options.localHome;
   }
 
   onChange(listener: () => void): () => void {
@@ -185,14 +391,25 @@ export class PaseoMonitor {
     };
   }
 
-  async check(sessionID: string): Promise<PaseoState | undefined> {
+  /** Probes one watched session. `ttlMs` is how old a probe another TUI made may be and still do (0: ask Paseo now, as after a reconnect). */
+  async check(sessionID: string, ttlMs: number = SHARED_TTL_MS): Promise<PaseoState | undefined> {
     const entry = this.teams.get(sessionID);
     if (!entry) return undefined;
-    const state = await probe(entry.team, this.runIt, this.paseo);
+    let state: PaseoState;
+    try {
+      state = await probe(entry.team, this.runIt, this.paseo, this.sharedFile ? { file: this.sharedFile, ttlMs, ...(this.localHome ? { local: this.localHome } : {}) } : undefined);
+    } catch (error) {
+      state = { ok: false, label: 'unreachable', detail: (error as Error).message };
+    }
     const current = this.states.get(sessionID) ?? {};
     this.states.set(sessionID, { ...current, state });
     this.emit();
     return state;
+  }
+
+  /** The terminal got the focus: every watched session is probed again, unless the last probe is a few seconds old. */
+  refreshNow(): void {
+    for (const id of this.teams.keys()) void this.check(id, FOCUS_TTL_MS);
   }
 
   /** The reconnect: nothing runs unless `confirmStart` says yes; `confirmRecover` is asked only when `team attach` asks for `--recover`. */
@@ -208,7 +425,7 @@ export class PaseoMonitor {
       result = { ok: false, text: (error as Error).message, recovered: false };
     }
     set({ last: result });
-    await this.check(sessionID);
+    await this.check(sessionID, 0);
     return result;
   }
 }
