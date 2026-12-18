@@ -101,6 +101,22 @@ describe('what counts as a dead or silent member', () => {
     expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
   });
 
+  test('C9: a member whose iTerm pane the user closed is not dead: its agent runs on, nothing is reloaded, replaced, archived or opened', async () => {
+    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.paneSessionId = 'CLOSED-PANE'; });
+    await sendTask();
+    for (const status of ['running', 'idle'] as const) {
+      coder().status = status;
+      offset = status === 'running' ? 60 * 60_000 : 0;
+      expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+    }
+    coder().status = 'running';
+    expect(await health.revive(h.paseo.api, h.team(), 'coder')).toBeUndefined();
+    expect(launches).toEqual([]);
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(paneOpens).toEqual([]);
+    expect(paneCloses).toEqual([]);
+  });
+
   test('a lookup that fails for another reason is no verdict, and a deleted agent is dead', async () => {
     const ref = h.paseo.api.agents.ref;
     h.paseo.api.agents.ref = (() => { throw new Error('socket closed'); }) as never;
