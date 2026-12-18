@@ -6,7 +6,7 @@ import { ORCHESTRATOR_LABEL, safeMessage } from '../shared';
 import type { TeamStore } from '../team/store';
 import { realish } from './dirs';
 import { teamIdForSession } from './ids';
-import { importSessionHere } from './import';
+import { importSessionHere, ownsImport } from './import';
 import { explainImportError, writeTeam } from './adopt';
 import { ADOPT_PROVIDER, type AdoptPaseo } from './paseo';
 import type { SessionReader } from './session';
@@ -59,6 +59,12 @@ export async function rehomeTeam(deps: RehomeDeps, input: RehomeInput): Promise<
     const serverId = await paseo.serverId();
     await paseo.ensureProvider();
 
+    // Checked under the team's lock, in the same step as the write: the team is still the one rehome started from.
+    const sameOrchestrator = (current: AdoptedTeam | undefined) => {
+      const now = current?.orchestrator;
+      if (!now || now.agentId !== previous.agentId || now.sessionId !== previous.sessionId || current?.endedAt) throw new Error(`team ${team.id} changed while the new session was being set up (its orchestrator is no longer the one rehome started from): nothing was written and the old orchestrator was left as it is. Run \`agent-teams team rehome\` again.`);
+    };
+
     const old = await paseo.get(previous.agentId);
     if (old && !old.archived && BUSY.has(old.status)) throw new Error(`the old orchestrator (agent ${old.id}, session ${previous.sessionId}) is running a turn: it was left as it is. Try again when it is idle, or open it: \`cd ${old.cwd} && opencode -s ${previous.sessionId}\`.`);
 
@@ -71,7 +77,7 @@ export async function rehomeTeam(deps: RehomeDeps, input: RehomeInput): Promise<
     let agent = found && !found.archived ? found : undefined;
     if (!agent) {
       try {
-        agent = await importSessionHere(paseo, { sessionId, cwd: session.directory, labels: { [LABEL_TEAM]: team.id, 'agent-teams.role': ORCHESTRATOR_LABEL } });
+        agent = await importSessionHere(paseo, { sessionId, cwd: session.directory, labels: { [LABEL_TEAM]: team.id, 'agent-teams.role': ORCHESTRATOR_LABEL } }, ownsImport(store, sessionId));
       } catch (error) {
         throw explainImportError(error as Error, sessionId, session.directory);
       }
@@ -81,16 +87,31 @@ export async function rehomeTeam(deps: RehomeDeps, input: RehomeInput): Promise<
     const boundarySeq = await paseo.timelineSeq(agent.id);
     await paseo.setMetadata(agent.id, adoptMetadata(team.id));
     if (agent.workspaceId) await paseo.setWorkspaceMetadata(agent.workspaceId, { team: { id: team.id } });
+    // The import took a while: the team may have moved on, and the old orchestrator may be in use again. Nothing is written if so.
+    if (old && !old.archived && old.id !== agent.id) {
+      const now = await paseo.get(old.id);
+      if (now && !now.archived && BUSY.has(now.status)) throw new Error(`the old orchestrator (agent ${now.id}, session ${previous.sessionId}) started a turn while the new session was being set up: it was left as it is and team.json was not changed. Try again when it is idle.`);
+    }
     const request = readRequest(store, team.id) ?? { sessionId, directory: team.directory, name: team.name, createdAt: team.createdAt };
-    const adopted: AdoptedTeam = writeTeam(deps, { teamId: team.id, request: { ...request, sessionId, directory: team.directory }, agent, serverId, boundarySeq, previous: team });
+    const adopted: AdoptedTeam = writeTeam(deps, { teamId: team.id, request: { ...request, sessionId, directory: team.directory }, agent, serverId, boundarySeq, previous: team, guard: sameOrchestrator });
     if (readRequest(store, team.id)) writeRequest(store, team.id, { ...request, sessionId, directory: team.directory });
 
     const warnings: string[] = [];
     let archived = false;
     if (old && !old.archived && old.id !== agent.id) {
       try {
-        await paseo.archive(old.id);
-        archived = true;
+        // Right before the archive, not only at the start: the old session may have been reopened since. The team has to name the new
+        // agent still (it is what makes the old one a leftover), and the old agent must not be in use.
+        const named = teamOf(store, team.id)?.orchestrator;
+        const live = await paseo.get(old.id);
+        if (named?.agentId !== agent.id || named.sessionId !== sessionId) {
+          warnings.push(`the old orchestrator (agent ${old.id}) was not archived: team.json no longer names the new session, so it may be the orchestrator again.`);
+        } else if (live && !live.archived && BUSY.has(live.status)) {
+          warnings.push(`the old orchestrator (agent ${old.id}) was not archived: it is running a turn again. The team already names the new session; archive it when it is idle: \`paseo archive ${old.id}\`.`);
+        } else {
+          await paseo.archive(old.id);
+          archived = true;
+        }
       } catch (error) {
         warnings.push(`the old orchestrator (agent ${old.id}) could not be archived (${safeMessage(error)}); the team already names the new session. Archive it yourself: \`paseo archive ${old.id}\`.`);
       }

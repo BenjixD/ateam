@@ -10,7 +10,7 @@ import { adoptTeam, explainImportError } from '../../server/adopt/adopt';
 import { attachTeam } from '../../server/adopt/attach';
 import { attachInput, describeAttach, describeRehome } from '../../server/adopt/command';
 import { teamIdForSession } from '../../server/adopt/ids';
-import { importSessionHere } from '../../server/adopt/import';
+import { importSessionHere, ownsImport } from '../../server/adopt/import';
 import { ADOPT_PROVIDER } from '../../server/adopt/paseo';
 import { rehomeTeam } from '../../server/adopt/rehome';
 import { teamOf } from '../../server/adopt/state';
@@ -64,6 +64,14 @@ async function adoptNew(paseo: FlowPaseo) {
   sessions[NEW] = projectDir(NEW_ID, env);
   await adoptTeam(deps(paseo), { sessionId: NEW, env });
   helpers.length = 0;
+}
+
+
+/** team.json for team `teamId` that names `agentId` as the orchestrator of `sessionId`: what proves an import is ours. */
+function ownedBy(store: TeamStore, agentId: string, sessionId: string, teamId: string, options: { roster?: boolean } = {}) {
+  store.save({ id: teamId, name: 'n', workspaceId: 'w', directory: '/a', serverId: 'srv_1', createdAt: 'x',
+    members: options.roster === false ? [] : [{ label: 'orchestrator', serverId: 'srv_1', agentId, provider: 'opencode', addedAt: 'x' }],
+    orchestrator: { sessionId, agentId, serverId: 'srv_1', adoptedAt: 'x' } } as never);
 }
 
 describe('attach says what it checked', () => {
@@ -127,7 +135,7 @@ describe('an archived import does not block the session in another folder', () =
     expect(archived.archived).toBe(true);
     const elsewhere = join(root, 'b042-folder');
     await expect(paseo.importSession({ sessionId: NEW, cwd: elsewhere, labels: {} })).rejects.toThrow(/cwd does not match/);
-    const imported = await importSessionHere(paseo, { sessionId: NEW, cwd: elsewhere, labels: { 'agent-teams.team': 'x' } });
+    const imported = await importSessionHere(paseo, { sessionId: NEW, cwd: elsewhere, labels: { 'agent-teams.team': 'x' } }, ownsImport(store, NEW));
     expect(imported).toMatchObject({ archived: false, cwd: elsewhere });
     expect(paseo.calls).toContain(`delete ${archived.id}`);
     expect([...paseo.agents.values()].filter(a => a.sessionId === NEW)).toHaveLength(1);
@@ -137,11 +145,11 @@ describe('an archived import does not block the session in another folder', () =
     const paseo = new FlowPaseo('srv_1', [
       { id: 'ag_x', provider: 'claude', cwd: '/a', workspaceId: 'w', status: 'closed', archived: true, sessionId: NEW, labels: { 'agent-teams.team': 't' }, metadata: {} },
     ]);
-    await expect(importSessionHere(paseo, { sessionId: NEW, cwd: '/b', labels: {} })).rejects.toThrow(/cwd does not match/);
+    await expect(importSessionHere(paseo, { sessionId: NEW, cwd: '/b', labels: {} }, ownsImport(store, NEW))).rejects.toThrow(/cwd does not match/);
     const plain = new FlowPaseo('srv_1', [
       { id: 'ag_y', provider: ADOPT_PROVIDER, cwd: '/a', workspaceId: 'w', status: 'closed', archived: true, sessionId: NEW, labels: {}, metadata: {} },
     ]);
-    await expect(importSessionHere(plain, { sessionId: NEW, cwd: '/b', labels: {} })).rejects.toThrow(/cwd does not match/);
+    await expect(importSessionHere(plain, { sessionId: NEW, cwd: '/b', labels: {} }, ownsImport(store, NEW))).rejects.toThrow(/cwd does not match/);
     expect(paseo.calls.some(c => c.startsWith('delete'))).toBe(false);
     expect(plain.calls.some(c => c.startsWith('delete'))).toBe(false);
   });
@@ -150,8 +158,29 @@ describe('an archived import does not block the session in another folder', () =
     const paseo = new FlowPaseo('srv_1', [
       { id: 'ag_z', provider: ADOPT_PROVIDER, cwd: '/a', workspaceId: 'w', status: 'closed', archived: true, sessionId: NEW, labels: { 'agent-teams.team': 't' }, metadata: {} },
     ]);
+    ownedBy(store, 'ag_z', NEW, 't');
     paseo.deleteAgent = async () => { throw new Error('refused'); };
-    await expect(importSessionHere(paseo, { sessionId: NEW, cwd: '/b', labels: {} })).rejects.toThrow(/paseo delete ag_z/);
+    await expect(importSessionHere(paseo, { sessionId: NEW, cwd: '/b', labels: {} }, ownsImport(store, NEW))).rejects.toThrow(/paseo delete ag_z/);
+  });
+
+  test('a label is not proof: an archived adopt-provider record with a team label is deleted only when team.json names that agent and session', async () => {
+    const record = (id: string, labels: Record<string, string>) => ({ id, provider: ADOPT_PROVIDER, cwd: '/a', workspaceId: 'w', status: 'closed', archived: true, sessionId: NEW, labels, metadata: {} });
+    const tryImport = async (agents: ReturnType<typeof record>[], setup?: () => void) => {
+      store = new TeamStore(join(root, `h${Math.random()}`, 'teams'));
+      setup?.();
+      const paseo = new FlowPaseo('srv_1', agents);
+      await expect(importSessionHere(paseo, { sessionId: NEW, cwd: '/b', labels: {} }, ownsImport(store, NEW))).rejects.toThrow(/cwd does not match/);
+      return paseo.calls.filter(c => c.startsWith('delete'));
+    };
+    // no team.json at all: anyone can set a label
+    expect(await tryImport([record('ag_a', { 'agent-teams.team': 'anything' })])).toEqual([]);
+    // a team that names another agent, or another session, or whose id is not the label, or whose roster lacks the agent
+    expect(await tryImport([record('ag_a', { 'agent-teams.team': 't' })], () => ownedBy(store, 'ag_other', NEW, 't'))).toEqual([]);
+    expect(await tryImport([record('ag_a', { 'agent-teams.team': 't' })], () => ownedBy(store, 'ag_a', 'ses_other', 't'))).toEqual([]);
+    expect(await tryImport([record('ag_a', { 'agent-teams.team': 'zzz' })], () => ownedBy(store, 'ag_a', NEW, 't'))).toEqual([]);
+    expect(await tryImport([record('ag_a', { 'agent-teams.team': 't' })], () => ownedBy(store, 'ag_a', NEW, 't', { roster: false }))).toEqual([]);
+    // the same record, persisted as the team's orchestrator: deleted
+    expect(await tryImport([record('ag_a', { 'agent-teams.team': 't' })], () => ownedBy(store, 'ag_a', NEW, 't')).catch(() => 'imported')).toBe('imported');
   });
 
   test('the raw folder error is explained, with the folder the session is in and the command to open it', () => {
@@ -255,6 +284,51 @@ describe('rehome moves the existing team onto a new session', () => {
     const outcome = await rehomeTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW });
     expect(outcome.status === 'rehomed' && outcome.warnings.join()).toContain(`paseo archive ${oldAgent}`);
     expect(teamOf(store, OLD_ID)!.orchestrator!.sessionId).toBe(NEW);
+  });
+
+  test('the old orchestrator starts a turn while the new session is being set up: nothing is written, nothing archived', async () => {
+    const paseo = new FlowPaseo();
+    const dir = await adoptOld(paseo);
+    sessions[NEW] = dir;
+    const oldAgent = teamOf(store, OLD_ID)!.orchestrator!.agentId;
+    const before = readFileSync(join(store.folder(OLD_ID), 'team.json'), 'utf8');
+    const setMetadata = paseo.setMetadata.bind(paseo);
+    paseo.setMetadata = async (id, patch) => { await setMetadata(id, patch); paseo.agents.get(oldAgent)!.status = 'running'; };
+    await expect(rehomeTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW })).rejects.toThrow(/started a turn while the new session was being set up/);
+    expect(paseo.calls.some(c => c.startsWith('archive'))).toBe(false);
+    expect(readFileSync(join(store.folder(OLD_ID), 'team.json'), 'utf8')).toBe(before);
+    expect(paseo.agents.get(oldAgent)).toMatchObject({ archived: false, status: 'running' });
+    expect(helpers).toEqual([]);
+  });
+
+  test('the old orchestrator starts a turn after team.json names the new session: it is not archived, and the warning says how', async () => {
+    const paseo = new FlowPaseo();
+    const dir = await adoptOld(paseo);
+    sessions[NEW] = dir;
+    const oldAgent = teamOf(store, OLD_ID)!.orchestrator!.agentId;
+    const get = paseo.get.bind(paseo);
+    paseo.get = async id => {
+      if (id === oldAgent && teamOf(store, OLD_ID)!.orchestrator!.sessionId === NEW) paseo.agents.get(oldAgent)!.status = 'running';
+      return get(id);
+    };
+    const outcome = await rehomeTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW });
+    expect(paseo.calls.some(c => c === `archive ${oldAgent}`)).toBe(false);
+    expect(paseo.agents.get(oldAgent)).toMatchObject({ archived: false });
+    expect(outcome.status === 'rehomed' && outcome.previous.archived).toBe(false);
+    expect(outcome.status === 'rehomed' && outcome.warnings.join()).toMatch(/running a turn again.*paseo archive/);
+  });
+
+  test('the team changes under rehome (another command rehomed or ended it): the write is refused under the lock and nothing is archived', async () => {
+    const paseo = new FlowPaseo();
+    const dir = await adoptOld(paseo);
+    sessions[NEW] = dir;
+    const oldAgent = teamOf(store, OLD_ID)!.orchestrator!.agentId;
+    const setMetadata = paseo.setMetadata.bind(paseo);
+    paseo.setMetadata = async (id, patch) => { await setMetadata(id, patch); store.update(OLD_ID, t => { t.orchestrator!.agentId = 'ag_elsewhere'; t.orchestrator!.sessionId = 'ses_elsewhere'; }); };
+    await expect(rehomeTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW })).rejects.toThrow(/changed while the new session was being set up/);
+    expect(teamOf(store, OLD_ID)!.orchestrator).toMatchObject({ agentId: 'ag_elsewhere', sessionId: 'ses_elsewhere' });
+    expect(paseo.calls.some(c => c.startsWith('archive'))).toBe(false);
+    expect(paseo.agents.get(oldAgent)!.archived).toBe(false);
   });
 
   test('a failure before team.json changes leaves the team on its old orchestrator', async () => {

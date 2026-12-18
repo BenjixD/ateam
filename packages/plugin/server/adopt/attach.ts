@@ -6,7 +6,7 @@ import { safeMessage } from '../shared/redact';
 import { teamIdForSession } from './ids';
 import { waitIdle } from './activate';
 import { explainImportError } from './adopt';
-import { importSessionHere } from './import';
+import { importSessionHere, ownsImport } from './import';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from './paseo';
 import type { SessionReader } from './session';
@@ -88,7 +88,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
       if (from && from.provider !== ADOPT_PROVIDER) throw new Error(`the archived Paseo agent of session ${sessionId} runs on ${from.provider}: it cannot be restored as ${ADOPT_PROVIDER}.`);
       let restored: AgentInfo;
       try {
-        restored = await importSessionHere(paseo, { sessionId, cwd: session.directory, labels: adoptLabels(team.id) });
+        restored = await importSessionHere(paseo, { sessionId, cwd: session.directory, labels: adoptLabels(team.id) }, ownsImport(store, sessionId));
       } catch (error) {
         throw explainImportError(error as Error, sessionId, session.directory);
       }
@@ -108,6 +108,9 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
       built.value = undefined;
       const reload = `reload failed (${safeMessage(reloadError)})`;
       try {
+        // Asked again right before the archive: only an agent with nothing running in it is archived, and it may have started since the check.
+        const now = await paseo.get(old.id);
+        if (now && !now.archived && now.status !== 'closed' && now.status !== 'error') throw new Error(`it is ${now.status} now, so it was left alone`);
         await paseo.archive(old.id);
       } catch (archiveError) {
         throw new Error(`the orchestrator ${old.id} is ${old.status} and could not be reopened: ${reload}; it could not be archived either (${safeMessage(archiveError)}). Nothing was changed.`);
@@ -126,7 +129,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
         let why = '';
         if (!back) {
           try {
-            const again = await importSessionHere(paseo, { sessionId, cwd: session.directory, labels: adoptLabels(team.id) });
+            const again = await importSessionHere(paseo, { sessionId, cwd: session.directory, labels: adoptLabels(team.id) }, ownsImport(store, sessionId));
             if (again.id === old.id) back = true;
             else { await archiveStray(again.id); why = `Paseo imported the session as another agent (${again.id}) instead of restoring ${old.id}`; }
           } catch (error) {
