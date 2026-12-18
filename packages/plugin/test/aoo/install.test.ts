@@ -10,6 +10,7 @@ import { readRegistry, registryFile } from '../../server/aoo/registry';
 import { AooRuntime } from '../../server/aoo/runtime';
 import { signalAoo, watchAoo } from '../../server/aoo/signal';
 import type { Launchd } from '../../server/aoo/install';
+import { parseTemplate } from '../../server/teams/format';
 import type { Team } from '../../server/model/types';
 import { TeamStore } from '../../server/team/store';
 
@@ -125,6 +126,20 @@ describe('install', () => {
     expect(gateOn({ env, store, home })).toBe(true);
     expect((await run('install', watcherArgs)).out).toContain('already installed');
     expect(launchdCalls).toEqual(['install']);
+  });
+
+  test('the pr-review reviewers pull the PR and review the code: no test suites, builds or installs; and what is installed is that definition', async () => {
+    const source = readFileSync(join(builtinDefinitionsDir(env)!, 'pr-review', 'pr-review-team.md'), 'utf8');
+    const parsed = parseTemplate(source);
+    expect(parsed.errors).toEqual([]);
+    const reviewer = parsed.template!.members.find(member => member.label === 'reviewer')!;
+    for (const text of [parsed.template!.rules, reviewer.context]) expect(text).toMatch(/no test suites, builds\s+or package installs|Run no test suites, builds or package installs/);
+    expect(reviewer.context).toContain('`gh pr view`');
+    expect(reviewer.context).toContain('`gh pr diff`');
+    expect(reviewer.context).toMatch(/read-only checkout/);
+    expect(reviewer.context).toMatch(/`go test`.*`npm`\/`yarn`\/`pnpm`.*`vitest`/);
+    await run('install', watcherArgs);
+    expect(readFileSync(join(root, 'cfg', 'agent-teams', 'templates', 'pr-review-team.md'), 'utf8')).toBe(source);
   });
 
   test('without a team the steps that need one wait, and a later install with --team finishes them', async () => {
