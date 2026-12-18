@@ -175,7 +175,7 @@ function plan(def: Definition, entry: Installed | undefined, args: InstallArgs, 
           break;
         }
         out.push({
-          ...base, action: 'add', text: `template: copy ${step.file} to ${tilde(to)} (\`team start ${step.file.replace(/\.md$/, '')}\` finds it)`,
+          ...base, action: 'add', text: `template: copy ${step.file} to ${tilde(to)} (\`team start ${step.file.replace(/\.md$/, '')} --spawn\` finds it)`,
           run: async () => {
             mkdirSync(templatesDir(ctx.env), { recursive: true });
             writeFileSync(to, text, { flag: 'wx' });

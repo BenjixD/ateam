@@ -2,6 +2,7 @@
 // The plugin's hooks do the rest: they move the orchestrator onto the team provider (no Paseo agent tools), record the team. No pane opens: the user asks for one with `agent-teams team pane <team> orchestrator`.
 import type { PaseoApi } from '@getpaseo/client';
 import { ORCHESTRATOR_LABEL } from '../shared';
+import { findTemplate, templatesDir } from '../teams/templates';
 import { teamMetaValue } from './meta';
 import { agentName, orchestratorSummary } from './names';
 
@@ -27,8 +28,10 @@ export interface StartTeamInput {
   unattended?: boolean;
   /** Default `opencode`, the provider with a pane; `claude` and `codex` start a pane-less orchestrator. */
   provider?: OrchestratorProvider;
-  /** Absent: for opencode `anthropic/claude-opus-5-5`, else the provider's own default. */
+  /** Absent: for opencode the template's `orchestrator-model`, else `anthropic/claude-opus-5-5`; for other providers their own default. */
   model?: string;
+  /** Where `template` is looked up for its `orchestrator-model`. Default: the user's templates folder, then the built-in ones. */
+  templatesDir?: string;
   /** Absent: for opencode `orchestrator`. */
   mode?: string;
   /** Absent: for opencode `medium`. */
@@ -54,10 +57,20 @@ export function firstPrompt(template: string | undefined, task?: string): string
   return [request ? `The user's request, passed on by the session that started this team:\n\n${request}` : undefined, propose].filter(Boolean).join('\n\n');
 }
 
+/** The `orchestrator-model` of the template named `name`; none when it has none or cannot be read (the orchestrator will say so). */
+function templateOrchestratorModel(name: string | undefined, dir: string | undefined): string | undefined {
+  if (!name) return undefined;
+  try {
+    return findTemplate(name, dir ?? templatesDir()).template.orchestratorModel;
+  } catch {
+    return undefined;
+  }
+}
+
 export function orchestratorConfig(input: StartTeamInput) {
   const provider = input.provider ?? 'opencode';
   const defaults = provider === 'opencode' ? OPENCODE_ORCHESTRATOR : undefined;
-  const model = input.model ?? defaults?.model;
+  const model = input.model ?? (provider === 'opencode' ? templateOrchestratorModel(input.template, input.templatesDir) : undefined) ?? defaults?.model;
   const mode = input.mode ?? defaults?.mode;
   const thinking = input.thinking ?? defaults?.thinking;
   return {

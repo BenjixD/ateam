@@ -43,6 +43,8 @@ export interface Template {
   externalRead: string[];
   /** The repository the members' worktrees are made from (a member's own `repo` overrides it). */
   repo?: string;
+  /** The model `team start --spawn <template>` starts the orchestrator on when `--model` is not given (opencode only). Absent: the launcher's default. */
+  orchestratorModel?: string;
   /** Where the communicator may post; none: it only drafts. */
   destinations: Destinations;
   /** The text before the first member. */
@@ -107,7 +109,7 @@ export function parseTemplate(source: string): ParseResult {
     if (lines[i].trim()) fail(i + 1, `front matter lines are "key: value", not "${lines[i].trim()}"`);
   }
 
-  const known = new Set(['format', 'name', 'description', 'approval', 'model', 'retire', 'external', 'external-tools', 'external-read', 'repo']);
+  const known = new Set(['format', 'name', 'description', 'approval', 'model', 'retire', 'external', 'external-tools', 'external-read', 'repo', 'orchestrator-model']);
   for (const [key, field] of front.fields) if (!known.has(key) && !isDestinationKey(key)) warnings.push(`line ${field.line}: unknown key "${key}" ignored`);
   const get = (key: string) => front.fields.get(key);
   const pick = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
@@ -287,6 +289,7 @@ export function parseTemplate(source: string): ParseResult {
       externalTools: get('external-tools') ? list(get('external-tools')!.value) : [...DEFAULT_EXTERNAL_TOOLS],
       externalRead: list(get('external-read')?.value),
       ...(teamRepo ? { repo: teamRepo } : {}),
+      ...(get('orchestrator-model')?.value ? { orchestratorModel: get('orchestrator-model')!.value } : {}),
       destinations,
       rules,
       members,
