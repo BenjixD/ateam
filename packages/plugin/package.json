@@ -16,6 +16,7 @@
     "agents/",
     "shared/",
     "templates/",
+    "aoo/",
     "dist/"
   ],
   "scripts": {

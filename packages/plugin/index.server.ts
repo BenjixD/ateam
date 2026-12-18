@@ -22,6 +22,9 @@ import { readTeamMeta } from './server/team/meta';
 import { type Deliver, queueDelivery, TaskService, TaskStore } from './server/tasks';
 import { runGates } from './server/gate/prGate';
 import { repairAfterLoad, REPAIR_AFTER_LOAD_MS } from './server/reload/repair';
+import { aooActive, gateOn } from './server/aoo/legacy';
+import { AooRuntime } from './server/aoo/runtime';
+import { watchAoo } from './server/aoo/signal';
 import { BudgetGuard, RoutedNoticeBox, Teller, tellUserTool } from './server/inbox';
 import { WakeState } from './server/tasks/WakeState';
 import { CursorStore } from './server/tasks/CursorStore';
@@ -58,6 +61,7 @@ export default function contribute(server: PluginServerContext) {
   const notices = new RoutedNoticeBox(id => store.folder(id), { teller, team: id => store.get(id), folder: id => store.folder(id), log });
   let retirer: Retirer;
   let health: Health;
+  let aooEnsure: () => void = () => {};
   let state: TeamState;
   const notes = new TeamNotes(id => store.folder(id));
   const hosts = new RemoteHosts();
@@ -67,7 +71,7 @@ export default function contribute(server: PluginServerContext) {
   const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, wake: { mode: async () => (await read()).wakeOrchestrator, notify: async ({ agentId, title, body, key }) => { await server.notifications.send({ title, body, key, open: { type: 'agent', agentId } }); } }, wakeState: new WakeState(id => store.folder(id)), cursors: new CursorStore(id => store.folder(id)), log, originOf: async (agentId): Promise<TaskOrigin | undefined> => metrics.originOf(agentId), onSent: event => { nameForTask(namer, event); health.taskSent(event.paseo, event.team.id); state.touch(event.paseo, event.team.id); }, onUnreachable: ({ paseo, team, from, to, taskId, reason }) => { void health.unreachable(paseo, team.id, to, { from, taskId, reason }); }, onCompleted: ({ team, label, message }) => { retirer.noteCompleted(team, label, message); state.touch(undefined, team.id); } });
   const metrics = new Metrics({ store, tasks, identity, tokens: opencodeTokens(), rates: ratesFromFile(), log });
   state = new TeamState({ store, tasks, notes, metrics, notices, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
-  const touched = (paseo: Parameters<TeamState['touch']>[0], agent: { id?: string; metadata?: unknown }) => { const meta = readTeamMeta(agent.metadata as never); if (meta) state.touch(paseo, store.idOf(meta.teamId)); if (agent.id) plugin.onTeamHook({ id: agent.id, metadata: agent.metadata }); };
+  const touched = (paseo: Parameters<TeamState['touch']>[0], agent: { id?: string; metadata?: unknown }) => { aooEnsure(); const meta = readTeamMeta(agent.metadata as never); if (meta) state.touch(paseo, store.idOf(meta.teamId)); if (agent.id) plugin.onTeamHook({ id: agent.id, metadata: agent.metadata }); };
   const permissions = new PermissionPolicy({ store, identity, notices, log });
   const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
   const watcher = new RemoteWatcher({ store, tasks, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log });
@@ -145,32 +149,32 @@ export default function contribute(server: PluginServerContext) {
     touched(paseo, agent);
   });
 
-  // The daily budget of the always-on teams: checked while this daemon runs, so a day's pause ends by itself.
+  // The always-on support is idle until something always-on exists (a definition installed with `agent-teams aoo install`, or a team marked
+  // with `aoo enable`): then the daily budget guard and, once the PR gate is installed, the gate run on a timer; with none there is no timer.
   const budget = new BudgetGuard({ teller, store, log });
-  const checkBudgets = () => safely('budget guard', () => budget.run());
-  const first = setTimeout(checkBudgets, BUDGET_FIRST_CHECK_MS);
-  const every = setInterval(checkBudgets, BUDGET_CHECK_MS);
-  first.unref();
-  every.unref();
-
-  // The PR gate of an always-on team that opted in (a `gate.json` in its folder): no model turn, it tells the inbox only when a PR changed.
-  const checkGates = () => safely('pr gate', () => runGates({ store, teller, log }));
-  const gateFirst = setTimeout(checkGates, GATE_FIRST_MS);
-  const gateEvery = setInterval(checkGates, GATE_EVERY_MS);
-  gateFirst.unref();
-  gateEvery.unref();
+  const always = { store };
+  const aoo = new AooRuntime({
+    active: () => aooActive(always),
+    jobs: [
+      { name: 'budget guard', firstMs: BUDGET_FIRST_CHECK_MS, everyMs: BUDGET_CHECK_MS, run: () => budget.run() },
+      { name: 'pr gate', firstMs: GATE_FIRST_MS, everyMs: GATE_EVERY_MS, run: async () => { if (gateOn(always)) await runGates({ store, teller, log }); } },
+    ],
+    onError: (name, error) => log(`${name} failed: ${(error as Error).stack ?? error}`),
+  });
+  aooEnsure = () => aoo.ensure();
+  aoo.ensure(true);
+  // `agent-teams aoo install|uninstall|enable|disable` run in a terminal, not in this plugin: they leave a signal the plugin is woken by.
+  const unwatchAoo = watchAoo(() => aoo.ensure(true));
 
   // A reload of this plugin strips the team tools from the orchestrators that were open: the always-on ones are reopened without a model turn.
   const loadedAt = Date.now();
-  const repair = setTimeout(() => void safely('reopen always-on orchestrators', () => repairAfterLoad({ loadedAt })), REPAIR_AFTER_LOAD_MS);
-  repair.unref();
+  const repair = aooActive(always) ? setTimeout(() => void safely('reopen always-on orchestrators', () => repairAfterLoad({ loadedAt })), REPAIR_AFTER_LOAD_MS) : undefined;
+  repair?.unref();
 
   return () => {
-    clearTimeout(repair);
-    clearTimeout(first);
-    clearInterval(every);
-    clearTimeout(gateFirst);
-    clearInterval(gateEvery);
+    if (repair) clearTimeout(repair);
+    unwatchAoo();
+    aoo.stop();
     stopWatching();
   };
 }

@@ -1,0 +1,7 @@
+{
+  "name": "pr-gate",
+  "description": "The PR gate: a model-free check every 5 minutes that tells the inbox (and sends a notification) when a pull request you review changed. It reads GitHub with `gh` and posts nothing. A team opts in with a gate.json in its folder.",
+  "steps": [
+    { "type": "gate", "gate": "pr" }
+  ]
+}

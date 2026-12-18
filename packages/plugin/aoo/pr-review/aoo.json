@@ -1,0 +1,14 @@
+{
+  "name": "pr-review",
+  "description": "A PR-review watcher: an always-on team that keeps track of the pull requests you review. The gate watches GitHub for free and tells the inbox; the orchestrator is only woken for the reviews themselves.",
+  "requires": ["watchdog", "pr-gate"],
+  "settings": {
+    "repos": { "type": "list", "required": true, "description": "the repositories to watch, as owner/name (comma separated)" }
+  },
+  "steps": [
+    { "type": "template", "file": "pr-review-team.md" },
+    { "type": "always-on", "budget": 5 },
+    { "type": "team-file", "file": "gate.json", "json": { "repos": "{{repos}}" } }
+  ],
+  "next": "Next: the watcher is a team. From an opencode session run `agent-teams team start pr-review-team`, approve the team, then `agent-teams aoo install pr-review --team <the team's name> --set repos=owner/name,owner/other`."
+}

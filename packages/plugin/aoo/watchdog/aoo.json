@@ -1,0 +1,7 @@
+{
+  "name": "watchdog",
+  "description": "The launchd job (macOS): at login and every 2 minutes it makes sure Paseo and the opencode server are up, and reopens the always-on orchestrators that are closed or lost their team tools.",
+  "steps": [
+    { "type": "launchd" }
+  ]
+}
