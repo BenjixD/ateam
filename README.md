@@ -106,7 +106,7 @@ An existing always-on setup (the launchd job installed by hand, a team with a `g
 
 ```sh
 agent-teams aoo enable <team> [--budget 3] [--budget-counts all|autonomous]   # mark an existing team (it needs an approved charter); the budget counts every turn by default (`--budget-counts autonomous` counts only schedule, event and restart turns)
-agent-teams aoo list                         # the always-on teams, their one-word state and budget
+agent-teams aoo list                         # the always-on teams as a table (NAME, STATE, BUDGET, TEAM ID), the state one word; --json for scripts
 agent-teams aoo status [<team>]              # one team: its state with the reason, what to do, and the inbox entries since you last attached
 agent-teams aoo attach [<team>]              # print the inbox, then opens its session in opencode (`opencode --session <id>`, in the team's folder); quitting leaves it running
 agent-teams aoo pause|resume [<team>]        # a paused team is not brought back and its schedules stay off

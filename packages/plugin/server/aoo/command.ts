@@ -108,6 +108,12 @@ async function agentStates(exec: Exec): Promise<Map<string, string> | undefined>
   return states;
 }
 
+/** Rows as columns padded to align, three spaces apart, no borders (like `kubectl get`); the last column is not padded. */
+const listTable = (lines: string[][]): string => {
+  const widths = lines[0]!.map((_, i) => Math.max(...lines.map(line => line[i]!.length)));
+  return lines.map(line => line.map((cell, i) => (i === line.length - 1 ? cell : cell.padEnd(widths[i]! + 3))).join('') + '\n').join('');
+};
+
 const day = (iso: string): string => iso.replace('T', ' ').replace(/:\d\d(\.\d+)?Z$/, 'Z');
 
 /** The one-word health of the team (server/team/aooState.ts), from the records on disk, the inbox, the watchdog's log and Paseo's list. */
@@ -131,8 +137,9 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
     const states = teams.length ? await agentStates(exec) : new Map<string, string>();
     const rows = teams.map(team => ({ id: team.id, name: team.name, state: healthOf(team, states, store, inbox, ctx.env, now()).state, dailyBudget: dailyBudgetOf(team), since: team.alwaysOn!.since, sessionId: team.orchestrator?.sessionId }));
     if (args.json) return { code: 0, json: rows };
-    if (!rows.length) return { code: 0, out: 'No always-on orchestrators. Mark a team with `agent-teams aoo enable <team>`.\n' };
-    return { code: 0, out: rows.map(r => `${r.name}  ${r.state}  $${r.dailyBudget}/day  ${r.id}`).join('\n') + '\n' };
+    const table = listTable([['NAME', 'STATE', 'BUDGET', 'TEAM ID'], ...rows.map(r => [r.name, r.state, `$${r.dailyBudget}/day`, r.id])]);
+    if (!rows.length) return { code: 0, out: `${table}No always-on orchestrators. Mark a team with \`agent-teams aoo enable <team>\`.\n` };
+    return { code: 0, out: table };
   }
 
   if (action === 'available' || action === 'install' || action === 'uninstall' || action === 'new') {
