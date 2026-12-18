@@ -14,7 +14,7 @@ import { TaskStore } from '../../server/tasks/TaskStore';
 const NOW = Date.parse('2026-12-17T10:00:00.000Z');
 const minutesAgo = (n: number): number => NOW - n * 60_000;
 const base = (extra: Partial<AooSignals> = {}): AooSignals => ({
-  name: 'PR watcher', now: NOW, dailyBudget: 5, agent: 'idle', watchdog: { lastRunAt: minutesAgo(2) }, needsYou: [], failed: [], stalled: [], active: 0, ...extra,
+  name: 'PR watcher', now: NOW, dailyBudget: 5, agent: 'idle', watchdog: { lastRunAt: minutesAgo(2) }, needsYou: [], failed: [], stalled: [], active: 0, waiting: [], ...extra,
 });
 const word = (extra: Partial<AooSignals>) => aooState(base(extra)).state;
 
@@ -42,26 +42,45 @@ describe('aooState: one word, one fixed order (G7 C9)', () => {
     }
   });
 
-  test('the order: paused > capped > down/recovering > blocked > stuck > unknown > working > idle', () => {
+  test('the order: paused > capped > down/recovering > working > blocked > stuck > unknown > idle', () => {
     const user = { by: 'user' as const, at: '2026-12-17T09:00:00.000Z' };
     const budget = { by: 'budget' as const, at: '2026-12-17T09:00:00.000Z' };
     const all = { needsYou: [{ kind: 'permission', title: 'x' }], failed: [{ id: 'T-1', to: 'a' }], agent: 'running' as const, active: 1 };
     expect(word({ ...all, paused: user })).toBe('paused');
     expect(word({ ...all, paused: budget })).toBe('capped');
     expect(word({ ...all, agent: 'closed' })).toBe('recovering');
-    expect(word({ ...all })).toBe('blocked');
-    expect(word({ ...all, needsYou: [] })).toBe('stuck');
-    expect(word({ ...all, needsYou: [], failed: [], agent: 'unknown', active: 1 })).toBe('unknown');
-    expect(word({ ...all, needsYou: [], failed: [] })).toBe('working');
+    expect(word({ ...all })).toBe('working');
+    expect(word({ ...all, agent: 'idle' })).toBe('working');
+    expect(word({ ...all, agent: 'idle', active: 0 })).toBe('blocked');
+    expect(word({ ...all, agent: 'idle', active: 0, needsYou: [] })).toBe('stuck');
+    expect(word({ ...all, agent: 'unknown', needsYou: [], failed: [] })).toBe('unknown');
+    expect(word({ ...all, agent: 'idle', active: 0, needsYou: [], failed: [] })).toBe('idle');
+  });
+
+  test('working is not blocked: an orchestrator doing work says so, and what also waits for the user', () => {
+    const running = aooState(base({ agent: 'running', needsYou: [{ kind: 'permission', title: 'coder-1 asks to run rm' }] }));
+    expect(running.state).toBe('working');
+    expect(running.reason).toBe('its agent is running a turn; 1 unread inbox entry asks for you: [permission] coder-1 asks to run rm');
+    expect(aooState(base({ active: 2, failed: [{ id: 'T-9', to: 'a' }] })).reason).toBe('2 tasks open and moving; task T-9 failed lately');
+    expect(word({ agent: 'idle', needsYou: [{ kind: 'permission', title: 'x' }] })).toBe('blocked');
+  });
+
+  test('a task waiting for an answer is neither moving nor "no task open"', () => {
+    const waiting = aooState(base({ waiting: [{ id: 'T-7', to: 'coder-2' }] }));
+    expect(waiting.state).toBe('idle');
+    expect(waiting.reason).toBe('its agent is up and nothing is moving; 1 task waits for its answer (T-7, to coder-2)');
+    expect(aooState(base({ waiting: [{ id: 'T-7', to: 'a' }, { id: 'T-8', to: 'b' }] })).reason).toContain('2 tasks wait for its answer');
+    expect(aooState(base()).reason).toBe('its agent is up and no task is open');
   });
 
   test('down: no session, no watchdog run at all, an old watchdog run, or a server the watchdog could not start', () => {
     expect(word({ agent: 'none' })).toBe('down');
     expect(aooState(base({ agent: 'closed', watchdog: {} })).reason).toContain('is it installed');
     expect(word({ agent: 'absent', watchdog: { lastRunAt: minutesAgo(60) } })).toBe('down');
-    expect(word({ watchdog: { lastRunAt: minutesAgo(1), opencode: 'failed' } })).toBe('down');
-    expect(word({ watchdog: { lastRunAt: minutesAgo(1), paseo: 'failed' } })).toBe('down');
-    expect(word({ watchdog: { lastRunAt: minutesAgo(60), opencode: 'failed' } })).toBe('idle');
+    expect(word({ watchdog: { lastRunAt: minutesAgo(1), seenAt: minutesAgo(1), opencode: 'failed' } })).toBe('down');
+    expect(word({ watchdog: { lastRunAt: minutesAgo(1), seenAt: minutesAgo(1), paseo: 'failed' } })).toBe('down');
+    expect(word({ watchdog: { lastRunAt: minutesAgo(1), seenAt: minutesAgo(60), opencode: 'failed' } })).toBe('idle');
+    expect(word({ watchdog: { lastRunAt: minutesAgo(60), seenAt: minutesAgo(60), opencode: 'failed' } })).toBe('idle');
   });
 
   test('each reason says which signal decided, and the to-do names the team', () => {
@@ -88,7 +107,8 @@ describe('the signals read from the log, the tasks and the inbox', () => {
 
   test('the last run: when, and what it saw of Paseo and opencode', () => {
     const log = ['2026-12-17T09:00:00.000Z run start', '2026-12-17T09:00:30.000Z run done ok: paseo running, opencode failed, nothing started', '2026-12-17T09:02:00.000Z run start'].join('\n');
-    expect(lastRunFromLog(log)).toEqual({ at: Date.parse('2026-12-17T09:02:00.000Z'), paseo: 'running', opencode: 'failed' });
+    expect(lastRunFromLog(log)).toEqual({ at: Date.parse('2026-12-17T09:02:00.000Z'), doneAt: Date.parse('2026-12-17T09:00:30.000Z'), paseo: 'running', opencode: 'failed' });
+    expect(lastRunFromLog('2026-12-17T09:00:00.000Z run start')).toEqual({ at: Date.parse('2026-12-17T09:00:00.000Z') });
     expect(lastRunFromLog('')).toBeUndefined();
   });
 
@@ -100,15 +120,21 @@ describe('the signals read from the log, the tasks and the inbox', () => {
       tasks.create('t', { from: 'orchestrator', to: 'a', message: 'one' });
       tasks.create('t', { from: 'orchestrator', to: 'b', message: 'two' });
       tasks.update('t', 'T-2', { by: 'b', state: 'TASK_STATE_FAILED', message: 'no' });
+      tasks.create('t', { from: 'orchestrator', to: 'c', message: 'three' });
+      tasks.update('t', 'T-3', { by: 'c', state: 'TASK_STATE_INPUT_REQUIRED', message: 'which one?' });
+      tasks.create('t', { from: 'orchestrator', to: 'd', message: 'four' });
+      tasks.update('t', 'T-4', { by: 'd', state: 'TASK_STATE_AUTH_REQUIRED', message: 'needs a login' });
       const team = { id: 't', name: 'T', orchestrator: { agentId: 'ag' } } as unknown as Team;
       const inbox = new Inbox({ file: join(root, 'inbox.jsonl') });
       inbox.append({ team: 't', kind: 'permission', title: 'asks' });
       inbox.append({ team: 't', kind: 'pr', title: 'PR 1 ready' });
       const at = Date.now();
       const signals = readAooSignals({ team, now: at, agents: new Map([['ag', 'idle']]), unread: inbox.list({ team: 't', unread: true }), teamFolder: folder, autostartLog: '', dailyBudget: 5 });
-      expect(signals).toMatchObject({ agent: 'idle', active: 1, failed: [{ id: 'T-2', to: 'b' }], needsYou: [{ kind: 'permission', title: 'asks' }] });
+      expect(signals).toMatchObject({ agent: 'idle', active: 1, waiting: [{ id: 'T-3', to: 'c' }], failed: [{ id: 'T-2', to: 'b' }], needsYou: [{ kind: 'permission', title: 'asks' }, { kind: 'auth', title: 'task T-4 (to d) needs a login' }] });
       const later = readAooSignals({ team, now: at + 4 * 3_600_000, agents: new Map(), unread: [], teamFolder: folder, autostartLog: '', dailyBudget: 5 });
-      expect(later).toMatchObject({ agent: 'absent', active: 0, stalled: [{ id: 'T-1', to: 'a', hours: 4 }], failed: [{ id: 'T-2' }] });
+      expect(later).toMatchObject({ agent: 'absent', active: 0, waiting: [], failed: [{ id: 'T-2' }] });
+      expect(later.stalled.map(t => t.id).sort()).toEqual(['T-1', 'T-3', 'T-4']);
+      expect(later.stalled.find(t => t.id === 'T-1')).toMatchObject({ to: 'a', hours: 4 });
       expect(readAooSignals({ team, now: at, agents: undefined, unread: [], teamFolder: folder, autostartLog: '', dailyBudget: 5 }).agent).toBe('unknown');
       expect(readAooSignals({ team: { id: 't', name: 'T' } as Team, now: at, agents: new Map(), unread: [], teamFolder: folder, autostartLog: '', dailyBudget: 5 }).agent).toBe('none');
     } finally {
@@ -167,6 +193,20 @@ describe('aoo list and status show the state (G7 C9), each one forced through th
     expect(text).toContain('to do: Open it with `agent-teams aoo attach "PR watcher"`');
     const json = (await runAoo('status', { name: 'pr', json: true }, ctx())).json as Record<string, string>;
     expect(json).toMatchObject({ state: 'blocked', reason: expect.stringContaining('coder-1 asks to run npm publish'), todo: expect.stringContaining('aoo attach') });
+  });
+
+  test('working while it also waits for you; blocked once nothing is going', async () => {
+    inbox.append({ team: 'pr', kind: 'permission', title: 'coder-1 asks to run npm publish' });
+    expect(await row({ exec: exec('running') })).toBe('working');
+    expect(await status({ exec: exec('running') })).toContain('state: working: its agent is running a turn; 1 unread inbox entry asks for you: [permission] coder-1 asks to run npm publish');
+    expect(await row({ exec: exec('idle') })).toBe('blocked');
+  });
+
+  test('a run that began after a failed one does not make the old failure fresh', async () => {
+    log('2026-12-17T09:40:00.000Z run start', '2026-12-17T09:40:20.000Z run done failed: paseo running, opencode failed, nothing started', '2026-12-17T09:59:00.000Z run start');
+    expect(await row()).toBe('idle');
+    log('2026-12-17T09:55:00.000Z run start', '2026-12-17T09:55:20.000Z run done failed: paseo running, opencode failed, nothing started', '2026-12-17T09:59:00.000Z run start');
+    expect(await row()).toBe('down');
   });
 
   test('stuck: a task that failed', async () => {

@@ -121,11 +121,11 @@ agent-teams aoo disable <team>
 | `capped` | the daily budget was reached and the budget guard paused it | Nothing: it resumes by itself on the next day. To go on now, `agent-teams aoo resume <team>`. |
 | `recovering` | its agent is closed, errored or gone, and the watchdog (which looks every 2 minutes) is bringing it back | Nothing. If it stays this way for long, read `~/.agent-teams/logs/autostart.log`. |
 | `down` | the agent or the opencode server is not running and nothing is fixing it: no session recorded, the watchdog's last repair failed, it has not run lately (or at all), or it could not start the server | Check `agent-teams autostart status`, read the log, and reopen it by hand with `agent-teams team attach <team>`. |
-| `blocked` | it needs you: an unread inbox entry of kind `permission` (a member waits for your yes or no) or `blocked`, `needs-you` or `question` | `agent-teams aoo attach <team>` prints the inbox; answering unblocks it. |
-| `stuck` | a task failed in the last 6 hours, or an open one has not moved for 3 | `aoo attach <team>` and tell the orchestrator what to do with the task. |
+| `working` | doing work now: its agent is running a turn, or a task is open and moving. Not `blocked`, even if it also waits for you: the reason line says what | Nothing; answer what waits when you like (`aoo attach <team>`). |
+| `blocked` | nothing is going and it needs you: an unread inbox entry of kind `permission` (a member waits for your yes or no), `blocked`, `needs-you` or `question`, or a task waiting for a login | `agent-teams aoo attach <team>` prints the inbox; answering unblocks it. |
+| `stuck` | nothing is going and a task failed in the last 6 hours, or an open one has not moved for 3 | `aoo attach <team>` and tell the orchestrator what to do with the task. |
 | `unknown` | Paseo did not answer, so the agent's state is not known | Nothing, usually; if it lasts, check `paseo daemon status`. |
-| `working` | its agent is running a turn, or a task is open and moving | Nothing. |
-| `idle` | on, with nothing to do | Nothing. |
+| `idle` | on, with nothing moving (the reason says if a task waits for its answer) | Nothing. |
 
 It reads the Paseo agent's status, the watchdog's log, the budget guard's pause, the inbox and the team's tasks; it changes none of them (`server/team/aooState.ts`).
 
