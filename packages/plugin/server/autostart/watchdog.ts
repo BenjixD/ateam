@@ -141,6 +141,11 @@ export interface WatchDeps {
   readTools?: (folder: string) => ToolsRecord | undefined;
   memory?: Memory;
   limits?: Partial<WatchLimits>;
+  /**
+   * Takes the team's repair claim: a release function, or undefined when another pass (another process too) has it, and the team is
+   * then left to that pass. Held from the look at the team to the end of its repair, so two passes never reopen the same one.
+   */
+  claim?: (team: AlwaysOnTeam) => Promise<(() => void) | undefined>;
 }
 
 export interface WatchOutcome {
@@ -179,81 +184,90 @@ export async function watchAlwaysOn(deps: WatchDeps, teams: AlwaysOnTeam[], opti
   let force = options.force;
   let forcedBy = 'Paseo or opencode was started';
   for (const team of teams) {
-    const state = await agentState(deps.exec, deps.paseo, team.agentId, limits.inspectMs);
-    if (state === 'unknown') {
-      // Not knowing is no reason to repair, unless every binding was lost anyway: then the known agent id is reopened.
-      if (!force) {
-        deps.log(`always-on ${team.team}: Paseo's answer about ${team.agentId} could not be read; left alone`);
+    const release = deps.claim ? await deps.claim(team) : () => undefined;
+    if (!release) {
+      deps.log(`always-on ${team.team}: another pass is repairing it; left to that pass`);
+      continue;
+    }
+    try {
+      const state = await agentState(deps.exec, deps.paseo, team.agentId, limits.inspectMs);
+      if (state === 'unknown') {
+        // Not knowing is no reason to repair, unless every binding was lost anyway: then the known agent id is reopened.
+        if (!force) {
+          deps.log(`always-on ${team.team}: Paseo's answer about ${team.agentId} could not be read; left alone`);
+          outcome.failed.push(team.team);
+          continue;
+        }
+        deps.log(`always-on ${team.team}: Paseo's answer about ${team.agentId} could not be read, but the bindings were lost: reopening it anyway`);
+      }
+      const down = state === 'closed' || state === 'error' || state === 'archived' || state === 'missing';
+      const toolless = !down && !hasTools(team);
+      if (!force && !down && !toolless) {
+        outcome.healthy.push(team.team);
+        continue;
+      }
+      const why = force ? forcedBy : down ? `the orchestrator is ${state}` : 'no record that it has the team tools';
+      const lastFailure = memory.get(team.team);
+      if (!force && lastFailure !== undefined && deps.now() - lastFailure < limits.cooldownMs) {
+        deps.log(`always-on ${team.team}: ${why}, but the last repair did not verify ${Math.round((deps.now() - lastFailure) / 1000)}s ago; waiting`);
         outcome.failed.push(team.team);
         continue;
       }
-      deps.log(`always-on ${team.team}: Paseo's answer about ${team.agentId} could not be read, but the bindings were lost: reopening it anyway`);
-    }
-    const down = state === 'closed' || state === 'error' || state === 'archived' || state === 'missing';
-    const toolless = !down && !hasTools(team);
-    if (!force && !down && !toolless) {
-      outcome.healthy.push(team.team);
-      continue;
-    }
-    const why = force ? forcedBy : down ? `the orchestrator is ${state}` : 'no record that it has the team tools';
-    const lastFailure = memory.get(team.team);
-    if (!force && lastFailure !== undefined && deps.now() - lastFailure < limits.cooldownMs) {
-      deps.log(`always-on ${team.team}: ${why}, but the last repair did not verify ${Math.round((deps.now() - lastFailure) / 1000)}s ago; waiting`);
-      outcome.failed.push(team.team);
-      continue;
-    }
 
-    const began = deps.now();
-    deps.log(`always-on ${team.team}: ${why}; reopening ${team.agentId} (paseo agent reload, then team attach)`);
-    const reopen = async (recover = false): Promise<AttachResult & { bridge: boolean }> => {
-      if (!recover) {
-        const reload = await deps.exec(deps.paseo, ['agent', 'reload', team.agentId], { timeoutMs: limits.reloadMs });
-        if (reload.code !== 0) {
-          const text = firstLine(reload.stderr || reload.stdout);
-          deps.log(`always-on ${team.team}: reload ${reload.timedOut ? 'timed out' : `failed (exit ${reload.code})`}: ${text}`);
-          // A bridge error is not helped by attaching: the caller restarts the server first.
-          if (BRIDGE_ERROR.test(text)) return { ok: false, detail: text, bridge: true };
-          deps.log(`always-on ${team.team}: team attach goes on`);
+      const began = deps.now();
+      deps.log(`always-on ${team.team}: ${why}; reopening ${team.agentId} (paseo agent reload, then team attach)`);
+      const reopen = async (recover = false): Promise<AttachResult & { bridge: boolean }> => {
+        if (!recover) {
+          const reload = await deps.exec(deps.paseo, ['agent', 'reload', team.agentId], { timeoutMs: limits.reloadMs });
+          if (reload.code !== 0) {
+            const text = firstLine(reload.stderr || reload.stdout);
+            deps.log(`always-on ${team.team}: reload ${reload.timedOut ? 'timed out' : `failed (exit ${reload.code})`}: ${text}`);
+            // A bridge error is not helped by attaching: the caller restarts the server first.
+            if (BRIDGE_ERROR.test(text)) return { ok: false, detail: text, bridge: true };
+            deps.log(`always-on ${team.team}: team attach goes on`);
+          }
+        }
+        const attached = await deps.attach(team.team, recover ? { recover: true } : undefined);
+        deps.log(`always-on ${team.team}: team attach${recover ? ' --recover' : ''} ${attached.ok ? 'ok' : 'failed'}: ${attached.detail}`);
+        return { ...attached, bridge: !attached.ok && BRIDGE_ERROR.test(attached.detail) };
+      };
+      let attached = await reopen();
+      if (attached.bridge) {
+        // The opencode server may hold an old Paseo tool definition: a restart (once per run) is the cure, then one more try, then --recover.
+        if (deps.restartServer && !outcome.restarted) {
+          deps.log(`always-on ${team.team}: the Paseo tool bridge could not connect to OpenCode; restarting the opencode server once`);
+          outcome.restarted = true;
+          force = true;
+          forcedBy = 'the opencode server was restarted for another team';
+          outcome.beforeRestart = [...outcome.healthy, ...outcome.repaired, ...outcome.failed];
+          const up = await deps.restartServer();
+          deps.log(`always-on ${team.team}: opencode server ${up ? 'restarted, retrying the reopen' : 'did not come back; retrying anyway'}`);
+          attached = await reopen();
+        }
+        if (attached.bridge) {
+          deps.log(`always-on ${team.team}: the bridge still fails; falling back to team attach --recover (archives the orchestrator record and imports the session again)`);
+          attached = await reopen(true);
         }
       }
-      const attached = await deps.attach(team.team, recover ? { recover: true } : undefined);
-      deps.log(`always-on ${team.team}: team attach${recover ? ' --recover' : ''} ${attached.ok ? 'ok' : 'failed'}: ${attached.detail}`);
-      return { ...attached, bridge: !attached.ok && BRIDGE_ERROR.test(attached.detail) };
-    };
-    let attached = await reopen();
-    if (attached.bridge) {
-      // The opencode server may hold an old Paseo tool definition: a restart (once per run) is the cure, then one more try, then --recover.
-      if (deps.restartServer && !outcome.restarted) {
-        deps.log(`always-on ${team.team}: the Paseo tool bridge could not connect to OpenCode; restarting the opencode server once`);
-        outcome.restarted = true;
-        force = true;
-        forcedBy = 'the opencode server was restarted for another team';
-        outcome.beforeRestart = [...outcome.healthy, ...outcome.repaired, ...outcome.failed];
-        const up = await deps.restartServer();
-        deps.log(`always-on ${team.team}: opencode server ${up ? 'restarted, retrying the reopen' : 'did not come back; retrying anyway'}`);
-        attached = await reopen();
+      // The plugin writes the record when the session opens: wait for one from this repair.
+      let verified = false;
+      const deadline = deps.now() + limits.toolsWaitMs;
+      for (;;) {
+        if (hasTools(team, began)) { verified = true; break; }
+        if (deps.now() >= deadline) break;
+        await deps.sleep(Math.min(limits.pollMs, Math.max(0, deadline - deps.now())));
       }
-      if (attached.bridge) {
-        deps.log(`always-on ${team.team}: the bridge still fails; falling back to team attach --recover (archives the orchestrator record and imports the session again)`);
-        attached = await reopen(true);
+      if (attached.ok && verified) {
+        memory.set(team.team, undefined);
+        outcome.repaired.push(team.team);
+        deps.log(`always-on ${team.team}: back, team tools verified`);
+      } else {
+        memory.set(team.team, deps.now());
+        outcome.failed.push(team.team);
+        deps.log(`always-on ${team.team}: ${verified ? 'attach reported a failed check' : 'the team tools did not show up'}; tried again no sooner than ${Math.round(limits.cooldownMs / 60_000)} min from now`);
       }
-    }
-    // The plugin writes the record when the session opens: wait for one from this repair.
-    let verified = false;
-    const deadline = deps.now() + limits.toolsWaitMs;
-    for (;;) {
-      if (hasTools(team, began)) { verified = true; break; }
-      if (deps.now() >= deadline) break;
-      await deps.sleep(Math.min(limits.pollMs, Math.max(0, deadline - deps.now())));
-    }
-    if (attached.ok && verified) {
-      memory.set(team.team, undefined);
-      outcome.repaired.push(team.team);
-      deps.log(`always-on ${team.team}: back, team tools verified`);
-    } else {
-      memory.set(team.team, deps.now());
-      outcome.failed.push(team.team);
-      deps.log(`always-on ${team.team}: ${verified ? 'attach reported a failed check' : 'the team tools did not show up'}; tried again no sooner than ${Math.round(limits.cooldownMs / 60_000)} min from now`);
+    } finally {
+      release();
     }
   }
   return outcome;
