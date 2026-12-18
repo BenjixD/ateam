@@ -27,7 +27,7 @@ A budget pause is recorded before Paseo is asked for the schedules, and the inbo
 
 ## The PR gate (`server/gate/prGate.ts`)
 
-A model-free watch for an always-on team that reviews pull requests. It runs every 5 minutes inside the daemon (first at 90 s), for each live, unpaused always-on team whose folder holds a `gate.json` (`{ "repos": [], "titlePattern": "", "ignoreAuthors": [...] }`, all optional; the file may be `{}`). It reads GitHub with `gh` only (`gh api user`, `gh search prs --review-requested/--reviewed-by @me`, `gh pr view`, the PR's inline comments) and posts nothing.
+A model-free watch for an always-on team that reviews pull requests. It runs every 5 minutes inside the daemon (first at 90 s), for each live always-on team (one the user paused is skipped; one the daily budget paused is not, because the gate costs nothing) whose folder holds a `gate.json` (`{ "repos": [], "titlePattern": "", "ignoreAuthors": [...] }`, all optional; the file may be `{}`). It reads GitHub with `gh` only (`gh api user`, `gh search prs --review-requested/--reviewed-by @me`, `gh pr view`, the PR's inline comments) and posts nothing.
 
 - The first run records the open PRs the user reviews in `pr-gate.json` and tells nothing. After that, a new PR, new commits, a newly failing check, a new review, new comments (bots and the user excluded) or a merge/close each give one inbox entry (kind `pr`, with the PR url) and one notification through `Teller`. A run with nothing new writes nothing and costs nothing.
 - Six failed runs in a row (`gh` not logged in, offline) give one entry, "PR watch cannot read GitHub".
