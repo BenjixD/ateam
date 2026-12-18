@@ -14,6 +14,15 @@ Every issue gets a stable code `<repo>#<pr>-<R|S|G><n>` (for example `platform#1
 across re-reviews of the same PR. Every review summarises the PR and its goal for the user, and says plainly when the direction cannot be
 identified. This team is made always-on with `agent-teams aoo install pr-review --team <name>`: it watches and tells the user, and posts
 nothing outside without their yes.
+The orchestrator of this team runs on `anthropic/claude-sonnet-5-5` and the communicator on `anthropic/claude-haiku-5-5`: the work is simple and the
+always-on cost is what counts. A reviewer keeps the default worker model.
+
+## communicator
+role: Reads where the pull requests you review are posted and keeps the PR ledger; read-only, it never posts
+kind: communicator
+model: anthropic/claude-haiku-5-5
+start: on-demand
+Read-only: never post, react or comment anywhere. For each pull request the orchestrator names (or finds in the place it points you to) use `gh pr view` (read-only) for its state, head SHA and last update, and keep the ledger `reports/pr-ledger.md` next to TEAM.md: PR url | state | head SHA | last reviewed SHA | status. Report the PRs that need a review (open, not yet reviewed at this head SHA) to the orchestrator with `task_update`, one line each. Summarise; never paste long threads.
 
 ## reviewer
 role: Independently reviews each pull request the orchestrator sends and reports issues with codes

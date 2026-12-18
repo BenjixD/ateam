@@ -142,6 +142,19 @@ describe('install', () => {
     expect(readFileSync(join(root, 'cfg', 'agent-teams', 'templates', 'pr-review-team.md'), 'utf8')).toBe(source);
   });
 
+  test('the pr-review definition is light: a Haiku 5.5 communicator, the orchestrator told to run on Sonnet 5.5, reviewers on the default', async () => {
+    const dir = join(builtinDefinitionsDir(env)!, 'pr-review');
+    const parsed = parseTemplate(readFileSync(join(dir, 'pr-review-team.md'), 'utf8'));
+    expect(parsed.errors).toEqual([]);
+    const members = parsed.template!.members;
+    expect(members.find(member => member.label === 'communicator')).toMatchObject({ kind: 'communicator', model: 'anthropic/claude-haiku-5-5' });
+    expect(members.find(member => member.label === 'reviewer')!.model).toBeUndefined();
+    expect(members.find(member => member.label === 'communicator')!.context).toMatch(/never post/);
+    expect(parsed.template!.rules).toContain('anthropic/claude-sonnet-5-5');
+    expect(JSON.parse(readFileSync(join(dir, 'aoo.json'), 'utf8')).next).toContain('--spawn --model anthropic/claude-sonnet-5-5');
+    expect(readFileSync(join(dir, '..', 'README.md'), 'utf8')).toMatch(/--model anthropic\/claude-sonnet-5-5.*anthropic\/claude-haiku-5-5/);
+  });
+
   test('without a team the steps that need one wait, and a later install with --team finishes them', async () => {
     const first = await run('install', { name: 'pr-review', yes: true, set: ['repos=a/b'] });
     expect(first.code).toBe(0);
