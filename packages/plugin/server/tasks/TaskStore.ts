@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, type BigIntStats } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { writeFileAtomic } from '../shared';
@@ -103,8 +103,33 @@ function changeLabel(input: UpdateTaskInput, hasMessage: boolean, fromSender: bo
   return hasMessage && fromSender ? 'reply' : 'update';
 }
 
+/** A directory whose last change is this recent might change again within its timestamp's resolution: it is not trusted as unchanged. */
+const RACY_MS = 2000;
+
+/** What `list` knows of one task file; kept while the file's inode, size and mtime stay the same. */
+interface CachedTask {
+  ino: bigint;
+  size: bigint;
+  mtimeNs: bigint;
+  /** The file's mtime in ms, the order of `list`. */
+  updated: number;
+  task: Task;
+  meta: TeamTaskMeta | undefined;
+}
+
+/** The tasks of one team as the last `list` read them, and the folder's mtime at that read. */
+interface TeamCache {
+  dirMtimeNs: bigint;
+  /** Whether that mtime was old enough then to say "nothing changed" when it is seen again. */
+  settled: boolean;
+  entries: Map<string, CachedTask>;
+}
+
+const sameFile = (a: CachedTask, b: BigIntStats) => a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs;
+
 export class TaskStore {
   private readonly logs = new Map<string, EventLog>();
+  private readonly cache = new Map<string, TeamCache>();
 
   /** `folderOf` gives the folder a team keeps its tasks in. */
   constructor(private readonly folderOf: (teamId: string) => string) {}
@@ -232,46 +257,66 @@ export class TaskStore {
     return this.read(teamId, taskId);
   }
 
-  /** Most recently updated first (A2A ListTasks order), unless the filter says `unordered`. */
-  list(teamId: string, filter: TaskFilter = {}): Task[] {
+  /**
+   * The team's tasks as files are now, read as little as possible: a file is parsed again only when its inode, size or mtime
+   * differ from the last read, so a write by another process (the CLI, a second daemon) is seen on the next call. A folder
+   * whose mtime is unchanged and older than RACY_MS is taken as unchanged with one stat (an atomic write renames a file in
+   * it, which moves the folder's mtime); a newer one is checked file by file.
+   */
+  private snapshot(teamId: string): Map<string, CachedTask> {
     const dir = this.tasksDir(teamId);
+    let dirStat: BigIntStats;
+    try {
+      dirStat = statSync(dir, { bigint: true });
+    } catch (e: any) {
+      if (e?.code === 'ENOENT') { this.cache.delete(teamId); return new Map(); }
+      throw e;
+    }
+    const cached = this.cache.get(teamId);
+    if (cached?.settled && cached.dirMtimeNs === dirStat.mtimeNs) return cached.entries;
     let names: string[];
     try {
       names = readdirSync(dir);
     } catch (e: any) {
-      if (e?.code === 'ENOENT') return [];
+      if (e?.code === 'ENOENT') { this.cache.delete(teamId); return new Map(); }
       throw e;
     }
-    const after = filter.statusTimestampAfter === undefined ? undefined : Date.parse(filter.statusTimestampAfter);
-    const found: Array<{ task: Task; updated: number; n: number }> = [];
+    const entries = new Map<string, CachedTask>();
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
-      let task: Task;
       const file = join(dir, name);
       try {
-        task = JSON.parse(readFileSync(file, 'utf8'));
+        const stat = statSync(file, { bigint: true });
+        const known = cached?.entries.get(name);
+        if (known && sameFile(known, stat)) { entries.set(name, known); continue; }
+        const task = JSON.parse(readFileSync(file, 'utf8')) as Task;
+        entries.set(name, { ino: stat.ino, size: stat.size, mtimeNs: stat.mtimeNs, updated: Number(stat.mtimeNs) / 1e6, task, meta: task.metadata ? teamMeta(task) : undefined });
       } catch {
         continue;
       }
-      const meta = (task.metadata ? teamMeta(task) : undefined);
+    }
+    const settled = Date.now() - Number(dirStat.mtimeNs / 1_000_000n) > RACY_MS;
+    this.cache.set(teamId, { dirMtimeNs: dirStat.mtimeNs, settled, entries });
+    return entries;
+  }
+
+  /** Most recently updated first (A2A ListTasks order), unless the filter says `unordered`. */
+  list(teamId: string, filter: TaskFilter = {}): Task[] {
+    const after = filter.statusTimestampAfter === undefined ? undefined : Date.parse(filter.statusTimestampAfter);
+    const found: Array<{ entry: CachedTask; n: number }> = [];
+    for (const entry of this.snapshot(teamId).values()) {
+      const { task, meta } = entry;
       if (filter.from !== undefined && meta?.from !== filter.from) continue;
       if (filter.to !== undefined && meta?.to !== filter.to) continue;
       if (filter.states && !filter.states.includes(task.status.state)) continue;
       if (filter.contextId !== undefined && task.contextId !== filter.contextId) continue;
       if (after !== undefined && !(Date.parse(task.status.timestamp ?? '') >= after)) continue;
-      let updated = 0;
-      if (!filter.unordered) {
-        try {
-          updated = statSync(file).mtimeMs;
-        } catch {
-          continue;
-        }
-      }
-      found.push({ task, updated, n: Number(/^T-(\d+)$/.exec(task.id)?.[1] ?? 0) });
+      found.push({ entry, n: Number(/^T-(\d+)$/.exec(task.id)?.[1] ?? 0) });
     }
-    if (filter.unordered) return found.map(f => f.task);
-    found.sort((a, b) => b.updated - a.updated || b.n - a.n || (a.task.id < b.task.id ? 1 : -1));
-    return found.map(f => f.task);
+    // Callers own what they get: a copy, so changing it never changes the cache.
+    if (filter.unordered) return found.map(f => structuredClone(f.entry.task));
+    found.sort((a, b) => b.entry.updated - a.entry.updated || b.n - a.n || (a.entry.task.id < b.entry.task.id ? 1 : -1));
+    return found.map(f => structuredClone(f.entry.task));
   }
 
   /**

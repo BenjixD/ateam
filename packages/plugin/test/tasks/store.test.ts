@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -84,6 +84,64 @@ describe('cursors', () => {
   test('round trip, and a foreign cursor is not accepted', () => {
     expect(decodeCursor(encodeCursor(7))).toBe(7);
     expect(decodeCursor('nonsense')).toBeUndefined();
+  });
+});
+
+describe('TaskStore.list cache', () => {
+  const tasksDir = () => join(root, 't', 'tasks');
+  /** Makes the folder look old, as it is when nothing has been written for a while (a recent folder is checked file by file). */
+  const age = () => utimesSync(tasksDir(), new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+  const states = (filter = {}) => store.list('t', filter).map(task => `${task.id}:${task.status.state.replace('TASK_STATE_', '')}`).sort();
+
+  test('a write by another process shows on the next list, in a folder just written and in an old one', () => {
+    store.create('t', { from: 'orchestrator', to: 'a', message: 'one' });
+    expect(states({ to: 'a' })).toEqual(['T-1:SUBMITTED']);
+    const other = new TaskStore(id => join(root, id));
+    other.update('t', 'T-1', { by: 'a', state: 'TASK_STATE_COMPLETED', message: 'done' });
+    other.create('t', { from: 'orchestrator', to: 'a', message: 'two' });
+    expect(states({ to: 'a' })).toEqual(['T-1:COMPLETED', 'T-2:SUBMITTED']);
+    age();
+    expect(states({ to: 'a' })).toEqual(['T-1:COMPLETED', 'T-2:SUBMITTED']);
+    other.update('t', 'T-2', { by: 'a', state: 'TASK_STATE_WORKING' });
+    expect(states({ to: 'a' })).toEqual(['T-1:COMPLETED', 'T-2:WORKING']);
+    age();
+    expect(states({ to: 'a' })).toEqual(['T-1:COMPLETED', 'T-2:WORKING']);
+    rmSync(join(tasksDir(), 'T-1.json'));
+    expect(states({ to: 'a' })).toEqual(['T-2:WORKING']);
+  });
+
+  test('a file with the same inode, size and mtime is not parsed again', () => {
+    store.create('t', { from: 'orchestrator', to: 'a', message: 'one' });
+    age();
+    expect(states()).toEqual(['T-1:SUBMITTED']);
+    // Other content of the same size and mtime, written in place: nothing says it changed, so the answer comes from memory.
+    const file = join(tasksDir(), 'T-1.json');
+    const before = statSync(file);
+    const original = readFileSync(file, 'utf8');
+    writeFileSync(file, original.replace('TASK_STATE_SUBMITTED', 'TASK_STATE_COMPLETED'));
+    utimesSync(file, before.atime, before.mtime);
+    expect(states()).toEqual(['T-1:SUBMITTED']);
+    // An atomic write (a new file renamed over it) is seen.
+    writeFileSync(`${file}.tmp`, original);
+    renameSync(`${file}.tmp`, file);
+    expect(states()).toEqual(['T-1:SUBMITTED']);
+  });
+
+  test('what list returns is the caller\'s: changing it does not change the next list', () => {
+    store.create('t', { from: 'orchestrator', to: 'a', message: 'one' });
+    age();
+    store.list('t')[0].status.state = 'TASK_STATE_COMPLETED';
+    store.list('t', { unordered: true })[0].history!.length = 0;
+    expect(store.list('t')[0]).toMatchObject({ status: { state: 'TASK_STATE_SUBMITTED' }, history: [expect.anything()] });
+  });
+
+  test('order is most recently written first, filters as before, and a missing team has no tasks', () => {
+    for (const to of ['a', 'b', 'a']) store.create('t', { from: 'orchestrator', to, message: to });
+    store.update('t', 'T-1', { by: 'a', state: 'TASK_STATE_WORKING' });
+    expect(store.list('t').map(task => task.id)).toEqual(['T-1', 'T-3', 'T-2']);
+    expect(store.list('t', { to: 'a', states: ['TASK_STATE_SUBMITTED'] }).map(task => task.id)).toEqual(['T-3']);
+    expect(store.list('t', { from: 'a' })).toEqual([]);
+    expect(store.list('nobody')).toEqual([]);
   });
 });
 
