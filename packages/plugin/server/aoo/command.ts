@@ -158,7 +158,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
   }
 
   if (action === 'enable') {
-    if (!args.name) return { code: 2, err: 'aoo enable <team> [--budget <dollars>] [--budget-counts autonomous|all]\n' };
+    if (!args.name) return { code: 2, err: 'aoo enable <team> [--budget <dollars>] [--budget-counts all|autonomous]\n' };
     const found = findAooTeam(store, args.name, false);
     if ('error' in found) return { code: 1, err: found.error + '\n' };
     try {

@@ -255,7 +255,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
 });
 
 describe('an always-on orchestrator\'s rules (G7, C3, C6)', () => {
-  const team = (alwaysOn?: { dailyBudget: number; since: string }) => ({ id: 'big-change', name: 'big-change', directory: '/d', workspaceId: 'w', serverId: 's', createdAt: 'x', members: [], ...(alwaysOn ? { alwaysOn } : {}) });
+  const team = (alwaysOn?: { dailyBudget: number; since: string; budgetCounts?: 'autonomous' | 'all' }) => ({ id: 'big-change', name: 'big-change', directory: '/d', workspaceId: 'w', serverId: 's', createdAt: 'x', members: [], ...(alwaysOn ? { alwaysOn } : {}) });
 
   test('are in its prompt only when the team is always-on, with its budget: tell_user for what needs the user, NO_REPLY when nothing is new, nothing posted outside, nothing deleted', () => {
     for (const adopted of [false, true]) {
@@ -266,6 +266,8 @@ describe('an always-on orchestrator\'s rules (G7, C3, C6)', () => {
       expect(on).toMatch(/Post nothing outside the team .* without the user's yes/);
       expect(on).toContain('Delete nothing');
       expect(on).toContain('daily budget is $3.5');
+      expect(on).toContain('it counts every turn, including the ones the user types');
+      expect(buildTeamPrompt(input('orchestrator', { adopted, team: team({ dailyBudget: 3.5, since: 'x', budgetCounts: 'autonomous' }) }))).toContain('it counts only the turns nobody asked for');
       expect(on).not.toContain('BUDGET');
       expect(buildTeamPrompt(input('orchestrator', { adopted, team: team() }))).not.toContain('always-on');
     }

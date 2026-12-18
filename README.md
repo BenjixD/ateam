@@ -105,7 +105,7 @@ agent-teams aoo new my-watcher                              # your own definitio
 An existing always-on setup (the launchd job installed by hand, a team with a `gate.json`) is recognised the first time and recorded as installed, with everything marked "already there": it keeps running and uninstall leaves it.
 
 ```sh
-agent-teams aoo enable <team> [--budget 3] [--budget-counts autonomous|all]   # mark an existing team (it needs an approved charter); the budget counts only autonomous turns by default
+agent-teams aoo enable <team> [--budget 3] [--budget-counts all|autonomous]   # mark an existing team (it needs an approved charter); the budget counts every turn by default (`--budget-counts autonomous` counts only schedule, event and restart turns)
 agent-teams aoo list                         # the always-on teams, their state and budget
 agent-teams aoo status [<team>]              # one team, and the inbox entries since you last attached
 agent-teams aoo attach [<team>]              # print the inbox, then opens its session in opencode (`opencode --session <id>`, in the team's folder); quitting leaves it running

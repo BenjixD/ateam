@@ -75,7 +75,7 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
     expect(store.get('pr')!.alwaysOn).toMatchObject({ pausedAt: NOW.toISOString(), pausedBy: 'user' });
     expect((await runAoo('list', { json: true }, ctx())).json).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'pr', state: 'paused' })]));
     await runAoo('resume', { name: 'pr' }, ctx());
-    expect(store.get('pr')!.alwaysOn).toEqual({ dailyBudget: 5, since: NOW.toISOString() });
+    expect(store.get('pr')!.alwaysOn).toEqual({ dailyBudget: 5, since: NOW.toISOString(), budgetCounts: 'all' });
     expect(store.get('slack')!.alwaysOn!.pausedAt).toBeUndefined();
   });
 
@@ -109,7 +109,7 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
   test('enable marks an existing team, with a budget; disable takes the mark off', async () => {
     const enabled = await runAoo('enable', { name: 'Normal', budget: 3 }, ctx());
     expect(enabled.out).toContain('$3/day');
-    expect(store.get('normal')!.alwaysOn).toEqual({ dailyBudget: 3, since: NOW.toISOString() });
+    expect(store.get('normal')!.alwaysOn).toEqual({ dailyBudget: 3, since: NOW.toISOString(), budgetCounts: 'all' });
     expect((await runAoo('enable', {}, ctx())).code).toBe(2);
     const bare = await runAoo('enable', { name: 'Bare' }, ctx());
     expect(bare.code).toBe(1);
@@ -137,12 +137,14 @@ describe('aoo status and enable: what the budget counts (G7 C4)', () => {
   const turn = (extra: Record<string, unknown>) => JSON.stringify({ k: 'turn', key: `k${Math.random()}`, label: 'orchestrator', agent: 'a', provider: 'opencode', at: NOW.toISOString(), tasks: [], tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0, ...(extra.cost !== undefined ? { cost: extra.cost } : {}) }, ...(extra.label ? { label: extra.label } : {}), trigger: extra.trigger }) + '\n';
   const journal = (...lines: string[]) => { mkdirSync(store.folder('pr'), { recursive: true }); writeFileSync(join(store.folder('pr'), 'metrics.jsonl'), lines.join('')); };
 
-  test('enable takes --budget-counts (default autonomous); a bad value is refused; a later enable keeps it', async () => {
+  test('enable takes --budget-counts (default all); `autonomous` is still an option; a bad value is refused; a later enable keeps it', async () => {
     await runAoo('enable', { name: 'Normal' }, ctx());
-    expect(store.get('normal')!.alwaysOn).toEqual({ dailyBudget: 5, since: NOW.toISOString() });
-    await runAoo('enable', { name: 'Normal', budgetCounts: 'all' }, ctx());
-    expect(store.get('normal')!.alwaysOn).toMatchObject({ budgetCounts: 'all' });
+    expect(store.get('normal')!.alwaysOn).toEqual({ dailyBudget: 5, since: NOW.toISOString(), budgetCounts: 'all' });
+    await runAoo('enable', { name: 'Normal', budgetCounts: 'autonomous' }, ctx());
+    expect(store.get('normal')!.alwaysOn).toMatchObject({ budgetCounts: 'autonomous' });
     await runAoo('enable', { name: 'Normal', budget: 7 }, ctx());
+    expect(store.get('normal')!.alwaysOn).toMatchObject({ dailyBudget: 7, budgetCounts: 'autonomous' });
+    await runAoo('enable', { name: 'Normal', budgetCounts: 'all' }, ctx());
     expect(store.get('normal')!.alwaysOn).toMatchObject({ dailyBudget: 7, budgetCounts: 'all' });
     expect(() => markAlwaysOn(store, 'normal', { budgetCounts: 'some' as never })).toThrow(/autonomous' or 'all'/);
   });
@@ -150,9 +152,11 @@ describe('aoo status and enable: what the budget counts (G7 C4)', () => {
   test('status reports autonomous and user-asked dollars apart, and that a total is a lower bound when a model has no price', async () => {
     journal(turn({ trigger: 'schedule', cost: 0.5 }), turn({ trigger: 'user', cost: 8.5 }), turn({ trigger: 'task', label: 'reviewer-gpt', cost: 0 }));
     const result = await runAoo('status', { name: 'pr' }, ctx());
-    expect(result.out).toContain('daily budget: $5 for autonomous turns');
+    expect(result.out).toContain('daily budget: $5 for every turn');
     expect(result.out).toContain('today: autonomous $0.50, asked $8.50 (lower bound: 1 turn without a price (reviewer-gpt))');
-    expect((await runAoo('status', { name: 'pr', json: true }, ctx())).json).toMatchObject({ budgetCounts: 'autonomous', today: { autonomousUsd: 0.5, askedUsd: 8.5, unpricedTurns: 1 } });
+    expect((await runAoo('status', { name: 'pr', json: true }, ctx())).json).toMatchObject({ budgetCounts: 'all', today: { autonomousUsd: 0.5, askedUsd: 8.5, unpricedTurns: 1 } });
+    await runAoo('enable', { name: 'pr', budgetCounts: 'autonomous' }, ctx());
+    expect((await runAoo('status', { name: 'pr' }, ctx())).out).toContain('daily budget: $5 for autonomous turns');
   });
 
   test('status with no journal says $0.00 and nothing is a gap', async () => {

@@ -281,7 +281,7 @@ export interface ProjectGoalState {
 export interface AlwaysOn {
   /** The most it may spend in one day (USD). Default 5. */
   dailyBudget: number;
-  /** What the daily budget counts: only the turns nobody asked for (`autonomous`, the default: schedule, event, restart) or every turn (`all`). */
+  /** What the daily budget counts: every turn, what the user typed included (`all`, the default), or only the turns nobody asked for (`autonomous`: schedule, event, restart). */
   budgetCounts?: 'autonomous' | 'all';
   /** When it was marked (ISO 8601). */
   since: string;
