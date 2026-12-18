@@ -58,6 +58,8 @@ export class FlowPaseo implements AdoptPaseo {
     if (this.importError) throw new Error(this.importError);
     const old = [...this.agents.values()].find(a => a.sessionId === input.sessionId);
     if (old && !old.archived) throw new Error(`Provider session is already imported: ${input.sessionId}`);
+    // Like the daemon: an archived record is restored only from the folder it was imported from.
+    if (old && old.cwd !== input.cwd) throw new Error(`Provider session cwd does not match import cwd: ${input.sessionId}`);
     const agent: AgentInfo = { ...(old ?? { id: `ag_${this.next++}`, metadata: {} }), provider: ADOPT_PROVIDER, cwd: input.cwd, workspaceId: 'ws_1', status: 'idle', archived: false, sessionId: input.sessionId, labels: input.labels };
     this.agents.set(agent.id, agent);
     return agent;
@@ -72,6 +74,7 @@ export class FlowPaseo implements AdoptPaseo {
     if (agent && agent.status === 'closed') agent.status = 'idle';
   }
   async archive(id: string) { this.calls.push(`archive ${id}`); const a = this.agents.get(id)!; a.archived = true; a.status = 'closed'; }
+  async deleteAgent(id: string) { this.calls.push(`delete ${id}`); this.agents.delete(id); }
   async send(id: string, text: string) { this.calls.push(`send ${id}: ${text}`); }
   async close() { this.calls.push('close'); this.closed = true; }
 }

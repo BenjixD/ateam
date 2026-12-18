@@ -10,6 +10,7 @@ import { ORCHESTRATOR_LABEL, projectDir, safeMessage } from '../shared';
 import type { TeamStore } from '../team/store';
 import { checkProjectDir, realish } from './dirs';
 import { teamIdForSession } from './ids';
+import { importSessionHere, isCwdMismatch, ownsImport } from './import';
 import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from './paseo';
 import type { SessionReader } from './session';
 import { adoptLabels, adoptMetadata, LABEL_NONCE, LABEL_TEAM, type AdoptedTeam, type AdoptRequest, readRequest, teamOf, writeRequest } from './state';
@@ -61,8 +62,9 @@ const ALREADY_IMPORTED = /already imported/i;
 const ALREADY_BOUND = /already bound/i;
 
 /** Paseo's refusals on import, said so that the user knows what to do. Nothing is retried or forced: a binding is never stolen. */
-export function explainImportError(error: Error, sessionId: string): Error {
+export function explainImportError(error: Error, sessionId: string, folder?: string): Error {
   const reason = safeMessage(error);
+  if (isCwdMismatch(error)) return new Error(`session ${sessionId} is imported in Paseo from another folder than the one it is in now${folder ? ` (${folder})` : ''} (${reason}). Open it from its own folder: \`cd <that folder> && opencode -s ${sessionId}\`, or move it with the session.move tool.`);
   if (ALREADY_BOUND.test(error.message)) return new Error(`session ${sessionId} is bound to another Paseo bridge or agent (${reason}). Leave it as it is: archive that agent yourself if it is the one to replace, or attach to it.`);
   if (ALREADY_IMPORTED.test(error.message)) return new Error(`session ${sessionId} is already a Paseo agent (${reason}); look it up with \`agent-teams team attach\`.`);
   return new Error(reason);
@@ -121,12 +123,12 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
     writeRequest(store, teamId, request);
     let agent: AgentInfo;
     try {
-      agent = await paseo.importSession({ sessionId, cwd: session.directory, labels: adoptLabels(teamId, nonce) });
+      agent = await importSessionHere(paseo, { sessionId, cwd: session.directory, labels: adoptLabels(teamId, nonce) }, ownsImport(deps.store, sessionId));
     } catch (error) {
       // The import may have made the agent before it failed (a dropped connection, a late error): pick it up if it is exactly ours.
       const made = await paseo.findBySession(sessionId).catch(() => undefined);
       if (made && !made.archived && ownsPartialImport(made, { sessionId, teamId, directory: session.directory, nonce })) return await complete(made);
-      throw explainImportError(error as Error, sessionId);
+      throw explainImportError(error as Error, sessionId, session.directory);
     }
     return await complete(agent);
 
@@ -166,13 +168,14 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
 const pick = <K extends string>(value: string | undefined, key: K): Partial<Record<K, string>> => (value?.trim() ? ({ [key]: value } as Record<K, string>) : {});
 
 /** team.json for the adopted session: a new team, or the old record of the same session made current. */
-export function writeTeam(deps: Pick<AdoptDeps, 'store' | 'now'>, args: { teamId: string; request: AdoptRequest; agent: AgentInfo; serverId: string; boundarySeq: number; previous?: AdoptedTeam; title?: string; onBuilt?: (built: { preimage: AdoptedTeam; wrote: AdoptedTeam }) => void }): AdoptedTeam {
+export function writeTeam(deps: Pick<AdoptDeps, 'store' | 'now'>, args: { teamId: string; request: AdoptRequest; agent: AgentInfo; serverId: string; boundarySeq: number; previous?: AdoptedTeam; title?: string; onBuilt?: (built: { preimage: AdoptedTeam; wrote: AdoptedTeam }) => void; guard?: (current: AdoptedTeam | undefined) => void }): AdoptedTeam {
   const at = (deps.now?.() ?? new Date()).toISOString();
   const { teamId, request, agent, serverId, previous } = args;
   const same = previous?.orchestrator?.sessionId === request.sessionId && previous.orchestrator.agentId === agent.id;
   const member: RosterMember = { label: ORCHESTRATOR_LABEL, serverId, agentId: agent.id, provider: 'opencode', addedAt: previous?.members.find(m => m.label === ORCHESTRATOR_LABEL)?.addedAt ?? at };
   // Built from the record as it is under the team's lock, when there is an old one: a change made since the caller read it is kept.
   return deps.store.upsert(teamId, found => {
+    args.guard?.(found as AdoptedTeam | undefined);
     const from = previous ? ((found as AdoptedTeam | undefined) ?? previous) : undefined;
     const team: AdoptedTeam = {
       ...(from ?? { createdAt: at, members: [] }),

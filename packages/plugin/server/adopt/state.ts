@@ -47,4 +47,17 @@ export function writeRequest(store: TeamStore, id: string, request: AdoptRequest
   writeFileAtomic(requestFile(store, id), JSON.stringify(request, null, 2) + '\n', { mode: 0o600 });
 }
 
-export const teamOf = (store: TeamStore, id: string): AdoptedTeam | undefined => store.get(id) as AdoptedTeam | undefined;
+export const teamOf = (store: TeamStore, id: string): AdoptedTeam | undefined => {
+  const exact = store.get(id) as AdoptedTeam | undefined;
+  if (exact || id.length < 6) return exact;
+  // The id as `agent-teams` prints it shortened: a prefix that names one team.
+  const hits = store.list().filter(team => team.id.startsWith(id));
+  return hits.length === 1 ? (hits[0] as AdoptedTeam) : undefined;
+};
+
+/** The teams that have an orchestrator and have not ended, one line each: what to choose from when a session has no team of its own. */
+export function liveTeamsHint(store: TeamStore): string {
+  const live = store.list().filter(team => team.orchestrator && !team.endedAt);
+  if (!live.length) return '';
+  return live.map(team => `  ${team.id.slice(0, 8)} "${team.name}": session ${team.orchestrator!.sessionId}, folder ${team.directory}`).join('\n');
+}

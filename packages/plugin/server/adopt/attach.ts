@@ -6,10 +6,11 @@ import { safeMessage } from '../shared/redact';
 import { teamIdForSession } from './ids';
 import { waitIdle } from './activate';
 import { explainImportError } from './adopt';
+import { importSessionHere, ownsImport } from './import';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from './paseo';
 import type { SessionReader } from './session';
-import { adoptLabels, adoptMetadata, type AdoptedTeam, readRequest, teamOf } from './state';
+import { adoptLabels, adoptMetadata, type AdoptedTeam, liveTeamsHint, readRequest, teamOf } from './state';
 import { verifyOrchestrator, type Check } from './verify';
 import { ensureBoundary, writeTeam } from './adopt';
 
@@ -21,6 +22,8 @@ export interface AttachInput {
   sessionId?: string;
   /** A team id, when the session is not the one in team.json (a plain session attaching a team by id). */
   teamId?: string;
+  /** The session the command runs in, when it was not asked for (`$OPENCODE_SESSION_ID`) and a team id was given: it is only reported when it is not the team's orchestrator. */
+  callerSessionId?: string;
   /**
    * Allows the one destructive repair: a closed or errored orchestrator that Paseo cannot reload has its record archived and the
    * session imported again. Never done on its own; the user asks for it (`attach --recover`).
@@ -42,6 +45,9 @@ export interface AttachOutcome {
   agentId?: string;
   /** What attach did: `restored` (archived record imported again), `imported` (no record), `reloaded`, `reload-scheduled` or `none`. */
   action: 'restored' | 'imported' | 'reloaded' | 'reload-scheduled' | 'none';
+  /** The session the team's orchestrator is (team.json), and, when the command ran in another one, that one: the tools arrive in the first. */
+  sessionId?: string;
+  callerSessionId?: string;
   checks: Check[];
   ok: boolean;
 }
@@ -50,9 +56,13 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
   const { store } = deps;
   const team = input.teamId ? teamOf(store, input.teamId) : input.sessionId ? teamOf(store, teamIdForSession(input.sessionId)) : undefined;
   if (!team?.orchestrator && input.sessionId && readRequest(store, teamIdForSession(input.sessionId))) throw new Error('the adoption of this session is unfinished (it was started, but team.json has no orchestrator yet): run `agent-teams team adopt` with no arguments to finish it; it picks up what was imported.');
-  if (!team?.orchestrator) throw new Error(input.teamId ? `no adopted team ${input.teamId}` : 'this session has no adopted team: run `agent-teams team adopt` first');
+  if (!team?.orchestrator) {
+    if (input.teamId) throw new Error(`no adopted team ${input.teamId}`);
+    const teams = liveTeamsHint(store);
+    throw new Error(`this session has no adopted team. To make it the orchestrator of a NEW team run \`agent-teams team adopt\`.${teams ? ` To make it the orchestrator of a team that already exists (its own session was lost or replaced), do not adopt: run \`agent-teams team rehome <team id>\`. Teams:\n${teams}` : ''}`);
+  }
   const sessionId = team.orchestrator.sessionId;
-  if (input.sessionId && input.sessionId !== sessionId) throw new Error(`team ${team.id} belongs to session ${sessionId}, not ${input.sessionId}: attach from that session`);
+  if (input.sessionId && input.sessionId !== sessionId) throw new Error(await otherSession(deps, team, input.sessionId));
 
   const session = await deps.readSession(sessionId);
   if (session.parentId) throw new Error(`session ${sessionId} is a subagent's: attach from the main session.`);
@@ -78,9 +88,9 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
       if (from && from.provider !== ADOPT_PROVIDER) throw new Error(`the archived Paseo agent of session ${sessionId} runs on ${from.provider}: it cannot be restored as ${ADOPT_PROVIDER}.`);
       let restored: AgentInfo;
       try {
-        restored = await paseo.importSession({ sessionId, cwd: session.directory, labels: adoptLabels(team.id) });
+        restored = await importSessionHere(paseo, { sessionId, cwd: session.directory, labels: adoptLabels(team.id) }, ownsImport(store, sessionId));
       } catch (error) {
-        throw explainImportError(error as Error, sessionId);
+        throw explainImportError(error as Error, sessionId, session.directory);
       }
       imported?.push(restored);
       // Everything that can fail comes before team.json changes: it names the new agent only once that agent is set up.
@@ -98,6 +108,9 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
       built.value = undefined;
       const reload = `reload failed (${safeMessage(reloadError)})`;
       try {
+        // Asked again right before the archive: only an agent with nothing running in it is archived, and it may have started since the check.
+        const now = await paseo.get(old.id);
+        if (now && !now.archived && now.status !== 'closed' && now.status !== 'error') throw new Error(`it is ${now.status} now, so it was left alone`);
         await paseo.archive(old.id);
       } catch (archiveError) {
         throw new Error(`the orchestrator ${old.id} is ${old.status} and could not be reopened: ${reload}; it could not be archived either (${safeMessage(archiveError)}). Nothing was changed.`);
@@ -116,7 +129,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
         let why = '';
         if (!back) {
           try {
-            const again = await paseo.importSession({ sessionId, cwd: session.directory, labels: adoptLabels(team.id) });
+            const again = await importSessionHere(paseo, { sessionId, cwd: session.directory, labels: adoptLabels(team.id) }, ownsImport(store, sessionId));
             if (again.id === old.id) back = true;
             else { await archiveStray(again.id); why = `Paseo imported the session as another agent (${again.id}) instead of restoring ${old.id}`; }
           } catch (error) {
@@ -161,10 +174,31 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
     const fresh: AgentInfo | undefined = await paseo.get(agent.id);
     const checks = verifyOrchestrator({ team: current, agent: fresh, sessionId, sessionDirectory: session.directory, serverId });
     if (!reopened) checks.unshift({ name: 'the reopened session came back idle', ok: false, detail: 'it did not settle after the reload' });
-    return { teamId: team.id, agentId: agent.id, action, checks, ok: checks.every(c => c.ok) };
+    return { teamId: team.id, agentId: agent.id, action, sessionId, ...(input.callerSessionId && input.callerSessionId !== sessionId ? { callerSessionId: input.callerSessionId } : {}), checks, ok: checks.every(c => c.ok) };
   } finally {
     await paseo.close();
   }
+}
+
+/**
+ * Why a team cannot be attached from the session that was named: it belongs to another one. When that one is still alive in Paseo, say
+ * where it is and how to open it (the tools are there, not here), and how to move the team to the named session instead.
+ */
+async function otherSession(deps: AttachDeps, team: AdoptedTeam, named: string): Promise<string> {
+  const sessionId = team.orchestrator!.sessionId;
+  let live = '';
+  try {
+    const paseo = await deps.connect();
+    try {
+      const agent = await paseo.findBySession(sessionId);
+      if (agent && !agent.archived) live = ` Its orchestrator is still there (agent ${agent.id}, ${agent.status}): open it with \`cd ${agent.cwd} && opencode -s ${sessionId}\`.`;
+    } finally {
+      await paseo.close();
+    }
+  } catch {
+    // no daemon to ask: the plain message
+  }
+  return `team ${team.id} belongs to session ${sessionId}, not ${named}: attach from that session.${live} To make ${named} the orchestrator of this team instead, run \`agent-teams team rehome ${team.id} --session ${named}\`.`;
 }
 
 function requestOf(store: TeamStore, team: AdoptedTeam, sessionId: string) {

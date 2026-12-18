@@ -8,7 +8,7 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
-import { runAdopt, runActivate, runAttach, runMigrate, runProceed, runUnbind, unbindAfterEnd, type CliResult } from '../server/adopt/command';
+import { runAdopt, runActivate, runAttach, runMigrate, runProceed, runRehome, runUnbind, unbindAfterEnd, type CliResult } from '../server/adopt/command';
 import { callTimeoutMs, closeQuietly, connectTimeoutMs, connectWithin, withDeadline } from '../server/adopt/connect';
 import { checkProjectDir } from '../server/adopt/dirs';
 import { randomUUID } from 'node:crypto';
@@ -27,6 +27,7 @@ import { describeResults, installSkills, removeSkills, SKILL_TARGETS, skillsDirO
 
 const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the session you are in becomes the orchestrator)
        agent-teams team attach [<team id>] [--session <ses_...>] [--recover] [--url <ws-url>] [--json]
+       agent-teams team rehome <team id> [--session <ses_...>] [--url <ws-url>] [--json]
        agent-teams team start [<template>] [--spawn] [options]
        agent-teams team end [<team>] [--yes] [--url <ws-url>] [--json]
        agent-teams aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts all|autonomous] [--json]
@@ -44,8 +45,12 @@ adopt:  run from an opencode session ($OPENCODE_SESSION_ID): that session, not a
         Run 1 also starts a detached helper (\`team proceed <id>\`, log: <team folder>/activate.log) that waits for the move, does run 2
         and sends the orchestrator its request, so the user need not write again; running \`adopt\` by hand stays the fallback.
 attach: after a restart of Paseo, opencode or the session: brings the orchestrator back (restores an archived record, or reopens an
-        active one when idle) and checks agent, session, folder and team.json (exit 1 if a check fails). The team: --session, else
-        $OPENCODE_SESSION_ID, else the team id given.
+        active one when idle) and checks agent, session, folder and team.json (exit 1 if a check fails). The team: the team id given, else
+        the session ($OPENCODE_SESSION_ID or --session). With both, --session must be the team's own session: another one is refused (it
+        says where the live orchestrator is). Run in a session that is not the team's, it says the tools arrive in the team's session.
+rehome: an existing team gets this session (or --session) as its orchestrator, instead of \`adopt\` making a new team: the session has
+        to be in the team's folder (it says how to move it), the new agent is set up, team.json names it, then the old orchestrator's agent
+        is archived (a running one is refused). Use it when the team's own session is lost or replaced.
 start:  from an opencode session this is \`adopt\`. With --spawn (also implied by --provider claude|codex, --unattended and
         --prompt-file) it is the old behaviour: a Paseo workspace and a new orchestrator agent in its own pane, for unattended and
         eval runs, Claude Code and Codex orchestrators, and sessions that cannot be adopted. With a template name, the orchestrator
@@ -167,7 +172,7 @@ async function main(argv: string[]): Promise<number> {
     if (err) process.stderr.write(err);
     return code;
   }
-  const TEAM_ACTIONS = ['start', 'end', 'adopt', 'attach', 'activate', 'unbind', 'migrate', 'proceed'];
+  const TEAM_ACTIONS = ['start', 'end', 'adopt', 'attach', 'rehome', 'activate', 'unbind', 'migrate', 'proceed'];
   if (values.help || group !== 'team' || !TEAM_ACTIONS.includes(action) || extra.length) {
     process.stderr.write(USAGE);
     return values.help ? 0 : 2;
@@ -180,6 +185,7 @@ async function main(argv: string[]): Promise<number> {
   if (action === 'unbind') return (await runUnbind({ team: template }, context)).code;
   if (action === 'migrate') return print(runMigrate({ team: template, all: values.all, dryRun: values['dry-run'] }, context), values.json);
   if (action === 'attach') return print(await runAttach({ team: template, session: values.session, recover: values.recover }, context), values.json);
+  if (action === 'rehome') return print(await runRehome({ team: template, session: values.session }, context), values.json);
   if (action === 'activate') return (await runActivate({ team: template, sendRequest: !values['no-request'] }, context)).code;
 
   const provider = values.provider ?? 'opencode';

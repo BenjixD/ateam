@@ -42,6 +42,8 @@ export interface AdoptPaseo {
   send(agentId: string, text: string): Promise<void>;
   /** Archives the agent: its provider session closes and the bridge unbinds, so the opencode session is plain again. */
   archive(agentId: string): Promise<void>;
+  /** Removes an archived agent's record (the opencode session itself is not touched). Only for a record that blocks an import. */
+  deleteAgent(agentId: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -69,6 +71,7 @@ export async function connectPaseo(url: string, password = process.env.PASEO_PAS
 /** The daemon pieces `adoptPaseoOver` needs: tests give it stubs. */
 export interface DaemonPieces {
   importAgent(input: never): Promise<unknown>;
+  deleteAgent(agentId: never): Promise<unknown>;
   close(): Promise<unknown>;
 }
 
@@ -105,6 +108,7 @@ export function adoptPaseoOver(daemon: DaemonPieces, paseo: ReturnType<typeof cr
     reload: agentId => within('the reload', async () => { await paseo.agents.ref(agentId).reload(); }, 'import'),
     send: (agentId, text) => within('the message', async () => { await paseo.agents.ref(agentId).send(text); }),
     archive: agentId => within('the archive', async () => { await paseo.agents.ref(agentId).archive(); }),
+    deleteAgent: agentId => within('the delete', async () => { await daemon.deleteAgent(agentId as never); }),
     async close() {
       // Cleanup: its own errors ("Daemon client closed" from a pending subscription) and a stalled close must not hold up or fail a finished step.
       await closeQuietly(() => paseo.dispose());
