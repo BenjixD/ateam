@@ -21,10 +21,10 @@ export type Trigger = 'user' | 'task' | 'schedule' | 'event' | 'plugin-restart' 
 
 export const TRIGGERS: readonly Trigger[] = ['user', 'task', 'schedule', 'event', 'plugin-restart', 'unknown'];
 
-/** What the daily budget counts: only the turns nobody asked for, or every turn. */
+/** What the daily budget counts: every turn (the default), or only the turns nobody asked for. */
 export type BudgetCounts = 'autonomous' | 'all';
 
-export const DEFAULT_BUDGET_COUNTS: BudgetCounts = 'autonomous';
+export const DEFAULT_BUDGET_COUNTS: BudgetCounts = 'all';
 
 export const isAutonomous = (trigger: Trigger | undefined): boolean => trigger === 'schedule' || trigger === 'event' || trigger === 'plugin-restart' || trigger === 'unknown';
 

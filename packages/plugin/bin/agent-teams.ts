@@ -31,7 +31,7 @@ const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the ses
        agent-teams team start [<template>] [--spawn] [options]
        agent-teams team end [<team>] [--yes] [--url <ws-url>] [--json]
        agent-teams team pane <team> <member> [--url <ws-url>] [--json]
-       agent-teams aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts autonomous|all] [--json]
+       agent-teams aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts all|autonomous] [--json]
        agent-teams aoo available|new <name>|install <name>|uninstall <name> [--team <team>] [--set <key=value>] [--yes] [--dry-run] [--json]
        agent-teams team migrate <team id> | --all [--dry-run] [--json]
        agent-teams skills install|remove [--for claude,opencode,codex|all] [--dir <skills folder>] [--copy] [--force] [--replace-iterm] [--dry-run]
@@ -126,7 +126,7 @@ Options:
   --prompt-file <path>  Use this file as the orchestrator's first prompt instead of asking the user to approve the template (unattended runs)
   --unattended          Nobody will say yes to the team: approve_team does not check with the user (the eval; never for real work)
   --budget <dollars>    aoo enable: the daily budget (default 5)
-  --budget-counts <what>  aoo enable: what the budget counts: autonomous (schedule, event, restart: the default) or all turns
+  --budget-counts <what>  aoo enable: what the budget counts: all turns, the ones you type too (the default), or autonomous (schedule, event, restart) only
   --yes                 team end: the user's yes to ending an always-on orchestrator; aoo install|uninstall: the yes to the plan
   --team <team>         aoo install: the team a watcher is for
   --set <key=value>     aoo install: a setting of the definition (repeatable; a list is comma separated)

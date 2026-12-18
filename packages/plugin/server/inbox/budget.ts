@@ -39,8 +39,8 @@ export interface BudgetState {
 export { localDay };
 
 /**
- * What the team's agents cost on `day` (a local `YYYY-MM-DD`) that the daily budget counts: by default only the turns nobody asked for
- * (schedule, event, plugin restart); with `counts: 'all'` every turn. Each turn once. Turns before `since` (when the team became
+ * What the team's agents cost on `day` (a local `YYYY-MM-DD`) that the daily budget counts: by default every turn (what the user typed too);
+ * with `counts: 'autonomous'` only the turns nobody asked for (schedule, event, plugin restart). Each turn once. Turns before `since` (when the team became
  * always-on) are not the always-on team's and are left out. A turn the provider put no price on adds nothing (see `spendOf`: the
  * total is then a lower bound).
  */

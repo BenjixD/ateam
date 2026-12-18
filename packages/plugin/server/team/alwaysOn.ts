@@ -14,7 +14,7 @@ export const isPaused = (team: Team): boolean => team.alwaysOn?.pausedAt !== und
 /** The most the team may spend in a day: its `dailyBudget`, else the default. */
 export const dailyBudgetOf = (team: Team): number => team.alwaysOn?.dailyBudget ?? DEFAULT_DAILY_BUDGET;
 
-/** What the daily budget counts for the team: its `budgetCounts`, else only the autonomous turns. */
+/** What the daily budget counts for the team: its `budgetCounts`, else every turn. */
 export const budgetCountsOf = (team: Team): BudgetCounts => team.alwaysOn?.budgetCounts ?? DEFAULT_BUDGET_COUNTS;
 
 /**
@@ -48,7 +48,7 @@ export function markAlwaysOn(store: TeamStore, id: string, options: { dailyBudge
     if (team.endedAt) throw new Error(`${team.name} has ended: an ended team cannot be always-on.`);
     if (!team.charter) throw new Error(`${team.name} has no approved charter: an always-on orchestrator must keep its members and ask before posting outside, and that is set on the charter. Have the orchestrator propose and get your yes to a team first (approve_team), then run this again.`);
     const current = team.alwaysOn;
-    team.alwaysOn = { ...current, dailyBudget: budget ?? current?.dailyBudget ?? DEFAULT_DAILY_BUDGET, since: current?.since ?? (options.now ?? new Date()).toISOString(), ...((options.budgetCounts ?? current?.budgetCounts) ? { budgetCounts: options.budgetCounts ?? current?.budgetCounts } : {}) };
+    team.alwaysOn = { ...current, dailyBudget: budget ?? current?.dailyBudget ?? DEFAULT_DAILY_BUDGET, since: current?.since ?? (options.now ?? new Date()).toISOString(), budgetCounts: options.budgetCounts ?? current?.budgetCounts ?? DEFAULT_BUDGET_COUNTS };
     team.charter.retire = 'keep';
     team.charter.external = 'ask';
   });

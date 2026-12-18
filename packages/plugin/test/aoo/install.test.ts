@@ -120,7 +120,7 @@ describe('install', () => {
     const result = await run('install', watcherArgs);
     expect(result.code).toBe(0);
     expect(Object.keys(readRegistry(env)!).sort()).toEqual(['pr-gate', 'pr-review', 'watchdog']);
-    expect(store.get('pr')!.alwaysOn).toMatchObject({ dailyBudget: 5 });
+    expect(store.get('pr')!.alwaysOn).toMatchObject({ dailyBudget: 5, budgetCounts: 'all' });
     expect(JSON.parse(readFileSync(gateFile(), 'utf8'))).toEqual({ repos: ['a/b', 'c/d'] });
     expect(existsSync(join(root, 'cfg', 'agent-teams', 'templates', 'pr-review-team.md'))).toBe(true);
     expect(gateOn({ env, store, home })).toBe(true);
