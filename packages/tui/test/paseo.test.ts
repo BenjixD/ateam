@@ -65,6 +65,10 @@ describe('the Paseo dot: probe reads the agent and the team folder, not snapshot
     const never: Run = async () => { throw new Error('no call expected'); };
     expect(await probe(teamAt(folder(), null), never, 'paseo')).toMatchObject({ ok: false, label: 'not bound' });
   });
+  it('an ended team says so, without asking Paseo (its agent is archived on purpose)', async () => {
+    const never: Run = async () => { throw new Error('no call expected'); };
+    expect(await probe({ ...teamAt(folder(record)), endedAt: '2026-12-18T16:10:00Z' }, never, 'paseo')).toMatchObject({ ok: false, label: 'team ended', detail: expect.stringContaining('has ended') });
+  });
 });
 
 describe('the Paseo row: text capture of the dots, within 36 columns', () => {
