@@ -20,6 +20,7 @@ import { projectUpdateTool } from './server/team/projectTool';
 import { readTeamMeta } from './server/team/meta';
 import { type Deliver, queueDelivery, TaskService, TaskStore } from './server/tasks';
 import { runGates } from './server/gate/prGate';
+import { repairAfterLoad, REPAIR_AFTER_LOAD_MS } from './server/reload/repair';
 import { BudgetGuard, RoutedNoticeBox, Teller, tellUserTool } from './server/inbox';
 import { WakeState } from './server/tasks/WakeState';
 import { CursorStore } from './server/tasks/CursorStore';
@@ -158,7 +159,12 @@ export default function contribute(server: PluginServerContext) {
   gateFirst.unref();
   gateEvery.unref();
 
+  // A reload of this plugin strips the team tools from the orchestrators that were open: the always-on ones are reopened without a model turn.
+  const repair = setTimeout(() => void safely('reopen always-on orchestrators', () => repairAfterLoad()), REPAIR_AFTER_LOAD_MS);
+  repair.unref();
+
   return () => {
+    clearTimeout(repair);
     clearTimeout(first);
     clearInterval(every);
     clearTimeout(gateFirst);
