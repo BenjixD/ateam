@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { TeamRef } from '../src/locate';
-import { agentsFile, FOCUS_TTL_MS, judgeListed, parseAgentList, PASEO_POLL_MS, PaseoMonitor, probe, readAgents, SHARED_TTL_MS, TOOLS_FILE, type Ran, type Run } from '../src/paseo';
+import { agentsFile, FOCUS_TTL_MS, judgeListed, parseAgentList, PASEO_POLL_MS, PaseoMonitor, probe, readAgents, readLocalAgent, SHARED_TTL_MS, TOOLS_FILE, type Ran, type Run } from '../src/paseo';
 
 const AGENT = 'b48fcb12-9002-438a-9325-0c51734e9cd6';
 const OTHER = '00710738-aaaa-bbbb-cccc-000000000000';
@@ -177,5 +177,64 @@ describe('the monitor with the shared list', () => {
     const folder = tmp();
     fs.writeFileSync(path.join(folder, TOOLS_FILE), JSON.stringify({ agentId: AGENT, tools: ['task_wait'] }));
     expect(await probe(teamAt(folder), w.run, 'paseo', w.shared(tmp()))).toMatchObject({ ok: false, label: 'no tools' });
+  });
+});
+
+describe('the daemon\'s own record of the agent: no process spawned at all', () => {
+  /** A Paseo home as the daemon keeps it: a pid file and `agents/<folder>/<id>.json`. */
+  function home(record: Record<string, unknown> | undefined, pid: number | null = process.pid) {
+    const dir = tmp();
+    if (pid !== null) fs.writeFileSync(path.join(dir, 'paseo.pid'), JSON.stringify({ pid }));
+    if (record) {
+      fs.mkdirSync(path.join(dir, 'agents', 'Users-x-project'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'agents', 'Users-x-project', `${AGENT}.json`), JSON.stringify({ id: AGENT, ...record }));
+    }
+    return dir;
+  }
+  const never = (calls: string[]): Run => async (_f, args) => { calls.push(args.join(' ')); return list([AGENT, 'closed']); };
+
+  it('reads the status and archived of the agent while the daemon\'s pid is alive', () => {
+    expect(readLocalAgent(home({ lastStatus: 'running', archivedAt: null }), AGENT)).toEqual({ status: 'running', archived: false });
+    expect(readLocalAgent(home({ lastStatus: 'closed', archivedAt: '2026-12-18T00:00:00Z' }), AGENT)).toEqual({ status: 'closed', archived: true });
+  });
+
+  it('anything unexpected is unknown, and the `ls` decides: no pid file, a dead daemon, no record, a record of another agent, a record without a status', () => {
+    expect(readLocalAgent(home({ lastStatus: 'idle' }, null), AGENT)).toBeUndefined();
+    expect(readLocalAgent(home({ lastStatus: 'idle' }, 2 ** 22 + 12345), AGENT)).toBeUndefined();
+    expect(readLocalAgent(home(undefined), AGENT)).toBeUndefined();
+    expect(readLocalAgent(home({ lastStatus: 'idle' }), OTHER)).toBeUndefined();
+    expect(readLocalAgent(home({ id: OTHER, lastStatus: 'idle' }), AGENT)).toBeUndefined();
+    expect(readLocalAgent(home({}), AGENT)).toBeUndefined();
+  });
+
+  it('the probe spawns nothing when the record is there: green, red for closed, red for archived', async () => {
+    const calls: string[] = [];
+    const w = world();
+    const shared = (dir: string, ttlMs = SHARED_TTL_MS) => ({ ...w.shared(tmp(), ttlMs), local: dir });
+    expect(await probe(teamAt(tmp()), never(calls), 'paseo', shared(home({ lastStatus: 'idle' })))).toMatchObject({ ok: true, label: 'connected' });
+    expect(await probe(teamAt(tmp()), never(calls), 'paseo', shared(home({ lastStatus: 'closed' })))).toMatchObject({ ok: false, label: 'closed' });
+    expect(await probe(teamAt(tmp()), never(calls), 'paseo', shared(home({ lastStatus: 'idle', archivedAt: 'x' })))).toMatchObject({ ok: false, label: 'archived' });
+    expect(calls).toEqual([]);
+  });
+
+  it('a dead daemon falls through to `paseo ls` (which says unreachable), and so does a probe that must be fresh (after a reconnect)', async () => {
+    const calls: string[] = [];
+    const w = world();
+    const shared = (dir: string, ttlMs = SHARED_TTL_MS) => ({ ...w.shared(tmp(), ttlMs), local: dir });
+    await probe(teamAt(tmp()), never(calls), 'paseo', shared(home({ lastStatus: 'idle' }, 2 ** 22 + 12345)));
+    expect(calls).toEqual(['ls -a -g --json']);
+    calls.length = 0;
+    expect(await probe(teamAt(tmp()), never(calls), 'paseo', shared(home({ lastStatus: 'idle' }), 0))).toMatchObject({ ok: false, label: 'closed' });
+    expect(calls).toEqual(['ls -a -g --json']);
+  });
+
+  it('four monitors with the daemon\'s record: no `paseo` runs at all', async () => {
+    const calls: string[] = [];
+    const dir = home({ lastStatus: 'idle' });
+    const monitors = [1, 2, 3, 4].map(() => new PaseoMonitor({ run: never(calls), sharedFile: path.join(tmp(), 'paseo-agents.json'), localHome: dir, background: false }));
+    monitors.forEach(m => m.watch(SESSION, teamAt(tmp())));
+    await Promise.all(monitors.map(m => m.check(SESSION)));
+    expect(calls).toEqual([]);
+    for (const m of monitors) expect(m.get(SESSION).state).toMatchObject({ ok: true, label: 'connected' });
   });
 });

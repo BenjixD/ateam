@@ -13,8 +13,12 @@
 // a TUI per session. So the agents are read with ONE `paseo ls -a -g --json` for all of them, and the answer is kept in a file in the
 // agent-teams home that every TUI reuses while it is fresh (SHARED_TTL_MS): however many TUIs there are, the machine runs about one
 // `paseo ls` per 30 s. A TUI whose terminal gets the focus refreshes at once (FOCUS_TTL_MS).
+// Cheaper still, and first: the daemon keeps a record per agent in its home (`<home>/agents/<folder>/<agent id>.json`, with the last
+// status and `archivedAt`), and a pid file. While that daemon's pid is alive, the agent's own record is read with no process spawned at
+// all (readLocalAgent). Anything unexpected there (no pid file, no record, an unreadable one) falls through to the `ls` above.
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import type { TeamRef } from './locate';
 
@@ -111,6 +115,8 @@ export interface AgentsRead {
 export const agentsFile = (teamsDir: string): string => path.join(path.dirname(teamsDir), AGENTS_FILE);
 
 export interface SharedProbe {
+  /** The Paseo home to read the agent's own record from (`~/.paseo`), with no spawn. Unset: not read. */
+  local?: string;
   file: string;
   /** Reuse a read at most this old (ms). */
   ttlMs: number;
@@ -119,6 +125,47 @@ export interface SharedProbe {
 }
 
 const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+export const paseoHome = (env: NodeJS.ProcessEnv = process.env): string => env.PASEO_HOME || path.join(os.homedir(), '.paseo');
+
+const recordFiles = new Map<string, string>();
+
+/** One agent as the daemon keeps it on disk, while that daemon runs. undefined: not known from here (ask `paseo`). */
+export function readLocalAgent(home: string, agentId: string): AgentEntry | undefined {
+  try {
+    const pid = Number(JSON.parse(fs.readFileSync(path.join(home, 'paseo.pid'), 'utf8')).pid);
+    if (!Number.isInteger(pid) || pid <= 0) return undefined;
+    process.kill(pid, 0);
+  } catch {
+    return undefined;
+  }
+  const dir = path.join(home, 'agents');
+  const find = (): string | undefined => {
+    try {
+      for (const folder of fs.readdirSync(dir)) {
+        const file = path.join(dir, folder, `${agentId}.json`);
+        if (fs.existsSync(file)) return file;
+      }
+    } catch {
+      /* no agents folder */
+    }
+    return undefined;
+  };
+  const key = `${dir}\0${agentId}`;
+  for (const file of [recordFiles.get(key), undefined]) {
+    const at = file ?? find();
+    if (!at) return undefined;
+    try {
+      const record = JSON.parse(fs.readFileSync(at, 'utf8')) as { id?: unknown; lastStatus?: unknown; archivedAt?: unknown };
+      if (record.id !== agentId || typeof record.lastStatus !== 'string') return undefined;
+      recordFiles.set(key, at);
+      return { status: record.lastStatus, archived: typeof record.archivedAt === 'string' && record.archivedAt.length > 0 };
+    } catch {
+      recordFiles.delete(key);
+    }
+  }
+  return undefined;
+}
 
 function readShared(file: string): AgentsRead | undefined {
   try {
@@ -222,6 +269,10 @@ export function judgeListed(read: AgentsRead, agentId: string, record: { agentId
 /** One probe. With `shared` the agents come from the shared list (one `paseo ls` for all TUIs); without it, or when the list cannot be read, `paseo agent inspect <agent>`. */
 export async function probe(team: TeamRef, runIt: Run, paseo: string, shared?: SharedProbe): Promise<PaseoState> {
   if (!team.orchestratorAgentId) return { ok: false, label: 'not bound', detail: 'team.json names no Paseo agent for this session' };
+  if (shared?.local && shared.ttlMs > 0) {
+    const entry = readLocalAgent(shared.local, team.orchestratorAgentId);
+    if (entry) return judgeAgent(entry, team.orchestratorAgentId, readToolsRecord(team.folder));
+  }
   if (shared) {
     const read = await readAgents(runIt, paseo, shared);
     if (read) return judgeListed(read, team.orchestratorAgentId, readToolsRecord(team.folder));
@@ -281,6 +332,8 @@ export interface MonitorOptions {
   run?: Run;
   /** The file the TUIs share their `paseo ls` in (`agentsFile`). Unset: no sharing, one `paseo agent inspect` per probe. */
   sharedFile?: string;
+  /** The Paseo home whose agent records are read with no spawn (`paseoHome()`); with `sharedFile`. */
+  localHome?: string;
   paseo?: string;
   cli?: string;
   intervalMs?: number;
@@ -294,6 +347,7 @@ export class PaseoMonitor {
   private readonly paseo: string;
   private readonly cli: string;
   private readonly sharedFile?: string;
+  private readonly localHome?: string;
   private readonly states = new Map<string, { state?: PaseoState; busy?: string; last?: Reconnect }>();
   private readonly teams = new Map<string, { team: TeamRef; refs: number }>();
   private readonly listeners = new Set<() => void>();
@@ -304,6 +358,7 @@ export class PaseoMonitor {
     this.paseo = options.paseo ?? 'paseo';
     this.cli = options.cli ?? 'agent-teams';
     this.sharedFile = options.sharedFile;
+    this.localHome = options.localHome;
   }
 
   onChange(listener: () => void): () => void {
@@ -342,7 +397,7 @@ export class PaseoMonitor {
     if (!entry) return undefined;
     let state: PaseoState;
     try {
-      state = await probe(entry.team, this.runIt, this.paseo, this.sharedFile ? { file: this.sharedFile, ttlMs } : undefined);
+      state = await probe(entry.team, this.runIt, this.paseo, this.sharedFile ? { file: this.sharedFile, ttlMs, ...(this.localHome ? { local: this.localHome } : {}) } : undefined);
     } catch (error) {
       state = { ok: false, label: 'unreachable', detail: (error as Error).message };
     }

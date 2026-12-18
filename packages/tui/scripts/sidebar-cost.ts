@@ -8,7 +8,7 @@
 import * as fs from 'node:fs';
 import { Core } from '../src/core';
 import { defaultTeamsDir, loadTeams, teamForSession } from '../src/locate';
-import { agentsFile, PaseoMonitor, run, type Run } from '../src/paseo';
+import { agentsFile, PaseoMonitor, paseoHome, run, type Run } from '../src/paseo';
 
 const arg = (name: string, fallback: string): string => {
   const at = process.argv.indexOf(`--${name}`);
@@ -38,7 +38,7 @@ let changes = 0;
 core.onChange(() => { changes++; });
 core.start();
 const release = core.attach(session);
-const paseo = new PaseoMonitor({ run: counting, sharedFile: agentsFile(defaultTeamsDir()) });
+const paseo = new PaseoMonitor({ run: counting, sharedFile: agentsFile(defaultTeamsDir()), localHome: process.argv.includes('--no-local') ? undefined : paseoHome() });
 const stop = paseo.watch(session, team);
 
 setTimeout(() => {
