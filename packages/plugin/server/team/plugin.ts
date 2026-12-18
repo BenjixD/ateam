@@ -123,7 +123,7 @@ export class TeamPlugin {
     return label;
   }
 
-  /** Records the member on its team. No pane opens for it: the user opens one by clicking the member in the sidebar (the orchestrator `team start --spawn` made is the one exception: it has no other window). */
+  /** Records the member on its team. No pane opens for it: the user opens one by clicking the member in the sidebar (the orchestrator `team start --spawn` made gets none either: it is opened only when the user runs `team pane <team> orchestrator`). */
   async onCreateAfter(agent: PluginHookAgent, paseo: PaseoApi, signal?: AbortSignal): Promise<void> {
     const meta = readTeamMeta(agent.metadata);
     if (!meta || agent.background) return;
