@@ -26,7 +26,7 @@ describe('always-on teams (G7, C5)', () => {
     store.save(team('pr-watch', { charter: charter() }));
     store.save(team('plain'));
     const marked = markAlwaysOn(store, 'pr-watch', { now: NOW });
-    expect(marked.alwaysOn).toEqual({ dailyBudget: 5, since: NOW.toISOString() });
+    expect(marked.alwaysOn).toEqual({ dailyBudget: 5, since: NOW.toISOString(), budgetCounts: 'all' });
     expect(marked.charter).toMatchObject({ retire: 'keep', external: 'ask' });
     expect(store.get('pr-watch')!.alwaysOn!.dailyBudget).toBe(DEFAULT_DAILY_BUDGET);
     expect(isAlwaysOn(store.get('plain')!)).toBe(false);
@@ -37,7 +37,7 @@ describe('always-on teams (G7, C5)', () => {
     store.save(team('x', { charter: charter() }));
     markAlwaysOn(store, 'x', { now: NOW });
     const again = markAlwaysOn(store, 'x', { dailyBudget: 2.5, now: new Date('2026-12-18T00:00:00.000Z') });
-    expect(again.alwaysOn).toEqual({ dailyBudget: 2.5, since: NOW.toISOString() });
+    expect(again.alwaysOn).toEqual({ dailyBudget: 2.5, since: NOW.toISOString(), budgetCounts: 'all' });
     expect(dailyBudgetOf(again)).toBe(2.5);
     expect(again.charter).toMatchObject({ retire: 'keep', external: 'ask' });
   });
@@ -73,7 +73,7 @@ describe('always-on teams (G7, C5)', () => {
     expect(pauseAlwaysOn(store, 'x', { by: 'budget', now: new Date('2026-12-17T13:00:00.000Z') }).alwaysOn!.pausedBy).toBe('user');
     const resumed = resumeAlwaysOn(store, 'x');
     expect(isPaused(resumed)).toBe(false);
-    expect(resumed.alwaysOn).toEqual({ dailyBudget: 5, since: NOW.toISOString() });
+    expect(resumed.alwaysOn).toEqual({ dailyBudget: 5, since: NOW.toISOString(), budgetCounts: 'all' });
     expect(() => pauseAlwaysOn(store, 'plain-missing')).toThrow(/No team/);
     store.save(team('plain'));
     expect(() => pauseAlwaysOn(store, 'plain')).toThrow(/not an always-on/);

@@ -19,7 +19,7 @@ undoes exactly that: it never removes a team, nor a file you edited since, nor s
 |---|---|
 | `watchdog` | the launchd job (`~/Library/LaunchAgents/io.github.benjixd.agent-teams.paseo.plist`): at login and every 2 minutes it brings Paseo and the opencode server up and reopens the always-on orchestrators (same as `agent-teams autostart install`) |
 | `pr-gate` | turns on the PR gate: every 5 minutes, with no model turn, `gh` reads the pull requests you review for each always-on team that has a `gate.json`, and the inbox hears about a change. Needs `gh` logged in |
-| `pr-review` | needs the two above. A PR-review watcher: copies the `pr-review-team` template (its reviewers pull the PR with `gh` and review the code; they run no tests, builds or installs), marks your team always-on ($5/day, retire keep, external ask) and writes its `gate.json` from `--set repos=owner/name,...`. A team is made by a person: run `team start pr-review-team` in an opencode session, then `aoo install pr-review --team <name> --set repos=...` |
+| `pr-review` | needs the two above. A PR-review watcher: copies the `pr-review-team` template (its reviewers pull the PR with `gh` and review the code; they run no tests, builds or installs), marks your team always-on ($5/day, counting every turn, retire keep, external ask) and writes its `gate.json` from `--set repos=owner/name,...`. A team is made by a person: run `team start pr-review-team` in an opencode session, then `aoo install pr-review --team <name> --set repos=...` |
 
 The code behind them (the watchdog, the gate, the budget guard, the inbox, `aoo attach`) is part of the plugin and does nothing until one of
 these is installed or you mark a team with `agent-teams aoo enable`.
