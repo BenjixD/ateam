@@ -413,7 +413,38 @@ describe('a plugin that is running and idle hears about a terminal install', () 
     expect(existsSync(join(env.AGENT_TEAMS_HOME!, 'aoo', 'changed'))).toBe(false);
     expect(runtime.running).toBe(false);
     stop();
-    signalAoo(env);
-    expect(watchAoo(() => {}, { AGENT_TEAMS_HOME: join(root, 'nowhere', 'deeper') })).toBeTypeOf('function');
+  });
+
+  test('a fresh machine where AGENT_TEAMS_HOME itself does not exist yet: the first install still arms it, uninstall disarms it', async () => {
+    const fresh = join(root, 'missing', 'deeper', 'ah');
+    const freshEnv = { ...env, AGENT_TEAMS_HOME: fresh };
+    const freshStore = new TeamStore(join(fresh, 'teams'), undefined);
+    expect(existsSync(join(root, 'missing'))).toBe(false);
+    const runtime = new AooRuntime({ active: () => aooActive({ env: freshEnv, store: freshStore, home }), jobs: [{ name: 'j', firstMs: 3_600_000, everyMs: 3_600_000, run: async () => {} }], recheckMs: 3_600_000 });
+    runtime.ensure(true);
+    const unwatch = watchAoo(() => runtime.ensure(true), freshEnv, 20);
+    stop = () => { unwatch(); runtime.stop(); };
+    expect(runtime.running).toBe(false);
+    const result = await runAoo('install', { name: 'watchdog', yes: true }, { ...ctx(), env: freshEnv, store: freshStore });
+    expect(result.code).toBe(0);
+    expect(await until(() => runtime.running)).toBe(true);
+    expect((await runAoo('uninstall', { name: 'watchdog', yes: true }, { ...ctx(), env: freshEnv, store: freshStore })).code).toBe(0);
+    expect(await until(() => !runtime.running)).toBe(true);
+  });
+
+  test('the watch follows the folders as they appear, and stopping it ends the calls', async () => {
+    const fresh = { AGENT_TEAMS_HOME: join(root, 'a', 'b', 'ah') };
+    let calls = 0;
+    const unwatch = watchAoo(() => calls++, fresh, 20);
+    mkdirSync(join(root, 'a'));
+    await new Promise(r => setTimeout(r, 100));
+    expect(calls).toBe(0);
+    signalAoo(fresh);
+    expect(await until(() => calls >= 1)).toBe(true);
+    unwatch();
+    const seen = calls;
+    signalAoo(fresh);
+    await new Promise(r => setTimeout(r, 150));
+    expect(calls).toBe(seen);
   });
 });

@@ -1,8 +1,10 @@
 // How a terminal command tells a plugin that is already running (and idle: it has no timer while nothing is always-on) that something changed:
 // the CLI writes `~/.agent-teams/aoo/changed`, and the plugin watches that folder (no timer, no polling: the operating system wakes it).
-import { existsSync, watch, writeFileSync, mkdirSync, type FSWatcher } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { agentTeamsHome } from '../shared';
+
+const SETTLE_MS = 500;
 
 const folder = (env: NodeJS.ProcessEnv): string => join(agentTeamsHome(env), 'aoo');
 
@@ -16,11 +18,16 @@ export function signalAoo(env: NodeJS.ProcessEnv = process.env, now: () => Date 
   }
 }
 
-/** Calls `onChange` (after a short pause, so one install is one call) when the CLI signals. Returns the function that stops watching. */
+/**
+ * Calls `onChange` (after a short pause, so one install is one call) when the CLI signals. Returns the function that stops watching.
+ * On a machine that never used this the folder, and even `~/.agent-teams`, does not exist: the nearest folder that does is watched, and the
+ * watch moves one level down each time the next one appears (the operating system wakes it; nothing polls).
+ */
 export function watchAoo(onChange: () => void, env: NodeJS.ProcessEnv = process.env, debounceMs = 150): () => void {
+  const target = folder(env);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let inner: FSWatcher | undefined;
-  let outer: FSWatcher | undefined;
+  let watcher: FSWatcher | undefined;
+  let settle: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   const fire = () => {
     if (stopped) return;
@@ -28,33 +35,46 @@ export function watchAoo(onChange: () => void, env: NodeJS.ProcessEnv = process.
     timer = setTimeout(onChange, debounceMs);
     timer.unref();
   };
-  const attach = (): boolean => {
-    try {
-      inner = watch(folder(env), { persistent: false }, fire);
-      inner.on('error', () => {});
-      return true;
-    } catch {
-      return false;
+  /** The deepest folder on the way to `target` that exists, and the name of the next one down (none when it is `target`). */
+  const nearest = (): { dir: string; next?: string } => {
+    let dir = target;
+    let next: string | undefined;
+    while (!existsSync(dir) && dirname(dir) !== dir) {
+      next = basename(dir);
+      dir = dirname(dir);
     }
+    return { dir, ...(dir === target ? {} : { next }) };
   };
-  if (!existsSync(folder(env)) || !attach()) {
-    // The folder does not exist on a machine that never used this: wait for it to appear in its parent.
+  /** `moved`: the watch was on a folder above, and the next one down has appeared since (so the signal may be there already). */
+  const track = (moved = false): void => {
+    watcher?.close();
+    watcher = undefined;
+    clearTimeout(settle);
+    if (stopped) return;
+    const { dir, next } = nearest();
     try {
-      outer = watch(agentTeamsHome(env), { persistent: false }, (_event, name) => {
-        if (name !== 'aoo' || !existsSync(folder(env)) || !attach()) return;
-        outer?.close();
-        outer = undefined;
-        fire();
+      watcher = watch(dir, { persistent: false }, () => {
+        if (next === undefined) return fire();
+        if (nearest().dir !== dir) track(true); // the event's name is not trusted: the system may report a different one, or merge several
       });
-      outer.on('error', () => {});
+      watcher.on('error', () => {});
     } catch {
-      // the plugin looks again on its hooks
+      return; // the plugin looks again on its hooks
     }
-  }
+    // What was created between looking and watching is not reported, and a new watch takes a moment to start: look again now and once more
+    // shortly after (one timer, not a poll; the last folder needs no more: a signal there is an event, or `moved` says it may be there already).
+    if (next !== undefined) {
+      if (nearest().dir !== dir) return track(true);
+      settle = setTimeout(() => { if (nearest().dir !== dir) track(true); }, SETTLE_MS);
+      settle.unref();
+    }
+    if (next === undefined && moved) fire();
+  };
+  track();
   return () => {
     stopped = true;
     clearTimeout(timer);
-    inner?.close();
-    outer?.close();
+    clearTimeout(settle);
+    watcher?.close();
   };
 }
