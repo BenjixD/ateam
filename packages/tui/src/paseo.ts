@@ -78,6 +78,7 @@ export function judge(inspected: Ran, agentId: string, record: { agentId?: strin
 }
 
 export async function probe(team: TeamRef, runIt: Run, paseo: string): Promise<PaseoState> {
+  if (team.endedAt) return { ok: false, label: 'team ended', detail: `the team "${team.name}" has ended: its orchestrator is unbound` };
   if (!team.orchestratorAgentId) return { ok: false, label: 'not bound', detail: 'team.json names no Paseo agent for this session' };
   const inspected = await runIt(paseo, ['agent', 'inspect', team.orchestratorAgentId, '--json'], INSPECT_MS);
   return judge(inspected, team.orchestratorAgentId, readToolsRecord(team.folder));
