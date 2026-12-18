@@ -60,13 +60,17 @@ describe('always-on teams (G7, C5)', () => {
     expect(store.get('x')).not.toHaveProperty('alwaysOn');
   });
 
-  test('pause and resume: the first pause is kept, nothing else changes', () => {
+  test('pause and resume: the first pause is kept (its time), except that the user takes a budget pause over; nothing else changes', () => {
     store.save(team('x', { charter: charter() }));
     markAlwaysOn(store, 'x', { now: NOW });
     const paused = pauseAlwaysOn(store, 'x', { by: 'budget', reason: 'over $5 today', now: NOW });
     expect(isPaused(paused)).toBe(true);
     expect(paused.alwaysOn).toMatchObject({ pausedAt: NOW.toISOString(), pausedBy: 'budget', pauseReason: 'over $5 today' });
-    expect(pauseAlwaysOn(store, 'x', { by: 'user', now: new Date('2026-12-17T12:00:00.000Z') }).alwaysOn!.pausedBy).toBe('budget');
+    expect(pauseAlwaysOn(store, 'x', { by: 'budget', now: new Date('2026-12-17T12:00:00.000Z') }).alwaysOn).toMatchObject({ pausedAt: NOW.toISOString(), pausedBy: 'budget' });
+    const taken = pauseAlwaysOn(store, 'x', { by: 'user', now: new Date('2026-12-17T12:00:00.000Z') }).alwaysOn!;
+    expect(taken).toMatchObject({ pausedAt: NOW.toISOString(), pausedBy: 'user' });
+    expect(taken.pauseReason).toBeUndefined();
+    expect(pauseAlwaysOn(store, 'x', { by: 'budget', now: new Date('2026-12-17T13:00:00.000Z') }).alwaysOn!.pausedBy).toBe('user');
     const resumed = resumeAlwaysOn(store, 'x');
     expect(isPaused(resumed)).toBe(false);
     expect(resumed.alwaysOn).toEqual({ dailyBudget: 5, since: NOW.toISOString() });

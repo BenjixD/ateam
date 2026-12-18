@@ -58,11 +58,17 @@ export function unmarkAlwaysOn(store: TeamStore, id: string): Team {
   return updated;
 }
 
-/** Pauses an always-on team. Pausing a paused one keeps the first pause. */
+/** Pauses an always-on team. Pausing a paused one keeps the first pause, except that the user's pause takes over a pause by the budget (the day no longer lifts it; the budget guard keeps the schedules it paused). */
 export function pauseAlwaysOn(store: TeamStore, id: string, options: { by?: AlwaysOn['pausedBy']; reason?: string; now?: Date } = {}): Team {
   const updated = store.update(id, team => {
     if (!team.alwaysOn) throw new Error(`${team.name} is not an always-on orchestrator.`);
-    if (team.alwaysOn.pausedAt) return;
+    if (team.alwaysOn.pausedAt) {
+      if (options.by === 'user' && team.alwaysOn.pausedBy === 'budget') {
+        const { pauseReason: _reason, ...rest } = team.alwaysOn;
+        team.alwaysOn = { ...rest, pausedBy: 'user' };
+      }
+      return;
+    }
     team.alwaysOn = { ...team.alwaysOn, pausedAt: (options.now ?? new Date()).toISOString(), pausedBy: options.by ?? 'user', ...(options.reason ? { pauseReason: options.reason } : {}) };
   });
   if (!updated) throw new Error(`No team ${id}: it has not been started on this machine.`);

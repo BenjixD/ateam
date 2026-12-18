@@ -252,12 +252,12 @@ export class PrGate {
   }
 }
 
-/** One pass of the gate over every always-on team that opted in by having a `gate.json` in its folder; a paused team is skipped. */
+/** One pass of the gate over every always-on team that opted in by having a `gate.json` in its folder; a team the user paused is skipped (one the daily budget paused is not: the gate costs nothing and is what tells the user). */
 export async function runGates(deps: { store: TeamStore; teller: Pick<Teller, 'tell'>; exec?: Exec; gh?: string; now?: () => number; log?: (message: string) => void }): Promise<Record<string, GateResult>> {
   const results: Record<string, GateResult> = {};
   for (const team of listAlwaysOnTeams(deps.store)) {
     const folder = deps.store.folder(team.id);
-    if (isPaused(team) || !existsSync(join(folder, CONFIG_FILE))) continue;
+    if ((isPaused(team) && team.alwaysOn?.pausedBy !== 'budget') || !existsSync(join(folder, CONFIG_FILE))) continue;
     try {
       results[team.id] = await new PrGate({ ...deps, team: { id: team.id, name: team.name }, folder }).run();
     } catch (error) {
