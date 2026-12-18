@@ -29,6 +29,8 @@ export interface RunDeps {
   alwaysOn?: () => AlwaysOnTeam[];
   /** `team attach` for an always-on team (default: reports it could not run). */
   attach?: WatchDeps['attach'];
+  /** The per-team repair claim shared with the plugin's own pass after a reload (default none). */
+  claim?: WatchDeps['claim'];
   memory?: Memory;
   watchLimits?: Partial<WatchLimits>;
   paseo?: string;
@@ -209,7 +211,7 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
         exec, sleep, now, log, paseo,
         attach: deps.attach ?? (async () => ({ ok: false, detail: 'team attach is not available to this job' })),
         restartServer: async () => { log('opencode server: restarting it for an always-on orchestrator (opencode service restart)'); return restartOpencode(); },
-        memory: deps.memory, limits: deps.watchLimits,
+        memory: deps.memory, limits: deps.watchLimits, claim: deps.claim,
       };
       const first = await watchAlwaysOn(watchDeps, watched, { force: started });
       Object.assign(watch, { healthy: first.healthy, repaired: first.repaired, failed: first.failed });

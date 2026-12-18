@@ -120,6 +120,22 @@ describe('the watchdog: always-on teams', () => {
     expect(m.calls.filter(c => c.startsWith('paseo agent reload')).length).toBe(before + 1);
   });
 
+  test('a team whose repair another pass holds (the plugin after a reload) is left to it: no inspect, no reload, no attach; the claim is released after a team it took', async () => {
+    const m = machine({ opencode: true, agents: { ag_a: 'closed', ag_b: 'closed' } });
+    const a = teamAt(root, 'a', 'ag_a');
+    const b = teamAt(root, 'b', 'ag_b');
+    const taken: string[] = [];
+    const released: string[] = [];
+    const claim = async (t: AlwaysOnTeam) => (t.team === 'a' ? undefined : (taken.push(t.team), () => { released.push(t.team); }));
+    const attach = async (t: string) => { m.calls.push(`team attach ${t}`); giveTools(b, m.tick.now + 1); return { ok: true, detail: 'ok' }; };
+    const outcome = await runAutostart(base(m, [a, b], { attach, claim }));
+    expect(outcome.alwaysOn).toEqual({ healthy: [], repaired: ['b'], failed: [] });
+    expect(m.calls.filter(c => /ag_a|team attach a/.test(c))).toEqual([]);
+    expect(taken).toEqual(['b']);
+    expect(released).toEqual(['b']);
+    expect(lines.join('\n')).toContain('always-on a: another pass is repairing it');
+  });
+
   test('Paseo not answering about an agent repairs nothing', async () => {
     const m = machine({ opencode: true, agents: {} });
     const exec: RunDeps['exec'] = async (file, args, o) => (args[0] === 'agent' && args[1] === 'inspect' ? { code: null, stdout: '', stderr: '', timedOut: true } : m.exec(file, args, o));

@@ -2,6 +2,7 @@
 import { accessSync, constants } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { sleep } from '../shared';
+import { repairClaim } from '../reload/claim';
 import { runCommand, type Exec } from './exec';
 import { describeStatus, installAutostart, statusAutostart, uninstallAutostart, type InstallEnv } from './install';
 import { fileLogger, logFile } from './log';
@@ -79,6 +80,7 @@ export async function runAutostartCommand(action: AutostartAction, options: { dr
         alwaysOn: () => alwaysOnTeams(env),
         attach: attachVia(exec, which('node', env) ?? process.execPath, context.bundle, env),
         memory: fileMemory(env),
+        claim: repairClaim(),
         paseo: paseo ?? 'paseo', opencode: opencode ?? 'opencode',
       });
       return { code: outcome.ok ? 0 : 1 };

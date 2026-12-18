@@ -1,19 +1,27 @@
 // A plugin reload strips the team tools from the session of every orchestrator that was open: the plugin hands Paseo the tools when a session
 // opens, and a reload is not an open. The record of the tools it gave (`orchestrator-tools.json`) still says they are there, so nothing
 // noticed, and the user's next message was answered by an orchestrator that "lost its team tools" and ran `team attach` itself: a model turn
-// on a session reloaded cold ($1.69 once). Here, when the plugin loads, the always-on orchestrators' records are set aside (they are not true
-// any more) and the watchdog's repair (`paseo agent reload`, then `team attach`, then the tools checked) runs for them, with no model turn.
-// What this pass cannot repair is left as the autostart job finds it: no record, so it is retried (with the watchdog's cooldown).
+// on a session reloaded cold ($1.69 once). Here, when the plugin loads, the always-on orchestrators whose record is older than that load are
+// reopened by the watchdog's repair (`paseo agent reload`, then `team attach`, then the tools checked), with no model turn.
+//
+// Nothing is deleted up front. A record written after the load (a session that opened since) is true and is left alone: the repair reads
+// the records through `staleBefore`, so only an older one counts as "no tools". Per team, one repair at a time: a lock file in the team's
+// folder keeps a second pass (another plugin reload during a repair) from starting a second reopen; it waits its turn and looks again.
+// The watchdog's own 120 s job is kept off the team meanwhile by the cooldown it already keeps: this pass sets it before it starts and the
+// watchdog's own success clears it. What this pass cannot repair loses its stale record, so the job finds it without tools and retries.
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { runCommand, type Exec } from '../autostart/exec';
 import { fileLogger, logFile } from '../autostart/log';
-import { alwaysOnTeams, fileMemory, TOOLS_FILE, watchAlwaysOn, WATCH_LIMITS, type AlwaysOnTeam, type AttachResult, type Memory, type WatchOutcome } from '../autostart/watchdog';
+import { alwaysOnTeams, fileMemory, readToolsRecord, TOOLS_FILE, watchAlwaysOn, WATCH_LIMITS, type AlwaysOnTeam, type AttachResult, type Memory, type ToolsRecord, type WatchOutcome } from '../autostart/watchdog';
 import { sleep } from '../shared';
+import { REPAIR_LOCK, repairClaim } from './claim';
 
 /** Long enough for the reload that loaded the plugin to finish: reopening a session while the daemon is still swapping plugins would be lost. */
 export const REPAIR_AFTER_LOAD_MS = 20_000;
+/** How long this pass waits for another one's repair of a team (the job's, or an earlier reload's) before it leaves the team to the job. */
+export const REPAIR_WAIT_MS = REPAIR_LOCK.maxAgeMs;
 
 export interface RepairDeps {
   env?: NodeJS.ProcessEnv;
@@ -30,11 +38,15 @@ export interface RepairDeps {
   /** `team attach` for a team. Default: the CLI of this checkout. */
   attach?: (team: string, options?: { recover?: boolean }) => Promise<AttachResult>;
   memory?: Memory;
+  /** When the plugin loaded (default: when this runs). Records older than this are the ones the reload made untrue. */
+  loadedAt?: number;
+  /** The per-team claim (default: the lock file shared with the autostart job, waited for). */
+  claim?: Parameters<typeof watchAlwaysOn>[0]['claim'];
   readTools?: Parameters<typeof watchAlwaysOn>[0]['readTools'];
 }
 
 export interface RepairOutcome extends Partial<WatchOutcome> {
-  /** The teams whose tools record was set aside. */
+  /** The teams that were not repaired and whose stale tools record was removed, so the autostart job finds them without tools. */
   invalidated: string[];
   skipped?: string;
 }
@@ -87,25 +99,36 @@ export function attachWith(exec: Exec, node: string, bundle: string, env: NodeJS
   };
 }
 
-/** Sets the record of the tools aside for each team (paused ones are left exactly as they are). Returns the teams it did it for. */
-export function setAsideToolRecords(teams: AlwaysOnTeam[]): string[] {
-  const done: string[] = [];
-  for (const team of teams) {
-    if (team.paused) continue;
-    try {
-      rmSync(join(team.folder, TOOLS_FILE), { force: true });
-      done.push(team.team);
-    } catch {
-      // a record that cannot be removed is still there for the watchdog to read; the repair below runs anyway
-    }
-  }
-  return done;
+/** Whether the record says the team has its tools: one older than `loadedAt` was written before the reload and is not true any more. */
+export function currentRecord(read: (folder: string) => ToolsRecord | undefined, loadedAt: number): (folder: string) => ToolsRecord | undefined {
+  return folder => {
+    const record = read(folder);
+    return record && Date.parse(record.at) >= loadedAt ? record : undefined;
+  };
 }
 
-/** Run once after the plugin loads. Never throws. */
+/** Removes the record of the tools when it is older than `loadedAt` (a repair that failed: the job then finds the team without tools). A newer one stays. */
+export function dropStaleRecord(folder: string, loadedAt: number, read: (folder: string) => ToolsRecord | undefined = readToolsRecord): boolean {
+  const record = read(folder);
+  if (!record || Date.parse(record.at) >= loadedAt) return false;
+  try {
+    rmSync(join(folder, TOOLS_FILE), { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Run once after the plugin loads (`loadedAt`: when it did). Never throws. Nothing is deleted up front: the repair reads the records as
+ * "no tools" when they are older than the load, so a record written since (a session that opened) is true and is respected. Each team is
+ * claimed first (see claim.ts), so the autostart job and a second reload cannot reopen it at the same time.
+ */
 export async function repairAfterLoad(deps: RepairDeps = {}): Promise<RepairOutcome> {
   const env = deps.env ?? process.env;
   const log = deps.log ?? fileLogger(logFile(env));
+  const now = deps.now ?? Date.now;
+  const loadedAt = deps.loadedAt ?? now();
   try {
     const teams = (deps.teams ?? (() => alwaysOnTeams(env)))().filter(team => !team.paused);
     if (!teams.length) return { invalidated: [] };
@@ -119,13 +142,16 @@ export async function repairAfterLoad(deps: RepairDeps = {}): Promise<RepairOutc
       log(`plugin loaded: always-on orchestrators not reopened: ${why}; the autostart job will`);
       return { invalidated: [], skipped: why };
     }
-    const invalidated = setAsideToolRecords(teams);
-    log(`plugin loaded: the team tools of ${invalidated.length} always-on orchestrator(s) are gone with the reload; reopening them (no model turn)`);
+    const sleepFor = deps.sleep ?? sleep;
+    const read = deps.readTools ?? readToolsRecord;
+    log(`plugin loaded: the team tools of the always-on orchestrator(s) older than this load are gone with the reload; reopening them (no model turn)`);
     const outcome = await watchAlwaysOn({
-      exec, sleep: deps.sleep ?? sleep, now: deps.now ?? Date.now, log, paseo, attach,
+      exec, sleep: sleepFor, now, log, paseo, attach,
       memory: deps.memory ?? fileMemory(env),
-      ...(deps.readTools ? { readTools: deps.readTools } : {}),
+      readTools: currentRecord(read, loadedAt),
+      claim: deps.claim ?? repairClaim({ waitMs: REPAIR_WAIT_MS, now, sleep: sleepFor }),
     }, teams, { force: false });
+    const invalidated = teams.filter(team => outcome.failed.includes(team.team) && dropStaleRecord(team.folder, loadedAt, read)).map(team => team.team);
     log(`plugin loaded: always-on orchestrators: ${outcome.repaired.length} reopened with their tools verified, ${outcome.failed.length} not (the autostart job retries those)`);
     return { invalidated, ...outcome };
   } catch (error) {

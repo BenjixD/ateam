@@ -1,8 +1,9 @@
-import { rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { attachWith, cliBundle, findProgram, repairAfterLoad, setAsideToolRecords, type RepairDeps } from '../../server/reload/repair';
-import { readToolsRecord, writeToolsRecord, type AlwaysOnTeam, type Memory } from '../../server/autostart/watchdog';
+import { attachWith, cliBundle, currentRecord, dropStaleRecord, findProgram, repairAfterLoad, type RepairDeps } from '../../server/reload/repair';
+import { repairClaim } from '../../server/reload/claim';
+import { readToolsRecord, watchAlwaysOn, writeToolsRecord, type AlwaysOnTeam, type Memory } from '../../server/autostart/watchdog';
 import { fakeExec, ok, tmp } from '../autostart/helpers';
 
 const T0 = Date.parse('2026-12-17T21:00:00Z');
@@ -33,6 +34,7 @@ function daemon(teams: AlwaysOnTeam[], options: { status?: string; attachWorks?:
       return { ok: true, detail: 'checks passed' };
     },
     memory: { get: () => undefined, set: () => undefined },
+    loadedAt: T0,
   };
   return { deps, calls: fake.calls, attached };
 }
@@ -41,32 +43,62 @@ beforeEach(() => { root = tmp('reload'); clock = T0; lines = []; });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe('a plugin reload and the always-on orchestrators (G7, C1, C4)', () => {
-  test('the stale tools record is set aside, the orchestrator is reloaded and attached with no model turn, and its tools are verified', async () => {
+  test('a record older than the load is no tools: the orchestrator is reloaded and attached with no model turn, its tools verified, nothing deleted first', async () => {
     const a = team('pr');
     clock = T0 - 3600_000;
     hasTeamTools(a);
     clock = T0;
     const m = daemon([a]);
+    const stale = readToolsRecord(a.folder)!;
+    let seenAtAttach: string | undefined;
+    const attach = m.deps.attach!;
+    m.deps.attach = async (name, o) => { seenAtAttach = readToolsRecord(a.folder)?.at; return attach(name, o); };
     const outcome = await repairAfterLoad(m.deps);
-    expect(outcome).toMatchObject({ invalidated: ['pr'], repaired: ['pr'], failed: [] });
+    expect(outcome).toMatchObject({ invalidated: [], repaired: ['pr'], failed: [] });
+    expect(seenAtAttach).toBe(stale.at);
     expect(m.calls).toEqual(['paseo agent inspect ag_pr --json', 'paseo agent reload ag_pr', 'team attach pr']);
     expect(readToolsRecord(a.folder)!.at).toBe(new Date(T0).toISOString());
-    expect(lines.join('\n')).toMatch(/team tools of 1 always-on.*no model turn/);
     expect(lines.join('\n')).toContain('1 reopened with their tools verified, 0 not');
+    expect(existsSync(join(a.folder, 'repair.lock'))).toBe(false);
   });
 
-  test('an orchestrator that cannot be repaired is reported, its record stays set aside, so the autostart job finds it without tools and retries', async () => {
+  test('a record written after the load (a session opened since) is true: no reopen, and the record is left alone', async () => {
     const a = team('pr');
+    clock = T0 + 5_000;
     hasTeamTools(a);
+    const m = daemon([a]);
+    const before = readToolsRecord(a.folder);
+    const outcome = await repairAfterLoad(m.deps);
+    expect(outcome).toMatchObject({ healthy: ['pr'], repaired: [], failed: [] });
+    expect(m.calls).toEqual(['paseo agent inspect ag_pr --json']);
+    expect(readToolsRecord(a.folder)).toEqual(before);
+  });
+
+  test('an orchestrator that cannot be repaired is reported and its stale record is removed, so the autostart job finds it without tools and retries', async () => {
+    const a = team('pr');
+    clock = T0 - 1000;
+    hasTeamTools(a);
+    clock = T0;
     const m = daemon([a], { attachWorks: false });
     const outcome = await repairAfterLoad(m.deps);
-    expect(outcome).toMatchObject({ repaired: [], failed: ['pr'] });
+    expect(outcome).toMatchObject({ invalidated: ['pr'], repaired: [], failed: ['pr'] });
     expect(readToolsRecord(a.folder)).toBeUndefined();
     expect(lines.join('\n')).toContain('0 reopened with their tools verified, 1 not (the autostart job retries those)');
+    expect(existsSync(join(a.folder, 'repair.lock'))).toBe(false);
+  });
+
+  test('a failure that leaves a fresh record behind does not remove it', () => {
+    const a = team('pr');
+    clock = T0 + 1;
+    hasTeamTools(a);
+    expect(dropStaleRecord(a.folder, T0)).toBe(false);
+    expect(readToolsRecord(a.folder)).toBeDefined();
+    expect(dropStaleRecord(team('none').folder, T0)).toBe(false);
   });
 
   test('a paused team is left exactly as it is: record kept, no call about it', async () => {
     const paused = team('slack', { paused: true });
+    clock = T0 - 1000;
     hasTeamTools(paused);
     const m = daemon([paused]);
     const outcome = await repairAfterLoad(m.deps);
@@ -83,6 +115,7 @@ describe('a plugin reload and the always-on orchestrators (G7, C1, C4)', () => {
 
   test('when paseo or the CLI cannot be found nothing is touched: the records stay and the autostart job does the repair', async () => {
     const a = team('pr');
+    clock = T0 - 1000;
     hasTeamTools(a);
     const m = daemon([a]);
     const outcome = await repairAfterLoad({ ...m.deps, attach: undefined, paseo: undefined, locate: () => undefined, bundle: () => undefined });
@@ -101,7 +134,9 @@ describe('a plugin reload and the always-on orchestrators (G7, C1, C4)', () => {
 
   test('the cooldown memory of the watchdog is used: a team that failed a moment ago is not reopened again by this pass', async () => {
     const a = team('pr');
+    clock = T0 - 1000;
     hasTeamTools(a);
+    clock = T0;
     const memory: Memory = { get: () => clock - 60_000, set: () => undefined };
     const m = daemon([a]);
     const outcome = await repairAfterLoad({ ...m.deps, memory });
@@ -110,15 +145,82 @@ describe('a plugin reload and the always-on orchestrators (G7, C1, C4)', () => {
   });
 });
 
-describe('the pieces', () => {
-  test('setAsideToolRecords skips paused teams and does not fail on a team without a record', () => {
-    const a = team('a');
-    const b = team('b', { paused: true });
-    hasTeamTools(b);
-    expect(setAsideToolRecords([a, b])).toEqual(['a']);
-    expect(readToolsRecord(b.folder)).toBeDefined();
+describe('two passes at once (the same reload twice, or the autostart job during a repair)', () => {
+  const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+  const gated = (teams: AlwaysOnTeam[]) => {
+    const m = daemon(teams);
+    let open!: () => void;
+    const gate = new Promise<void>(resolve => { open = resolve; });
+    const inner = m.deps.attach!;
+    m.deps.attach = async (name, o) => { await gate; return inner(name, o); };
+    return { m, open };
+  };
+
+  test('a second reload during a repair waits for it and then finds the fresh record: one reopen, not two', async () => {
+    const a = team('pr');
+    clock = T0 - 1000;
+    hasTeamTools(a);
+    clock = T0;
+    const { m, open } = gated([a]);
+    const waiting = { ...m.deps, sleep: async (ms: number) => { clock += ms; await tick(); } };
+    const first = repairAfterLoad({ ...waiting, loadedAt: T0 });
+    for (let i = 0; i < 5; i++) await tick();
+    const second = repairAfterLoad({ ...waiting, loadedAt: T0 });
+    for (let i = 0; i < 5; i++) await tick();
+    expect(m.attached).toEqual([]);
+    open();
+    const [one, two] = await Promise.all([first, second]);
+    expect(m.attached).toEqual(['pr']);
+    expect(one.repaired).toEqual(['pr']);
+    expect(two).toMatchObject({ repaired: [], failed: [], healthy: ['pr'] });
+    expect(m.calls.filter(c => c.startsWith('paseo agent reload'))).toHaveLength(1);
   });
 
+  test('the autostart job (no waiting) leaves a team whose repair is under way alone: no inspect, no reload, no attach', async () => {
+    const a = team('pr');
+    clock = T0 - 1000;
+    hasTeamTools(a);
+    clock = T0;
+    const { m, open } = gated([a]);
+    const repair = repairAfterLoad({ ...m.deps, loadedAt: T0 });
+    for (let i = 0; i < 5; i++) await tick();
+    expect(existsSync(join(a.folder, 'repair.lock'))).toBe(true);
+    const job = fakeExec();
+    const outcome = await watchAlwaysOn({ exec: job.exec, sleep: async () => {}, now: () => clock, log: l => lines.push(l), paseo: 'paseo', attach: async () => { throw new Error('must not attach'); }, claim: repairClaim({ now: () => clock }) }, [a], { force: true });
+    expect(job.calls).toEqual([]);
+    expect(outcome).toMatchObject({ healthy: [], repaired: [], failed: [] });
+    expect(lines.join('\n')).toContain('always-on pr: another pass is repairing it; left to that pass');
+    open();
+    expect((await repair).repaired).toEqual(['pr']);
+  });
+
+  test('the claim is released when the repair throws, and a lock of a dead process is taken over', async () => {
+    const a = team('pr');
+    clock = T0 - 1000;
+    hasTeamTools(a);
+    const m = daemon([a]);
+    const outcome = await repairAfterLoad({ ...m.deps, attach: async () => { throw new Error('attach blew up'); } });
+    expect(outcome.skipped).toBe('attach blew up');
+    expect(existsSync(join(a.folder, 'repair.lock'))).toBe(false);
+    mkdirSync(a.folder, { recursive: true });
+    writeFileSync(join(a.folder, 'repair.lock'), JSON.stringify({ pid: 2 ** 22 + 12345, at: clock }));
+    const release = await repairClaim({ now: () => clock })(a);
+    expect(release).toBeDefined();
+    release!();
+  });
+
+  test('currentRecord: a record older than the load reads as none, one at or after it as itself', () => {
+    const a = team('pr');
+    clock = T0 - 1;
+    hasTeamTools(a);
+    expect(currentRecord(readToolsRecord, T0)(a.folder)).toBeUndefined();
+    clock = T0;
+    hasTeamTools(a);
+    expect(currentRecord(readToolsRecord, T0)(a.folder)).toBeDefined();
+  });
+});
+
+describe('the pieces', () => {
   test('findProgram: the explicit AGENT_TEAMS_<NAME>_BIN, then PATH, then the usual places', () => {
     const files = new Set(['/x/paseo', '/opt/homebrew/bin/node', '/home/u/.local/bin/other']);
     const exists = (f: string) => files.has(f);

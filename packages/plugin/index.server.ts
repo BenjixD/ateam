@@ -160,7 +160,8 @@ export default function contribute(server: PluginServerContext) {
   gateEvery.unref();
 
   // A reload of this plugin strips the team tools from the orchestrators that were open: the always-on ones are reopened without a model turn.
-  const repair = setTimeout(() => void safely('reopen always-on orchestrators', () => repairAfterLoad()), REPAIR_AFTER_LOAD_MS);
+  const loadedAt = Date.now();
+  const repair = setTimeout(() => void safely('reopen always-on orchestrators', () => repairAfterLoad({ loadedAt })), REPAIR_AFTER_LOAD_MS);
   repair.unref();
 
   return () => {
