@@ -341,7 +341,7 @@ The charter is the team the user approved: a copy of a template's settings and m
 
 ### 6.7 Adopting the user's session
 
-**Principle.** The session the user talks to is the orchestrator. It is not replaced and not handed off; `team start` does not open a new orchestrator pane unless `--spawn` is given. This is built on what the adoption spike found (Paseo 0.20.3: `paseo import` of a live opencode session works, the plugin bridge `paseo-managed-bridge` binds it and rebuilds its tool list on every turn) and on the adversarial review of that spike.
+**Principle.** The session the user talks to is the orchestrator. It is not replaced and not handed off; `team start` does not make a new orchestrator unless `--spawn` is given, and even then no window opens by itself. This is built on what the adoption spike found (Paseo 0.20.3: `paseo import` of a live opencode session works, the plugin bridge `paseo-managed-bridge` binds it and rebuilds its tool list on every turn) and on the adversarial review of that spike.
 
 **Identity.** `team.json.orchestrator = { sessionId, agentId, serverId, adoptedAt }` is the only authority. A label (`orchestrator`) in metadata or an import label is a hint to find the team, never proof. Every tool exposure, tool call, task, hook, permission and route compares `{ sessionId, agentId, serverId }`; no orchestrator tool exists before that record is written. A `team.json` from before this change (no `orchestrator`) falls back to the member labelled `orchestrator`, for migration only. The team id is a UUID derived from the session id (UUIDv5), not the raw `ses_...` id, and the project name is a display field.
 
