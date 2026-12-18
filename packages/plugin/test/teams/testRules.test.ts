@@ -21,6 +21,7 @@ describe('test-running rules in the shipped briefs', () => {
       expect(m.context, m.label).toMatch(/foreground/);
       expect(m.context, m.label).toMatch(/300000 ms/);
       expect(m.context, m.label).toMatch(/pgrep -f vitest/);
+      expect(m.context, m.label).toMatch(/At most 2 full suites run at once/);
     }
     for (const m of coders) expect(m.context, m.label).toMatch(/only the files you touched/);
     for (const m of reviewers) expect(m.context, m.label).toContain('--maxWorkers=1');
