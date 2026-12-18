@@ -135,7 +135,7 @@ async function startDaemon(work: string, options: Options, source: string): Prom
     pluginsEnabled: true,
     plugins: { 'agent-teams': { source: 'directory', path: pluginRoot, enabled: true } },
   }));
-  writeFileSync(settingsFile(home), JSON.stringify({ version: 1, values: { dryRun: true, openPanes: false, templatesFolder: templates } }));
+  writeFileSync(settingsFile(home), JSON.stringify({ version: 1, values: { dryRun: true, templatesFolder: templates } }));
   installSkills({ source, dirs: [join(claude, 'skills'), join(codex, 'skills')], mode: 'link' });
   for (const file of ['auth.json', 'config.toml']) {
     const from = join(process.env.CODEX_HOME ?? join(process.env.HOME ?? '', '.codex'), file);

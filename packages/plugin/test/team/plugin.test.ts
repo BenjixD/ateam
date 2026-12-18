@@ -6,7 +6,7 @@ import { defineAgentTool, type PluginSessionOpenRequest } from '@getpaseo/plugin
 import { z } from 'zod';
 import { buildCharter } from '../../server/teams';
 import { parseTemplate } from '../../server/teams/format';
-import { TeamPlugin, type PluginSettingsValues } from '../../server/team/plugin';
+import { TeamPlugin } from '../../server/team/plugin';
 import { TeamStore } from '../../server/team/store';
 import { approveTeamTool } from '../../server/team/tools';
 import { WindowManager, type CliRunner } from '../../server/team/windows';
@@ -18,7 +18,6 @@ let store: TeamStore;
 let paseo: FakePaseo;
 let cli: string[][];
 let cliFails: boolean;
-let settings: PluginSettingsValues;
 let paneCount: number;
 let plugin: TeamPlugin;
 const logs: string[] = [];
@@ -31,7 +30,6 @@ beforeEach(() => {
   cli = [];
   cliFails = false;
   paneCount = 0;
-  settings = { templatesFolder: '', openPanes: true };
   logs.length = 0;
   const run: CliRunner = async args => {
     cli.push(args);
@@ -41,7 +39,6 @@ beforeEach(() => {
   plugin = new TeamPlugin({
     store,
     windows: new WindowManager({ run, poll: { attempts: 3, intervalMs: 0 }, sleep: async () => {} }),
-    settings: async () => settings,
     templatesDir: async () => join(root, 'templates'),
     memberTools: () => [defineAgentTool({ name: 'task_send', description: 'x', input: z.object({}), execute: () => ({ text: '' }) })],
     orchestratorTools: ({ templatesDir }) => [approveTeamTool(store, templatesDir, () => new Date('2026-12-14T10:00:00Z'))],
@@ -149,35 +146,42 @@ describe('agent.create.before: members run on the team provider, without Paseo\'
   });
 });
 
-describe('agent.create.after: pane for opencode members', () => {
+/** A pane the user opened by clicking the member: the plugin opens none itself, so a test that closes one records it first. */
+const givePane = (label: string, paneId: string) => store.update('big-change', team => { team.members.find(m => m.label === label)!.paneSessionId = paneId; });
+
+describe('agent.create.after: no pane opens for a member (the user opens one by clicking it in the sidebar)', () => {
   test('the first agent records the team from its workspace', async () => {
     await plugin.onCreateAfter(member('orch-1', 'opencode', 'orchestrator'), paseo.api);
     expect(store.get('big-change')).toMatchObject({ id: 'big-change', name: 'Big change', workspaceId: 'wks_1', directory: '/repo', serverId: 'srv_test' });
     expect(readFileSync(store.teamFilePath('big-change'), 'utf8')).toContain('| orchestrator |');
   });
 
-  test('an opencode member gets a pane in the team group, kept in the roster and in the agent\'s metadata', async () => {
+  test('an opencode member is on the roster with no pane: nothing is run, nothing is recorded as a pane', async () => {
     await plugin.onCreateAfter(member('w1', 'opencode', 'coder-1', { cwd: '/repo/a' }), paseo.api);
-    expect(cli).toEqual([['pane', 'open', '--group', 'big-change', '--title', 'coder-1', '--cwd', '/repo/a', '--', 'opencode', '--session', 'ses_w1']]);
-    expect(store.get('big-change')!.members).toEqual([expect.objectContaining({ label: 'coder-1', serverId: 'srv_test', agentId: 'w1', provider: 'opencode', paneSessionId: 'PANE-1' })]);
-    expect(paseo.agents.get('w1')!.setMetadataCalls).toEqual([teamMeta('coder-1', { paneSessionId: 'PANE-1' })]);
+    expect(cli).toEqual([]);
+    expect(store.get('big-change')!.members).toEqual([expect.objectContaining({ label: 'coder-1', serverId: 'srv_test', agentId: 'w1', provider: 'opencode' })]);
+    expect(store.get('big-change')!.members[0].paneSessionId).toBeUndefined();
+    expect(paseo.agents.get('w1')!.setMetadataCalls).toEqual([]);
   });
 
-  test('an agent on the team provider counts as its base provider, in the roster and for the pane', async () => {
+  test('an agent on the team provider counts as its base provider in the roster', async () => {
     await plugin.onCreateAfter(member('w1', 'opencode-team', 'coder-1'), paseo.api);
     await plugin.onCreateAfter(member('w2', 'claude-team', 'helper'), paseo.api);
-    expect(cli).toHaveLength(1);
+    expect(cli).toEqual([]);
     expect(store.get('big-change')!.members.map(m => [m.label, m.provider])).toEqual([['coder-1', 'opencode'], ['helper', 'claude']]);
   });
 
-  test('a provider id with a model (opencode/anthropic/...) counts as opencode', async () => {
+  test('a provider id with a model (opencode/anthropic/...) counts as opencode, and gets no pane', async () => {
     await plugin.onCreateAfter(member('w1', 'opencode/anthropic/claude-opus-5-5', 'coder-1'), paseo.api);
-    expect(cli).toHaveLength(1);
+    expect(cli).toEqual([]);
+    expect(store.get('big-change')!.members[0].provider).toBe('opencode');
   });
 
-  test('a spawned team\'s orchestrator (the team records none of its own) gets its pane, with --spawn', async () => {
+  test('a spawned team\'s orchestrator joins the roster and no pane opens for it either (the user asks for one: `team pane`)', async () => {
     await plugin.onCreateAfter(member('o1', 'opencode/anthropic/claude-opus-5-5', 'orchestrator', { cwd: '/repo' }), paseo.api);
-    expect(cli).toEqual([['pane', 'open', '--group', 'big-change', '--title', 'orchestrator', '--cwd', '/repo', '--spawn', '--', 'opencode', '--session', 'ses_o1']]);
+    expect(cli).toEqual([]);
+    expect(store.get('big-change')!.members).toEqual([expect.objectContaining({ label: 'orchestrator', agentId: 'o1' })]);
+    expect(store.get('big-change')!.members[0].paneSessionId).toBeUndefined();
   });
 
   test('an adopted team never gets an orchestrator pane, whatever agent claims it', async () => {
@@ -208,20 +212,6 @@ describe('agent.create.after: pane for opencode members', () => {
     expect(store.list()).toEqual([]);
   });
 
-  test('openPanes off: the member joins without a pane', async () => {
-    settings = { ...settings, openPanes: false };
-    await plugin.onCreateAfter(member('w1', 'opencode', 'coder-1'), paseo.api);
-    expect(cli).toEqual([]);
-    expect(store.get('big-change')!.members).toHaveLength(1);
-  });
-
-  test('a failing CLI is logged and the member stays on the roster', async () => {
-    cliFails = true;
-    await plugin.onCreateAfter(member('w1', 'opencode', 'coder-1'), paseo.api);
-    expect(store.get('big-change')!.members[0]).toMatchObject({ label: 'coder-1', agentId: 'w1' });
-    expect(logs.join('\n')).toContain('could not open a pane: iterm-mcp exited 1');
-  });
-
   test('the same agent seen twice is one member; a team started again replaces its orchestrator', async () => {
     const first = member('o1', 'opencode', 'orchestrator');
     await plugin.onCreateAfter(first, paseo.api);
@@ -231,13 +221,14 @@ describe('agent.create.after: pane for opencode members', () => {
     expect(store.get('big-change')!.members).toEqual([expect.objectContaining({ label: 'orchestrator', agentId: 'o2' })]);
   });
 
-  test('with a charter, a member it lists becomes active with its agent and pane', async () => {
+  test('with a charter, a member it lists becomes active with its agent and no pane', async () => {
     await plugin.onCreateAfter(member('o1', 'opencode', 'orchestrator'), paseo.api);
     const template = parseTemplate(readFileSync(join(__dirname, '../../templates/solo-review.md'), 'utf8')).template!;
     store.update('big-change', team => { team.charter = buildCharter(template); });
     await plugin.onCreateAfter(member('c1', 'opencode', 'coder'), paseo.api);
     const coder = store.get('big-change')!.charter!.members.find(m => m.label === 'coder')!;
-    expect(coder).toMatchObject({ state: 'active', serverId: 'srv_test', agentId: 'c1', paneSessionId: 'PANE-2' });
+    expect(coder).toMatchObject({ state: 'active', serverId: 'srv_test', agentId: 'c1' });
+    expect(coder.paneSessionId).toBeUndefined();
     expect(store.get('big-change')!.charter!.members.map(m => m.label)).not.toContain('orchestrator');
   });
 });
@@ -248,12 +239,12 @@ describe('agent.create.after: a member in its own worktree', () => {
     metadata: { team: { id: 'Big change', worktree: { label: 'coder-1', branch: 'feat/coder-1', repo: '/repo' } } },
   });
 
-  test('the worktree its workspace says it was made for is on the roster, and the pane opens in it', async () => {
+  test('the worktree its workspace says it was made for is on the roster, and no pane opens', async () => {
     worktreeWorkspace();
     await plugin.onCreateAfter(member('orch-1', 'claude', 'orchestrator'), paseo.api);
     await plugin.onCreateAfter(member('w1', 'opencode', 'coder-1', { workspaceId: 'wks_wt', cwd: '/wt/coder-1' }), paseo.api);
     expect(store.get('big-change')!.members[1].worktree).toEqual({ path: '/wt/coder-1', branch: 'feat/coder-1', repo: '/repo', workspaceId: 'wks_wt' });
-    expect(cli.find(args => args[1] === 'open')).toContain('/wt/coder-1');
+    expect(cli).toEqual([]);
   });
 
   test('a member in the team workspace has no worktree; one in a workspace that is not a worktree neither', async () => {
@@ -270,12 +261,13 @@ describe('agent.archive.after: archived by hand', () => {
     const calls: string[] = [];
     const withRetirer = new TeamPlugin({
       store, windows: new WindowManager({ run: async args => { calls.push(args.join(' ')); return args[1] === 'open' ? 'PANE-1\n' : ''; }, poll: { attempts: 3, intervalMs: 0 }, sleep: async () => {} }),
-      settings: async () => settings, templatesDir: async () => join(root, 'templates'), memberTools: () => [], orchestratorTools: () => [],
+      templatesDir: async () => join(root, 'templates'), memberTools: () => [], orchestratorTools: () => [],
       retirer: { onArchived: async (_paseo, agent) => { calls.push(`retirer ${agent.id}`); } },
       now: () => new Date('2026-12-14T10:00:00Z'),
     });
     const agent = member('w1', 'opencode', 'coder-1');
     await withRetirer.onCreateAfter(agent, paseo.api);
+    givePane('coder-1', 'PANE-1');
     calls.length = 0;
     await withRetirer.onArchived(agent, paseo.api);
     expect(calls).toEqual(['retirer w1', 'pane close PANE-1']);
@@ -284,11 +276,12 @@ describe('agent.archive.after: archived by hand', () => {
   test('the pane still closes when the retirer fails', async () => {
     const withRetirer = new TeamPlugin({
       store, windows: new WindowManager({ run: async args => { cli.push(args); return args[1] === 'open' ? 'PANE-1\n' : ''; }, poll: { attempts: 3, intervalMs: 0 }, sleep: async () => {} }),
-      settings: async () => settings, templatesDir: async () => join(root, 'templates'), memberTools: () => [], orchestratorTools: () => [],
+      templatesDir: async () => join(root, 'templates'), memberTools: () => [], orchestratorTools: () => [],
       retirer: { onArchived: async () => { throw new Error('boom'); } },
     });
     const agent = member('w1', 'opencode', 'coder-1');
     await withRetirer.onCreateAfter(agent, paseo.api);
+    givePane('coder-1', 'PANE-1');
     cli.length = 0;
     await expect(withRetirer.onArchived(agent, paseo.api)).rejects.toThrow('boom');
     expect(cli).toEqual([['pane', 'close', 'PANE-1']]);
@@ -299,6 +292,7 @@ describe('agent.close.after and agent.archive.after: the pane closes', () => {
   test('closing runs `pane close <id>` once and clears the pane id; a repeat does nothing', async () => {
     const agent = member('w1', 'opencode', 'coder-1');
     await plugin.onCreateAfter(agent, paseo.api);
+    givePane('coder-1', 'PANE-1');
     cli.length = 0;
     await plugin.onClosed(agent);
     expect(cli).toEqual([['pane', 'close', 'PANE-1']]);
@@ -310,6 +304,7 @@ describe('agent.close.after and agent.archive.after: the pane closes', () => {
   test('close and archive firing together close the pane once', async () => {
     const agent = member('w1', 'opencode', 'coder-1');
     await plugin.onCreateAfter(agent, paseo.api);
+    givePane('coder-1', 'PANE-1');
     cli.length = 0;
     await Promise.all([plugin.onClosed(agent), plugin.onClosed(agent)]);
     expect(cli).toEqual([['pane', 'close', 'PANE-1']]);
@@ -331,6 +326,7 @@ describe('agent.close.after and agent.archive.after: the pane closes', () => {
   test('a CLI failure is logged and the pane id is kept so a retry can close it', async () => {
     const agent = member('w1', 'opencode', 'coder-1');
     await plugin.onCreateAfter(agent, paseo.api);
+    givePane('coder-1', 'PANE-1');
     cliFails = true;
     await plugin.onClosed(agent);
     expect(logs.join('\n')).toContain('could not close pane PANE-1');
@@ -342,6 +338,8 @@ describe('agent.close.after and agent.archive.after: the pane closes', () => {
     const two = member('w2', 'opencode', 'coder-2');
     await plugin.onCreateAfter(one, paseo.api);
     await plugin.onCreateAfter(two, paseo.api);
+    givePane('coder-1', 'PANE-1');
+    givePane('coder-2', 'PANE-2');
     cli.length = 0;
     await plugin.onClosed(one);
     expect(cli).toEqual([['pane', 'close', 'PANE-1']]);

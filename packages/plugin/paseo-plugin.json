@@ -1,6 +1,6 @@
 {
   "id": "agent-teams",
   "name": "Agent Teams",
-  "description": "Teams of agents with a charter, a pane per opencode member, and the team's rules in every member's prompt.",
+  "description": "Teams of agents with a charter, a pane for any opencode member on a click, and the team's rules in every member's prompt.",
   "requirements": { "paseo": ">=0.20.3" }
 }

@@ -211,7 +211,7 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 
 ## Where each part comes from
 
-- **Members.** The roster and the charter, the task store (the current task, its open count), Paseo (the agent status), the pane the plugin opened.
+- **Members.** The roster and the charter, the task store (the current task, its open count), Paseo (the agent status), the pane the user opened by clicking the member.
 - **trackedPRs.** For each member, the PR the orchestrator recorded (`team_state`, `member.pr`), the PR URLs in the artifacts of its tasks, and those in the text of its tasks. A URL several members name is listed once, under the member with the strongest claim: a reviewer whose task text names the coder's PR does not get it. Nothing else is consulted: no `gh`, no repository listing, no follow-up or decision text.
 - **needsYou.** The notices waiting for the orchestrator (`[permission]` ones), the decisions and follow-ups of `state.json` that the orchestrator marked for the user, the queued and asked questions of each goal in `team.json`. Nothing is listed because it is open: a decision or follow-up waits on the user only when the orchestrator says so (`decisions.add: [{ text, needsUser: true }]`, `followUps.add: [{ text, for: "user" }]`).
 - **teamRecords.** The other open decisions and follow-ups of `state.json`.

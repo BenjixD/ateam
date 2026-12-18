@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_ITERM_CLI, focusPane, openPr, type Exec } from '../src/actions';
+import { DEFAULT_ITERM_CLI, focusPane, openMemberPane, openPr, type Exec } from '../src/actions';
 
 const recorder = (fail?: (file: string, args: string[]) => Error | undefined) => {
   const calls: [string, string[]][] = [];
@@ -68,5 +68,43 @@ describe('focus pane', () => {
     const { run, calls } = recorder();
     await expect(focusPane('x" & do shell script "y', '/cli/index.js', run)).rejects.toThrow('not an iTerm session id');
     expect(calls).toEqual([]);
+  });
+});
+
+describe('a click on a member row (openMemberPane)', () => {
+  const opts = (run: Exec) => ({ itermCli: '/cli/index.js', agentTeamsCli: 'agent-teams', run });
+
+  it('a member whose pane is open is brought to the front, and the plugin is not asked', async () => {
+    const { run, calls } = recorder();
+    expect(await openMemberPane('t1', 'coder', 'AB-12', opts(run))).toEqual({ opened: false, readOnly: false });
+    expect(calls).toEqual([['node', ['/cli/index.js', 'pane', 'focus', 'AB-12', '--json']]]);
+  });
+
+  it('a member with no pane (idle, running, closed or retired alike) is opened through `agent-teams team pane <team> <member>`', async () => {
+    const { run, calls } = recorder();
+    const shown = await openMemberPane('t1', 'coder', undefined, { ...opts(run), run: async (file, args) => { await run(file, args); return '{"paneId":"P","opened":true,"readOnly":false}\n'; } });
+    expect(shown).toEqual({ opened: true, readOnly: false });
+    expect(calls).toEqual([['agent-teams', ['team', 'pane', 't1', 'coder', '--json']]]);
+  });
+
+  it('a pane the snapshot names but iTerm no longer has is opened again', async () => {
+    const { run, calls } = recorder();
+    const shown = await openMemberPane('t1', 'coder', 'AB-12', { ...opts(run), run: async (file, args) => {
+      await run(file, args);
+      if (file === 'node') throw new Error('iterm-mcp: iTerm session not found: AB-12');
+      return '{"paneId":"P2","opened":true,"readOnly":true}';
+    } });
+    expect(shown).toEqual({ opened: true, readOnly: true });
+    expect(calls.map(([file, args]) => [file, args[0]])).toEqual([['node', '/cli/index.js'], ['agent-teams', 'team']]);
+  });
+
+  it('a failure of the plugin (iTerm not running, a planned member with no session) is thrown for the toast', async () => {
+    await expect(openMemberPane('t1', 'coder', undefined, opts(async () => { throw new Error('iTerm is not reachable'); }))).rejects.toThrow('iTerm is not reachable');
+  });
+
+  it('an error other than "not found" while focusing is not turned into a second pane', async () => {
+    const { run, calls } = recorder(() => new Error('iTerm is not running'));
+    await expect(openMemberPane('t1', 'coder', 'AB-12', opts(run))).rejects.toThrow();
+    expect(calls.every(([file]) => file !== 'agent-teams')).toBe(true);
   });
 });

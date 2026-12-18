@@ -26,7 +26,7 @@ export function retireMemberTool(store: TeamStore, retirer: Retirer, identity: I
   return defineAgentTool({
     name: RETIRE_TOOL,
     title: 'Retire a team member',
-    description: 'Orchestrator only. Closes a member that is done: its worktree must be clean and pushed (the answer says what is not), then its pane is closed, its agent archived, its worktree removed and it is marked retired on the charter. Bring it back later with resume_member. A member holding open tasks stays unless `cancelOpenTasks` is true.',
+    description: 'Orchestrator only. Closes a member that is done: its worktree must be clean and pushed (the answer says what is not), then its pane (if the user opened one) is closed, its agent archived, its worktree removed and it is marked retired on the charter. Bring it back later with resume_member. A member holding open tasks stays unless `cancelOpenTasks` is true.',
     input: z.object({
       member: z.string().min(1).describe('The member to retire (coder-1)'),
       cancelOpenTasks: z.boolean().optional().describe('Cancel the tasks it still holds (their senders are told) instead of keeping it open'),
@@ -48,7 +48,7 @@ export function resumeMemberTool(store: TeamStore, retirer: Retirer, identity: I
   return defineAgentTool({
     name: RESUME_TOOL,
     title: 'Bring a retired member back',
-    description: 'Orchestrator only. Brings a retired charter member back: its agent is unarchived with its whole conversation (any provider), its worktree is made again on its own branch if it was removed, its pane reopens (opencode), and it is told why it is back. Tasks it still held are handed back to it. Then give it work with task_send.',
+    description: 'Orchestrator only. Brings a retired charter member back: its agent is unarchived with its whole conversation (any provider), its worktree is made again on its own branch if it was removed, no pane opens (the user clicks the member in the sidebar for one), and it is told why it is back. Tasks it still held are handed back to it. Then give it work with task_send.',
     input: z.object({
       member: z.string().min(1).describe('The retired member (coder-1)'),
       reason: z.string().optional().describe('Why it is back, in one sentence: the member is told'),

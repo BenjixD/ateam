@@ -47,7 +47,7 @@ function setup(options: Options = {}): void {
   const permissions = new PermissionPolicy({ store: h.store, log: m => logs.push(m) });
   watcher = new RemoteWatcher({ store: h.store, tasks: h.service, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log: m => logs.push(m) });
   const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };
-  retirer = new Retirer({ store: h.store, tasks: h.service, windows: { close: async () => { throw new Error('a remote member has no pane'); }, open: async () => { throw new Error('a remote member has no pane'); } } as never, remote, openPanes: async () => true, now: () => new Date('2026-12-14T10:00:00Z') });
+  retirer = new Retirer({ store: h.store, tasks: h.service, windows: { close: async () => { throw new Error('a remote member has no pane'); }, open: async () => { throw new Error('a remote member has no pane'); } } as never, remote, now: () => new Date('2026-12-14T10:00:00Z') });
   launchDeps = { store: h.store, tasks: h.service, remote, templatesDir: async () => '/templates', recordedWithinMs: 20, sleep: async () => {} };
 }
 

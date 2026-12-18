@@ -55,7 +55,7 @@ async function setup(options: Options = {}): Promise<void> {
   h.paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Guess', directory: r.repo, metadata: {} });
   recorded = new TeamNotes();
   retirer = new Retirer({
-    store: h.store, tasks: h.service, windows: windows(), openPanes: async () => true, notes: recorded,
+    store: h.store, tasks: h.service, windows: windows(), notes: recorded,
     namer: { rename: async (_paseo: unknown, target: unknown, name: string) => { renamed.push({ target, name }); } } as never,
     now: () => new Date('2026-12-14T10:00:00Z'),
     schedule: (fn, ms) => {
@@ -372,9 +372,10 @@ describe.each(['opencode', 'claude', 'codex'])('resume (%s)', provider => {
     expect(send).toMatchObject({ agentId: 'a-coder', options: { activeTurnBehavior: 'queue' } });
     expect(send.text).toContain('You are back on the team "Guess", brought back by the orchestrator: the reviewer found a bug.');
     expect(send.text).toContain(`Your worktree is ${wt.path} on the branch feat/coder`);
-    expect(outcome.paneSessionId).toBe(provider === 'opencode' ? 'PANE-2' : undefined);
-    expect(panes.opened).toHaveLength(provider === 'opencode' ? 1 : 0);
-    if (provider === 'opencode') expect(panes.opened[0].cwd).toBe(wt.path);
+    // No pane opens on a resume: the user opens one by clicking the member in the sidebar.
+    expect(outcome.paneSessionId).toBeUndefined();
+    expect(back.paneSessionId).toBeUndefined();
+    expect(panes.opened).toEqual([]);
     expect(h.paseo.agents.get('a-coder')!.metadata.team).toMatchObject({ id: 'guess', label: 'coder' });
     expect(renamed).toEqual([{ target: { agentId: 'a-coder', provider }, name: 'coder: coder role' }]);
   });
@@ -435,7 +436,7 @@ describe('resume: what is refused', () => {
     await expect(resume('coder')).rejects.toThrow(/Could not bring coder back: Paseo archived agent a-coder again/);
     expect(charterOf('coder')).toMatchObject({ state: 'retired', resume: { agentId: 'a-coder' } });
     expect(h.store.get('guess')!.members.map(m => m.label)).toEqual(['orchestrator']);
-    expect(panes.closed.some(p => p.pane === 'PANE-2')).toBe(true);
+    expect(panes.opened).toEqual([]);
     expect(toOrchestrator()).toHaveLength(before);
     expect(history()).not.toContain('archived by hand');
 

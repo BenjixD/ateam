@@ -18,15 +18,9 @@ import type { Retirer } from './retire';
 import { readToolsRecord, writeToolsRecord } from '../autostart/watchdog';
 import type { WindowManager } from './windows';
 
-export interface PluginSettingsValues {
-  templatesFolder: string;
-  openPanes: boolean;
-}
-
 export interface TeamPluginDeps {
   store: TeamStore;
   windows: WindowManager;
-  settings: () => Promise<PluginSettingsValues>;
   /** The tools an orchestrator gets on top of the member tools (charter approval, launching members). */
   orchestratorTools: (context: { templatesDir: () => Promise<string> }) => AgentToolDefinition[];
   /** The tools every team member gets (the task tools). */
@@ -129,7 +123,7 @@ export class TeamPlugin {
     return label;
   }
 
-  /** Records the member on its team, then opens its pane (opencode members only) and records that too. */
+  /** Records the member on its team. No pane opens for it: the user opens one by clicking the member in the sidebar (the orchestrator `team start --spawn` made gets none either: it is opened only when the user runs `team pane <team> orchestrator`). */
   async onCreateAfter(agent: PluginHookAgent, paseo: PaseoApi, signal?: AbortSignal): Promise<void> {
     const meta = readTeamMeta(agent.metadata);
     if (!meta || agent.background) return;
@@ -150,19 +144,6 @@ export class TeamPlugin {
       addedAt: this.now(),
     };
     this.record(team.id, member);
-
-    if (!isOpencode(agent.provider) || !(await this.deps.settings()).openPanes) return;
-    // Only the orchestrator `team start --spawn` made gets a pane: a team that records an orchestrator (adopted) never does.
-    const spawn = meta.label === ORCHESTRATOR_LABEL && !this.deps.store.get(team.id)?.orchestrator;
-    try {
-      const paneId = await this.deps.windows.open(paseo, { agentId: agent.id, group: team.id, title: meta.label, cwd: agent.cwd, ...(spawn ? { spawn } : {}) }, signal);
-      if (!paneId) return;
-      this.record(team.id, { ...member, paneSessionId: paneId });
-      await paseo.agents.ref(agent.id).setMetadata({ team: teamMetaValue({ ...meta, paneSessionId: paneId }) });
-      this.log(`${meta.label}: pane ${paneId} in group ${team.id}`);
-    } catch (error) {
-      this.log(`${meta.label}: could not open a pane: ${(error as Error).message}`);
-    }
   }
 
   /** The worktree the agent was created in, when it is a member's own (`launch_member`): its workspace says so in its metadata. */

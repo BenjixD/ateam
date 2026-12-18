@@ -66,9 +66,7 @@ export interface RetirerDeps {
   windows: WindowManager;
   /** Names the member again when it is resumed. */
   namer?: Namer;
-  /** Whether opencode members get a pane (the plugin's setting). */
-  openPanes?: () => Promise<boolean>;
-  /** Opens the panes; shared with the health check (default: made from `windows` and `openPanes`). */
+  /** Tags the agents and opens the panes the user asks for; shared with the health check. */
   panes?: Panes;
   git?: Git;
   now?: () => Date;
@@ -113,7 +111,7 @@ export class Retirer {
   constructor(private readonly deps: RetirerDeps) {
     this.git = deps.git ?? runGit;
     this.log = deps.log ?? (() => {});
-    this.panes = deps.panes ?? new Panes({ store: deps.store, windows: deps.windows, openPanes: deps.openPanes, log: this.log });
+    this.panes = deps.panes ?? new Panes({ store: deps.store, windows: deps.windows, log: this.log });
     this.schedule = deps.schedule ?? defaultSchedule;
   }
 
@@ -402,7 +400,7 @@ export class Retirer {
   /**
    * Brings a retired member back: its worktree is made again on its own branch if it was removed, its Paseo agent is
    * unarchived (a message to an archived agent does it) with a prompt saying why, its tasks that are still open are
-   * handed to it, and an opencode member gets its pane again. The same for every provider.
+   * handed to it. No pane opens: the user opens one by clicking the member in the sidebar. The same for every provider.
    */
   async resume(paseo: PaseoApi, teamId: string, label: string, why?: string): Promise<ResumeOutcome> {
     const key = this.key(teamId, label);
@@ -466,7 +464,7 @@ export class Retirer {
       if (!remote) void this.deps.namer?.rename(paseo, { agentId: resume.agentId, provider }, agentName(label, summarize(planned.role)));
 
       await ref.refresh();
-      const paneSessionId = remote ? undefined : await this.reopenPane(paseo, team, entry, worktree?.path ?? ref.cwd ?? team.directory);
+      if (!remote) await this.panes.tag(paseo, team, entry).catch(() => undefined);
       await ref.refresh();
       if (this.archivedWhileBusy.delete(key) || ref.archivedAt) {
         // The queued message unarchived it, then Paseo could not load it and archived it again: it is not back.
@@ -475,22 +473,16 @@ export class Retirer {
           current.members = current.members.filter(m => m.label !== label);
           if (current.charter) markCharterMember(current.charter, label, 'retired', resume);
         });
-        if (paneSessionId) await this.deps.windows.close(entry.agentId, paneSessionId).catch(() => undefined);
         throw new Error(`Could not bring ${label} back: Paseo archived agent ${resume.agentId} again because it could not load it (see ~/.paseo/daemon.log and the opencode log, for example a "Conflicting Paseo tool definition").`);
       }
-      const message = `${label} is back (agent ${resume.agentId}${paneSessionId ? `, pane ${paneSessionId}` : ''}${host ? `, on ${host}` : ''})${worktree ? `, working in ${worktree.path} on ${worktree.branch}` : ''}.${openTasks.length ? ` Its open tasks were handed back: ${openTasks.join(', ')}.` : ''}`;
-      return { label, agentId: resume.agentId, ...(worktree ? { worktree, branch: worktree.branch } : {}), ...(paneSessionId ? { paneSessionId } : {}), openTasks, message };
+      const message = `${label} is back (agent ${resume.agentId}${host ? `, on ${host}` : ''})${worktree ? `, working in ${worktree.path} on ${worktree.branch}` : ''}.${openTasks.length ? ` Its open tasks were handed back: ${openTasks.join(', ')}.` : ''}`;
+      return { label, agentId: resume.agentId, ...(worktree ? { worktree, branch: worktree.branch } : {}), openTasks, message };
     } catch (error) {
       if (madeWorktree?.workspaceId) await paseo.workspaces.archive(madeWorktree.workspaceId).catch(() => undefined);
       throw error;
     } finally {
       this.busy.delete(key);
     }
-  }
-
-  /** The member's pane again (opencode only), recorded on the roster, the charter and the agent's metadata: always opened, its old one was closed with it. */
-  private async reopenPane(paseo: PaseoApi, team: Team, entry: RosterMember, cwd: string): Promise<string | undefined> {
-    return (await this.panes.ensure(paseo, team, entry, { cwd, force: true }))?.paneId;
   }
 
   /* ---- team end ---- */

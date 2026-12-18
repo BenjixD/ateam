@@ -205,7 +205,7 @@ export function SidebarContent(props: Props) {
                     right={memberRight(row)}
                     rightTone={row.stuck ? 'warn' : row.member.state === 'running' ? 'base' : row.member.state === 'blocked' ? 'warn' : 'muted'}
                     bold={row.stuck}
-                    onClick={() => props.actions.focusPane(row.member.label, row.member.paneId)}
+                    onClick={() => props.actions.openPane(props.sessionID, row.member.label, row.member.paneId)}
                   />
                 );
               }}

@@ -18,8 +18,9 @@ let launches: Array<{ input: unknown; options: unknown }>;
 let launchFails: (options: { defaultModel?: boolean }) => string | undefined;
 let timers: Array<{ fn: () => void; ms: number; canceled: boolean }>;
 let paneCloses: string[];
+let paneOpens: unknown[];
 
-const windows = { close: async (agentId: string) => { paneCloses.push(agentId); }, open: async () => undefined } as unknown as WindowManager;
+const windows = { close: async (agentId: string) => { paneCloses.push(agentId); }, open: async (...args: unknown[]) => { paneOpens.push(args); return undefined; } } as unknown as WindowManager;
 const coder = () => h.paseo.agents.get('a-coder')!;
 /** What the orchestrator was told: queued to it as a prompt, or waiting for it as a note. */
 const notes = () => {
@@ -38,6 +39,7 @@ function setup(options: Partial<HealthDeps> = {}, peers = false) {
   launchFails = () => undefined;
   timers = [];
   paneCloses = [];
+  paneOpens = [];
   const service = { onUnreachable: ({ paseo, team, from, to, taskId, reason }: { paseo: any; team: any; from: string; to: string; taskId: string; reason: string }) => { raised.push(health.unreachable(paseo, team.id, to, { from, taskId, reason })); } };
   h = peers
     ? harness(['coder', 'reviewer'], [member('coder', { state: 'active' }), member('reviewer', { state: 'active', checks: ['coder'] })], { service })
@@ -97,6 +99,22 @@ describe('what counts as a dead or silent member', () => {
     expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'silent', reason: expect.stringContaining(id) });
     coder().pendingPermissions = [{ id: 'p' }];
     expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+  });
+
+  test('C9: a member whose iTerm pane the user closed is not dead: its agent runs on, nothing is reloaded, replaced, archived or opened', async () => {
+    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.paneSessionId = 'CLOSED-PANE'; });
+    await sendTask();
+    for (const status of ['running', 'idle'] as const) {
+      coder().status = status;
+      offset = status === 'running' ? 60 * 60_000 : 0;
+      expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+    }
+    coder().status = 'running';
+    expect(await health.revive(h.paseo.api, h.team(), 'coder')).toBeUndefined();
+    expect(launches).toEqual([]);
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(paneOpens).toEqual([]);
+    expect(paneCloses).toEqual([]);
   });
 
   test('a lookup that fails for another reason is no verdict, and a deleted agent is dead', async () => {
@@ -194,6 +212,7 @@ describe('healing', () => {
     expect(sendsTo('a-coder').some(text => text.includes('restarted you') && text.includes(id))).toBe(true);
     expect(notes().trim()).toBe('');
     expect(history()).toContain('reloaded');
+    expect(paneOpens).toEqual([]);
   });
 
   test('a reload that does not help replaces the member: tasks and worktree move over, the orchestrator hears one line', async () => {
@@ -209,6 +228,7 @@ describe('healing', () => {
     expect(launches).toEqual([{ input: expect.objectContaining({ member: 'coder', brief: expect.stringContaining('take over') }), options: { reuseWorktree: worktree, defaultModel: false } }]);
     expect(h.paseo.calls.archive).toEqual(['a-coder']);
     expect(paneCloses).toEqual(['a-coder']);
+    expect(paneOpens).toEqual([]);
     expect(entry().agentId).toBe('a-new-1');
     expect(h.team().charter!.members[0]).toMatchObject({ state: 'active', agentId: 'a-new-1' });
     expect(sendsTo('a-new-1').some(text => text.includes('You replace an earlier coder') && text.includes(id))).toBe(true);

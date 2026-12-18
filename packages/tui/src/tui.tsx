@@ -2,7 +2,7 @@
 // a team's orchestrator (the team.json whose orchestrator.sessionId is this session) and nothing in any other.
 import { Plugin } from '@opencode/plugin/tui';
 import { createSignal } from 'solid-js';
-import { DEFAULT_ITERM_CLI, focusPane, openPr, type Actions } from './actions';
+import { DEFAULT_ITERM_CLI, openMemberPane, openPr, type Actions } from './actions';
 import { needsYou, prViews } from './derive';
 import { needsGroups, notesGroups, toggled, toggledAll } from './groups';
 import { Core, DEFAULT_GH_INTERVAL_MS, type PollCache } from './core';
@@ -50,9 +50,12 @@ export default Plugin.define({
     const itermCli = typeof options.itermCli === 'string' ? options.itermCli : DEFAULT_ITERM_CLI;
     const actions: Actions = {
       openPr: url => void openPr(url).catch(error => toast(`Could not open the PR: ${(error as Error).message}`)),
-      focusPane: (label, paneId) => {
-        if (!paneId) return toast(`${label} has no pane`, 'info');
-        void focusPane(paneId, itermCli).catch(error => toast(`Could not focus ${label}: ${(error as Error).message}`));
+      openPane: (sessionID, label, paneId) => {
+        const team = core.teamFor(sessionID);
+        if (!team) return toast(`${label}: this session has no team`, 'info');
+        void openMemberPane(team.id, label, paneId, { itermCli, agentTeamsCli: typeof options.agentTeamsCli === 'string' ? options.agentTeamsCli : undefined })
+          .then(shown => { if (shown.readOnly) toast(`${label} is closed: showing its last session, read only`, 'info'); })
+          .catch(error => toast(`Could not open ${label}'s pane: ${(error as Error).message}`));
       },
     };
 
@@ -126,7 +129,7 @@ export default Plugin.define({
         },
         {
           id: 'agent-teams.focus-pane',
-          title: 'Team: focus member pane',
+          title: 'Team: open member pane',
           group: 'Team',
           palette: true,
           enabled: () => !!session(),
@@ -134,14 +137,14 @@ export default Plugin.define({
             const id = session();
             const found = id && snapshotOf(id);
             if (!found) return;
-            const withPane = found.snapshot.members.filter(member => member.paneId);
-            if (withPane.length === 0) return toast('No member has a pane', 'info');
+            const members = found.snapshot.members;
+            if (members.length === 0) return toast('This team has no members', 'info');
             const label = await context.ui.dialog.select({
-              title: 'Focus pane',
-              options: withPane.map(member => ({ title: member.label, value: member.label, description: member.state })),
+              title: 'Open pane',
+              options: members.map(member => ({ title: member.label, value: member.label, description: member.state })),
             });
-            const member = withPane.find(entry => entry.label === label);
-            if (member) actions.focusPane(member.label, member.paneId);
+            const member = members.find(entry => entry.label === label);
+            if (member && id) actions.openPane(id, member.label, member.paneId);
           },
         },
         {
