@@ -88,7 +88,10 @@ export class Core {
   start(): void {
     this.rescan();
     if (!this.background) return;
-    const rescan = () => {
+    // Under the teams folder a team writes its tasks, events and metrics all the time: only a team.json (or a team folder that appears or
+    // goes) can change which session has a team, so the rest does not make every TUI read every team.json again.
+    const rescan = (_event?: string, name?: string | Buffer | null) => {
+      if (typeof name === 'string' && name.includes(path.sep) && path.basename(name) !== 'team.json') return;
       clearTimeout(this.rootDebounce);
       this.rootDebounce = setTimeout(() => this.rescan(), DEBOUNCE_MS);
     };

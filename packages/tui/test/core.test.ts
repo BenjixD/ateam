@@ -204,3 +204,27 @@ describe('a team that ended', () => {
     expect(core.teamFor('ses_orch')).toBeUndefined();
   });
 });
+
+describe('the teams folder watcher', () => {
+  it('rescans when a team.json changes or a team appears, not when a team writes its tasks, events and metrics', async () => {
+    const teams = tmpTeams('ses_orch');
+    const core = new Core({ teamsDir: teams.teamsDir });
+    cores.push(core);
+    core.start();
+    // FSEvents reports what happened just before the watch began (the fixture's own files): let that pass first
+    await new Promise(resolve => setTimeout(resolve, 900));
+    const rescan = vi.spyOn(core, 'rescan');
+    fs.mkdirSync(path.join(teams.folder, 'tasks'));
+    fs.writeFileSync(path.join(teams.folder, 'tasks', 'T-1.json'), '{}');
+    fs.appendFileSync(path.join(teams.folder, 'events.jsonl'), '{}\n');
+    fs.appendFileSync(path.join(teams.folder, 'metrics.jsonl'), '{}\n');
+    await new Promise(resolve => setTimeout(resolve, 900));
+    expect(rescan).not.toHaveBeenCalled();
+    fs.writeFileSync(path.join(teams.folder, 'team.json'), JSON.stringify({ id: 't1', name: 'Team one', directory: '/work', orchestrator: { sessionId: 'ses_new' } }));
+    await vi.waitFor(() => expect(rescan).toHaveBeenCalled(), { timeout: 5000 });
+    await vi.waitFor(() => expect(core.teamFor('ses_new')?.id).toBe('t1'), { timeout: 2000 });
+    rescan.mockClear();
+    fs.mkdirSync(path.join(teams.teamsDir, 't2'));
+    await vi.waitFor(() => expect(rescan).toHaveBeenCalled(), { timeout: 5000 });
+  });
+});

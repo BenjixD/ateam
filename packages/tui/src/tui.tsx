@@ -6,8 +6,9 @@ import { DEFAULT_ITERM_CLI, openMemberPane, openPr, type Actions } from './actio
 import { needsYou, prViews } from './derive';
 import { needsGroups, notesGroups, toggled, toggledAll } from './groups';
 import { Core, DEFAULT_GH_INTERVAL_MS, type PollCache } from './core';
+import { defaultTeamsDir } from './locate';
 import { GoalDialog } from './goalDialog';
-import { PaseoMonitor, reconnectMessage } from './paseo';
+import { agentsFile, PaseoMonitor, paseoHome, reconnectMessage } from './paseo';
 import { SidebarContent, SidebarFooter, type Sections } from './view';
 
 const sectionsOf = (options: Readonly<Record<string, any>>): Sections => {
@@ -37,8 +38,11 @@ export default Plugin.define({
     const [version, setVersion] = createSignal(0);
     core.onChange(() => setVersion(value => value + 1));
     core.start();
-    const paseo = new PaseoMonitor({ paseo: typeof options.paseoBin === 'string' ? options.paseoBin : undefined, cli: typeof options.agentTeamsCli === 'string' ? options.agentTeamsCli : undefined });
+    const paseo = new PaseoMonitor({ localHome: typeof options.paseoBin === 'string' ? undefined : paseoHome(), sharedFile: agentsFile(typeof options.teamsDir === 'string' ? options.teamsDir : defaultTeamsDir()), paseo: typeof options.paseoBin === 'string' ? options.paseoBin : undefined, cli: typeof options.agentTeamsCli === 'string' ? options.agentTeamsCli : undefined });
     paseo.onChange(() => setVersion(value => value + 1));
+    // A terminal that gets the focus shows the dot as it is now, not as it was up to 30 s ago.
+    const onFocus = () => paseo.refreshNow();
+    context.renderer.on('focus', onFocus);
     const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
     const toggleGroup = (key: string) => setExpanded(current => toggled(current, key));
 
@@ -228,6 +232,7 @@ export default Plugin.define({
     ];
     return () => {
       for (const release of releases) release();
+      context.renderer.off('focus', onFocus);
       core.stop();
     };
   },
