@@ -106,12 +106,28 @@ An existing always-on setup (the launchd job installed by hand, a team with a `g
 
 ```sh
 agent-teams aoo enable <team> [--budget 3] [--budget-counts all|autonomous]   # mark an existing team (it needs an approved charter); the budget counts every turn by default (`--budget-counts autonomous` counts only schedule, event and restart turns)
-agent-teams aoo list                         # the always-on teams, their state and budget
-agent-teams aoo status [<team>]              # one team, and the inbox entries since you last attached
+agent-teams aoo list                         # the always-on teams, their one-word state and budget
+agent-teams aoo status [<team>]              # one team: its state with the reason, what to do, and the inbox entries since you last attached
 agent-teams aoo attach [<team>]              # print the inbox, then opens its session in opencode (`opencode --session <id>`, in the team's folder); quitting leaves it running
 agent-teams aoo pause|resume [<team>]        # a paused team is not brought back and its schedules stay off
 agent-teams aoo disable <team>
 ```
+
+**The state** (`aoo list`, `aoo status`) is one word: can it carry on with its work, and if not, who has to act. `aoo status` adds the reason on one line (which inbox item, which task, what the watchdog saw) and what to do. When several apply, the first of this table wins:
+
+| State | Means | What you do |
+|---|---|---|
+| `paused` | you paused it (a user pause also takes over a budget pause) | Nothing, until you want it back: `agent-teams aoo resume <team>`. |
+| `capped` | the daily budget was reached and the budget guard paused it | Nothing: it resumes by itself on the next day. To go on now, `agent-teams aoo resume <team>`. |
+| `recovering` | its agent is closed, errored or gone, and the watchdog (which looks every 2 minutes) is bringing it back | Nothing. If it stays this way for long, read `~/.agent-teams/logs/autostart.log`. |
+| `down` | the agent or the opencode server is not running and nothing is fixing it: no session recorded, the watchdog's last repair failed, it has not run lately (or at all), or it could not start the server | Check `agent-teams autostart status`, read the log, and reopen it by hand with `agent-teams team attach <team>`. |
+| `blocked` | it needs you: an unread inbox entry of kind `permission` (a member waits for your yes or no) or `blocked`, `needs-you` or `question` | `agent-teams aoo attach <team>` prints the inbox; answering unblocks it. |
+| `stuck` | a task failed in the last 6 hours, or an open one has not moved for 3 | `aoo attach <team>` and tell the orchestrator what to do with the task. |
+| `unknown` | Paseo did not answer, so the agent's state is not known | Nothing, usually; if it lasts, check `paseo daemon status`. |
+| `working` | its agent is running a turn, or a task is open and moving | Nothing. |
+| `idle` | on, with nothing to do | Nothing. |
+
+It reads the Paseo agent's status, the watchdog's log, the budget guard's pause, the inbox and the team's tasks; it changes none of them (`server/team/aooState.ts`).
 
 Stale sweeps skip always-on teams (`staleSweepCandidates`), and `agent-teams team end` asks first (`--yes` answers it; the `end_team` tool needs `confirmAlwaysOn`). The inbox is `~/.agent-teams/inbox.jsonl` (see [`docs/inbox.md`](docs/inbox.md)): `aoo attach` prints a team's unread entries, marks them read, and while the terminal is attached writes `attached.json` in the team's folder (removed on quitting), so notices go to the terminal instead of the inbox. An always-on orchestrator's prompt carries its rules: `tell_user` for what needs you, `NO_REPLY` when nothing is new, nothing posted outside without your yes, nothing deleted; it reads them when its session is next opened.
 

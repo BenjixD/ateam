@@ -57,11 +57,11 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
   test('list shows only the always-on teams with their state and budget', async () => {
     const result = await runAoo('list', { json: true }, ctx());
     expect(result.json).toEqual([
-      expect.objectContaining({ id: 'pr', name: 'PR watcher', state: 'running', dailyBudget: 5 }),
-      expect.objectContaining({ id: 'slack', state: 'closed', dailyBudget: 2 }),
+      expect.objectContaining({ id: 'pr', name: 'PR watcher', state: 'working', dailyBudget: 5 }),
+      expect.objectContaining({ id: 'slack', state: 'down', dailyBudget: 2 }),
     ]);
     const text = (await runAoo('list', {}, ctx())).out!;
-    expect(text).toContain('PR watcher  running  $5/day  pr');
+    expect(text).toContain('PR watcher  working  $5/day  pr');
     expect(text).not.toContain('Normal');
   });
 
@@ -123,13 +123,13 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
     await tell('pr', 'PR 12 needs your review', { kind: 'pr', text: 'checks green' });
     await tell('slack', 'other team');
     const text = (await runAoo('status', { name: 'pr' }, ctx())).out!;
-    expect(text).toContain('state: running');
+    expect(text).toContain('state: working: ');
     expect(text).toContain('daily budget: $5');
     expect(text).toContain('session: ses_pr (agent agent-pr)');
     expect(text).toContain('inbox: 1 unread');
     expect(text).toContain('[pr] PR 12 needs your review: checks green');
     expect(text).not.toContain('other team');
-    expect((await runAoo('status', { name: 'pr', json: true }, ctx())).json).toMatchObject({ id: 'pr', state: 'running', inboxUnread: 1, sessionId: 'ses_pr' });
+    expect((await runAoo('status', { name: 'pr', json: true }, ctx())).json).toMatchObject({ id: 'pr', state: 'working', inboxUnread: 1, sessionId: 'ses_pr' });
   });
 });
 
