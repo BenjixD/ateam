@@ -142,7 +142,7 @@ describe('install', () => {
     expect(readFileSync(join(root, 'cfg', 'agent-teams', 'templates', 'pr-review-team.md'), 'utf8')).toBe(source);
   });
 
-  test('the pr-review definition is light: a Haiku 5.5 communicator, the orchestrator told to run on Sonnet 5.5, reviewers on the default', async () => {
+  test('the pr-review definition is light: a Haiku 5.5 communicator, the orchestrator told to run on Sonnet 5.5, the GPT reviewer on openrouter gpt-6.2-sol (no direct openai/ model)', async () => {
     const dir = join(builtinDefinitionsDir(env)!, 'pr-review');
     const parsed = parseTemplate(readFileSync(join(dir, 'pr-review-team.md'), 'utf8'));
     expect(parsed.errors).toEqual([]);
@@ -150,6 +150,11 @@ describe('install', () => {
     expect(members.find(member => member.label === 'communicator')).toMatchObject({ kind: 'communicator', model: 'anthropic/claude-haiku-5-5' });
     expect(members.find(member => member.label === 'reviewer')!.model).toBeUndefined();
     expect(members.find(member => member.label === 'communicator')!.context).toMatch(/never post/);
+    const gpt = members.find(member => member.label === 'reviewer-gpt')!;
+    expect(gpt).toMatchObject({ kind: 'reviewer', model: 'openrouter/openai/gpt-6.2-sol', provider: 'opencode' });
+    expect(gpt.context).toBe(members.find(member => member.label === 'reviewer')!.context);
+    expect(members.filter(member => member.model).map(member => member.model).filter(model => !/^(anthropic|openrouter)\//.test(model!))).toEqual([]);
+    expect(members.some(member => /^openai\//.test(member.model ?? ''))).toBe(false);
     expect(parsed.template!.rules).toContain('anthropic/claude-sonnet-5-5');
     expect(JSON.parse(readFileSync(join(dir, 'aoo.json'), 'utf8')).next).toContain('--spawn --model anthropic/claude-sonnet-5-5');
     expect(readFileSync(join(dir, '..', 'README.md'), 'utf8')).toMatch(/--model anthropic\/claude-sonnet-5-5.*anthropic\/claude-haiku-5-5/);
