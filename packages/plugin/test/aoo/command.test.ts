@@ -73,6 +73,11 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
     expect((await runAoo('list', { json: true }, ctx({ store: empty }))).json).toEqual([]);
   });
 
+  test('the help text names the table and its columns', () => {
+    const help = readFileSync(new URL('../../bin/agent-teams.ts', import.meta.url), 'utf8');
+    expect(help).toMatch(/^  list +The always-on teams as a table with a header row: NAME, STATE \(one word\), BUDGET, TEAM ID/m);
+  });
+
   test('state is unknown when paseo cannot be read, and the list still works', async () => {
     const result = await runAoo('list', {}, ctx({ exec: async () => ({ code: 1, stdout: '', stderr: 'down', timedOut: false }) }));
     expect(result.out).toMatch(/^NAME +STATE +BUDGET +TEAM ID\nPR watcher +unknown +\$5\/day +pr\n/);

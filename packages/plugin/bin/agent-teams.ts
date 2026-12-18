@@ -83,7 +83,7 @@ agent: install (or remove) the \`orchestrator\` opencode agent as a link to this
 
 aoo:   always-on orchestrators: teams that run like daemons on this machine (G7). They watch and tell; they post nothing outside without
         the user's yes and nothing is deleted.
-  list                  The always-on teams with their state, daily budget and id
+  list                  The always-on teams as a table with a header row: NAME, STATE (one word), BUDGET, TEAM ID (--json: the bare list, for scripts)
   status [<team>]       One team: state, budget, session, and what the inbox (~/.agent-teams/inbox.jsonl) holds since you last attached
   attach [<team>]       Prints the inbox since you last attached, then opens its session in opencode (--session <id>) in this terminal;
                         quitting the TUI leaves the orchestrator running
