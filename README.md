@@ -142,6 +142,8 @@ agent-teams templates copy feature-team      # copy it to ~/.config/agent-teams/
 agent-teams templates copy feature-team --to ./my-templates --force
 ```
 
+**Models.** The built-in templates pin no model: a member runs on its provider's default, or on the model the user names. A GPT model is `openrouter/openai/<name>` (for example `openrouter/openai/gpt-6.2-sol`), never a direct `openai/<name>` or `opencode/<name>` one: those run on the user's own OpenAI account, which this project does not use (it ran out of credit once, and the member stayed dead until its back-off ended). The orchestrator's prompt, its agent file and the `team-status` skill say so, and `test/teams/models.test.ts` fails if a template, prompt, skill or the README names a direct `openai/...` model. The one exception is `eval/elicitation`, whose ids are OpenRouter's own (it calls the OpenRouter API, not opencode).
+
 A file in `~/.config/agent-teams/templates` overrides the built-in with the same name, and a file with a new name adds a template. The folder is `$XDG_CONFIG_HOME/agent-teams/templates` when that is set. The plugin's `templatesFolder` setting overrides it (it has no settings screen yet, so pass `--templates <folder>` to the `templates` commands for another folder). The plugin writes an `INDEX.md` there listing both.
 
 ### 5. Start your first team
