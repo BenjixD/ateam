@@ -15,7 +15,7 @@ import { UpdateBox, updatesText } from './UpdateBox';
 import { NoticeBox } from './NoticeBox';
 import { digest } from './NoticeBox';
 import { noticePrompt } from './notices';
-import { Presence } from './Presence';
+import { type PluginTurn, Presence } from './Presence';
 import { type MessageContent, TaskStore } from './TaskStore';
 import { WakeState } from './WakeState';
 import { TaskWaiter } from './TaskWaiter';
@@ -538,12 +538,12 @@ export class TaskService {
   }
 
   /** Queues `text` for `label` as the plugin's own prompt, followed by the tasks still open for it. Throws if it cannot be queued. */
-  async welcomeBack(paseo: PaseoApi, team: Team, label: string, text: string): Promise<string[]> {
+  async welcomeBack(paseo: PaseoApi, team: Team, label: string, text: string, kind: PluginTurn = 'task'): Promise<string[]> {
     const member = this.memberOf(team, label);
     if (!member) throw new Error(`${label} is not on the team.`);
     const open = this.openTasksOf(team.id, label).reverse();
     const prompt = [text, ...(open.length ? [noticePrompt(label, open, isRemote(team, member))] : [])].join('\n\n');
-    this.presence.expectTurn(member.agentId);
+    this.presence.expectTurn(member.agentId, kind);
     await this.deliver(paseo, member, prompt);
     if (open.length) {
       this.updates.markRead(team.id, label, open.map(task => task.id));

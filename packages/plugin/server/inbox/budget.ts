@@ -8,10 +8,11 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Exec, runCommand } from '../autostart/exec';
+import { type BudgetCounts, countedUsd, DEFAULT_BUDGET_COUNTS, describeSpend, localDay, spendOf } from '../metrics/spend';
 import type { Team } from '../model/types';
 import { callTimeoutMs, closeQuietly, connectDaemonClient, withDeadline } from '../adopt/connect';
 import { slugify, writeFileAtomic } from '../shared';
-import { dailyBudgetOf, isPaused, listAlwaysOnTeams, pauseAlwaysOn, resumeAlwaysOn } from '../team/alwaysOn';
+import { budgetCountsOf, dailyBudgetOf, isPaused, listAlwaysOnTeams, pauseAlwaysOn, resumeAlwaysOn } from '../team/alwaysOn';
 import type { TeamStore } from '../team/store';
 import type { Teller } from './tell';
 import { findProgram } from './which';
@@ -35,31 +36,16 @@ export interface BudgetState {
   told?: boolean;
 }
 
-/** `YYYY-MM-DD` in the local time zone. */
-export function localDay(ms: number): string {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
+export { localDay };
 
 /**
- * What the team's agents cost on `day` (a local `YYYY-MM-DD`): the `tokens.cost` of each turn the journal records that began that
- * day, each turn counted once. Turns before `since` (when the team became always-on) are not the always-on team's and are left out. A turn with no tokens (a provider that is not measured) adds nothing, so this is a lower bound.
+ * What the team's agents cost on `day` (a local `YYYY-MM-DD`) that the daily budget counts: by default only the turns nobody asked for
+ * (schedule, event, plugin restart); with `counts: 'all'` every turn. Each turn once. Turns before `since` (when the team became
+ * always-on) are not the always-on team's and are left out. A turn the provider put no price on adds nothing (see `spendOf`: the
+ * total is then a lower bound).
  */
-export function spentOn(metricsText: string, day: string, since?: string): number {
-  const from = since ? Date.parse(since) : Number.NaN;
-  const seen = new Set<string>();
-  let usd = 0;
-  for (const line of metricsText.split('\n')) {
-    if (!line.includes('"turn"')) continue;
-    let record: { k?: string; key?: string; at?: string; tokens?: { cost?: unknown } };
-    try { record = JSON.parse(line); } catch { continue; }
-    if (record?.k !== 'turn' || typeof record.key !== 'string' || typeof record.at !== 'string' || seen.has(record.key)) continue;
-    seen.add(record.key);
-    const at = Date.parse(record.at);
-    const cost = record.tokens?.cost;
-    if (Number.isFinite(at) && localDay(at) === day && !(Number.isFinite(from) && at < from) && typeof cost === 'number' && Number.isFinite(cost) && cost > 0) usd += cost;
-  }
-  return usd;
+export function spentOn(metricsText: string, day: string, since?: string, counts: BudgetCounts = DEFAULT_BUDGET_COUNTS): number {
+  return countedUsd(spendOf(metricsText, { day, ...(since ? { since } : {}) }), counts);
 }
 
 interface ScheduleRow { id: string; name?: string; target?: string; status?: string }
@@ -133,6 +119,13 @@ export class BudgetGuard {
     }
   }
 
+  /** The day's money as the note says it: the split by what started the turns, and that it is a lower bound when some turns have no price. */
+  private spendNote(team: Team, day: string): string {
+    let text = '';
+    try { text = readFileSync(join(this.deps.store.folder(team.id), METRICS_FILE), 'utf8'); } catch { /* no journal */ }
+    return describeSpend(spendOf(text, { day, ...(team.alwaysOn?.since ? { since: team.alwaysOn.since } : {}) }));
+  }
+
   private statePath(team: Team): string {
     return join(this.deps.store.folder(team.id), BUDGET_FILE);
   }
@@ -178,7 +171,7 @@ export class BudgetGuard {
     const day = localDay(this.now());
     let metrics = '';
     try { metrics = readFileSync(join(this.deps.store.folder(team.id), METRICS_FILE), 'utf8'); } catch { /* no journal yet: nothing spent */ }
-    const spentUsd = spentOn(metrics, day, team.alwaysOn?.since);
+    const spentUsd = spentOn(metrics, day, team.alwaysOn?.since, budgetCountsOf(team));
     const state = this.readState(team);
     const base = { team: team.id, spentUsd, capUsd };
 
@@ -222,7 +215,7 @@ export class BudgetGuard {
 
   /** Over the budget: pause the team, then its schedules, and tell the inbox. The team is paused first: a crash after that is finished by the next pass, which tells too. */
   private async pauseForBudget(team: Team, base: { team: string; spentUsd: number; capUsd: number }, day: string): Promise<BudgetOutcome> {
-    const reason = `daily budget: ${usd(base.spentUsd)} of ${usd(base.capUsd)}`;
+    const reason = `daily budget: ${usd(base.spentUsd)} of ${usd(base.capUsd)}${budgetCountsOf(team) === 'all' ? '' : ' (autonomous turns)'}`;
     const paused = pauseAlwaysOn(this.deps.store, team.id, { by: 'budget', reason, now: new Date(this.now()) });
     const { ids } = await this.holdPause(paused, undefined, 'budget', day, base);
     return { ...base, action: 'paused', paused: ids };
@@ -246,9 +239,10 @@ export class BudgetGuard {
       name: team.name,
       kind: 'budget',
       title: `Daily budget reached: ${usd(current.spentUsd)} of ${usd(current.capUsd)}`,
-      text: ids.length
+      text: `${this.spendNote(team, current.day)}. The budget counts ${budgetCountsOf(team) === 'all' ? 'every turn' : 'only autonomous turns (schedule, event, restart), not what you asked for'}. `
+        + (ids.length
         ? `Paused ${team.name} and ${plural(ids.length)} (${ids.join(', ')}). It resumes tomorrow; resume sooner with agent-teams aoo resume ${team.name}.`
-        : `Paused ${team.name}. It has no active schedule to pause; events from PR subscriptions still wake it. It resumes tomorrow, or sooner with agent-teams aoo resume ${team.name}.`,
+        : `Paused ${team.name}. It has no active schedule to pause; events from PR subscriptions still wake it. It resumes tomorrow, or sooner with agent-teams aoo resume ${team.name}.`),
     });
     const { told: _told, ...rest } = this.readState(team) ?? current;
     this.writeState(team, rest);

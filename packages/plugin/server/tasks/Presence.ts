@@ -3,10 +3,13 @@
  * task_wait calls: whether it is running, whether it is blocked in task_wait (and so gets task updates in the tool result),
  * and whether the next turn it starts is one the plugin asked for. All keyed by agent id.
  */
+/** What the plugin queued a prompt for: a task, update or note (`task`), or work sent again after it restarted or replaced the agent (`plugin-restart`). */
+export type PluginTurn = 'task' | 'plugin-restart';
+
 export class Presence {
   private readonly running = new Set<string>();
   private readonly waiting = new Map<string, number>();
-  private readonly expected = new Set<string>();
+  private readonly expected = new Map<string, PluginTurn>();
   /** When the agent's current turn began (ms). */
   private readonly turnStart = new Map<string, number>();
   /** When the agent's last turn ended (ms). */
@@ -49,8 +52,15 @@ export class Presence {
   }
 
   /** The plugin queued a prompt for this agent: its next turn is the plugin's. Merged prompts make one turn, so this is a flag, not a count. */
-  expectTurn(agentId: string): void {
-    this.expected.add(agentId);
+  expectTurn(agentId: string, kind: PluginTurn = 'task'): void {
+    // A restart that merges with a task prompt is still the restart: it is what woke the agent.
+    if (kind === 'task' && this.expected.get(agentId) === 'plugin-restart') return;
+    this.expected.set(agentId, kind);
+  }
+
+  /** What the plugin queued for the agent's next turn, without consuming it; absent: nothing. */
+  expectedTurn(agentId: string): PluginTurn | undefined {
+    return this.expected.get(agentId);
   }
 
   waitStarted(agentId: string): void {

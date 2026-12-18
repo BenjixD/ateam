@@ -474,3 +474,46 @@ describe('the task.metrics events', () => {
     expect(events()[0].data).toMatchObject({ taskId: id, turns: 1, activeMs: 1000 });
   });
 });
+
+describe('what started a turn (G7 C4)', () => {
+  const records = () => readFileSync(journal(), 'utf8').split('\n').filter(l => l.includes('"k":"turn"')).map(l => JSON.parse(l));
+  const opening = (...items: Array<{ type: string; text?: string }>) => () => { const t = h.paseo.agents.get('a-coder')!.timeline; t.length = 0; t.push(...items); };
+
+  test('each turn line says what started it: a typed prompt, a schedule, a subscription update, a task the plugin queued, a restart, nothing typed', async () => {
+    totals.ses_a = tokens(1000, 100, 1);
+    await turn('coder', 1, opening({ type: 'user_message', text: 'please review PR 5' }), 't0');
+    await turn('coder', 1, opening({ type: 'user_message', text: '<paseo-message from="x" kind="schedule">go</paseo-message>' }), 't1');
+    await turn('coder', 1, opening({ type: 'user_message', text: '<paseo-message kind="change-request-update">checks passed</paseo-message>' }), 't2');
+    h.service.presence.expectTurn('a-coder');
+    await turn('coder', 1, opening({ type: 'user_message', text: '[task T-1 from orchestrator] do it' }), 't3');
+    h.service.presence.turnStarted('a-coder', 0);
+    h.service.presence.expectTurn('a-coder', 'plugin-restart');
+    await turn('coder', 1, opening({ type: 'user_message', text: 'anything' }), 't4');
+    h.service.presence.turnStarted('a-coder', 0);
+    await turn('coder', 1, opening({ type: 'assistant_message', text: 'waking by itself' }), 't5');
+    expect(records().map(r => r.trigger)).toEqual(['user', 'schedule', 'event', 'task', 'plugin-restart', 'event']);
+  });
+
+  test('an unreadable timeline is `unknown`, which counts as autonomous', async () => {
+    const real = h.paseo.api.agents.ref;
+    await metrics.turnStarted(h.paseo.api, agent('coder'));
+    h.paseo.api.agents.ref = (() => { throw new Error('socket closed'); }) as never;
+    await metrics.turnEnded(h.paseo.api, agent('coder'), 't1');
+    h.paseo.api.agents.ref = real;
+    expect(records()[0]).toMatchObject({ trigger: 'unknown' });
+  });
+
+  test('a provider that reports no cost is priced from the tokens at the user\'s rate, and marked as an estimate', async () => {
+    const priced = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: source, now: () => clock, rates: () => ({ 'anthropic/x': { input: 10, output: 20 } }) });
+    const team = h.team();
+    team.charter!.members.find(m => m.label === 'coder')!.model = 'anthropic/x';
+    h.store.save(team);
+    totals.ses_a = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+    await priced.turnStarted(h.paseo.api, agent('coder'));
+    totals.ses_a = { input: 1_000_000, output: 500_000, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+    clock += 1;
+    await priced.turnEnded(h.paseo.api, agent('coder'), 't1');
+    expect(records()[0]).toMatchObject({ model: 'anthropic/x', estCost: 20 });
+    expect(records()[0].tokens.cost).toBe(0);
+  });
+});

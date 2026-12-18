@@ -36,7 +36,11 @@ import type { TaskService } from '../tasks';
 import type { Identity } from '../team/identity';
 import type { TeamStore } from '../team/store';
 import { baseProvider } from '../team/providers';
+import { charterMemberOf } from '../model';
+import { lacksCost, priceTokens, type RatesSource, rateFor } from './pricing';
+import type { Trigger } from './spend';
 import { addTokens, type TokenSource, type Tokens, tokensSince } from './tokens';
+import { classifyTurn, type TurnPrompt } from './trigger';
 
 export interface Usage {
   /** Turns taken part in; a turn shared by n tasks counts 1/n for each of them. */
@@ -91,6 +95,12 @@ interface TurnRecord {
   /** The session totals read at the end of the turn: the next turn's baseline. Absent: the next one has none. */
   totals?: Tokens;
   tasks: string[];
+  /** What started the turn (see spend.ts). Absent: a line from before turns were tagged. */
+  trigger?: Trigger;
+  /** The model the member runs on, from its charter entry: what a rate is looked up by. */
+  model?: string;
+  /** Dollars worked out from the tokens at a rate the user gave, for a provider that reported no cost. Never both with a reported cost. */
+  estCost?: number;
 }
 
 /** The totals read at the start of an agent's turn that had no baseline. */
@@ -135,6 +145,10 @@ export interface MetricsDeps {
   log?: (message: string) => void;
   /** Longest wait for Paseo to say a session id or a timeline (default 5 s). */
   readMs?: number;
+  /** The kind of prompt the plugin queued for this agent that its next turn will be (it does not consume it); absent: none was queued. */
+  expected?: (agentId: string) => 'task' | 'plugin-restart' | undefined;
+  /** Rates for tokens a provider put no price on (default: `rates.json` in the agent-teams home). Absent: none. */
+  rates?: RatesSource;
 }
 
 interface Started {
@@ -142,6 +156,8 @@ interface Started {
   open: Set<string>;
   /** Who the agent was on its team when the turn began: used if it is no longer on the roster at the end (auto-retired, replaced). */
   who: { teamId: string; label: string };
+  /** What the plugin had queued for the agent when the turn began. */
+  expected?: 'task' | 'plugin-restart';
 }
 
 const empty = (): Usage => ({ turns: 0, activeMs: 0, toolCalls: 0 });
@@ -255,7 +271,8 @@ export class Metrics {
     const who = this.deps.identity.lookup(agent);
     if (!who) return Promise.resolve();
     const teamId = who.team.id;
-    this.started.set(agent.id, { at: this.now(), open: new Set(this.openOf(teamId, who.label).map(task => task.id)), who: { teamId, label: who.label } });
+    const expected = this.deps.expected?.(agent.id) ?? this.deps.tasks.presence.expectedTurn(agent.id);
+    this.started.set(agent.id, { at: this.now(), open: new Set(this.openOf(teamId, who.label).map(task => task.id)), who: { teamId, label: who.label }, ...(expected ? { expected } : {}) });
     return this.serial(agent.id, async () => {
       this.reconcile(teamId);
       if (this.folded(teamId).last.has(agent.id)) return;
@@ -311,11 +328,22 @@ export class Metrics {
           if (reading.gap) record.gap = reading.gap;
           else if (reading.totals && last && last.session === reading.session) record.tokens = tokensSince(reading.totals, last.totals);
           else record.gap = 'no-baseline';
+          record.trigger = classifyTurn(begun?.expected, timeline.prompt);
+          const model = this.modelOf(teamId, label);
+          if (model) record.model = model;
+          if (record.tokens && lacksCost(record.tokens)) {
+            const rate = rateFor(this.deps.rates?.() ?? {}, model);
+            if (rate) record.estCost = priceTokens(record.tokens, rate);
+          }
           this.append(teamId, record);
         }
       }
       this.reconcile(teamId);
     });
+  }
+
+  private modelOf(teamId: string, label: string): string | undefined {
+    return charterMemberOf(this.deps.store.get(teamId)?.charter, label)?.model;
   }
 
   /** The session id and its totals, or why not: no source for the provider, or a read that failed. */
@@ -337,22 +365,27 @@ export class Metrics {
    * The turn in the agent's timeline: its distinct tool calls and the sequence number of its first entry (the same however often it is
    * read, so it keys a turn that has no id). Both undefined when the timeline cannot be read (unknown, not zero).
    */
-  private async timeline(paseo: PaseoApi, agentId: string, turnId: string | null): Promise<{ calls?: number; firstSeq?: number }> {
+  private async timeline(paseo: PaseoApi, agentId: string, turnId: string | null): Promise<{ calls?: number; firstSeq?: number; prompt: TurnPrompt }> {
     try {
       const page = await withTimeout(paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 1, wholeTurns: true }), this.deps.readMs ?? 5_000);
       const calls = new Set<string>();
       let anonymous = 0;
       let firstSeq: number | undefined;
-      for (const { item, seqStart } of page.entries as unknown as Array<{ item: { type: string; callId?: string; turnId?: string }; seqStart?: number }>) {
-        if (turnId && item.turnId && item.turnId !== turnId) continue;
+      let first: { type: string; text?: string } | undefined;
+      for (const { item, seqStart, turnId: rowTurn } of page.entries as unknown as Array<{ item: { type: string; callId?: string; turnId?: string; text?: string }; seqStart?: number; turnId?: string }>) {
+        const itsTurn = rowTurn ?? item.turnId;
+        if (turnId && itsTurn && itsTurn !== turnId) continue;
+        first ??= item;
         if (typeof seqStart === 'number' && (firstSeq === undefined || seqStart < firstSeq)) firstSeq = seqStart;
         if (item.type !== 'tool_call') continue;
         if (item.callId) calls.add(item.callId); else anonymous++;
       }
-      return { calls: calls.size + anonymous, ...(firstSeq === undefined ? {} : { firstSeq }) };
+      // The turn's first entry says what started it: a typed prompt is a user_message. A window with nothing of this turn says nothing.
+      const prompt: TurnPrompt = first ? { read: true, ...(first.type === 'user_message' ? { text: first.text ?? '' } : {}) } : { read: false };
+      return { calls: calls.size + anonymous, ...(firstSeq === undefined ? {} : { firstSeq }), prompt };
     } catch (error) {
       this.log(`metrics: could not read the timeline of ${agentId}: ${(error as Error).message}`);
-      return {};
+      return { prompt: { read: false } };
     }
   }
 

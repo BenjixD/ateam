@@ -8,6 +8,10 @@ The plugin records, per agent and per task, the turns, the wall-clock time in tu
 | `events.jsonl` | a `task.metrics` event with a task's figures, once per turn in which the task was found finished (`task_wait` ignores it) |
 | `team_state` / `STATE.md` | per member a `total used:` line, and a `T-n used:` line for its current task; `elapsed` is creation to end |
 
+## What started a turn, and what it cost (G7)
+
+A `turn` line also carries `trigger` (`user`, `task`, `schedule`, `event`, `plugin-restart`, `unknown`; see `spend.ts` and `trigger.ts`), `model` and, for a provider that reports no cost, `estCost` (tokens at a rate in `~/.agent-teams/rates.json`, `pricing.ts`). `spendOf` folds them into autonomous and asked dollars and says when a total is a lower bound; the budget guard, `aoo status` and the team's `idle-cost.py` read that.
+
 ## Durability
 
 A turn is appended to the journal **before the `agent.turn.after` hook returns** (the hook waits for it; a failure is logged and never reaches task flow). The hook's order is: task bookkeeping, **metrics**, then auto-retire (`server/team/turnEnd.ts`), because a retired member is no longer on the roster: its final turn, the one that finished its task, is recorded first (and the identity noted at the turn's start stands in if the roster has already lost the agent).
