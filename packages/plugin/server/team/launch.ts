@@ -1,6 +1,6 @@
 // launch_member: the orchestrator starts a charter member as a Paseo agent in the team workspace (design 6.1 step 3).
 // The plugin's hooks do the rest, as for any agent created there: the member joins on its team provider, is recorded,
-// and gets its pane (opencode only).
+// and starts it (no pane opens: the user opens one by clicking the member in the sidebar).
 import { dirname } from 'node:path';
 import type { PaseoApi } from '@getpaseo/client';
 import { defineAgentTool } from '@getpaseo/plugin/server';

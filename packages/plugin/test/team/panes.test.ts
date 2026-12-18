@@ -1,21 +1,22 @@
-// A member's pane: opened again when its agent is back and the recorded pane is not in `pane list`; once per plugin start for
-// every member whose agent is up; also after a reload that healed a dead agent.
+// A member's pane opens only when the user clicks the member in the sidebar (`show`): opened, or brought to the front when it is open
+// already, for a running, idle, closed or retired member. Nothing else opens one: not a heal, a resume, a replace or a restart.
+import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { Health } from '../../server/team/health';
 import { Panes } from '../../server/team/panes';
-import { WindowManager } from '../../server/team/windows';
+import { paneCommand, WindowManager } from '../../server/team/windows';
 import { harness, member, type Harness } from '../helpers/tasks';
 
 let h: Harness;
 let live: Set<string> | undefined;
-let opened: Array<{ agentId: string; group: string; title: string; cwd: string }>;
+let opened: Array<{ agentId: string; group: string; title: string; cwd: string; readOnly?: boolean }>;
+let focused: string[];
 let panes: Panes;
-let setting: boolean;
-let clock: number;
 
 const windows = {
   list: async () => live,
-  open: async (_paseo: unknown, request: { agentId: string; group: string; title: string; cwd: string }) => {
+  focus: async (id: string) => { focused.push(id); },
+  open: async (_paseo: unknown, request: { agentId: string; group: string; title: string; cwd: string; readOnly?: boolean }) => {
     opened.push(request);
     const id = `pane-${opened.length}`;
     live?.add(id);
@@ -24,6 +25,11 @@ const windows = {
 };
 const entry = (label = 'coder') => h.store.get('guess')!.members.find(m => m.label === label)!;
 const recorded = (label = 'coder') => entry(label).paneSessionId;
+const forget = (label: string) => h.store.update('guess', team => {
+  delete team.members.find(m => m.label === label)!.paneSessionId;
+  delete team.charter?.members.find(m => m.label === label)?.paneSessionId;
+});
+const show = (label = 'coder') => panes.show(h.paseo.api, h.team(), label);
 
 beforeEach(() => {
   h = harness(['coder', 'reviewer'], [member('coder', { state: 'active' }), member('reviewer', { state: 'active' })]);
@@ -34,147 +40,159 @@ beforeEach(() => {
   h.store.update('guess', team => { team.orchestrator = { sessionId: 'ses_user', agentId: 'a-orchestrator', serverId: 'srv_1', adoptedAt: 'now' }; });
   live = new Set();
   opened = [];
-  setting = true;
-  clock = 1_000_000;
-  panes = new Panes({ store: h.store, windows: windows as never, openPanes: async () => setting, now: () => clock });
+  focused = [];
+  panes = new Panes({ store: h.store, windows: windows as never, exists: () => true });
 });
 afterEach(() => h?.cleanup());
 
-describe('ensure', () => {
+describe('a click on a member (show)', () => {
   test('a member with no pane gets one, recorded on the roster and in the agent\'s metadata', async () => {
-    const result = await panes.ensure(h.paseo.api, h.team(), entry());
-    expect(result).toEqual({ paneId: 'pane-1', opened: true });
+    expect(await show()).toEqual({ paneId: 'pane-1', opened: true, readOnly: false });
     expect(opened).toEqual([{ agentId: 'a-coder', group: 'guess', title: 'coder', cwd: '/agent/cwd' }]);
     expect(recorded()).toBe('pane-1');
     expect(h.paseo.agents.get('a-coder')!.metadata).toMatchObject({ team: { paneSessionId: 'pane-1' } });
   });
 
-  test('the worktree is where the pane opens, before the agent\'s directory and the team\'s', async () => {
-    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.worktree = { path: '/wt/coder', branch: 'b', repo: '/repo' }; });
-    await panes.ensure(h.paseo.api, h.team(), entry());
-    expect(opened[0].cwd).toBe('/wt/coder');
-    await panes.ensure(h.paseo.api, h.team(), entry('reviewer'));
-    expect(opened[1].cwd).toBe('/repo');
+  test('a running, an idle and an erroring member all open', async () => {
+    for (const status of ['running', 'idle', 'error']) {
+      h.paseo.agents.get('a-reviewer')!.status = status as never;
+      forget('reviewer');
+      expect(await show('reviewer')).toMatchObject({ opened: true, readOnly: false });
+    }
   });
 
-  test('a recorded pane that pane list still shows is kept', async () => {
+  test('the worktree is where the pane opens, before the agent\'s directory and the team\'s; one that is gone falls back to the team\'s', async () => {
+    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.worktree = { path: '/wt/coder', branch: 'b', repo: '/repo' }; });
+    await show();
+    expect(opened[0].cwd).toBe('/wt/coder');
+    await show('reviewer');
+    expect(opened[1].cwd).toBe(h.team().directory);
+    panes = new Panes({ store: h.store, windows: windows as never, exists: () => false });
+    forget('coder');
+    await show();
+    expect(opened[2].cwd).toBe(h.team().directory);
+  });
+
+  test('a recorded pane that pane list shows is brought to the front, not opened again', async () => {
     live = new Set(['pane-old']);
     h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.paneSessionId = 'pane-old'; });
-    expect(await panes.ensure(h.paseo.api, h.team(), entry())).toEqual({ paneId: 'pane-old', opened: false });
+    expect(await show()).toEqual({ paneId: 'pane-old', opened: false, readOnly: false });
+    expect(focused).toEqual(['pane-old']);
     expect(opened).toEqual([]);
   });
 
   test('a recorded pane that pane list does not show is stale: a new one is opened and recorded', async () => {
     h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.paneSessionId = 'pane-gone'; });
-    expect(await panes.ensure(h.paseo.api, h.team(), entry())).toEqual({ paneId: 'pane-1', opened: true });
+    expect(await show()).toEqual({ paneId: 'pane-1', opened: true, readOnly: false });
     expect(recorded()).toBe('pane-1');
+    expect(focused).toEqual([]);
   });
 
-  test('when the list cannot be read, a recorded pane is believed and none is opened beside it; with none recorded, one is tried', async () => {
+  test('a second click focuses the pane the first one opened', async () => {
+    await show();
+    expect(await show()).toEqual({ paneId: 'pane-1', opened: false, readOnly: false });
+    expect(focused).toEqual(['pane-1']);
+    expect(opened).toHaveLength(1);
+  });
+
+  test('when iTerm cannot be reached the click says so and opens nothing', async () => {
     live = undefined;
-    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.paneSessionId = 'pane-old'; });
-    expect(await panes.ensure(h.paseo.api, h.team(), entry())).toEqual({ paneId: 'pane-old', opened: false });
-    expect(opened).toEqual([]);
-    expect(await panes.ensure(h.paseo.api, h.team(), entry('reviewer'))).toMatchObject({ opened: true });
-  });
-
-  test('force opens one whatever is recorded (a resume: its old pane closed with it)', async () => {
-    live = new Set(['pane-old']);
-    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.paneSessionId = 'pane-old'; });
-    expect(await panes.ensure(h.paseo.api, h.team(), entry(), { force: true, cwd: '/wt/again' })).toMatchObject({ opened: true });
-    expect(opened[0].cwd).toBe('/wt/again');
-  });
-
-  test('no pane for a non-opencode member, a remote one, an adopted orchestrator, or when the setting says no', async () => {
-    h.store.update('guess', team => {
-      team.members.find(m => m.label === 'coder')!.provider = 'claude';
-      team.members.find(m => m.label === 'reviewer')!.serverId = 'srv_remote';
-    });
-    expect(await panes.ensure(h.paseo.api, h.team(), entry())).toBeUndefined();
-    expect(await panes.ensure(h.paseo.api, h.team(), entry('reviewer'))).toBeUndefined();
-    expect(await panes.ensure(h.paseo.api, h.team(), entry('orchestrator'))).toBeUndefined();
-    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.provider = 'opencode'; });
-    setting = false;
-    expect(await panes.ensure(h.paseo.api, h.team(), entry())).toBeUndefined();
+    await expect(show()).rejects.toThrow('iTerm is not reachable');
     expect(opened).toEqual([]);
   });
 
-  test('two calls at once open one pane', async () => {
-    const [a, b] = await Promise.all([panes.ensure(h.paseo.api, h.team(), entry()), panes.ensure(h.paseo.api, h.team(), entry())]);
+  test('two clicks at once open one pane', async () => {
+    const [a, b] = await Promise.all([show(), show()]);
     expect(opened).toHaveLength(1);
     expect(a).toEqual(b);
   });
 
-  test('a pane that cannot be opened is no error for the caller', async () => {
-    panes = new Panes({ store: h.store, windows: { list: async () => live, open: async () => { throw new Error('iTerm is not running'); } } as never });
-    expect(await panes.ensure(h.paseo.api, h.team(), entry())).toBeUndefined();
-  });
-});
-
-describe('the sweep when the plugin starts', () => {
-  test('every member whose agent is up and whose pane is gone gets one, once', async () => {
-    h.store.update('guess', team => { team.members.find(m => m.label === 'reviewer')!.paneSessionId = 'pane-gone'; });
-    live = new Set(['pane-live']);
-    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.paneSessionId = 'pane-live'; });
-    expect(await panes.sweepOnce(h.paseo.api)).toEqual(['guess/reviewer']);
-    expect(opened.map(o => o.title)).toEqual(['reviewer']);
-    expect(await panes.sweepOnce(h.paseo.api)).toEqual([]);
-    expect(opened).toHaveLength(1);
+  test('a pane that cannot be opened is an error with the reason', async () => {
+    panes = new Panes({ store: h.store, windows: { ...windows, open: async () => { throw new Error('iTerm is not running'); } } as never });
+    await expect(show()).rejects.toThrow('iTerm is not running');
+    await expect(Promise.resolve().then(() => panes.show(h.paseo.api, h.team(), 'ghost'))).rejects.toThrow('not a member');
   });
 
-  test('a member whose agent is closed or archived is left to the health check', async () => {
-    h.paseo.agents.get('a-coder')!.status = 'closed';
-    h.paseo.agents.get('a-reviewer')!.archivedAt = 'then';
-    expect(await panes.sweepOnce(h.paseo.api)).toEqual([]);
+  test('a non-opencode member, a remote one and an adopted orchestrator say why there is no pane', async () => {
+    h.store.update('guess', team => {
+      team.members.find(m => m.label === 'coder')!.provider = 'claude';
+      Object.assign(team.members.find(m => m.label === 'reviewer')!, { host: 'mac-mini', serverId: 'srv_remote' });
+    });
+    await expect(show()).rejects.toThrow('only opencode sessions have a pane');
+    await expect(show('reviewer')).rejects.toThrow('has no pane on this machine');
+    await expect(show('orchestrator')).rejects.toThrow('your own session');
     expect(opened).toEqual([]);
   });
 
-  test('an ended team is left alone, and so is everything when the setting says no', async () => {
-    h.store.update('guess', team => { team.endedAt = 'now'; });
-    expect(await panes.sweepOnce(h.paseo.api)).toEqual([]);
-    h.store.update('guess', team => { delete team.endedAt; });
-    setting = false;
-    expect(await panes.sweepOnce(h.paseo.api)).toEqual([]);
-    setting = true;
-    expect(await panes.sweepOnce(h.paseo.api)).toEqual([]);
-  });
-
-  test('when iTerm cannot be reached the sweep tries again after a minute, not at once', async () => {
-    live = undefined;
-    expect(await panes.sweepOnce(h.paseo.api)).toEqual([]);
-    live = new Set();
-    expect(await panes.sweepOnce(h.paseo.api)).toEqual([]);
-    clock += 61_000;
-    expect((await panes.sweepOnce(h.paseo.api)).sort()).toEqual(['guess/coder', 'guess/reviewer']);
+  test('a spawned orchestrator opens like any member', async () => {
+    h.store.update('guess', team => { delete team.orchestrator; });
+    expect(await show('orchestrator')).toMatchObject({ opened: true });
   });
 });
 
-describe('the orchestrator', () => {
-  const spawned = () => h.store.update('guess', team => { delete team.orchestrator; });
-  const orchestrator = () => h.store.get('guess')!.members.find(m => m.label === 'orchestrator')!;
-
-  test('the sweep restores the pane of a spawned orchestrator (no adoption record), opened with spawn', async () => {
-    spawned();
-    h.store.update('guess', team => { team.members.find(m => m.label === 'orchestrator')!.paneSessionId = 'pane-gone'; });
-    live = new Set();
-    expect(await panes.sweepOnce(h.paseo.api)).toEqual(['guess/orchestrator', 'guess/coder', 'guess/reviewer']);
-    const opening = opened.find(o => o.title === 'orchestrator') as { spawn?: boolean } | undefined;
-    expect(opening?.spawn).toBe(true);
-    expect(opened.filter(o => (o as { spawn?: boolean }).spawn)).toHaveLength(1);
-    expect(orchestrator().paneSessionId).toMatch(/^pane-/);
+describe('a click on a closed or retired member: its last session, read only, never restarted', () => {
+  test('a closed agent opens a read-only pane and is neither reloaded nor unarchived nor sent anything', async () => {
+    const agent = h.paseo.agents.get('a-coder')!;
+    agent.status = 'closed';
+    expect(await show()).toEqual({ paneId: 'pane-1', opened: true, readOnly: true });
+    expect(opened[0]).toMatchObject({ agentId: 'a-coder', readOnly: true });
+    expect(agent.status).toBe('closed');
+    expect(agent.setMetadataCalls).toEqual([]);
   });
 
-  test('the sweep opens no pane for an adopted orchestrator, the user\'s own session, and still restores the workers', async () => {
-    expect(await panes.sweepOnce(h.paseo.api)).toEqual(['guess/coder', 'guess/reviewer']);
-    expect(opened.some(o => o.title === 'orchestrator')).toBe(false);
-    expect(orchestrator().paneSessionId).toBeUndefined();
+  test('an archived agent too', async () => {
+    h.paseo.agents.get('a-reviewer')!.archivedAt = 'then';
+    expect(await show('reviewer')).toMatchObject({ readOnly: true });
   });
 
-  test('a spawned orchestrator whose pane is still there keeps it', async () => {
-    spawned();
-    h.store.update('guess', team => { team.members.find(m => m.label === 'orchestrator')!.paneSessionId = 'pane-live'; });
-    live = new Set(['pane-live']);
-    expect(await panes.ensure(h.paseo.api, h.team(), orchestrator())).toEqual({ paneId: 'pane-live', opened: false });
+  test('a retired member (off the roster, its agent in the charter\'s resume) opens read only, and a second click focuses it', async () => {
+    h.store.update('guess', team => {
+      team.members = team.members.filter(m => m.label !== 'coder');
+      const planned = team.charter!.members.find(m => m.label === 'coder')!;
+      planned.state = 'retired';
+      planned.resume = { serverId: 'srv_1', agentId: 'a-coder', retiredAt: 'then' };
+    });
+    expect(await show()).toEqual({ paneId: 'pane-1', opened: true, readOnly: true });
+    expect(h.store.get('guess')!.charter!.members.find(m => m.label === 'coder')!.paneSessionId).toBe('pane-1');
+    expect(await show()).toEqual({ paneId: 'pane-1', opened: false, readOnly: false });
+    expect(focused).toEqual(['pane-1']);
+  });
+
+  test('a planned member that was never started has no session to show', async () => {
+    h.store.update('guess', team => { team.members = team.members.filter(m => m.label !== 'coder'); });
+    await expect(show()).rejects.toThrow('there is no session to show');
+  });
+});
+
+describe('the command a pane runs', () => {
+  test('a live member: opencode on its session; a closed one: its transcript in a pager, with the session id as an argument, never opencode itself', () => {
+    expect(paneCommand('ses_1')).toEqual(['opencode', '--session', 'ses_1']);
+    const [sh, flag, script, zero, id, formatter] = paneCommand('ses_1', true);
+    expect([sh, flag, zero, id]).toEqual(['sh', '-c', 'sh', 'ses_1']);
+    expect(script).toBe('opencode session export "$1" | node -e "$2" | less -R');
+    expect(formatter).toContain('console.log');
+  });
+
+  test('the transcript formatter prints what the user said and the agent answered, and leaves reasoning out', () => {
+    const exported = JSON.stringify({ info: { title: 'T' }, messages: [
+      { type: 'user', text: 'do it' },
+      { type: 'assistant', content: [{ type: 'reasoning', text: 'secret thoughts' }, { type: 'text', text: 'done' }, { type: 'tool', name: 'bash' }] },
+    ] });
+    const out = execFileSync('node', ['-e', paneCommand('x', true)[5]], { input: exported, encoding: 'utf8' });
+    expect(out).toContain('# T (read only');
+    expect(out).toContain('## user\ndo it');
+    expect(out).toContain('## assistant\ndone\n[tool: bash]');
+    expect(out).not.toContain('secret thoughts');
+  });
+
+  test('WindowManager.open runs the read-only command, and focus runs pane focus', async () => {
+    const calls: string[][] = [];
+    const manager = new WindowManager({ run: async args => { calls.push(args); return 'P1\n'; }, poll: { attempts: 1, intervalMs: 0 }, sleep: async () => {} });
+    await manager.open(h.paseo.api, { agentId: 'a-coder', group: 'guess', title: 'coder', cwd: '/x', readOnly: true });
+    expect(calls[0].slice(0, 9)).toEqual(['pane', 'open', '--group', 'guess', '--title', 'coder', '--cwd', '/x', '--']);
+    expect(calls[0][9]).toBe('sh');
+    await manager.focus('P1');
+    expect(calls[1]).toEqual(['pane', 'focus', 'P1']);
   });
 });
 
@@ -188,8 +206,8 @@ describe('pane list', () => {
   });
 });
 
-describe('after a reload that healed a dead agent', () => {
-  test('the pane is opened again and the message says so; a pane that is still there is not opened twice', async () => {
+describe('nothing else opens a pane', () => {
+  test('a reload that healed a dead agent opens none, and says nothing about one', async () => {
     const health = new Health({
       store: h.store, tasks: h.service, windows: windows as never, panes,
       launch: async () => { throw new Error('no launch'); },
@@ -201,12 +219,9 @@ describe('after a reload that healed a dead agent', () => {
     coder().onReload = () => { coder().status = 'idle'; };
     const result = await health.revive(h.paseo.api, h.team(), 'coder');
     expect(result).toMatchObject({ agentId: 'a-coder', replaced: false });
-    expect(result!.message).toContain('its pane was opened again (pane-1)');
-    expect(recorded()).toBe('pane-1');
-    expect(opened).toHaveLength(1);
-
-    coder().status = 'closed';
-    await health.revive(h.paseo.api, h.team(), 'coder');
-    expect(opened).toHaveLength(1);
+    expect(result!.message).not.toContain('pane');
+    expect(opened).toEqual([]);
+    expect(recorded()).toBe('pane-gone');
+    expect(coder().metadata).toMatchObject({ team: { id: 'guess', label: 'coder' } });
   });
 });

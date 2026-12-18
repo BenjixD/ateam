@@ -30,7 +30,7 @@ import { WakeState } from './server/tasks/WakeState';
 import { CursorStore } from './server/tasks/CursorStore';
 import { RemoteHosts, RemoteWatcher } from './server/team/remote';
 import { withDryRun } from './server/team/dryRun';
-import { Panes } from './server/team/panes';
+import { openPaneRpc, Panes } from './server/team/panes';
 import { WindowManager } from './server/team/windows';
 import { Namer, nameForTask } from './server/team/names';
 import { setUpTemplates, templatesDir } from './server/teams/templates';
@@ -77,9 +77,9 @@ export default function contribute(server: PluginServerContext) {
   const watcher = new RemoteWatcher({ store, tasks, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log });
   const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };
   const launchDeps: LaunchDeps = { store, tasks, remote, templatesDir: folder, identity, health: { revive: (paseo, team, label) => health.revive(paseo, team, label) } };
-  const panes = new Panes({ store, windows, openPanes: async () => (await read()).openPanes, log });
+  const panes = new Panes({ store, windows, log });
   health = new Health({ teller, store, tasks, windows, panes, remote, launch: (paseo, team, input, options) => launchMember(paseo, launchDeps, team, input, options), busy: (teamId, label) => retirer.isBusy(teamId, label), log });
-  retirer = new Retirer({ store, tasks, windows, panes, remote, namer, openPanes: async () => (await read()).openPanes, health, notes, log });
+  retirer = new Retirer({ store, tasks, windows, panes, remote, namer, health, notes, log });
   const dryRun = async () => (await read()).dryRun;
   const plugin = new TeamPlugin({
     store,
@@ -121,6 +121,11 @@ export default function contribute(server: PluginServerContext) {
     await safely('agent.archive.after', () => plugin.onArchived(agent, paseo));
     touched(paseo, agent);
   });
+  server.handle(openPaneRpc, async ({ project, label }, { paseo }) => {
+    const team = store.get(store.idOf(project));
+    if (!team) throw new Error(`No team ${project}: it has not been started on this machine.`);
+    return panes.show(paseo, team, label);
+  });
   server.handle(endTeamRpc, async ({ project, confirmAlwaysOn }, { paseo }) => {
     const teamId = store.idOf(project);
     if (!store.get(teamId)) throw new Error(`No team ${project}: it has not been started on this machine.`);
@@ -136,8 +141,6 @@ export default function contribute(server: PluginServerContext) {
     await safely('wakes', async () => tasks.resumeWakes(paseo));
     // Members on connected hosts are followed again after a restart of this daemon, once any hook gives the plugin a client.
     void safely('remote members', () => watcher.ensure(paseo));
-    // After a restart of the daemon every pane is gone: the members whose agents are up get theirs again, once.
-    void safely('panes', () => panes.sweepOnce(paseo));
   });
   server.addHook('agent.turn.after', async ({ agent, outcome, turnId }, { paseo }) => {
     await safely('wakes', async () => tasks.resumeWakes(paseo));

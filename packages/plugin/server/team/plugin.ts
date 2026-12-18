@@ -129,7 +129,7 @@ export class TeamPlugin {
     return label;
   }
 
-  /** Records the member on its team, then opens its pane (opencode members only) and records that too. */
+  /** Records the member on its team. No pane opens for it: the user opens one by clicking the member in the sidebar (the orchestrator `team start --spawn` made is the one exception: it has no other window). */
   async onCreateAfter(agent: PluginHookAgent, paseo: PaseoApi, signal?: AbortSignal): Promise<void> {
     const meta = readTeamMeta(agent.metadata);
     if (!meta || agent.background) return;
@@ -151,11 +151,11 @@ export class TeamPlugin {
     };
     this.record(team.id, member);
 
-    if (!isOpencode(agent.provider) || !(await this.deps.settings()).openPanes) return;
-    // Only the orchestrator `team start --spawn` made gets a pane: a team that records an orchestrator (adopted) never does.
+    // Only the orchestrator `team start --spawn` made gets a pane, at once: a team that records an orchestrator (adopted) never does.
     const spawn = meta.label === ORCHESTRATOR_LABEL && !this.deps.store.get(team.id)?.orchestrator;
+    if (!spawn || !isOpencode(agent.provider) || !(await this.deps.settings()).openPanes) return;
     try {
-      const paneId = await this.deps.windows.open(paseo, { agentId: agent.id, group: team.id, title: meta.label, cwd: agent.cwd, ...(spawn ? { spawn } : {}) }, signal);
+      const paneId = await this.deps.windows.open(paseo, { agentId: agent.id, group: team.id, title: meta.label, cwd: agent.cwd, spawn }, signal);
       if (!paneId) return;
       this.record(team.id, { ...member, paneSessionId: paneId });
       await paseo.agents.ref(agent.id).setMetadata({ team: teamMetaValue({ ...meta, paneSessionId: paneId }) });

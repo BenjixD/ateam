@@ -51,9 +51,7 @@ export interface HealthDeps {
   store: TeamStore;
   tasks: TaskService;
   windows: WindowManager;
-  /** Whether opencode members get a pane (the plugin's setting). */
-  openPanes?: () => Promise<boolean>;
-  /** Opens the panes; shared with the retirer (default: made from `windows` and `openPanes`). */
+  /** Tags the agents and opens the panes the user asks for; shared with the retirer. */
   panes?: Panes;
   remote?: RemoteSupport;
   /** Starts the member again (launchMember, with the deps of launch_member). */
@@ -109,7 +107,7 @@ export class Health {
     this.sleep = deps.sleep ?? defaultSleep;
     this.schedule = deps.schedule ?? defaultSchedule;
     this.log = deps.log ?? (() => {});
-    this.panes = deps.panes ?? new Panes({ store: deps.store, windows: deps.windows, openPanes: deps.openPanes, log: this.log });
+    this.panes = deps.panes ?? new Panes({ store: deps.store, windows: deps.windows, log: this.log });
   }
 
   private key(teamId: string, label: string): string {
@@ -309,9 +307,9 @@ export class Health {
       const open = this.deps.tasks.openTasksOf(team.id, label);
       if (await this.reload(paseo, team, entry, open.length > 0)) {
         const handed = open.map(task => task.id);
-        const pane = await this.panes.ensure(paseo, team, entry);
-        this.history(team, `${label}: ${problem.reason}; its agent was reloaded and is working again${pane?.opened ? ` (pane ${pane.paneId} opened)` : ''}.`);
-        return { agentId: entry.agentId, message: `${label}'s agent was reloaded and is back${handed.length ? `; its open tasks were sent to it again: ${handed.join(', ')}` : ''}${pane?.opened ? `; its pane was opened again (${pane.paneId})` : ''}.`, openTasks: handed, replaced: false };
+        await this.panes.tag(paseo, team, entry).catch(error => this.log(`${label}: could not tag its agent: ${(error as Error).message}`));
+        this.history(team, `${label}: ${problem.reason}; its agent was reloaded and is working again.`);
+        return { agentId: entry.agentId, message: `${label}'s agent was reloaded and is back${handed.length ? `; its open tasks were sent to it again: ${handed.join(', ')}` : ''}.`, openTasks: handed, replaced: false };
       }
       return await this.replace(paseo, team, entry, problem);
     } finally {

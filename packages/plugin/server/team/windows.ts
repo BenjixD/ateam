@@ -1,4 +1,5 @@
-// The window manager: opens a pane for an opencode team member and closes it with the agent, through iterm-mcp's CLI.
+// The window manager: opens a pane for an opencode team member (when the user clicks the member in the sidebar; the plugin opens none on its
+// own) and closes it with the agent, through iterm-mcp's CLI.
 import type { PaseoApi } from '@getpaseo/client';
 import { ORCHESTRATOR_LABEL, sleep } from '../shared';
 
@@ -17,7 +18,26 @@ export interface PaneRequest {
    * session: no pane is ever opened for it, with or without this.
    */
   spawn?: boolean;
+  /** Show the session's transcript in a pager instead of attaching opencode to it: for a member whose agent is closed, which must not be run again. */
+  readOnly?: boolean;
 }
+
+/** Prints an exported opencode session as plain text; the reader of a closed member's pane. Anything it does not know it leaves out. */
+const TRANSCRIPT_SCRIPT = [
+  "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{",
+  "const j=JSON.parse(s);const o=[];o.push('# '+((j.info&&j.info.title)||'session')+' (read only: this agent is closed)','');",
+  "for(const m of j.messages||[]){",
+  "if(m.type==='user'){o.push('## user',String(m.text||''),'');continue}",
+  "const parts=Array.isArray(m.content)?m.content:[];",
+  "const text=parts.filter(p=>p&&p.type==='text'&&p.text).map(p=>p.text).join('\\n');",
+  "const tools=parts.filter(p=>p&&p.type==='tool').map(p=>'[tool: '+(p.name||p.tool||'?')+']').join(' ');",
+  "if(text||tools)o.push('## '+(m.type||'assistant'),text,tools,'')}",
+  "console.log(o.join('\\n'))})",
+].join('');
+
+/** The command a pane runs for the session: opencode on it, or (read only) its transcript in `less`. Quoted word by word by iterm-mcp. */
+export const paneCommand = (sessionId: string, readOnly?: boolean): string[] =>
+  readOnly ? ['sh', '-c', 'opencode session export "$1" | node -e "$2" | less -R', 'sh', sessionId, TRANSCRIPT_SCRIPT] : ['opencode', '--session', sessionId];
 
 /** Whether the request is for the orchestrator's pane: the label is the title; iterm-mcp's own check reads the same word, trimmed and in any case. */
 const isOrchestratorPane = (request: Pick<PaneRequest, 'title'>): boolean => request.title.trim().toLowerCase() === ORCHESTRATOR_LABEL;
@@ -70,7 +90,7 @@ export class WindowManager {
       }
       if (this.closedEarly.has(request.agentId)) return undefined;
       const stdout = await this.options.run(
-        ['pane', 'open', '--group', request.group, '--title', request.title, '--cwd', request.cwd, ...(request.spawn && isOrchestratorPane(request) ? ['--spawn'] : []), '--', 'opencode', '--session', sessionId],
+        ['pane', 'open', '--group', request.group, '--title', request.title, '--cwd', request.cwd, ...(request.spawn && isOrchestratorPane(request) ? ['--spawn'] : []), '--', ...paneCommand(sessionId, request.readOnly)],
         signal,
       );
       const paneId = stdout.trim().split('\n').pop()?.trim();
@@ -96,6 +116,11 @@ export class WindowManager {
       this.log(`could not list the panes: ${(error as Error).message}`);
       return undefined;
     }
+  }
+
+  /** Brings the pane's window and tab to the front; rejects when no pane has that id. */
+  async focus(paneId: string): Promise<void> {
+    await this.options.run(['pane', 'focus', paneId]);
   }
 
   /** Closes a pane. The CLI treats a pane that is already gone as done, so this is safe to repeat. */

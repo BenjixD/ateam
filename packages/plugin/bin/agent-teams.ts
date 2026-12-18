@@ -8,6 +8,7 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
+import { describePane, openPaneViaDaemon } from '../server/team/paneClient';
 import { runAdopt, runActivate, runAttach, runMigrate, runProceed, runUnbind, unbindAfterEnd, type CliResult } from '../server/adopt/command';
 import { callTimeoutMs, closeQuietly, connectTimeoutMs, connectWithin, withDeadline } from '../server/adopt/connect';
 import { checkProjectDir } from '../server/adopt/dirs';
@@ -29,6 +30,7 @@ const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the ses
        agent-teams team attach [<team id>] [--session <ses_...>] [--recover] [--url <ws-url>] [--json]
        agent-teams team start [<template>] [--spawn] [options]
        agent-teams team end [<team>] [--yes] [--url <ws-url>] [--json]
+       agent-teams team pane <team> <member> [--url <ws-url>] [--json]
        agent-teams aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts autonomous|all] [--json]
        agent-teams aoo available|new <name>|install <name>|uninstall <name> [--team <team>] [--set <key=value>] [--yes] [--dry-run] [--json]
        agent-teams team migrate <team id> | --all [--dry-run] [--json]
@@ -50,6 +52,8 @@ start:  from an opencode session this is \`adopt\`. With --spawn (also implied b
         --prompt-file) it is the old behaviour: a Paseo workspace and a new orchestrator agent in its own pane, for unattended and
         eval runs, Claude Code and Codex orchestrators, and sessions that cannot be adopted. With a template name, the orchestrator
         proposes it to the user.
+pane:  opens the member's iTerm pane (opencode attached to its session), or brings it to the front when one is open: what a click on the member in
+        the sidebar runs. The plugin opens no pane on its own. A closed or retired member's last session is shown read only; nothing is restarted.
 migrate: copies teams from ~/.local/state/agent-teams/teams (left untouched, read only) to ~/.agent-teams/teams.
 end:   (an always-on orchestrator asks first: type y at the prompt, or pass --yes; without a terminal it refuses without --yes)
        every member retires under the same checks as retire_member (its worktree clean and pushed), what could not be closed
@@ -111,7 +115,7 @@ Options:
   --session <ses_...>   adopt, attach: the session (default: $OPENCODE_SESSION_ID)
   --recover             attach: a closed orchestrator that cannot be reloaded has its record archived and the session imported again (only when asked)
   --spawn               start: open a new orchestrator pane instead of adopting this session (see above)
-  --provider <p>        --spawn: opencode (default, gets a pane), claude or codex (no pane)
+  --provider <p>        --spawn: opencode (default), claude or codex
   --model <m>           --spawn: default anthropic/claude-opus-5-5 for opencode, else the provider's default
   --mode <m>            --spawn: default orchestrator for opencode
   --thinking <t>        --spawn: default medium for opencode
@@ -167,8 +171,8 @@ async function main(argv: string[]): Promise<number> {
     if (err) process.stderr.write(err);
     return code;
   }
-  const TEAM_ACTIONS = ['start', 'end', 'adopt', 'attach', 'activate', 'unbind', 'migrate', 'proceed'];
-  if (values.help || group !== 'team' || !TEAM_ACTIONS.includes(action) || extra.length) {
+  const TEAM_ACTIONS = ['start', 'end', 'adopt', 'attach', 'activate', 'unbind', 'migrate', 'proceed', 'pane'];
+  if (values.help || group !== 'team' || !TEAM_ACTIONS.includes(action) || extra.length > (action === 'pane' ? 1 : 0) || (action === 'pane' && !extra.length)) {
     process.stderr.write(USAGE);
     return values.help ? 0 : 2;
   }
@@ -176,6 +180,7 @@ async function main(argv: string[]): Promise<number> {
   const context = { env: process.env, cwd: process.cwd(), url, bundle: fileURLToPath(import.meta.url) };
   const teamName = values.name ?? values.project;
   if (action === 'end') return endTeam(template ?? teamName ?? basename(resolve(values.dir ?? process.cwd())), url, values.json ?? false, context, values.yes ?? false);
+  if (action === 'pane') return showPane(template!, extra[0], url, values.json ?? false);
   if (action === 'proceed') return (await runProceed({ team: template }, context)).code;
   if (action === 'unbind') return (await runUnbind({ team: template }, context)).code;
   if (action === 'migrate') return print(runMigrate({ team: template, all: values.all, dryRun: values['dry-run'] }, context), values.json);
@@ -239,6 +244,18 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   } finally {
     await closeQuietly(() => client.close());
+  }
+}
+
+/** `team pane <team> <member>`: the member's iTerm pane opened, or brought to the front when it is open (what a click in the sidebar runs). */
+async function showPane(team: string, label: string, url: string, json: boolean): Promise<number> {
+  try {
+    const shown = await openPaneViaDaemon(team, label, url);
+    process.stdout.write(json ? JSON.stringify(shown) + '\n' : describePane(label, shown));
+    return 0;
+  } catch (error) {
+    process.stderr.write(`agent-teams: ${safeMessage(error)}\n`);
+    return 1;
   }
 }
 

@@ -82,7 +82,7 @@ try {
   const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store });
   const member = taskTools(tasks);
   // Only the tools' schemas are measured: the retirer never runs.
-  const retirer = new Retirer({ store, tasks, windows: {} as never, openPanes: async () => false });
+  const retirer = new Retirer({ store, tasks, windows: {} as never });
   const orchestrator = [...member, approveTeamTool(store, async () => dir), launchMemberTool({ store, tasks }), agentCardTool(tasks), retireMemberTool(store, retirer), resumeMemberTool(store, retirer), endTeamTool(store, retirer)];
 
   for (const [form, name] of FORMS) {
