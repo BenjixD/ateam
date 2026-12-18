@@ -78,6 +78,7 @@ class FakePaseo implements AdoptPaseo {
     if (agent && agent.status === 'closed') agent.status = 'idle';
   }
   async archive(id: string) { this.calls.push(`archive ${id}`); this.agents.get(id)!.archived = true; }
+  async deleteAgent(id: string) { this.calls.push(`delete ${id}`); this.agents.delete(id); }
   async send(id: string, text: string) { this.calls.push(`send ${id}: ${text}`); }
   async close() { this.calls.push('close'); this.closed = true; }
 }
@@ -388,6 +389,16 @@ describe('attach', () => {
     const out = await recovering(paseo);
     expect(out).toMatchObject({ action: 'restored', agentId: 'ag_1', ok: true });
     expect(paseo.calls.filter(c => /^(reload|archive|import)/.test(c))).toEqual(['reload ag_1', 'archive ag_1', 'import']);
+  });
+
+  test('recovery archives nothing when the agent started running after the check: it is left as it is', async () => {
+    const paseo = await closedWithBrokenBridge();
+    const before = recordBefore();
+    paseo.reload = async id => { paseo.calls.push(`reload ${id}`); paseo.agents.get(id)!.status = 'running'; throw new Error('agent_refresh_failed: Cannot connect the Paseo tool bridge to OpenCode'); };
+    await expect(recovering(paseo)).rejects.toThrow(/it is running now, so it was left alone.*Nothing was changed/s);
+    expect(paseo.calls.filter(c => /^(archive|import|delete)/.test(c))).toEqual([]);
+    expect(paseo.agents.get('ag_1')).toMatchObject({ archived: false, status: 'running' });
+    expect(recordBefore()).toBe(before);
   });
 
   test('recovery whose import fails puts the archived record back and leaves team.json as it was', async () => {
