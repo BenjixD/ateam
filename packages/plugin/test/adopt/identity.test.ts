@@ -67,7 +67,7 @@ function plugin() {
   return new TeamPlugin({
     store, identity,
     windows: new WindowManager({ run: async () => '', poll: { attempts: 1, intervalMs: 0 }, sleep: async () => {} }),
-    settings: async () => ({ templatesFolder: '', openPanes: false }),
+   
     templatesDir: async () => join(root, 'templates'),
     memberTools: () => [defineAgentTool({ name: 'task_send', description: 'x', input: z.object({}), execute: () => ({ text: '' }) })],
     orchestratorTools: () => [defineAgentTool({ name: 'approve_team', description: 'x', input: z.object({}), execute: () => ({ text: '' }) })],

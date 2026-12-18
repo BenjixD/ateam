@@ -49,7 +49,7 @@ attach: after a restart of Paseo, opencode or the session: brings the orchestrat
         active one when idle) and checks agent, session, folder and team.json (exit 1 if a check fails). The team: --session, else
         $OPENCODE_SESSION_ID, else the team id given.
 start:  from an opencode session this is \`adopt\`. With --spawn (also implied by --provider claude|codex, --unattended and
-        --prompt-file) it is the old behaviour: a Paseo workspace and a new orchestrator agent in its own pane, for unattended and
+        --prompt-file) it is the old behaviour: a Paseo workspace and a new orchestrator agent, for unattended and
         eval runs, Claude Code and Codex orchestrators, and sessions that cannot be adopted. With a template name, the orchestrator
         proposes it to the user.
 pane:  opens the member's iTerm pane (opencode attached to its session), or brings it to the front when one is open: what a click on the member in
@@ -114,7 +114,7 @@ Options:
                         folder's name). --project is the old spelling and still works
   --session <ses_...>   adopt, attach: the session (default: $OPENCODE_SESSION_ID)
   --recover             attach: a closed orchestrator that cannot be reloaded has its record archived and the session imported again (only when asked)
-  --spawn               start: open a new orchestrator pane instead of adopting this session (see above)
+  --spawn               start: make a separate orchestrator (no window opens by itself; team pane opens it) instead of adopting this session (see above)
   --provider <p>        --spawn: opencode (default), claude or codex
   --model <m>           --spawn: default anthropic/claude-opus-5-5 for opencode, else the provider's default
   --mode <m>            --spawn: default orchestrator for opencode
@@ -201,7 +201,7 @@ async function main(argv: string[]): Promise<number> {
       return 2;
     }
     if (action === 'start' && !(values.session ?? process.env.OPENCODE_SESSION_ID)) {
-      process.stderr.write('team start adopts the opencode session you run it from, and there is none ($OPENCODE_SESSION_ID is not set). Run it from an opencode session, or use --spawn to open a new orchestrator pane (unattended runs, Claude Code, Codex).\n');
+      process.stderr.write('team start adopts the opencode session you run it from, and there is none ($OPENCODE_SESSION_ID is not set). Run it from an opencode session, or use --spawn to start a separate orchestrator (unattended runs, Claude Code, Codex).\n');
       return 2;
     }
     return print(await runAdopt({
@@ -240,6 +240,7 @@ async function main(argv: string[]): Promise<number> {
     if (values.json) process.stdout.write(JSON.stringify(started) + '\n');
     else {
       process.stdout.write(`Team ${started.name}: workspace ${started.workspaceId}, orchestrator ${started.agentId} (${started.provider}).\n`);
+      if (started.provider === 'opencode') process.stdout.write(`No window opens by itself: agent-teams team pane ${started.name} orchestrator opens its pane.\n`);
     }
     return 0;
   } finally {

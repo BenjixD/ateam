@@ -6,7 +6,7 @@ import { defineAgentTool, type PluginSessionOpenRequest } from '@getpaseo/plugin
 import { z } from 'zod';
 import { buildCharter } from '../../server/teams';
 import { parseTemplate } from '../../server/teams/format';
-import { TeamPlugin, type PluginSettingsValues } from '../../server/team/plugin';
+import { TeamPlugin } from '../../server/team/plugin';
 import { TeamStore } from '../../server/team/store';
 import { approveTeamTool } from '../../server/team/tools';
 import { WindowManager, type CliRunner } from '../../server/team/windows';
@@ -18,7 +18,6 @@ let store: TeamStore;
 let paseo: FakePaseo;
 let cli: string[][];
 let cliFails: boolean;
-let settings: PluginSettingsValues;
 let paneCount: number;
 let plugin: TeamPlugin;
 const logs: string[] = [];
@@ -31,7 +30,6 @@ beforeEach(() => {
   cli = [];
   cliFails = false;
   paneCount = 0;
-  settings = { templatesFolder: '', openPanes: true };
   logs.length = 0;
   const run: CliRunner = async args => {
     cli.push(args);
@@ -41,7 +39,7 @@ beforeEach(() => {
   plugin = new TeamPlugin({
     store,
     windows: new WindowManager({ run, poll: { attempts: 3, intervalMs: 0 }, sleep: async () => {} }),
-    settings: async () => settings,
+   
     templatesDir: async () => join(root, 'templates'),
     memberTools: () => [defineAgentTool({ name: 'task_send', description: 'x', input: z.object({}), execute: () => ({ text: '' }) })],
     orchestratorTools: ({ templatesDir }) => [approveTeamTool(store, templatesDir, () => new Date('2026-12-14T10:00:00Z'))],
@@ -180,9 +178,11 @@ describe('agent.create.after: no pane opens for a member (the user opens one by 
     expect(store.get('big-change')!.members[0].provider).toBe('opencode');
   });
 
-  test('a spawned team\'s orchestrator (the team records none of its own) is the one exception: it has no other window, so its pane opens, with --spawn', async () => {
+  test('a spawned team\'s orchestrator joins the roster and no pane opens for it either (the user asks for one: `team pane`)', async () => {
     await plugin.onCreateAfter(member('o1', 'opencode/anthropic/claude-opus-5-5', 'orchestrator', { cwd: '/repo' }), paseo.api);
-    expect(cli).toEqual([['pane', 'open', '--group', 'big-change', '--title', 'orchestrator', '--cwd', '/repo', '--spawn', '--', 'opencode', '--session', 'ses_o1']]);
+    expect(cli).toEqual([]);
+    expect(store.get('big-change')!.members).toEqual([expect.objectContaining({ label: 'orchestrator', agentId: 'o1' })]);
+    expect(store.get('big-change')!.members[0].paneSessionId).toBeUndefined();
   });
 
   test('an adopted team never gets an orchestrator pane, whatever agent claims it', async () => {
@@ -211,20 +211,6 @@ describe('agent.create.after: no pane opens for a member (the user opens one by 
     await plugin.onCreateAfter(member('x2', 'opencode', 'helper', { background: true }), paseo.api);
     expect(cli).toEqual([]);
     expect(store.list()).toEqual([]);
-  });
-
-  test('openPanes off: the spawned orchestrator joins without a pane', async () => {
-    settings = { ...settings, openPanes: false };
-    await plugin.onCreateAfter(member('o1', 'opencode', 'orchestrator'), paseo.api);
-    expect(cli).toEqual([]);
-    expect(store.get('big-change')!.members).toHaveLength(1);
-  });
-
-  test('a failing CLI is logged and the spawned orchestrator stays on the roster', async () => {
-    cliFails = true;
-    await plugin.onCreateAfter(member('o1', 'opencode', 'orchestrator'), paseo.api);
-    expect(store.get('big-change')!.members[0]).toMatchObject({ label: 'orchestrator', agentId: 'o1' });
-    expect(logs.join('\n')).toContain('could not open a pane: iterm-mcp exited 1');
   });
 
   test('the same agent seen twice is one member; a team started again replaces its orchestrator', async () => {
@@ -276,7 +262,7 @@ describe('agent.archive.after: archived by hand', () => {
     const calls: string[] = [];
     const withRetirer = new TeamPlugin({
       store, windows: new WindowManager({ run: async args => { calls.push(args.join(' ')); return args[1] === 'open' ? 'PANE-1\n' : ''; }, poll: { attempts: 3, intervalMs: 0 }, sleep: async () => {} }),
-      settings: async () => settings, templatesDir: async () => join(root, 'templates'), memberTools: () => [], orchestratorTools: () => [],
+      templatesDir: async () => join(root, 'templates'), memberTools: () => [], orchestratorTools: () => [],
       retirer: { onArchived: async (_paseo, agent) => { calls.push(`retirer ${agent.id}`); } },
       now: () => new Date('2026-12-14T10:00:00Z'),
     });
@@ -291,7 +277,7 @@ describe('agent.archive.after: archived by hand', () => {
   test('the pane still closes when the retirer fails', async () => {
     const withRetirer = new TeamPlugin({
       store, windows: new WindowManager({ run: async args => { cli.push(args); return args[1] === 'open' ? 'PANE-1\n' : ''; }, poll: { attempts: 3, intervalMs: 0 }, sleep: async () => {} }),
-      settings: async () => settings, templatesDir: async () => join(root, 'templates'), memberTools: () => [], orchestratorTools: () => [],
+      templatesDir: async () => join(root, 'templates'), memberTools: () => [], orchestratorTools: () => [],
       retirer: { onArchived: async () => { throw new Error('boom'); } },
     });
     const agent = member('w1', 'opencode', 'coder-1');

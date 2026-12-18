@@ -9,8 +9,6 @@ export const settingsSchema = z.object({
   templatesFolder: z.string().default(''),
   /** The iterm-mcp CLI that opens and closes panes. */
   itermCli: z.string().default(DEFAULT_ITERM_CLI),
-  /** Open a pane for every opencode team member. */
-  openPanes: z.boolean().default(true),
   /**
    * `idle`: when members finish, an orchestrator that is the user's own session and has been idle for a while is sent one prompt
    * with the task updates (no polling: nothing runs while nothing changed). That prompt is a user message in the chat: Paseo and opencode

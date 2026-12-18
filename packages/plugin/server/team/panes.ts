@@ -89,7 +89,9 @@ export class Panes {
     const readOnly = !entry || !!ref.archivedAt || ref.status === 'closed';
     const wanted = entry?.worktree?.path ?? ref.cwd ?? team.directory;
     const cwd = this.exists(wanted) ? wanted : team.directory;
-    const paneId = await this.deps.windows.open(paseo, { agentId, group: team.id, title: label, cwd, ...(readOnly ? { readOnly } : {}) });
+    // The orchestrator of a spawned team (`team start --spawn`) is the only orchestrator with a pane: an adopted one threw above.
+    const spawn = label === ORCHESTRATOR_LABEL;
+    const paneId = await this.deps.windows.open(paseo, { agentId, group: team.id, title: label, cwd, ...(readOnly ? { readOnly } : {}), ...(spawn ? { spawn } : {}) });
     if (!paneId) throw new Error(`${label} has no session to show yet.`);
     this.deps.store.update(team.id, current => {
       const onRoster = current.members.find(m => m.label === label);

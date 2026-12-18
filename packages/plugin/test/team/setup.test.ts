@@ -76,7 +76,7 @@ describe('agent.create.before applies the setup, and fails closed', () => {
     paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Big change', directory: '/repo', metadata: { team: { id: 'Big change' } } });
     plugin = new TeamPlugin({
       store, windows: new WindowManager({ run: async () => '', poll: { attempts: 1, intervalMs: 0 }, sleep: async () => {} }),
-      settings: async () => ({ templatesFolder: '', openPanes: false }), templatesDir: async () => join(root, 't'), orchestratorTools: () => [],
+      templatesDir: async () => join(root, 't'), orchestratorTools: () => [],
     });
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));

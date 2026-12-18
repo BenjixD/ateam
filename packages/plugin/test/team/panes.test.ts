@@ -197,6 +197,38 @@ describe('the command a pane runs', () => {
   });
 });
 
+describe('the spawned orchestrator, through the real WindowManager', () => {
+  const real = (calls: string[][]) => new Panes({
+    store: h.store, exists: () => true,
+    windows: new WindowManager({
+      run: async args => { calls.push(args); return args[1] === 'list' ? JSON.stringify([{ sessionId: 'P-live' }]) : 'P1\n'; },
+      poll: { attempts: 1, intervalMs: 0 }, sleep: async () => {},
+    }),
+  });
+
+  test('a click opens it with --spawn, which the real manager needs to open a pane titled orchestrator', async () => {
+    h.store.update('guess', team => { delete team.orchestrator; });
+    h.paseo.agents.get('a-orchestrator')!.cwd = '/repo';
+    const calls: string[][] = [];
+    expect(await real(calls).show(h.paseo.api, h.team(), 'orchestrator')).toMatchObject({ paneId: 'P1', opened: true, readOnly: false });
+    const open = calls.find(args => args[1] === 'open')!;
+    expect(open).toEqual(expect.arrayContaining(['--title', 'orchestrator', '--spawn']));
+    expect(open.slice(open.indexOf('--') + 1)).toEqual(['opencode', '--session', expect.any(String)]);
+  });
+
+  test('after the user closed that pane, a second click opens it again', async () => {
+    h.store.update('guess', team => { delete team.orchestrator; team.members.find(m => m.label === 'orchestrator')!.paneSessionId = 'P-closed'; });
+    const calls: string[][] = [];
+    expect(await real(calls).show(h.paseo.api, h.team(), 'orchestrator')).toMatchObject({ paneId: 'P1', opened: true });
+  });
+
+  test('an adopted orchestrator is still refused, and nothing is run to open it', async () => {
+    const calls: string[][] = [];
+    await expect(real(calls).show(h.paseo.api, h.team(), 'orchestrator')).rejects.toThrow('your own session');
+    expect(calls.filter(args => args[1] === 'open')).toEqual([]);
+  });
+});
+
 describe('pane list', () => {
   test('the window manager reads the session ids, and says nothing when the CLI fails or prints something else', async () => {
     const run = async (args: string[]) => { expect(args).toEqual(['pane', 'list', '--json']); return JSON.stringify([{ sessionId: 'a', name: 'x' }, { sessionId: 'b' }, { nope: 1 }]); };

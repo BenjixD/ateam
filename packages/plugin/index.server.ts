@@ -44,7 +44,7 @@ const log = (message: string) => console.log(`[agent-teams] ${message}`);
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(teamSettings);
-  const defaults: TeamSettings = { templatesFolder: '', itermCli: DEFAULT_ITERM_CLI, openPanes: true, wakeOrchestrator: 'idle', impliedApproval: true, dryRun: false };
+  const defaults: TeamSettings = { templatesFolder: '', itermCli: DEFAULT_ITERM_CLI, wakeOrchestrator: 'idle', impliedApproval: true, dryRun: false };
   const read = async (): Promise<TeamSettings> => {
     const state = await settings.read();
     if (state.status === 'ready') return state.values;
@@ -86,7 +86,6 @@ export default function contribute(server: PluginServerContext) {
     identity,
     windows,
     retirer,
-    settings: read,
     templatesDir: folder,
     memberTools: () => [...taskTools(tasks), tellUserTool(identity, teller, { folder: id => store.folder(id) })].map(tool => withDryRun(tool, dryRun)),
     orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval), amendTeamTool(store, { replace: (paseo, team, label, why, origin) => health.replaceNow(paseo, team, label, why, { strictModel: true, origin }), verify: async (paseo, team, label) => { const entry = team.members.find(m => m.label === label); return entry ? (await health.inspect(paseo, team.id, entry))?.reason : undefined; }, impliedApproval: async () => (await read()).impliedApproval }, identity), launchMemberTool(launchDeps), agentCardTool(tasks), teamStateTool(store, state, notes, identity), projectUpdateTool(store, identity), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
