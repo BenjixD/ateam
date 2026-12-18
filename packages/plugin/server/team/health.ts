@@ -9,11 +9,13 @@ import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { charterMemberOf, isRemote, type RosterMember, type Team, type WorktreeInfo } from '../model';
 import { teamMeta, type Task } from '../protocol';
 import { ORCHESTRATOR_LABEL, sleep as defaultSleep } from '../shared';
+import type { Teller } from '../inbox/tell';
 import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
 import { appendHistory, createMemberWorktree, type Git, planWorktree, runGit } from '../worktrees';
 import type { LaunchInput, LaunchOptions, LaunchResult } from './launch';
 import { readTeamMeta } from './meta';
+import { providerLimit } from './providerFault';
 import { Panes } from './panes';
 import type { RemoteSupport } from './remote';
 import type { TeamStore } from './store';
@@ -31,11 +33,15 @@ const PEER_SILENT_MS = 2 * 60_000;
 const ALIVE_WITHIN_MS = 20_000;
 const PICKUP_WITHIN_MS = 45_000;
 const STEP_MS = 1_000;
+/** An agent whose turn failed on a provider budget or quota is left alone this long, then once more; each further failure doubles it, up to the cap. */
+const BLOCK_BACKOFF_MS = 30 * 60_000;
+const BLOCK_BACKOFF_MAX_MS = 4 * 3_600_000;
 
 const NOT_FOUND = /not found|unknown agent|no such/i;
 
 export interface Problem {
-  kind: 'dead' | 'silent';
+  /** `blocked`: its provider refused the turns (budget, quota, rate limit); restarting it would only fail again, so it is not healed. */
+  kind: 'dead' | 'silent' | 'blocked';
   reason: string;
   /** Workers whose tasks sit unanswered with it: their peer is down, and the orchestrator is told so. */
   waitedOnBy?: string[];
@@ -54,6 +60,8 @@ export interface HealthDeps {
   launch: (paseo: PaseoApi, team: Team, input: LaunchInput, options: LaunchOptions) => Promise<LaunchResult>;
   /** git for restoring a retired member's worktree (default: the real one). */
   git?: Git;
+  /** Where an agent that cannot run (its provider's budget or quota is used up) is told to the user, once. */
+  teller?: Pick<Teller, 'tell'>;
   /** The member is being retired or resumed right now: leave it alone. */
   busy?: (teamId: string, label: string) => boolean;
   now?: () => number;
@@ -92,6 +100,8 @@ export class Health {
   private readonly panes: Panes;
   private readonly sweeps = new Map<string, { cancel: () => void; due: number }>();
   private readonly healing = new Set<string>();
+  /** Members (by team and label: a replacement inherits it) whose last turns failed on a provider limit: until when they are left alone, how many failures in a row, and whether the user was told. */
+  private readonly blocked = new Map<string, { until: number; failures: number; message: string; told: boolean }>();
   private paseo: PaseoApi | undefined;
 
   constructor(private readonly deps: HealthDeps) {
@@ -147,7 +157,7 @@ export class Health {
     if (info.from !== ORCHESTRATOR_LABEL) this.deps.tasks.noteOrchestrator(team, `[team] peer unreachable: ${label} (${info.from} could not send it ${info.taskId}). The plugin is checking it and brings it back or replaces it; ${info.from} was told to carry on.`);
     // The task just sent is `submitted`, so an idle agent that did not take it is silent at once; a running one is left to finish its turn.
     const problem = await this.inspect(paseo, teamId, entry, { silentMs: 0 });
-    if (!problem) return;
+    if (!problem || problem.kind === 'blocked') return;
     await this.heal(paseo, team, entry, problem).catch(error => this.log(`could not heal ${label}: ${(error as Error).message}`));
   }
 
@@ -158,11 +168,66 @@ export class Health {
     this.watch(paseo, this.deps.store.idOf(meta.teamId), 5_000);
   }
 
+  /**
+   * `agent.turn.after`: a failed turn whose error names a provider limit (budget, quota, credits, rate limit) puts the agent on a back-off:
+   * it is not reloaded or replaced while it lasts, and the user and the orchestrator are told once. A completed turn lifts it.
+   */
+  async turnEnded(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>, outcome: { kind: 'completed' | 'failed' | 'canceled'; message?: string }): Promise<void> {
+    const meta = readTeamMeta(agent.metadata);
+    if (!meta) return;
+    if (outcome.kind === 'completed') this.blocked.delete(this.blockKey(this.deps.store.idOf(meta.teamId), meta.label));
+    if (outcome.kind !== 'failed') return;
+    const fault = providerLimit(outcome.message);
+    if (!fault) return;
+    this.paseo = paseo;
+    await this.block({ agentId: agent.id, teamId: this.deps.store.idOf(meta.teamId), label: meta.label }, fault);
+  }
+
+  private blockKey(teamId: string, label: string): string {
+    return `${teamId}/${label}`;
+  }
+
+  private blockedNow(teamId: string, label: string): { message: string } | undefined {
+    const held = this.blocked.get(this.blockKey(teamId, label));
+    return held && this.now() < held.until ? held : undefined;
+  }
+
+  private async block(who: { agentId: string; teamId: string; label: string }, message: string): Promise<void> {
+    const key = this.blockKey(who.teamId, who.label);
+    const previous = this.blocked.get(key);
+    // A failure inside the back-off is the same outage, not a longer one.
+    const lasting = previous && this.now() < previous.until;
+    const failures = lasting ? previous.failures : (previous?.failures ?? 0) + 1;
+    const until = lasting ? previous.until : this.now() + Math.min(BLOCK_BACKOFF_MS * 2 ** (failures - 1), BLOCK_BACKOFF_MAX_MS);
+    const told = previous?.told ?? false;
+    this.blocked.set(key, { until, failures, message, told });
+    if (told) return;
+    const team = this.deps.store.get(who.teamId);
+    if (!team) return;
+    this.blocked.set(key, { until, failures, message, told: true });
+    const meta = { label: who.label };
+    const minutes = Math.round((until - this.now()) / 60_000);
+    this.log(`${meta.label}: its provider refused the turn (${message}); not restarting it for ${minutes} min`);
+    if (meta.label !== ORCHESTRATOR_LABEL) this.deps.tasks.noteOrchestrator(team, `[team] ${meta.label} cannot run: its model provider refused the turn (${message}). The plugin does not restart it while that lasts (next look in ${minutes} min); the user was told. Change its model with amend_team, or wait.`);
+    try {
+      await this.deps.teller?.tell({
+        team: team.id,
+        name: team.name,
+        kind: 'notice',
+        title: `${meta.label} cannot run: provider budget or quota`,
+        text: `${meta.label} of ${team.name} failed its turn: ${message}. Restarting it would fail the same way, so the plugin stops restarting it (next try in ${minutes} min). Raise the provider's budget or switch the member's model.`,
+      });
+    } catch (error) {
+      this.log(`${meta.label}: could not tell the user about the provider limit: ${(error as Error).message}`);
+    }
+  }
+
   private async sweep(teamId: string): Promise<void> {
     const paseo = this.paseo;
     const team = this.deps.store.get(teamId);
     if (!paseo || !team || team.endedAt) return;
     let again = false;
+    let delay: number | undefined;
     for (const listed of team.members) {
       if (listed.label === ORCHESTRATOR_LABEL || this.deps.busy?.(teamId, listed.label)) continue;
       if (this.deps.tasks.openTasksOf(teamId, listed.label).length === 0) continue;
@@ -171,10 +236,16 @@ export class Health {
       const entry = current?.members.find(m => m.label === listed.label && m.agentId === listed.agentId);
       if (!current || !entry) continue;
       const problem = await this.inspect(paseo, teamId, entry);
+      if (problem?.kind === 'blocked') {
+        // Looked at again when the back-off ends, not every minute.
+        const left = (this.blocked.get(this.blockKey(teamId, entry.label))?.until ?? this.now()) - this.now();
+        delay = Math.max(delay ?? 0, Math.max(left, this.deps.sweepMs ?? SWEEP_MS));
+        continue;
+      }
       if (problem?.waitedOnBy?.length) this.deps.tasks.noteOrchestrator(current, `[team] peer unreachable: ${entry.label} (${problem.waitedOnBy.join(', ')} waits on it). The plugin is bringing it back or replacing it.`);
       if (problem) await this.heal(paseo, current, entry, problem).catch(error => this.log(`could not heal ${entry.label}: ${(error as Error).message}`));
     }
-    if (again) this.watch(paseo, teamId);
+    if (again) this.watch(paseo, teamId, delay);
   }
 
   /**
@@ -184,7 +255,7 @@ export class Health {
    * (`updatedAt`). A member that works but never calls task_update is therefore not touched (its tasks also turn `working` by
    * themselves when its turn starts). A lookup that fails for another reason is no verdict.
    */
-  async inspect(paseo: PaseoApi, teamId: string, entry: RosterMember, options: { silentMs?: number } = {}): Promise<Problem | undefined> {
+  async inspect(paseo: PaseoApi, teamId: string, entry: RosterMember, options: { silentMs?: number; ignoreBlock?: boolean } = {}): Promise<Problem | undefined> {
     let ref;
     try {
       ref = (await this.apiOf(paseo, entry)).agents.ref(entry.agentId);
@@ -196,6 +267,11 @@ export class Health {
     const status = ref.status;
     const error = ref.lastError ? ` (${String(ref.lastError)})` : '';
     if (status === 'closed') return { kind: 'dead', reason: `its agent is closed${error}` };
+    // The first sight of the limit starts the back-off; once it has run out the member is restarted once, and a turn that fails the same way extends it (turnEnded).
+    const fault = options.ignoreBlock || status !== 'error' || ref.lastError == null ? undefined : providerLimit(String(ref.lastError));
+    if (fault && !this.blocked.has(this.blockKey(teamId, entry.label))) await this.block({ agentId: entry.agentId, teamId, label: entry.label }, fault);
+    const held = options.ignoreBlock ? undefined : this.blockedNow(teamId, entry.label);
+    if (held) return { kind: 'blocked', reason: `its model provider refuses the turns (${held.message}); not restarted until the back-off ends` };
     if (status === 'error') return { kind: 'dead', reason: `its agent is in error${error}` };
     if (status === 'running' || (ref.pendingPermissions ?? []).length > 0) return undefined;
     const snapshot = Date.parse(ref.current()?.updatedAt ?? '');
@@ -219,8 +295,8 @@ export class Health {
     this.paseo = paseo;
     const entry = team.members.find(m => m.label === label);
     if (!entry || label === ORCHESTRATOR_LABEL) return undefined;
-    const problem = await this.inspect(paseo, team.id, entry);
-    return problem ? this.heal(paseo, team, entry, problem) : undefined;
+    const problem = await this.inspect(paseo, team.id, entry, { ignoreBlock: true });
+    return problem && problem.kind !== 'blocked' ? this.heal(paseo, team, entry, problem) : undefined;
   }
 
   async heal(paseo: PaseoApi, team: Team, entry: RosterMember, problem: Problem): Promise<Revived> {
@@ -299,7 +375,7 @@ export class Health {
       let handed: string[] = [];
       if (open.length) {
         try {
-          handed = await this.deps.tasks.welcomeBack(paseo, this.deps.store.get(team.id)!, label, `[team] You replace an earlier ${label}${byUser ? ' at the user\'s request' : ' that stopped working'}. Carry on with the tasks below.`);
+          handed = await this.deps.tasks.welcomeBack(paseo, this.deps.store.get(team.id)!, label, `[team] You replace an earlier ${label}${byUser ? ' at the user\'s request' : ' that stopped working'}. Carry on with the tasks below.`, 'plugin-restart');
         } catch (error) {
           this.log(`${label}: could not hand over its tasks: ${(error as Error).message}`);
         }
@@ -326,7 +402,7 @@ export class Health {
     if (!(await this.waitFor(ref, this.deps.aliveWithinMs ?? ALIVE_WITHIN_MS, () => ref.status === 'idle' || ref.status === 'running'))) return false;
     if (!withTasks) return true;
     try {
-      await this.deps.tasks.welcomeBack(paseo, team, entry.label, '[team] The plugin restarted you because you were not picking up your tasks. Carry on with the tasks below.');
+      await this.deps.tasks.welcomeBack(paseo, team, entry.label, '[team] The plugin restarted you because you were not picking up your tasks. Carry on with the tasks below.', 'plugin-restart');
     } catch (error) {
       this.log(`${entry.label}: could not send its tasks again: ${(error as Error).message}`);
       return false;
@@ -384,7 +460,7 @@ export class Health {
     let handed: string[] = [];
     if (open.length) {
       try {
-        handed = await this.deps.tasks.welcomeBack(paseo, this.deps.store.get(team.id)!, label, `[team] You replace an earlier ${label}${options.requested ? ' at the user\'s request' : ' that stopped working'}. Carry on with the tasks below.`);
+        handed = await this.deps.tasks.welcomeBack(paseo, this.deps.store.get(team.id)!, label, `[team] You replace an earlier ${label}${options.requested ? ' at the user\'s request' : ' that stopped working'}. Carry on with the tasks below.`, 'plugin-restart');
       } catch (error) {
         this.log(`${label}: could not hand over its tasks: ${(error as Error).message}`);
       }

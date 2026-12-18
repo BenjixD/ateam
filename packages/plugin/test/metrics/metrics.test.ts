@@ -2,8 +2,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { describeUsage, Metrics, opencodeTokens, type Tokens, type TokenSource } from '../../server/metrics';
-import { toTaskState } from '../../server/protocol';
+import { countedUsd, describeUsage, Metrics, opencodeTokens, spendOf, type Tokens, type TokenSource } from '../../server/metrics';
+import { teamMeta, toTaskState } from '../../server/protocol';
 import { Identity } from '../../server/team/identity';
 import { onTurnEnd } from '../../server/team/turnEnd';
 import { TeamNotes, TeamState } from '../../server/team/teamState';
@@ -472,5 +472,165 @@ describe('the task.metrics events', () => {
     await fresh.turnEnded(h.paseo.api, agent('reviewer'), 'r2');
     expect(events()).toHaveLength(1);
     expect(events()[0].data).toMatchObject({ taskId: id, turns: 1, activeMs: 1000 });
+  });
+});
+
+describe('what started a turn (G7 C4)', () => {
+  const records = () => readFileSync(journal(), 'utf8').split('\n').filter(l => l.includes('"k":"turn"')).map(l => JSON.parse(l));
+  const opening = (...items: Array<{ type: string; text?: string }>) => () => { const t = h.paseo.agents.get('a-coder')!.timeline; t.length = 0; t.push(...items); };
+
+  test('each turn line says what started it: a typed prompt, a schedule, a subscription update, a task the plugin queued, a restart, nothing typed', async () => {
+    totals.ses_a = tokens(1000, 100, 1);
+    await turn('coder', 1, opening({ type: 'user_message', text: 'please review PR 5' }), 't0');
+    await turn('coder', 1, opening({ type: 'user_message', text: '<paseo-message from="x" kind="schedule">go</paseo-message>' }), 't1');
+    await turn('coder', 1, opening({ type: 'user_message', text: '<paseo-message kind="change-request-update">checks passed</paseo-message>' }), 't2');
+    h.service.presence.expectTurn('a-coder');
+    await turn('coder', 1, opening({ type: 'user_message', text: '[task T-1 from orchestrator] do it' }), 't3');
+    h.service.presence.turnStarted('a-coder', 0);
+    h.service.presence.expectTurn('a-coder', 'plugin-restart');
+    await turn('coder', 1, opening({ type: 'user_message', text: 'anything' }), 't4');
+    h.service.presence.turnStarted('a-coder', 0);
+    await turn('coder', 1, opening({ type: 'assistant_message', text: 'waking by itself' }), 't5');
+    expect(records().map(r => r.trigger)).toEqual(['user', 'schedule', 'event', 'task', 'plugin-restart', 'event']);
+  });
+
+  test('an unreadable timeline is `unknown`, which counts as autonomous', async () => {
+    const real = h.paseo.api.agents.ref;
+    await metrics.turnStarted(h.paseo.api, agent('coder'));
+    h.paseo.api.agents.ref = (() => { throw new Error('socket closed'); }) as never;
+    await metrics.turnEnded(h.paseo.api, agent('coder'), 't1');
+    h.paseo.api.agents.ref = real;
+    expect(records()[0]).toMatchObject({ trigger: 'unknown' });
+  });
+
+  test('a provider that reports no cost is priced from the tokens at the user\'s rate, and marked as an estimate', async () => {
+    const priced = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: source, now: () => clock, rates: () => ({ 'anthropic/x': { input: 10, output: 20 } }) });
+    const team = h.team();
+    team.charter!.members.find(m => m.label === 'coder')!.model = 'anthropic/x';
+    h.store.save(team);
+    totals.ses_a = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+    await priced.turnStarted(h.paseo.api, agent('coder'));
+    totals.ses_a = { input: 1_000_000, output: 500_000, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+    clock += 1;
+    await priced.turnEnded(h.paseo.api, agent('coder'), 't1');
+    expect(records()[0]).toMatchObject({ model: 'anthropic/x', estCost: 20 });
+    expect(records()[0].tokens.cost).toBe(0);
+  });
+});
+
+describe('a task inherits what started the chain that sent it (G7 C4)', () => {
+  const SCHEDULE = '<paseo-message from="x" kind="schedule">hourly review</paseo-message>';
+  const records = () => readFileSync(journal(), 'utf8').split('\n').filter(l => l.includes('"k":"turn"')).map(l => JSON.parse(l));
+  const priced = (cost: number): Tokens => tokens(100, 10, cost);
+  let spent: Record<string, number>;
+
+  beforeEach(() => {
+    h.cleanup();
+    h = harness(['coder', 'reviewer'], undefined, { service: { originOf: id => metrics.originOf(id) } });
+    for (const [id, session] of [['a-orchestrator', 'ses_o'], ['a-coder', 'ses_a'], ['a-reviewer', 'ses_b']]) h.paseo.addAgent(id, { sessionId: session });
+    totals = { ses_o: tokens(0), ses_a: tokens(0), ses_b: tokens(0) };
+    spent = { ses_o: 0, ses_a: 0, ses_b: 0 };
+    metrics = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: source, now: () => clock });
+  });
+
+  const timelineOf = (label: string, text: string) => { const t = h.paseo.agents.get(`a-${label}`)!.timeline; t.length = 0; t.push({ type: 'user_message', text }); };
+  const sessionOf = (label: string) => ({ orchestrator: 'ses_o', coder: 'ses_a', reviewer: 'ses_b' })[label]!;
+  const begin = async (label: string, prompt: string) => {
+    timelineOf(label, prompt);
+    await metrics.turnStarted(h.paseo.api, agent(label));
+    h.service.turnBefore({ id: `a-${label}`, metadata: { team: { id: 'Guess', label } } });
+  };
+  const end = async (label: string, id: string, cost: number) => {
+    spent[sessionOf(label)] += cost;
+    totals[sessionOf(label)] = priced(spent[sessionOf(label)]);
+    clock += 1000;
+    await metrics.turnEnded(h.paseo.api, agent(label), id);
+    await h.service.turnAfter(h.paseo.api, agent(label), 'completed');
+  };
+  /** The prompt the plugin queued for `label`: what its timeline shows when the turn starts. */
+  const queued = (label: string) => h.paseo.sends.filter(s => s.agentId === `a-${label}`).pop()!.text;
+  const send = async (from: string, to: string) => { const result = await h.call(from, 'task_send', { to, message: 'review it' }); expect(result.isError).toBeFalsy(); };
+
+  test('a schedule wakes the orchestrator, which sends a task, whose member sends another: every hop is autonomous and trips the cap', async () => {
+    await begin('orchestrator', SCHEDULE);
+    await send('orchestrator', 'coder');
+    await end('orchestrator', 'o1', 0.1);
+    await begin('coder', queued('coder'));
+    await send('coder', 'reviewer');
+    await end('coder', 'c1', 3);
+    await begin('reviewer', queued('reviewer'));
+    await end('reviewer', 'r1', 4);
+
+    expect(records().map(r => [r.label, r.trigger, r.origin])).toEqual([['orchestrator', 'schedule', undefined], ['coder', 'task', 'autonomous'], ['reviewer', 'task', 'autonomous']]);
+    const figures = spendOf(readFileSync(journal(), 'utf8'), {});
+    expect(figures.autonomousUsd).toBeCloseTo(7.1, 6);
+    expect(figures.askedUsd).toBe(0);
+    expect(countedUsd(figures, 'autonomous')).toBeCloseTo(7.1, 6);
+  });
+
+  test('the member\'s answer wakes the orchestrator again: that turn is autonomous too, and so is what it sends next', async () => {
+    await begin('orchestrator', SCHEDULE);
+    await send('orchestrator', 'coder');
+    await end('orchestrator', 'o1', 0.1);
+    await begin('coder', queued('coder'));
+    const [task] = h.service.openTasksOf('guess', 'coder');
+    await h.call('coder', 'task_update', { taskId: task.id, state: 'completed', message: 'done' });
+    await end('coder', 'c1', 2);
+    // The orchestrator's next turn is the plugin's prompt about the update.
+    await begin('orchestrator', queued('orchestrator'));
+    await send('orchestrator', 'reviewer');
+    await end('orchestrator', 'o2', 0.2);
+    await begin('reviewer', queued('reviewer'));
+    await end('reviewer', 'r1', 5);
+    expect(records().map(r => r.origin ?? r.trigger)).toEqual(['schedule', 'autonomous', 'autonomous', 'autonomous']);
+    expect(spendOf(readFileSync(journal(), 'utf8'), {})).toMatchObject({ askedUsd: 0 });
+  });
+
+  test('an event (a subscription update) at the root is autonomous the same way', async () => {
+    await begin('orchestrator', '<paseo-message kind="change-request-update">checks passed</paseo-message>');
+    await send('orchestrator', 'coder');
+    await end('orchestrator', 'o1', 0.1);
+    await begin('coder', queued('coder'));
+    await end('coder', 'c1', 2);
+    expect(records().map(r => r.origin ?? r.trigger)).toEqual(['event', 'autonomous']);
+  });
+
+  test('the user types a prompt, the orchestrator sends a task, the member sends another: all asked, none counted by the autonomous budget', async () => {
+    await begin('orchestrator', 'please review PR 5');
+    await send('orchestrator', 'coder');
+    await end('orchestrator', 'o1', 0.1);
+    await begin('coder', queued('coder'));
+    await send('coder', 'reviewer');
+    await end('coder', 'c1', 3);
+    await begin('reviewer', queued('reviewer'));
+    await end('reviewer', 'r1', 4);
+
+    expect(records().map(r => [r.label, r.trigger, r.origin])).toEqual([['orchestrator', 'user', undefined], ['coder', 'task', 'asked'], ['reviewer', 'task', 'asked']]);
+    const figures = spendOf(readFileSync(journal(), 'utf8'), {});
+    expect(figures).toMatchObject({ autonomousUsd: 0 });
+    expect(figures.askedUsd).toBeCloseTo(7.1, 6);
+    expect(countedUsd(figures, 'autonomous')).toBe(0);
+    expect(countedUsd(figures, 'all')).toBeCloseTo(7.1, 6);
+  });
+
+  test('a plugin restart is autonomous at the root; a timeline that cannot be read is too (never a hole in the cap)', async () => {
+    h.service.presence.expectTurn('a-orchestrator', 'plugin-restart');
+    await begin('orchestrator', 'anything');
+    await send('orchestrator', 'coder');
+    expect(h.service.store.list('guess', { to: 'coder' })[0]!.metadata).toBeDefined();
+    expect(teamMeta(h.service.store.list('guess', { to: 'coder' })[0]!).origin).toBe('autonomous');
+    await end('orchestrator', 'o1', 0);
+
+    const real = h.paseo.api.agents.ref;
+    await begin('reviewer', 'whatever');
+    h.paseo.api.agents.ref = (() => { throw new Error('socket closed'); }) as never;
+    expect(await metrics.originOf('a-reviewer')).toBe('autonomous');
+    h.paseo.api.agents.ref = real;
+  });
+
+  test('outside a turn the plugin knows nothing: no origin, so the task counts as asked', async () => {
+    expect(await metrics.originOf('a-orchestrator')).toBeUndefined();
+    await send('orchestrator', 'coder');
+    expect(teamMeta(h.service.store.list('guess', { to: 'coder' })[0]!).origin).toBeUndefined();
   });
 });

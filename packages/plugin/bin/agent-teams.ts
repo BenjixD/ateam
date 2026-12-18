@@ -29,7 +29,7 @@ const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the ses
        agent-teams team attach [<team id>] [--session <ses_...>] [--recover] [--url <ws-url>] [--json]
        agent-teams team start [<template>] [--spawn] [options]
        agent-teams team end [<team>] [--yes] [--url <ws-url>] [--json]
-       agent-teams aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--json]
+       agent-teams aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts autonomous|all] [--json]
        agent-teams team migrate <team id> | --all [--dry-run] [--json]
        agent-teams skills install|remove [--for claude,opencode,codex|all] [--dir <skills folder>] [--copy] [--force] [--replace-iterm] [--dry-run]
        agent-teams agent install|remove [--dir <agents folder>] [--bin <folder>] [--no-bin] [--copy] [--force] [--dry-run]
@@ -115,6 +115,7 @@ Options:
   --prompt-file <path>  Use this file as the orchestrator's first prompt instead of asking the user to approve the template (unattended runs)
   --unattended          Nobody will say yes to the team: approve_team does not check with the user (the eval; never for real work)
   --budget <dollars>    aoo enable: the daily budget (default 5)
+  --budget-counts <what>  aoo enable: what the budget counts: autonomous (schedule, event, restart: the default) or all turns
   --yes                 team end: the user's yes to ending an always-on orchestrator
   --json                Print the result as JSON
   -h, --help
@@ -126,7 +127,7 @@ async function main(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       dir: { type: 'string' }, project: { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' },
-      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, recover: { type: 'boolean' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, budget: { type: 'string' }, yes: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, recover: { type: 'boolean' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, budget: { type: 'string' }, 'budget-counts': { type: 'string' }, yes: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   const [group, action, template, ...extra] = positionals;
@@ -144,7 +145,12 @@ async function main(argv: string[]): Promise<number> {
       process.stderr.write(`--budget takes a number of dollars above 0 (not "${values.budget}")\n`);
       return 2;
     }
-    return print(await runAoo(action as AooAction, { name: template, json: values.json, ...(budget !== undefined ? { budget } : {}) }, { env: process.env }), values.json);
+    const counts = values['budget-counts'];
+    if (counts !== undefined && counts !== 'autonomous' && counts !== 'all') {
+      process.stderr.write(`--budget-counts takes autonomous or all (not "${counts}")\n`);
+      return 2;
+    }
+    return print(await runAoo(action as AooAction, { name: template, json: values.json, ...(budget !== undefined ? { budget } : {}), ...(counts ? { budgetCounts: counts } : {}) }, { env: process.env }), values.json);
   }
   if (group === 'templates' && action && !extra.length && !values.help) {
     const { code, out, err } = runTemplates(action, template, { to: values.to, force: values.force, templates: values.templates });

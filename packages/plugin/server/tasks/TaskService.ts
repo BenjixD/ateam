@@ -4,7 +4,7 @@ import type { CursorStore } from './CursorStore';
 import { describeLinks, isAdopted, isRemote, linksOf, orchestratorMember, type RosterMember, type Team } from '../model';
 import { type Args, ORCHESTRATOR_LABEL, sleep, str, textOrFile, truncate } from '../shared';
 import {
-  isInterruptedState, isTerminalState, type MemberRef, type Task, TASK_STATE_NAMES, type TaskState, type TaskStateName,
+  isInterruptedState, isTerminalState, type MemberRef, type Task, TASK_STATE_NAMES, type TaskOrigin, type TaskState, type TaskStateName,
   teamMeta, toTaskState, toTaskStateName, UPDATE_STATES,
 } from '../protocol';
 import { Identity } from '../team/identity';
@@ -15,7 +15,7 @@ import { UpdateBox, updatesText } from './UpdateBox';
 import { NoticeBox } from './NoticeBox';
 import { digest } from './NoticeBox';
 import { noticePrompt } from './notices';
-import { Presence } from './Presence';
+import { type PluginTurn, Presence } from './Presence';
 import { type MessageContent, TaskStore } from './TaskStore';
 import { WakeState } from './WakeState';
 import { TaskWaiter } from './TaskWaiter';
@@ -62,6 +62,12 @@ export interface WakeOptions {
   setTimer?: (run: () => void, ms: number) => unknown;
 }
 
+/** The origin of what a prompt is about: autonomous if any of its tasks is, else asked if any says so; absent: none is known. */
+const originOfTasks = (tasks: Task[]): TaskOrigin | undefined => {
+  const origins = tasks.map(task => teamMeta(task)?.origin);
+  return origins.includes('autonomous') ? 'autonomous' : origins.includes('asked') ? 'asked' : undefined;
+};
+
 export interface TaskServiceDeps {
   store: TaskStore;
   teams: TeamStore;
@@ -81,6 +87,8 @@ export interface TaskServiceDeps {
   /** A member's task became completed (`message` is its result): the retire policy listens (design 6.4). */
   onCompleted?: (event: { team: Team; label: string; taskId: string; message: string }) => void;
   /** A task was created: the names listen (what the assignee is doing now, and what the sender is). `text` is the brief. */
+  /** Who the turn the agent is in now is for (see `TaskOrigin`): a task it sends inherits it. Absent: tasks have no origin. */
+  originOf?: (agentId: string) => Promise<TaskOrigin | undefined>;
   onSent?: (event: { paseo: PaseoApi; team: Team; from: Caller; to: string; text: string }) => void;
   /** A task could not be queued for its assignee (its agent is gone or refuses messages): health.ts raises it and brings the member back. */
   onUnreachable?: (event: { paseo: PaseoApi; team: Team; from: string; to: string; taskId: string; reason: string }) => void;
@@ -137,6 +145,7 @@ export class TaskService {
   private readonly log: (message: string) => void;
   private readonly onCompleted?: TaskServiceDeps['onCompleted'];
   private readonly onSent?: TaskServiceDeps['onSent'];
+  private readonly originOf?: TaskServiceDeps['originOf'];
   private readonly onUnreachable?: TaskServiceDeps['onUnreachable'];
   /** Open tasks already reminded about: id -> the status timestamp of the reminder. */
   /** Tasks the plugin moved to `working` when the member's turn began: id -> the status timestamp it set. Such a task is still one the member has not touched. */
@@ -166,6 +175,7 @@ export class TaskService {
     this.log = deps.log ?? (() => {});
     this.onCompleted = deps.onCompleted;
     this.onSent = deps.onSent;
+    this.originOf = deps.originOf;
     this.onUnreachable = deps.onUnreachable;
     this.wakeState = deps.wakeState ?? new WakeState();
     this.wakeOptions = deps.wake ?? {};
@@ -290,6 +300,8 @@ export class TaskService {
     const problem = this.assigneeProblem(caller, assignee);
     if (problem) return { to: assignee, error: problem };
     let task: Task;
+    let origin: TaskOrigin | undefined;
+    try { origin = await this.originOf?.(caller.agentId); } catch (error) { this.log(`could not tell what the turn of ${caller.label} is for: ${(error as Error).message}`); }
     try {
       task = this.store.create(caller.team.id, {
         from: caller.label,
@@ -298,6 +310,7 @@ export class TaskService {
         toRef: this.refOf(caller.team, assignee),
         message,
         ...(contextId ? { contextId } : {}),
+        ...(origin ? { origin } : {}),
       });
     } catch (error) {
       return { to: assignee, error: (error as Error).message };
@@ -353,7 +366,7 @@ export class TaskService {
     const others = new Set(tasks.map(t => (teamMeta(t).from === label ? teamMeta(t).to : teamMeta(t).from)));
     // A member on another host does not know the sender's agent, so the prompt is not attributed to it.
     const source = others.size === 1 && !remote ? this.refOf(team, [...others][0]) : undefined;
-    this.presence.expectTurn(member.agentId);
+    this.presence.expectTurn(member.agentId, 'task', originOfTasks(tasks));
     try {
       await this.deliver(paseo, member, text, source);
     } catch (error) {
@@ -538,12 +551,12 @@ export class TaskService {
   }
 
   /** Queues `text` for `label` as the plugin's own prompt, followed by the tasks still open for it. Throws if it cannot be queued. */
-  async welcomeBack(paseo: PaseoApi, team: Team, label: string, text: string): Promise<string[]> {
+  async welcomeBack(paseo: PaseoApi, team: Team, label: string, text: string, kind: PluginTurn = 'task'): Promise<string[]> {
     const member = this.memberOf(team, label);
     if (!member) throw new Error(`${label} is not on the team.`);
     const open = this.openTasksOf(team.id, label).reverse();
     const prompt = [text, ...(open.length ? [noticePrompt(label, open, isRemote(team, member))] : [])].join('\n\n');
-    this.presence.expectTurn(member.agentId);
+    this.presence.expectTurn(member.agentId, kind, originOfTasks(open));
     await this.deliver(paseo, member, prompt);
     if (open.length) {
       this.updates.markRead(team.id, label, open.map(task => task.id));
@@ -676,7 +689,7 @@ export class TaskService {
     if (stuck.length) await this.escalateSilent(paseo, team, label, member, stuck);
     if (open.length === 0) return;
     for (const task of open) this.reminded.set(task.id, { timestamp: task.status.timestamp ?? '', at: this.now() });
-    this.presence.expectTurn(member.agentId);
+    this.presence.expectTurn(member.agentId, 'task', originOfTasks(open));
     try {
       await this.deliver(paseo, member, updatesText([], open.map(task => task.id)));
     } catch (error) {

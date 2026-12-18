@@ -1,6 +1,7 @@
 // Always-on orchestrators (G7): teams that run like daemons on this machine. The flag lives in the team record (`team.alwaysOn`);
 // everything that must treat such a team differently (the watchdog, the budget guard, a stale sweep, `team end`) asks here.
 import type { AlwaysOn, Team } from '../model/types';
+import { type BudgetCounts, DEFAULT_BUDGET_COUNTS } from '../metrics/spend';
 import { TeamStore } from './store';
 
 export const DEFAULT_DAILY_BUDGET = 5;
@@ -12,6 +13,9 @@ export const isPaused = (team: Team): boolean => team.alwaysOn?.pausedAt !== und
 
 /** The most the team may spend in a day: its `dailyBudget`, else the default. */
 export const dailyBudgetOf = (team: Team): number => team.alwaysOn?.dailyBudget ?? DEFAULT_DAILY_BUDGET;
+
+/** What the daily budget counts for the team: its `budgetCounts`, else only the autonomous turns. */
+export const budgetCountsOf = (team: Team): BudgetCounts => team.alwaysOn?.budgetCounts ?? DEFAULT_BUDGET_COUNTS;
 
 /**
  * The always-on teams that are not ended, paused ones included (check `isPaused`). Read from the team records: no daemon call.
@@ -36,14 +40,15 @@ export const alwaysOnEndRefusal = (team: Team): string =>
  * be: `retire` becomes `keep` and `external` `ask`, so an always-on team keeps its members and asks before anything is posted outside.
  * Without a charter those rules would not be there to enforce, so nothing is written. A pause is kept.
  */
-export function markAlwaysOn(store: TeamStore, id: string, options: { dailyBudget?: number; now?: Date } = {}): Team {
+export function markAlwaysOn(store: TeamStore, id: string, options: { dailyBudget?: number; budgetCounts?: BudgetCounts; now?: Date } = {}): Team {
+  if (options.budgetCounts !== undefined && options.budgetCounts !== 'autonomous' && options.budgetCounts !== 'all') throw new Error(`The budget counts 'autonomous' or 'all' turns (not ${String(options.budgetCounts)}).`);
   const budget = options.dailyBudget;
   if (budget !== undefined && !(Number.isFinite(budget) && budget > 0)) throw new Error(`The daily budget must be a number of dollars above 0 (not ${budget}).`);
   const updated = store.update(id, team => {
     if (team.endedAt) throw new Error(`${team.name} has ended: an ended team cannot be always-on.`);
     if (!team.charter) throw new Error(`${team.name} has no approved charter: an always-on orchestrator must keep its members and ask before posting outside, and that is set on the charter. Have the orchestrator propose and get your yes to a team first (approve_team), then run this again.`);
     const current = team.alwaysOn;
-    team.alwaysOn = { ...current, dailyBudget: budget ?? current?.dailyBudget ?? DEFAULT_DAILY_BUDGET, since: current?.since ?? (options.now ?? new Date()).toISOString() };
+    team.alwaysOn = { ...current, dailyBudget: budget ?? current?.dailyBudget ?? DEFAULT_DAILY_BUDGET, since: current?.since ?? (options.now ?? new Date()).toISOString(), ...((options.budgetCounts ?? current?.budgetCounts) ? { budgetCounts: options.budgetCounts ?? current?.budgetCounts } : {}) };
     team.charter.retire = 'keep';
     team.charter.external = 'ask';
   });

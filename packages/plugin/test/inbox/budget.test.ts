@@ -68,6 +68,56 @@ describe('spentOn', () => {
   });
 });
 
+describe('what the budget counts (G7 C4)', () => {
+  const line = (extra: Record<string, unknown>) => JSON.stringify({ k: 'turn', key: `k${Math.random()}`, label: 'orchestrator', agent: 'a', provider: 'opencode', at: new Date(NOW).toISOString(), tasks: [], ...extra });
+  const text = [
+    line({ trigger: 'schedule', tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 1 } }),
+    line({ trigger: 'user', tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 8 } }),
+    line({ trigger: 'task', tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 3 } }),
+  ].join('\n') + '\n';
+  const today = localDay(NOW);
+
+  test('by default only the turns nobody asked for count; `all` counts every turn; untagged lines count only under `all`', () => {
+    expect(spentOn(text, today)).toBe(1);
+    expect(spentOn(text, today, undefined, 'autonomous')).toBe(1);
+    expect(spentOn(text, today, undefined, 'all')).toBe(12);
+    expect(spentOn(text + line({ tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 2 } }) + '\n', today)).toBe(1);
+    expect(spentOn(text + line({ tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 2 } }) + '\n', today, undefined, 'all')).toBe(14);
+  });
+
+  test('a user-asked $11 does not pause an autonomous-budget team; the same under `all` does, and the note says what it counted and how sure it is', async () => {
+    const quiet = world({ metrics: false });
+    writeFileSync(join(quiet.store.folder(quiet.team.id), 'metrics.jsonl'), text);
+    expect(await quiet.guard.run()).toMatchObject([{ action: 'ok', spentUsd: 1, capUsd: 5 }]);
+    expect(quiet.alwaysOn()).not.toHaveProperty('pausedAt');
+
+    const strict = world({ metrics: false, alwaysOn: { dailyBudget: 5, budgetCounts: 'all' } });
+    writeFileSync(join(strict.store.folder(strict.team.id), 'metrics.jsonl'), text + line({ trigger: 'user', label: 'reviewer-gpt', tokens: { input: 5, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 } }) + '\n');
+    expect(await strict.guard.run()).toMatchObject([{ action: 'paused', spentUsd: 12 }]);
+    const entry = strict.inbox.list()[0]!;
+    expect(entry.text).toContain('autonomous $1.00, asked $11.00 (lower bound: 1 turn without a price (reviewer-gpt))');
+    expect(entry.text).toContain('counts every turn');
+  });
+
+  test('tasks sent from an autonomous turn count: a cheap scheduled turn that fans out $6 of member work trips the cap; the same fan-out from a user turn does not', async () => {
+    const cost = (usd: number) => ({ input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: usd });
+    const fanOut = (root: 'schedule' | 'user', origin: 'autonomous' | 'asked') => line({ trigger: root, tokens: cost(0.1) }) + '\n' + line({ trigger: 'task', origin, label: 'coder', tokens: cost(3) }) + '\n' + line({ trigger: 'task', origin, label: 'reviewer', tokens: cost(3) }) + '\n';
+    const scheduled = world({ metrics: false });
+    writeFileSync(join(scheduled.store.folder(scheduled.team.id), 'metrics.jsonl'), fanOut('schedule', 'autonomous'));
+    expect(await scheduled.guard.run()).toMatchObject([{ action: 'paused', spentUsd: 6.1 }]);
+    const typed = world({ metrics: false });
+    writeFileSync(join(typed.store.folder(typed.team.id), 'metrics.jsonl'), fanOut('user', 'asked'));
+    expect(await typed.guard.run()).toMatchObject([{ action: 'ok', spentUsd: 0 }]);
+  });
+
+  test('an autonomous-budget team over its cap by autonomous spend pauses, and the note says only autonomous turns are counted', async () => {
+    const w = world({ metrics: false });
+    writeFileSync(join(w.store.folder(w.team.id), 'metrics.jsonl'), line({ trigger: 'schedule', tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 6 } }) + '\n' + text);
+    expect(await w.guard.run()).toMatchObject([{ action: 'paused', spentUsd: 7 }]);
+    expect(w.inbox.list()[0]!.text).toContain('only autonomous turns');
+  });
+});
+
 describe('belongsTo', () => {
   const team = makeTeam('t1t1t1t1-0000-0000-0000-000000000000');
   test('a schedule is the team\'s when it targets one of its agents or is named for it', () => {
@@ -87,7 +137,7 @@ describe('BudgetGuard (C4)', () => {
     const [outcome] = await w.guard.run();
     expect(outcome).toMatchObject({ action: 'paused', capUsd: 5 });
     expect((outcome as { spentUsd: number }).spentUsd).toBeCloseTo(5.25, 6);
-    expect(w.alwaysOn()).toMatchObject({ pausedBy: 'budget', pauseReason: 'daily budget: $5.25 of $5.00' });
+    expect(w.alwaysOn()).toMatchObject({ pausedBy: 'budget', pauseReason: 'daily budget: $5.25 of $5.00 (autonomous turns)' });
     // The team's: the heartbeat of its orchestrator and the named one. Not the user's paused one, not another team's, not a finished one.
     expect(w.paseo.status('ff1cf7c1')).toBe('paused');
     expect(w.paseo.status('aa000001')).toBe('paused');
@@ -160,7 +210,7 @@ describe('BudgetGuard (C4)', () => {
     const w = world();
     await w.guard.run();
     w.tick(DAY);
-    writeFileSync(join(w.store.folder(w.team.id), 'metrics.jsonl'), readFileSync(FIXTURE, 'utf8') + `${JSON.stringify({ k: 'turn', key: 'x:t9', label: 'orchestrator', agent: 'x', provider: 'opencode', at: new Date(NOW + DAY).toISOString(), tasks: [], tokens: { cost: 6 } })}\n`);
+    writeFileSync(join(w.store.folder(w.team.id), 'metrics.jsonl'), readFileSync(FIXTURE, 'utf8') + `${JSON.stringify({ k: 'turn', key: 'x:t9', label: 'orchestrator', agent: 'x', provider: 'opencode', at: new Date(NOW + DAY).toISOString(), tasks: [], trigger: 'schedule', tokens: { cost: 6 } })}\n`);
     expect(await w.guard.run()).toMatchObject([{ action: 'paused', paused: ['ff1cf7c1', 'aa000001'] }]);
     expect(JSON.parse(readFileSync(w.statePath, 'utf8')).day).toBe(localDay(NOW + DAY));
     expect(w.alwaysOn()).toMatchObject({ pausedBy: 'budget' });

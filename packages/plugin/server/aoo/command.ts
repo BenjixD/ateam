@@ -3,7 +3,10 @@
 import { runCommand, type Exec } from '../autostart/exec';
 import type { Team } from '../model/types';
 import { teamsDir } from '../shared';
-import { dailyBudgetOf, isAlwaysOn, isPaused, listAlwaysOnTeams, markAlwaysOn, pauseAlwaysOn, resumeAlwaysOn, shellArg, unmarkAlwaysOn } from '../team/alwaysOn';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describeSpend, localDay, spendOf } from '../metrics/spend';
+import { budgetCountsOf, dailyBudgetOf, isAlwaysOn, isPaused, listAlwaysOnTeams, markAlwaysOn, pauseAlwaysOn, resumeAlwaysOn, shellArg, unmarkAlwaysOn } from '../team/alwaysOn';
 import { TeamStore } from '../team/store';
 import { clearTerminalAttached, Inbox, markTerminalAttached, type InboxEntry } from '../inbox';
 import { inboxFile } from './inbox';
@@ -37,6 +40,8 @@ export interface AooArgs {
   json?: boolean;
   /** enable: the daily budget in dollars. */
   budget?: number;
+  /** enable: what the budget counts. */
+  budgetCounts?: 'autonomous' | 'all';
 }
 
 /**
@@ -94,6 +99,10 @@ const stateOf = (team: Team, states: Map<string, string>): string => {
 
 export const entryLine = (entry: InboxEntry): string => `  ${day(entry.at)}${entry.kind ? ` [${entry.kind}]` : ''} ${entry.title}${entry.text ? `: ${entry.text}` : ''}${entry.url ? ` ${entry.url}` : ''}`;
 
+function readMetrics(store: TeamStore, team: Team): string {
+  try { return readFileSync(join(store.folder(team.id), 'metrics.jsonl'), 'utf8'); } catch { return ''; }
+}
+
 export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext): Promise<AooResult> {
   const store = ctx.store ?? new TeamStore(teamsDir(ctx.env));
   const now = ctx.now ?? (() => new Date());
@@ -110,11 +119,11 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
   }
 
   if (action === 'enable') {
-    if (!args.name) return { code: 2, err: 'aoo enable <team> [--budget <dollars>]\n' };
+    if (!args.name) return { code: 2, err: 'aoo enable <team> [--budget <dollars>] [--budget-counts autonomous|all]\n' };
     const found = findAooTeam(store, args.name, false);
     if ('error' in found) return { code: 1, err: found.error + '\n' };
     try {
-      const team = markAlwaysOn(store, found.team.id, { ...(args.budget !== undefined ? { dailyBudget: args.budget } : {}), now: now() });
+      const team = markAlwaysOn(store, found.team.id, { ...(args.budget !== undefined ? { dailyBudget: args.budget } : {}), ...(args.budgetCounts ? { budgetCounts: args.budgetCounts } : {}), now: now() });
       const out = `${team.name} is an always-on orchestrator: $${dailyBudgetOf(team)}/day${', retire keep, external ask'}. Attach with \`agent-teams aoo attach ${shellArg(team.name)}\`.\n`;
       return { code: 0, out, json: { id: team.id, name: team.name, alwaysOn: team.alwaysOn } };
     } catch (error) {
@@ -147,13 +156,16 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
     const info = {
       id: team.id, name: team.name, state: stateOf(team, states), dailyBudget: dailyBudgetOf(team), since: team.alwaysOn!.since,
       ...(team.alwaysOn!.pausedAt ? { pausedAt: team.alwaysOn!.pausedAt, pausedBy: team.alwaysOn!.pausedBy, ...(team.alwaysOn!.pauseReason ? { pauseReason: team.alwaysOn!.pauseReason } : {}) } : {}),
+      budgetCounts: budgetCountsOf(team),
+      today: spendOf(readMetrics(store, team), { day: localDay(now().getTime()), since: team.alwaysOn!.since }),
       sessionId: team.orchestrator?.sessionId, agentId: team.orchestrator?.agentId, inboxUnread: unread.length,
     };
     if (args.json) return { code: 0, json: info };
     const lines = [
       `${team.name} (${team.id})`,
       `  state: ${info.state}`,
-      `  daily budget: $${info.dailyBudget}; always-on since ${day(info.since)}`,
+      `  daily budget: $${info.dailyBudget} for ${info.budgetCounts === 'all' ? 'every turn' : 'autonomous turns (schedule, event, restart); what you ask for is not counted'}; always-on since ${day(info.since)}`,
+      `  today: ${describeSpend(info.today)}`,
       ...(info.pausedAt ? [`  paused since ${day(info.pausedAt)}${info.pausedBy ? ` by ${info.pausedBy}` : ''}${info.pauseReason ? `: ${info.pauseReason}` : ''}`] : []),
       `  session: ${info.sessionId ?? 'none'}${info.agentId ? ` (agent ${info.agentId})` : ''}`,
       `  inbox: ${unread.length ? `${unread.length} unread` : 'nothing unread'}`,

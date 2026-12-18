@@ -93,7 +93,7 @@ A launchd job makes sure the Paseo daemon and the opencode server are up after a
 An orchestrator and its project can run like a daemon on this machine, for important watches (the PR reviews, a Slack workspace): it only watches and tells you, posts nothing outside without your yes, and nothing is deleted. A team is marked always-on in its record (`alwaysOn`: a daily budget, default $5, and a pause), and its charter keeps its members and asks before posting outside.
 
 ```sh
-agent-teams aoo enable <team> [--budget 3]   # mark an existing team (it needs an approved charter)
+agent-teams aoo enable <team> [--budget 3] [--budget-counts autonomous|all]   # mark an existing team (it needs an approved charter); the budget counts only autonomous turns by default
 agent-teams aoo list                         # the always-on teams, their state and budget
 agent-teams aoo status [<team>]              # one team, and the inbox entries since you last attached
 agent-teams aoo attach [<team>]              # print the inbox, then opens its session in opencode (`opencode --session <id>`, in the team's folder); quitting leaves it running

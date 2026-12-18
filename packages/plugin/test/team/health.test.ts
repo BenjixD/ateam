@@ -320,6 +320,71 @@ describe('noticing', () => {
   });
 });
 
+describe('a provider that refuses the turns (G7 C4)', () => {
+  const LIMIT = 'Workspace monthly budget of $10000.00 exceeded';
+  let told: Array<{ title: string; text?: string; kind?: string }>;
+  const sweep = async () => { timers.filter(t => !t.canceled).pop()!.fn(); await new Promise(resolve => setTimeout(resolve, 30)); };
+  beforeEach(() => {
+    told = [];
+    setup({ teller: { tell: async entry => { told.push(entry as never); return undefined as never; } } });
+  });
+
+  test('an agent in error on a budget or quota is not restarted every minute: one back-off, one inbox entry, one note to the orchestrator', async () => {
+    await sendTask();
+    coder().status = 'error';
+    coder().lastError = LIMIT;
+    health.watch(h.paseo.api, 'guess');
+    for (let i = 0; i < 4; i++) await sweep();
+    expect(launches).toEqual([]);
+    expect(h.paseo.calls.reload).toEqual([]);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ kind: 'notice', title: 'coder cannot run: provider budget or quota' });
+    expect(told[0].text).toContain(LIMIT);
+    expect(h.service.drainNotes({ team: h.team(), label: 'orchestrator' } as never).join('\n')).toContain('coder cannot run');
+    // The next look is when the back-off ends, not in a minute.
+    expect(timers.filter(t => !t.canceled).pop()!.ms).toBeGreaterThan(29 * 60_000);
+  });
+
+  test('when the back-off ends the member is restarted once; a turn that fails the same way doubles it and tells nobody again', async () => {
+    await sendTask();
+    coder().status = 'error';
+    coder().lastError = LIMIT;
+    health.watch(h.paseo.api, 'guess');
+    await sweep();
+    expect(launches).toEqual([]);
+    offset = 31 * 60_000;
+    await sweep();
+    expect(launches).toHaveLength(1);
+    await health.turnEnded(h.paseo.api, { id: 'a-new-1', metadata: { team: { id: 'Guess', label: 'coder' } } } as never, { kind: 'failed', message: LIMIT });
+    const before = launches.length;
+    offset = 31 * 60_000 + 45 * 60_000;
+    await sweep();
+    expect(launches).toHaveLength(before);
+    expect(told).toHaveLength(1);
+  });
+
+  test('a failed turn whose error is a provider limit blocks it too, and a completed turn lifts the block', async () => {
+    await sendTask();
+    const agent = { id: 'a-coder', metadata: { team: { id: 'Guess', label: 'coder' } } } as never;
+    await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: LIMIT });
+    coder().status = 'error';
+    coder().lastError = 'anything';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'blocked' });
+    await health.turnEnded(h.paseo.api, agent, { kind: 'completed' });
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead' });
+  });
+
+  test('another failure (a missing model, a closed agent) is healed as before', async () => {
+    await sendTask();
+    coder().status = 'error';
+    coder().lastError = 'model not found: foo';
+    health.watch(h.paseo.api, 'guess');
+    await sweep();
+    expect(launches).toHaveLength(1);
+    expect(told).toEqual([]);
+  });
+});
+
 describe('a member that is working is not a dead one', () => {
   const turnOf = (label: string) => ({ id: `a-${label}`, metadata: { team: { id: 'Guess', label } } });
   const stateOf = async (id: string) => (await h.call('orchestrator', 'task_get', { taskId: id })).json.state;
