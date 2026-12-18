@@ -26,3 +26,25 @@ describe('the locator', () => {
     expect(loadTeams('/nonexistent/teams')).toEqual([]);
   });
 });
+
+describe('two teams name one session (the red dot that stayed red)', () => {
+  const team = (id: string, over: Partial<import('../src/locate').TeamRef> = {}) => ({ id, name: id, folder: `/f/${id}`, directory: '/d', orchestratorSessionId: 'ses_x', ...over });
+
+  it('the team that has not ended wins, whatever the order of the folders', () => {
+    const ended = team('525a3a24', { endedAt: '2026-12-18T16:10:00Z', adoptedAt: '2026-12-18T16:09:00Z', orchestratorAgentId: 'gone' });
+    const live = team('b042ae78', { adoptedAt: '2026-12-18T16:20:00Z', orchestratorAgentId: 'live' });
+    expect(teamForSession([ended, live], 'ses_x')?.id).toBe('b042ae78');
+    expect(teamForSession([live, ended], 'ses_x')?.id).toBe('b042ae78');
+  });
+
+  it('two live teams: the later adoption; a session with only an ended team has no team (no sidebar); ended and adopted times are read from team.json', () => {
+    expect(teamForSession([team('a', { adoptedAt: '2026-12-18T10:00:00Z' }), team('b', { adoptedAt: '2026-12-18T11:00:00Z' })], 'ses_x')?.id).toBe('b');
+    expect(teamForSession([team('e', { endedAt: 'x' })], 'ses_x')).toBeUndefined();
+    expect(teamForSession([team('e', { endedAt: 'x' }), team('f', { endedAt: 'y' })], 'ses_x')).toBeUndefined();
+    const { teamsDir, folder } = tmpTeams('ses_orch');
+    const file = path.join(folder, 'team.json');
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...raw, endedAt: '2026-12-18T16:10:00Z', orchestrator: { ...raw.orchestrator, adoptedAt: '2026-12-18T16:00:00Z' } }));
+    expect(loadTeams(teamsDir)[0]).toMatchObject({ endedAt: '2026-12-18T16:10:00Z', adoptedAt: '2026-12-18T16:00:00Z' });
+  });
+});
