@@ -95,6 +95,21 @@ describe('PR gate', () => {
     expect((await w.run())[w.team.id]).toMatchObject({ action: 'ok', told: 0 });
   });
 
+  test('a team the daily budget paused is still watched; one the user paused is not', async () => {
+    const w = world();
+    w.optIn();
+    await w.run();
+    pauseAlwaysOn(w.store, w.team.id, { by: 'budget', reason: 'daily budget' });
+    w.pr.comments = ['alice'];
+    expect((await w.run())[w.team.id]).toMatchObject({ action: 'told', told: 1 });
+    expect(w.inbox.list({})).toHaveLength(1);
+    const user = world();
+    user.optIn();
+    pauseAlwaysOn(user.store, user.team.id, { by: 'user' });
+    expect(await user.run()).toEqual({});
+    expect(user.calls).toEqual([]);
+  });
+
   test('a paused team is skipped; a failing gh is counted and told once after six runs', async () => {
     const w = world();
     w.optIn();
