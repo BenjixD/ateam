@@ -273,6 +273,21 @@ describe('BudgetGuard and `aoo pause` / `aoo resume`', () => {
     expect(w.paseo.status('ff1cf7c1')).toBe('active');
   });
 
+  test('the user pausing a team the budget paused takes the pause over: the schedules stay paused, the next day does not lift it, resume resumes them', async () => {
+    const w = world();
+    await w.guard.run();
+    expect(w.alwaysOn()).toMatchObject({ pausedBy: 'budget' });
+    pauseAlwaysOn(w.store, w.team.id, { by: 'user' });
+    expect(w.alwaysOn()).toMatchObject({ pausedBy: 'user' });
+    w.tick(DAY);
+    expect(await w.guard.run()).toMatchObject([{ action: 'still-paused' }]);
+    expect(w.paseo.status('ff1cf7c1')).toBe('paused');
+    expect(w.alwaysOn()?.pausedAt).toBeDefined();
+    resumeAlwaysOn(w.store, w.team.id);
+    expect(await w.guard.run()).toMatchObject([{ action: expect.stringMatching(/resumed|ok/) }]);
+    expect(w.paseo.status('ff1cf7c1')).toBe('active');
+  });
+
   test('a pause pass that fails after the state is written and before the tell is finished by the next, which tells', async () => {
     const w = world();
     const flaky = w.guardWith(async (f, args, o) => (args[1] === 'pause' ? fail(1, 'busy') : w.paseo.exec(f, args, o)));
