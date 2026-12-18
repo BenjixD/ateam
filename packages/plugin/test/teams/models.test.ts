@@ -33,6 +33,16 @@ describe('no direct OpenAI model in what the product picks or tells a model to p
     for (const file of [join(plugin, 'agents', 'orchestrator.md'), join(plugin, 'skills', 'team-status', 'SKILL.md')]) expect(readFileSync(file, 'utf8')).toContain(rule);
   });
 
+  test('the calibration runner and its doc default Sol to openrouter/openai/gpt-6.2-sol (the 5.6 runs stay in the results record)', () => {
+    const SOL = 'openrouter/openai/gpt-6.2-sol';
+    const runner = readFileSync(join(plugin, 'eval', 'live', 'calibrate.ts'), 'utf8');
+    expect(runner).toContain(`'reviewer-sol': '${SOL}'`);
+    expect(runner).not.toMatch(/'reviewer-sol': '[^']*gpt-5/);
+    const doc = readFileSync(join(repo, 'docs', 'evals.md'), 'utf8');
+    expect(doc).toContain(`reviewer-sol=${SOL}`);
+    expect(doc).not.toMatch(/reviewer-sol=[^`\s]*gpt-5/);
+  });
+
   test('the check itself finds a direct model and lets the OpenRouter form through', () => {
     expect(direct('use openai/gpt-6.2-sol or opencode/gpt-6.2-sol')).toEqual(['openai/gpt-6.2-sol', 'opencode/gpt-6.2-sol']);
     expect(direct('use `openrouter/openai/gpt-6.2-sol`, openai/<name> and "openai/..."')).toEqual([]);
