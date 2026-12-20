@@ -448,6 +448,56 @@ describe('when opencode does not cooperate', () => {
   });
 });
 
+describe('the resume note', () => {
+  let stored: Array<{ session: string; key: string; value: string; at: number }>;
+  const wire = (put?: (session: string, key: string, value: string) => Promise<void>, note: (teamId: string, label: string) => string | undefined = (teamId, label) => `note for ${label} of ${teamId}`) => {
+    stored = [];
+    compactor['deps'].note = note;
+    compactor['deps'].putInstruction = put ?? (async (session, key, value) => { stored.push({ session, key, value, at: compacts.length }); });
+  };
+
+  test('is stored in the session\'s instructions, under its key, before the compaction is asked for, and for the member whose session it is', async () => {
+    alwaysOn();
+    wire();
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+    expect(stored).toEqual([{ session: 'ses_a', key: 'team-resume', value: 'note for coder of guess', at: 0 }]);
+    expect(compacts).toEqual(['ses_a']);
+  });
+
+  test('a note that cannot be stored is logged and the compaction goes on; so is a note that cannot be built', async () => {
+    alwaysOn();
+    wire(async () => { throw new Error('opencode answered 500 to the instruction entry'); });
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+    expect(logs.join('\n')).toContain('the resume note was not stored (opencode answered 500');
+    context = { promptTokens: 80_000, assistantSeq: 40 };
+    wire(undefined, () => { throw new Error('boom'); });
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+    expect(logs.join('\n')).toContain('(boom)');
+    expect(compacts).toHaveLength(2);
+  });
+
+  test('is not stored when nothing is compacted: a team that is not idle, a context under the threshold, a turn that failed', async () => {
+    alwaysOn();
+    wire();
+    h.service.store.create('guess', { from: 'orchestrator', to: 'other', message: 'work' });
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    h.service.store.list('guess').forEach(task => h.service.store.update('guess', task.id, { by: 'other', state: toTaskState('completed' as never), message: 'ok' }));
+    context = { promptTokens: 1000, assistantSeq: 10 };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    context = { promptTokens: 80_000, assistantSeq: 10 };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'failed')).toBe('skipped');
+    expect(stored).toEqual([]);
+  });
+
+  test('without a note builder nothing is stored and the compaction is as before', async () => {
+    alwaysOn();
+    stored = [];
+    compactor['deps'].putInstruction = async (session, key, value) => { stored.push({ session, key, value, at: 0 }); };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+    expect(stored).toEqual([]);
+  });
+});
+
 describe('the turn hook', () => {
   test('starts the compaction after the turn is recorded and does not hold the hook for it', async () => {
     alwaysOn();

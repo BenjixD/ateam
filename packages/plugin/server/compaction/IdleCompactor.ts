@@ -19,6 +19,8 @@
 //     about the team, which is why the checks above are ours) and is not asked for while an earlier one of the session is running or after a
 //     compaction that is newer than the last model call. What cannot be closed: a task sent in the few milliseconds after the request is
 //     delivered after the compaction (seconds), not mid-turn;
+//   * just before the request, a resume note (resumeNote.ts: intent, progress, state, next step, key files, gotchas, from what the plugin records, no model
+//     turn) is stored as an instruction entry of the session, which the compaction keeps;
 //   * the compaction is a turn in the metrics (trigger `compaction`, counted as autonomous), with its own tokens and cost.
 // It never throws into the turn hooks: a failure is logged, and the member simply keeps its long context.
 import type { PaseoApi } from '@getpaseo/client';
@@ -27,7 +29,8 @@ import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { baseProvider } from '../team/providers';
 import { compactionOf } from '../team/alwaysOn';
 import type { Identity } from '../team/identity';
-import { type Compact, type ContextSource, NotIdleError } from './opencodeSession';
+import { type Compact, type ContextSource, NotIdleError, type PutInstruction } from './opencodeSession';
+import { RESUME_NOTE_KEY } from './resumeNote';
 
 export interface CompactorDeps {
   identity: Pick<Identity, 'lookup'>;
@@ -40,6 +43,9 @@ export interface CompactorDeps {
   team: (teamId: string) => Team | undefined;
   /** The API of the host an agent runs on (default: this daemon's). */
   apiOf?: (paseo: PaseoApi, serverId: string) => Promise<PaseoApi>;
+  /** The resume note of a member (or `orchestrator`) of a team, as it stands now; stored in the session's instructions before the compaction is asked for. Absent: no note. */
+  note?: (teamId: string, label: string) => string | undefined;
+  putInstruction?: PutInstruction;
   /** The compaction `id` of the agent's session was asked for: its usage is the compaction's own, not the next turn's (see Metrics). */
   requested?: (agent: PluginHookAgent, id: string) => void;
   log?: (message: string) => void;
@@ -106,6 +112,7 @@ export class IdleCompactor {
       if (before.compaction && (before.compaction.status === 'running' || before.compaction.seq > (before.assistantSeq ?? 0))) return 'skipped';
       // The reads above took time: look at the team again, and once more (without waiting) as the request is about to go out.
       if ((await this.busy(paseo, teamId, agent.id)) !== undefined) return 'skipped';
+      await this.storeNote(found.team.id, found.label, session);
       started = (this.deps.now ?? Date.now)();
       // The last look: the other agents' statuses are asked again (they include a member on another host, whose turn the plugin only hears of
       // through its watch), then the records and the counted turn starts are read synchronously, and the request goes out right after.
@@ -126,6 +133,17 @@ export class IdleCompactor {
       this.inFlight.delete(agent.id);
       // Asked for, so the model was called (or may have been): recorded whatever became of the wait, so the budget sees what it cost.
       if (id) await this.deps.record(paseo, agent, { id, status, activeMs: Math.max(0, (this.deps.now ?? Date.now)() - started), ...(model ? { model } : {}) }).catch(error => log(`compaction: ${found.label}: could not record it: ${(error as Error).message}`));
+    }
+  }
+
+  /** The resume note goes into the session's instructions, which a compaction keeps; a note that cannot be stored never stops the compaction. */
+  private async storeNote(teamId: string, label: string, session: string): Promise<void> {
+    if (!this.deps.note || !this.deps.putInstruction) return;
+    try {
+      const note = this.deps.note(teamId, label);
+      if (note) await this.deps.putInstruction(session, RESUME_NOTE_KEY, note);
+    } catch (error) {
+      (this.deps.log ?? (() => {}))(`compaction: ${label}: the resume note was not stored (${(error as Error).message})`);
     }
   }
 

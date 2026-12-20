@@ -82,14 +82,12 @@ export interface CompactDeps {
 
 const URL_IN = /https?:\/\/[^\s"']+/;
 
-export function opencodeCompact(deps: CompactDeps = {}): Compact {
+/** Where opencode's server is and how to call it: its address from `opencode service status`, its password (if any) from `service.json`. Nothing is logged or kept. */
+function serviceOf(deps: CompactDeps): () => Promise<{ url: string; headers: Record<string, string> }> {
   const env = deps.env ?? process.env;
   const exec = deps.exec ?? runCommand;
-  const doFetch = deps.fetch ?? fetch;
-  const timeoutMs = deps.timeoutMs ?? 30_000;
   const serviceFile = deps.serviceFile ?? (() => readFileSync(join(env.XDG_CONFIG_HOME || join(deps.home ?? homedir(), '.config'), 'opencode', 'service.json'), 'utf8'));
-  return async (sessionId, guard) => {
-    if (!SESSION_ID.test(sessionId)) throw new Error('not an opencode session id');
+  return async () => {
     const found = deps.opencodePath ? { path: deps.opencodePath } : await findOpencode(env, { exec, ...(deps.home ? { home: deps.home } : {}) });
     if (!('path' in found)) throw new Error('opencode was not found');
     const status = await exec(found.path, ['service', 'status'], { timeoutMs: 10_000, env });
@@ -98,11 +96,45 @@ export function opencodeCompact(deps: CompactDeps = {}): Compact {
     let password: string | undefined;
     try { password = (JSON.parse(serviceFile()) as { password?: unknown }).password as string | undefined; } catch { /* no password: the server may not need one */ }
     const headers: Record<string, string> = { 'content-type': 'application/json', ...(typeof password === 'string' && password ? { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` } : {}) };
+    return { url, headers };
+  };
+}
+
+export function opencodeCompact(deps: CompactDeps = {}): Compact {
+  const doFetch = deps.fetch ?? fetch;
+  const timeoutMs = deps.timeoutMs ?? 30_000;
+  const service = serviceOf(deps);
+  return async (sessionId, guard) => {
+    if (!SESSION_ID.test(sessionId)) throw new Error('not an opencode session id');
+    const { url, headers } = await service();
     if (guard && !(await guard())) throw new NotIdleError();
     const response = await doFetch(`${url}/api/session/${sessionId}/compact`, { method: 'POST', headers, body: JSON.stringify({ delivery: 'queue' }), signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) throw new Error(`opencode answered ${response.status} to the compact request`);
     const body = (await response.json()) as { data?: { id?: unknown } };
     if (typeof body.data?.id !== 'string') throw new Error('opencode gave no compaction id');
     return { id: body.data.id };
+  };
+}
+
+/** Puts a text in a session's instructions under a key (replacing the one there); resolves when opencode has it. Throws with a reason that holds no secret. */
+export type PutInstruction = (sessionId: string, key: string, value: string) => Promise<void>;
+
+const ENTRY_KEY = /^[a-z][a-z0-9-]{0,40}$/;
+
+/**
+ * opencode keeps "instruction entries" of a session: keyed texts rendered in its system instructions, which a compaction does not touch (checked on
+ * a real session: the entry is in the context after the compaction). The resume note goes there, so the session that wakes after a compaction has it
+ * whatever the summary kept. `PUT /api/experimental/session/:id/instructions/entries/:key`.
+ */
+export function opencodeInstruction(deps: CompactDeps = {}): PutInstruction {
+  const doFetch = deps.fetch ?? fetch;
+  const timeoutMs = deps.timeoutMs ?? 30_000;
+  const service = serviceOf(deps);
+  return async (sessionId, key, value) => {
+    if (!SESSION_ID.test(sessionId)) throw new Error('not an opencode session id');
+    if (!ENTRY_KEY.test(key)) throw new Error('not an instruction key');
+    const { url, headers } = await service();
+    const response = await doFetch(`${url}/api/experimental/session/${sessionId}/instructions/entries/${key}`, { method: 'PUT', headers, body: JSON.stringify({ value }), signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok) throw new Error(`opencode answered ${response.status} to the instruction entry`);
   };
 }

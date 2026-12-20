@@ -1,6 +1,6 @@
 // The two things the idle compactor asks of opencode: the context of a session (its session store) and a compaction (its HTTP API).
 import { describe, expect, test } from 'vitest';
-import { NotIdleError, opencodeCompact, opencodeContext } from '../../server/compaction';
+import { NotIdleError, opencodeCompact, opencodeInstruction, opencodeContext } from '../../server/compaction';
 
 describe('the context of a session', () => {
   const row = { assistantSeq: 43, promptTokens: 19339, compactionId: 'msg_c', compactionSeq: 53, compactionStatus: 'completed', compactionModel: JSON.stringify({ id: 'deepseek/x', providerID: 'openrouter', variant: 'default' }) };
@@ -79,5 +79,36 @@ describe('asking for a compaction', () => {
     const compact = opencodeCompact({ ...base, serviceFile: () => { throw new Error('ENOENT'); }, fetch: (async (_u: string, init: RequestInit) => { headers = init.headers as Record<string, string>; return new Response('{"data":{"id":"m"}}', { status: 200 }); }) as never });
     await compact('ses_abc');
     expect(headers.authorization).toBeUndefined();
+  });
+});
+
+describe('storing a text in a session\'s instructions', () => {
+  const PASSWORD = 'hunter2-secret';
+  const base = {
+    opencodePath: '/bin/opencode',
+    serviceFile: () => JSON.stringify({ password: PASSWORD }),
+    exec: async () => ({ code: 0, stdout: 'http://127.0.0.1:49374\n', stderr: '', timedOut: false }),
+  };
+
+  test('PUTs the value to the entry of the session, with basic auth, on the server `opencode service status` names', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const put = opencodeInstruction({ ...base, fetch: (async (url: string, init: RequestInit) => { calls.push({ url, init }); return new Response('{}', { status: 200 }); }) as never });
+    await put('ses_abc', 'team-resume', '## Resume note\n- Intent: x');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe('http://127.0.0.1:49374/api/experimental/session/ses_abc/instructions/entries/team-resume');
+    expect(calls[0].init.method).toBe('PUT');
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ value: '## Resume note\n- Intent: x' });
+    expect((calls[0].init.headers as Record<string, string>).authorization).toBe(`Basic ${Buffer.from(`opencode:${PASSWORD}`).toString('base64')}`);
+  });
+
+  test('refuses an id that is not a session id and a key that is not a plain key (nothing is sent), and an answer that is not ok is an error with no password', async () => {
+    let sent = 0;
+    const put = opencodeInstruction({ ...base, fetch: (async () => { sent++; return new Response('{}', { status: 401 }); }) as never });
+    await expect(put('../etc', 'team-resume', 'x')).rejects.toThrow('session id');
+    await expect(put('ses_abc', '../x', 'x')).rejects.toThrow('instruction key');
+    expect(sent).toBe(0);
+    const error = await put('ses_abc', 'team-resume', 'x').catch(e => e as Error);
+    expect((error as Error).message).toContain('401');
+    expect((error as Error).message).not.toContain(PASSWORD);
   });
 });
