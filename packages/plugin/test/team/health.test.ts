@@ -772,6 +772,65 @@ describe('G9: a member that already exists keeps an off-list model (replace, sel
     expect(tried).toEqual([false, true]);
   });
 
+  /** A health whose replacement launches fail with `message` for the first `failures` starts, then go through launchMember. */
+  const flaky = (failures: number, message = 'provider overloaded', allowedModels: () => any = () => list) => {
+    let left = failures;
+    return new Health({
+      ...(health as any).deps, allowedModels,
+      launch: async (paseo: any, team: any, input: any, options: any) => {
+        if (left-- > 0) throw new Error(message);
+        return launchMember(paseo, deps, team, input, options);
+      },
+    });
+  };
+  const charterOf = () => h.team().charter!.members.find(m => m.label === 'coder')!;
+
+  test('C6: a replacement that failed leaves the member an existing one: launch_member starts it on its off-list model and the first start that works ends the record (#89 round 3)', async () => {
+    await sendTask();
+    coder().provider = `opencode/${OFF}`;
+    coder().status = 'closed';
+    await expect(flaky(5).revive(h.paseo.api, h.team(), 'coder')).rejects.toThrow(/could not be replaced: provider overloaded/);
+    expect(h.team().members.map(m => m.label)).toEqual(['orchestrator']);
+    expect(charterOf().kept).toEqual({ provider: `opencode/${OFF}` });
+    const result = await launchMember(h.paseo.api, deps, h.team(), { member: 'coder' });
+    expect(result.provider).toBe(`opencode/${OFF}`);
+    expect(created()).toEqual([`opencode/${OFF}`]);
+    expect(charterOf().kept).toBeUndefined();
+  });
+
+  test('C6: the member keeps what its old agent really ran on, not what the charter now says (a legacy member, or one that fell back to the default before the list existed)', async () => {
+    await sendTask();
+    const team = h.team();
+    team.charter!.members[0].model = 'anthropic/claude-haiku-5-5';
+    h.store.save(team);
+    coder().provider = `opencode/${OFF}`;
+    coder().status = 'closed';
+    await expect(flaky(1).revive(h.paseo.api, h.team(), 'coder')).rejects.toThrow(/could not be replaced/);
+    await launchMember(h.paseo.api, deps, h.team(), { member: 'coder' });
+    expect(created()).toEqual([`opencode/${OFF}`]);
+  });
+
+  test('C6: a list that cannot be read stops the replacement before the old agent is archived or the roster entry removed', async () => {
+    coder().status = 'closed';
+    const broken = flaky(0, '', () => { throw new Error('models.json is not valid JSON'); });
+    await expect(broken.replaceNow(h.paseo.api, h.team(), 'coder', 'x')).rejects.toThrow(/models.json/);
+    expect(h.team().members.map(m => m.label)).toContain('coder');
+    expect(h.paseo.calls.archive).not.toContain('a-coder');
+    expect(charterOf().kept).toBeUndefined();
+  });
+
+  test('C6: an amend that asked for a new model keeps the charter\'s model for the replacement, and a failed one is still an existing member', async () => {
+    coder().provider = `opencode/${OFF}`;
+    const team = h.team();
+    team.charter!.members[0].model = 'anthropic/claude-haiku-5-5';
+    h.store.save(team);
+    coder().status = 'closed';
+    await expect(flaky(1).replaceNow(h.paseo.api, h.team(), 'coder', 'the user changed the model', { strictModel: true })).rejects.toThrow();
+    expect(charterOf().kept).toEqual({});
+    await launchMember(h.paseo.api, deps, h.team(), { member: 'coder' });
+    expect(created()).toEqual(['opencode/anthropic/claude-haiku-5-5']);
+  });
+
   test('a new member (never started) on the same model is refused, and nothing is created', async () => {
     const team = h.team();
     team.members = team.members.filter(m => m.label !== 'coder');

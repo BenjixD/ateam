@@ -1,6 +1,7 @@
 // launch_member: the orchestrator starts a charter member as a Paseo agent in the team workspace (design 6.1 step 3).
 // The plugin's hooks do the rest, as for any agent created there: the member joins on its team provider, is recorded,
 // and starts it (no pane opens: the user opens one by clicking the member in the sidebar).
+import { existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { PaseoApi } from '@getpaseo/client';
 import { defineAgentTool } from '@getpaseo/plugin/server';
@@ -174,11 +175,13 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
     throw new Error(`branch needs ${planned.label} in its own worktree on this machine${hostName ? `, not on host ${hostName}` : ''}: drop ${hostName ? 'host' : 'worktree: false'}, or leave out branch.`);
   }
   if (hostName) return launchRemote(paseo, deps, team, planned, input, hostName, orchestrator?.provider, options);
-  const wanted = memberProvider(planned, orchestrator?.provider);
+  // A member that has been launched before (a replacement of it failed and is tried again) keeps the model its previous agent ran on, and is not a new member.
+  const kept = planned.kept;
+  const wanted = kept?.provider ?? memberProvider(planned, orchestrator?.provider);
   const provider = await withModel(paseo, options.defaultModel ? baseProvider(wanted) : wanted);
-  if (!options.existing) assertAllowed(deps, provider, planned.label);
+  if (!options.existing && !kept) assertAllowed(deps, provider, planned.label);
 
-  let worktree: WorktreeInfo | undefined = options.reuseWorktree;
+  let worktree: WorktreeInfo | undefined = options.reuseWorktree ?? (kept && !input.branch && planned.checkout && existsSync(planned.checkout.path) ? planned.checkout : undefined);
   if (!worktree && (input.branch || (input.worktree ?? planned.worktree))) {
     // The repository is part of what the user approved (the charter's `repo`): the team's own folder is only one for a team started in a repo.
     const source = worktreeSource(planned, charter, team.directory);
@@ -222,7 +225,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
     if (worktree?.workspaceId && !options.reuseWorktree) await paseo.workspaces.archive(worktree.workspaceId).catch(() => undefined);
     throw new Error(await startError(paseo, planned.label, provider, refused));
   }
-  if (planned.startFailure) deps.store.update(team.id, current => { const member = current.charter?.members.find(m => m.label === planned.label); if (member) delete member.startFailure; });
+  if (planned.startFailure || kept) deps.store.update(team.id, current => { const member = current.charter?.members.find(m => m.label === planned.label); if (member) { delete member.startFailure; delete member.kept; } });
   return { agentId: agent.id, label: planned.label, provider, ...(worktree ? { worktree } : {}) };
 }
 
@@ -246,7 +249,7 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
   const api = await remote.hosts.apiFor(paseo, host.serverId);
 
   const provider = await withModel(api, memberProvider(planned, orchestratorProvider));
-  if (!options.existing) assertAllowed(deps, provider, planned.label);
+  if (!options.existing && !planned.kept) assertAllowed(deps, provider, planned.label);
   const meta: TeamMeta = { teamId: team.id, label: planned.label };
   const config = await remoteConfig(api, host.label, provider, team, meta);
   const roster = (agentId: string): RosterMember => ({

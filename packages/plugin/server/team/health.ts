@@ -407,13 +407,19 @@ export class Health {
         worktree = made;
       }
       const resume = planned.resume;
-      this.deps.store.update(team.id, current => { if (current.charter) markCharterMember(current.charter, label, 'planned'); });
+      const ran = !options.strictModel && resume ? await this.ranOn(paseo, resume as unknown as RosterMember) : undefined;
+      this.deps.store.update(team.id, current => {
+        if (!current.charter) return;
+        markCharterMember(current.charter, label, 'planned');
+        const member = current.charter.members.find(m => m.label === label);
+        if (member) member.kept = ran ? { provider: ran } : {};
+      });
       const brief = `You take over as ${label} from an earlier ${label} ${byUser ? 'that the user had replaced' : 'that had stopped'}.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} Your open tasks follow as a prompt; answer them with task_update.`;
       let launched: LaunchResult;
       try {
         launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
       } catch (error) {
-        this.deps.store.update(team.id, current => { if (current.charter) markCharterMember(current.charter, label, 'retired', resume); });
+        this.deps.store.update(team.id, current => { if (current.charter) { markCharterMember(current.charter, label, 'retired', resume); delete charterMemberOf(current.charter, label)!.kept; } });
         throw error;
       }
       made = undefined;
@@ -470,6 +476,18 @@ export class Health {
     return false;
   }
 
+  /** The provider string (`opencode/<model>`) the agent really ran on, when Paseo still says which model. */
+  private async ranOn(paseo: PaseoApi, entry: RosterMember): Promise<string | undefined> {
+    try {
+      const ref = (await this.apiOf(paseo, entry)).agents.ref(entry.agentId);
+      await ref.refresh();
+      const provider = ref.current()?.provider;
+      return typeof provider === 'string' && provider.includes('/') ? provider.trim() : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * A fresh member with the same label: the dead one leaves the roster (its agent is archived, its pane closed), the new one
    * starts in the same worktree with a brief saying to carry on from what is there, and the open tasks move over. If the
@@ -480,11 +498,19 @@ export class Health {
     const label = entry.label;
     if (isRemote(team, entry)) return this.giveUp(paseo, team, entry, problem, `it runs on ${entry.host ?? entry.serverId}, where the plugin cannot start a new member; launch ${label} again there`);
 
+    // Read before anything is removed or archived: a list that cannot be read stops here, and what the old agent ran on is still to be asked.
+    const listed = (this.deps.allowedModels?.().models.length ?? 0) > 0;
+    const ran = options.strictModel ? undefined : await this.ranOn(paseo, entry);
     const open = this.deps.tasks.openTasksOf(team.id, label).map(task => task.id);
     const worktree = entry.worktree && existsSync(entry.worktree.path) ? entry.worktree : undefined;
     this.deps.store.update(team.id, current => {
       current.members = current.members.filter(m => m.label !== label);
-      if (current.charter) markCharterMember(current.charter, label, 'planned');
+      if (current.charter) {
+        markCharterMember(current.charter, label, 'planned');
+        const member = current.charter.members.find(m => m.label === label);
+        // The member exists: its replacement starts on what the old agent ran on, however often it is tried again (an amend that asked for a new model has the charter's).
+        if (member) member.kept = ran ? { provider: ran } : {};
+      }
     });
     await this.deps.windows.close(entry.agentId, entry.paneSessionId).catch(() => undefined);
     await (await this.apiOf(paseo, entry)).agents.ref(entry.agentId).archive().catch(() => undefined);
@@ -492,7 +518,6 @@ export class Health {
     const brief = `You take over as ${label} from an earlier ${label} ${options.requested ? 'that the user had replaced' : 'whose agent stopped working'}.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} Your open tasks follow as a prompt; answer them with task_update.`;
     let launched: LaunchResult | undefined;
     const failures: string[] = [];
-    const listed = (this.deps.allowedModels?.().models.length ?? 0) > 0;
     for (const defaultModel of options.strictModel || listed ? [false] : [false, true]) {
       try {
         launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel, existing: true });
