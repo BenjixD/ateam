@@ -14,6 +14,7 @@ import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
 import { appendHistory, createMemberWorktree, type Git, planWorktree, runGit } from '../worktrees';
 import type { LaunchInput, LaunchOptions, LaunchResult } from './launch';
+import { census as takeCensus, HungWatch, type Run as CensusRun } from './census';
 import { readTeamMeta } from './meta';
 import { providerLimit } from './providerFault';
 import { Panes } from './panes';
@@ -72,6 +73,10 @@ export interface HealthDeps {
   firstLookMs?: number;
   aliveWithinMs?: number;
   pickupWithinMs?: number;
+  /** The hung-member check (census.ts): the `ps` and `lsof` it reads, how long a turn runs before it is flagged, and when it is told again. Tests give a table. */
+  censusRun?: CensusRun;
+  hungAfterMs?: number;
+  hungAgainMs?: number;
 }
 
 /** Who decided a swap: the user asked for it (`user`), or the orchestrator did on a failure the plugin verified (`recovery`). It words the brief, the task hand-over and the history. */
@@ -100,6 +105,7 @@ export class Health {
   private readonly healing = new Set<string>();
   /** Members (by team and label: a replacement inherits it) whose last turns failed on a provider limit: until when they are left alone, how many failures in a row, and whether the user was told. */
   private readonly blocked = new Map<string, { until: number; failures: number; message: string; told: boolean }>();
+  private readonly hung: HungWatch;
   private paseo: PaseoApi | undefined;
 
   constructor(private readonly deps: HealthDeps) {
@@ -108,6 +114,15 @@ export class Health {
     this.schedule = deps.schedule ?? defaultSchedule;
     this.log = deps.log ?? (() => {});
     this.panes = deps.panes ?? new Panes({ store: deps.store, windows: deps.windows, log: this.log });
+    this.hung = new HungWatch({
+      now: this.now,
+      census: takeCensus,
+      ...(deps.censusRun ? { run: deps.censusRun } : {}),
+      ...(deps.hungAfterMs !== undefined ? { afterMs: deps.hungAfterMs } : {}),
+      ...(deps.hungAgainMs !== undefined ? { againMs: deps.hungAgainMs } : {}),
+      log: message => this.log(message),
+      tell: (who, line) => this.tellHung(who.teamId, who.label, line),
+    });
   }
 
   private key(teamId: string, label: string): string {
@@ -240,10 +255,39 @@ export class Health {
         delay = Math.max(delay ?? 0, Math.max(left, this.deps.sweepMs ?? SWEEP_MS));
         continue;
       }
+      if (!problem) await this.checkHung(paseo, current, entry).catch(error => this.log(`${entry.label}: hung check failed: ${(error as Error).message}`));
       if (problem?.waitedOnBy?.length) this.deps.tasks.noteOrchestrator(current, `[team] peer unreachable: ${entry.label} (${problem.waitedOnBy.join(', ')} waits on it). The plugin is bringing it back or replacing it.`);
       if (problem) await this.heal(paseo, current, entry, problem).catch(error => this.log(`could not heal ${entry.label}: ${(error as Error).message}`));
     }
     if (again) this.watch(paseo, teamId, delay);
+  }
+
+  /**
+   * A member that is `running` and whose turn has gone on 30 minutes with no change is looked at: what runs under its worktree is told, once,
+   * to the user and the orchestrator (census.ts). Nothing is stopped, reloaded or replaced. A member on another host has no worktree here to read.
+   */
+  private async checkHung(paseo: PaseoApi, team: Team, entry: RosterMember): Promise<void> {
+    const worktree = entry.worktree?.path;
+    if (!worktree || isRemote(team, entry)) return;
+    const ref = (await this.apiOf(paseo, entry)).agents.ref(entry.agentId);
+    await ref.refresh();
+    const started = Date.parse(ref.current()?.updatedAt ?? '');
+    const moved = Math.max(Number.isNaN(started) ? 0 : started, this.deps.tasks.lastActivityAt(entry.agentId) ?? 0);
+    await this.hung.check(
+      { label: entry.label, teamId: team.id, agentId: entry.agentId, worktree },
+      { running: ref.status === 'running' && (ref.pendingPermissions ?? []).length === 0, turnStartedAt: moved > 0 ? moved : undefined },
+    );
+  }
+
+  private async tellHung(teamId: string, label: string, line: string): Promise<void> {
+    const team = this.deps.store.get(teamId);
+    if (!team) return;
+    this.deps.tasks.noteOrchestrator(team, `[team] hung? ${line}`);
+    try {
+      await this.deps.teller?.tell({ team: team.id, name: team.name, kind: 'notice', title: `${label} may be hung`, text: `${line} Tell it, wait, or reload it; the plugin does nothing on its own.` });
+    } catch (error) {
+      this.log(`${label}: could not tell the user it may be hung: ${(error as Error).message}`);
+    }
   }
 
   /**

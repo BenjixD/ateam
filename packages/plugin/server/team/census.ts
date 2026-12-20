@@ -1,0 +1,201 @@
+// The hung-member census (G11, slice S-A). Paseo reports a member `running` for as long as its turn lasts, and `updatedAt` does not move
+// during a long tool call (measured: a turn of several minutes with many tool calls left it unchanged), so a member stuck on a child
+// (a `vitest` or `gh` that waits for hours) looks the same as one that works. After one turn has run `HUNG_AFTER_MS` the plugin looks
+// at what runs under the member's worktree and tells the user and the orchestrator, once per episode, what the member waits on.
+// It only reads (`ps`, `lsof`) and only tells: it never kills, reloads or replaces anything, and no agent or model turn is involved.
+// Own design for the team (the process view of the pstack idea), not pstack text; pinned reading: aa9d1df.
+import { execFile } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import { basename, sep } from 'node:path';
+
+/** A turn that has run this long, with nothing moving, is flagged. */
+export const HUNG_AFTER_MS = 30 * 60_000;
+/** The same episode is told again after this long, or when what the member waits on is another process. */
+export const HUNG_AGAIN_MS = 2 * 3_600_000;
+
+export interface CensusProcess {
+  pid: number;
+  ppid: number;
+  /** Seconds since it started. */
+  ageSec: number;
+  /** Average CPU use over its life, in percent (what `ps` reports). */
+  cpuPercent: number;
+  /** CPU seconds it has used in all. */
+  cpuSec: number;
+  command: string;
+}
+
+/** What runs under a worktree: processes whose directory is in it, and their descendants. The member's own harness is not one. */
+export interface Census {
+  processes: CensusProcess[];
+}
+
+/** Runs a command and gives its output; the default runs the real one with a short timeout. Tests give a table instead. */
+export type Run = (file: string, args: string[]) => Promise<string>;
+
+export const run: Run = (file, args) =>
+  new Promise((resolve, reject) => {
+    execFile(file, args, { timeout: 8_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+      // lsof exits 1 when some process could not be read: its output is still what it found.
+      if (error && !stdout) reject(error);
+      else resolve(stdout);
+    });
+  });
+
+/** `ps` elapsed or CPU time: `[[dd-]hh:]mm:ss[.cc]`, in seconds. */
+export function parseEtime(text: string): number {
+  const [days, rest] = text.includes('-') ? text.split('-') : ['0', text];
+  const parts = rest!.split(':').map(Number);
+  const [h = 0, m = 0, s = 0] = parts.length === 3 ? parts : [0, ...parts];
+  return Number(days) * 86_400 + h * 3_600 + m * 60 + s;
+}
+
+export function parsePs(text: string): CensusProcess[] {
+  const found: CensusProcess[] = [];
+  for (const line of text.split('\n')) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+([\d.]+)\s+(\S+)\s+(.*)$/.exec(line);
+    if (!match) continue;
+    found.push({ pid: Number(match[1]), ppid: Number(match[2]), ageSec: parseEtime(match[3]!), cpuPercent: Number(match[4]), cpuSec: parseEtime(match[5]!), command: match[6]!.trim() });
+  }
+  return found;
+}
+
+/** `lsof -a -d cwd -Fpn`: `p<pid>` then `n<directory>` lines; gives the directory of each process. */
+export function parseLsof(text: string): Map<number, string> {
+  const cwds = new Map<number, string>();
+  let pid: number | undefined;
+  for (const line of text.split('\n')) {
+    if (line.startsWith('p')) pid = Number(line.slice(1));
+    else if (line.startsWith('n') && pid !== undefined) cwds.set(pid, line.slice(1));
+  }
+  return cwds;
+}
+
+/** The programs that carry the member's own turn (their directory is the worktree, and they are not what it waits on). */
+const HARNESS = /^(opencode|claude|codex|\.opencode|paseo)$/;
+
+/** The census's own `ps` and `lsof`. */
+const OWN = /^(ps -axo pid=|lsof -a -d cwd)/;
+
+const within = (directory: string, worktree: string) => directory === worktree || directory.startsWith(worktree + sep);
+
+function realOrSame(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
+ * What runs under `worktree` and was started at most `sinceSec` seconds ago (the turn's start: a server the harness started before the
+ * turn, such as an MCP server, is not what the turn waits on). Undefined when `ps` or `lsof` cannot be run.
+ */
+export async function census(worktree: string, options: { sinceSec: number; run?: Run }): Promise<Census | undefined> {
+  const exec = options.run ?? run;
+  let table: CensusProcess[];
+  let cwds: Map<number, string>;
+  try {
+    [table, cwds] = await Promise.all([exec('ps', ['-axo', 'pid=,ppid=,etime=,%cpu=,time=,command=']).then(parsePs), exec('lsof', ['-a', '-d', 'cwd', '-Fpn']).then(parseLsof)]);
+  } catch {
+    return undefined;
+  }
+  const roots = [worktree, realOrSame(worktree)];
+  const byParent = new Map<number, CensusProcess[]>();
+  for (const process of table) byParent.set(process.ppid, [...(byParent.get(process.ppid) ?? []), process]);
+  const under = new Map<number, CensusProcess>();
+  const visit = (process: CensusProcess) => {
+    if (under.has(process.pid)) return;
+    under.set(process.pid, process);
+    for (const child of byParent.get(process.pid) ?? []) visit(child);
+  };
+  for (const process of table) {
+    const directory = cwds.get(process.pid);
+    if (directory !== undefined && roots.some(root => within(directory, root))) visit(process);
+  }
+  const processes = [...under.values()].filter(p => !HARNESS.test(basename(p.command.split(/\s+/)[0] ?? '')) && !OWN.test(p.command) && p.ageSec <= options.sinceSec);
+  return { processes };
+}
+
+/** What the member waits on: the oldest process that has nothing under it (a leaf), or undefined when nothing runs. */
+export function blocker(found: Census): CensusProcess | undefined {
+  const parents = new Set(found.processes.map(p => p.ppid));
+  const leaves = found.processes.filter(p => !parents.has(p.pid));
+  return [...(leaves.length ? leaves : found.processes)].sort((a, b) => b.ageSec - a.ageSec || a.pid - b.pid)[0];
+}
+
+export function duration(seconds: number): string {
+  const minutes = Math.round(seconds / 60);
+  return minutes >= 120 ? `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}` : `${Math.max(minutes, 1)} min`;
+}
+
+/** `node /path/vitest.mjs run`, `npx vitest`: the program a person would name is the script or its argument. */
+function programOf(command: string): string {
+  const words = command.split(/\s+/);
+  const first = basename(words[0] ?? '');
+  const script = /^(node|bun|npx|pnpm|npm|python3?|sh|zsh|bash)$/.test(first) ? words.slice(1).find(w => !w.startsWith('-') && w !== 'x' && w !== 'run' && w !== 'exec') : undefined;
+  return (script ? basename(script) : first).replace(/\.(mjs|cjs|js|ts)$/, '');
+}
+
+/** One line, as told to the orchestrator and the user: how long the turn has run, and what it waits on. */
+export function hungLine(label: string, runningSec: number, found: Census | undefined): string {
+  const head = `${label} has been in one turn for ${duration(runningSec)} with no change`;
+  if (!found) return `${head}; the plugin could not read the processes under its worktree (ps or lsof failed). Nothing was stopped.`;
+  const first = blocker(found);
+  if (!first) return `${head}; nothing runs under its worktree, so it may be thinking, or its model call is stuck. Nothing was stopped.`;
+  const more = found.processes.length - 1;
+  const command = first.command.length > 90 ? `${first.command.slice(0, 87)}...` : first.command;
+  return `${head}; waiting on ${programOf(first.command)} (pid ${first.pid}, running ${duration(first.ageSec)}, ${first.cpuPercent.toFixed(1)} % CPU on average, ${Math.round(first.cpuSec)} s CPU in all; \`${command}\`)${more > 0 ? ` and ${more} more under its worktree` : ''}. It may be working: nothing was stopped.`;
+}
+
+export interface HungDeps {
+  now: () => number;
+  census?: typeof census;
+  run?: Run;
+  /** Told once per episode: the member, and the line. */
+  tell: (who: { label: string; teamId: string }, line: string) => void | Promise<void>;
+  log?: (message: string) => void;
+  afterMs?: number;
+  againMs?: number;
+}
+
+interface Episode {
+  key: string;
+  toldAt: number;
+}
+
+/** Decides, member by member, when the census is taken and told. Reads and tells; has no way to stop a process or an agent. */
+export class HungWatch {
+  private readonly episodes = new Map<string, Episode>();
+
+  constructor(private readonly deps: HungDeps) {}
+
+  /**
+   * `running` and `turnStartedAt` (Paseo's `updatedAt`, ms): after `afterMs` of one turn the census is taken. It is told when the episode is
+   * new, when what the member waits on is another process, or after `againMs`. A member that is not running, or whose turn moved on, ends it.
+   */
+  async check(who: { label: string; teamId: string; agentId: string; worktree: string }, state: { running: boolean; turnStartedAt: number | undefined }): Promise<'told' | 'quiet' | 'none'> {
+    const id = `${who.teamId}/${who.label}`;
+    const now = this.deps.now();
+    if (!state.running || state.turnStartedAt === undefined || now - state.turnStartedAt < (this.deps.afterMs ?? HUNG_AFTER_MS)) {
+      this.episodes.delete(id);
+      return 'none';
+    }
+    const runningSec = Math.round((now - state.turnStartedAt) / 1000);
+    const found = await (this.deps.census ?? census)(who.worktree, { sinceSec: runningSec + 60, ...(this.deps.run ? { run: this.deps.run } : {}) });
+    const first = found ? blocker(found) : undefined;
+    const key = `${who.agentId}|${state.turnStartedAt}|${found ? (first ? first.pid : 'nothing') : 'unreadable'}`;
+    const known = this.episodes.get(id);
+    if (known && known.key === key && now - known.toldAt < (this.deps.againMs ?? HUNG_AGAIN_MS)) return 'quiet';
+    this.episodes.set(id, { key, toldAt: now });
+    const line = hungLine(who.label, runningSec, found);
+    this.deps.log?.(line);
+    await this.deps.tell({ label: who.label, teamId: who.teamId }, line);
+    return 'told';
+  }
+
+  /** The member is gone (retired, replaced, team ended). */
+  forget(teamId: string, label: string): void {
+    this.episodes.delete(`${teamId}/${label}`);
+  }
+}
