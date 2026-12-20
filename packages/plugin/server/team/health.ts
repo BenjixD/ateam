@@ -13,6 +13,7 @@ import type { Teller } from '../inbox/tell';
 import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
 import { appendHistory, createMemberWorktree, type Git, planWorktree, runGit } from '../worktrees';
+import type { AllowedModels } from '../models/allowed';
 import type { LaunchInput, LaunchOptions, LaunchResult } from './launch';
 import { census as takeCensus, HungWatch, type Run as CensusRun } from './census';
 import { readTeamMeta } from './meta';
@@ -57,6 +58,8 @@ export interface HealthDeps {
   remote?: RemoteSupport;
   /** Starts the member again (launchMember, with the deps of launch_member). */
   launch: (paseo: PaseoApi, team: Team, input: LaunchInput, options: LaunchOptions) => Promise<LaunchResult>;
+  /** The user's allowed-models list. With one, a member that cannot start on its own model is not started on the provider's default instead (it keeps its model until the user changes it). */
+  allowedModels?: () => AllowedModels;
   /** git for restoring a retired member's worktree (default: the real one). */
   git?: Git;
   /** Where an agent that cannot run (its provider's budget or quota is used up) is told to the user, once. */
@@ -489,7 +492,8 @@ export class Health {
     const brief = `You take over as ${label} from an earlier ${label} ${options.requested ? 'that the user had replaced' : 'whose agent stopped working'}.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} Your open tasks follow as a prompt; answer them with task_update.`;
     let launched: LaunchResult | undefined;
     const failures: string[] = [];
-    for (const defaultModel of options.strictModel ? [false] : [false, true]) {
+    const listed = (this.deps.allowedModels?.().models.length ?? 0) > 0;
+    for (const defaultModel of options.strictModel || listed ? [false] : [false, true]) {
       try {
         launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel, existing: true });
         break;

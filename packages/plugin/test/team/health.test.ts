@@ -716,7 +716,7 @@ describe('G9: a member that already exists keeps an off-list model (replace, sel
   const created = () => (h.paseo.calls.agentCreate as Array<{ config: { provider: string } }>).map(c => c.config.provider);
 
   beforeEach(() => {
-    setup({ launch: (paseo, team, input, options) => launchMember(paseo, deps, team, input, options) });
+    setup({ launch: (paseo, team, input, options) => launchMember(paseo, deps, team, input, options), allowedModels: () => list });
     deps = { store: h.store, tasks: h.service, recordedWithinMs: 5, startCheckMs: 2000, sleep: async () => {}, allowedModels: () => list, health: { revive: (paseo, t, label) => health.revive(paseo, t, label) } };
     const team = h.team();
     team.charter!.members[0].model = OFF;
@@ -744,6 +744,32 @@ describe('G9: a member that already exists keeps an off-list model (replace, sel
     coder().status = 'closed';
     expect((await health.replaceNow(h.paseo.api, h.team(), 'coder', 'the user asked')).replaced).toBe(true);
     expect(created()).toEqual(['claude/claude-sonnet-4-6']);
+  });
+
+  test('C6: when the first start of a replacement fails, an automatic replacement does not switch the member to the provider default: it gives up and says why; with no list the default is still the fallback (C5)', async () => {
+    await sendTask();
+    const tried: boolean[] = [];
+    const failing = (allowedModels: () => { models: { id: string }[] }) => new Health({
+      ...(health as any).deps, allowedModels,
+      launch: async (paseo: any, team: any, input: any, options: any) => {
+        tried.push(options.defaultModel === true);
+        if (!options.defaultModel) throw new Error(`coder could not start with opencode/${OFF}: model not found`);
+        recordMember(h.store, team.id, { label: input.member, serverId: 'srv_1', agentId: 'a-default', provider: 'opencode', addedAt: 'now' });
+        return { agentId: 'a-default', label: input.member, provider: 'opencode' };
+      },
+    });
+    coder().status = 'closed';
+    await expect(failing(() => list).revive(h.paseo.api, h.team(), 'coder')).rejects.toThrow(/could not be replaced: coder could not start with opencode\/anthropic\/claude-sonnet-4-6/);
+    expect(tried).toEqual([false]);
+    expect(created()).toEqual([]);
+    expect(h.team().members.map(m => m.label)).toEqual(['orchestrator']);
+    const team = h.team();
+    recordMember(h.store, team.id, { label: 'coder', serverId: 'srv_1', agentId: 'a-coder', provider: 'opencode', addedAt: 'now' });
+    tried.length = 0;
+    h.paseo.addAgent('a-coder');
+    coder().status = 'closed';
+    expect((await failing(() => ({ models: [] })).revive(h.paseo.api, h.team(), 'coder'))?.replaced).toBe(true);
+    expect(tried).toEqual([false, true]);
   });
 
   test('a new member (never started) on the same model is refused, and nothing is created', async () => {
