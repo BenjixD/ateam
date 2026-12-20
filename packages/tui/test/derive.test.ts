@@ -91,6 +91,13 @@ describe('spend and footer', () => {
     expect(runHealth(s, [], NOW)).toContain('$3.89/$20');
     expect(runHealth(s, [], NOW)).not.toContain('49');
   });
+  it('without a measured lifetime total the daily line stands alone: no \'since the start\' line (#94 review)', () => {
+    const s = snapshot({ cost: { members: [], today: { day: dayOf(NOW), usd: 3.89, budgetUsd: 20, counts: 'all' } } });
+    const view = spendView(s, NOW)!;
+    expect(view.text).toBe('Today $3.89 / $20');
+    expect(view.detail).toBeUndefined();
+    expect(runHealth(s, [], NOW)).toContain('$3.89/$20');
+  });
   it('the footer carries the lower bound too: ≥ when some turns of the day have no price', () => {
     const s = snapshot({ cost: { ...cost(49.77), today: { day: dayOf(NOW), usd: 3.89, budgetUsd: 20, counts: 'all', lowerBound: true } } });
     expect(runHealth(s, [], NOW)).toContain('≥$3.89/$20');

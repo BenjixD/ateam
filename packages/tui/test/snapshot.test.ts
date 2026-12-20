@@ -31,8 +31,9 @@ describe('parseSnapshot', () => {
     expect(parseSnapshot(JSON.stringify(rawSnapshot({ cost: { members: [], totalUsd: 49.77, today } }))).ok).toBe(true);
     const read = parseSnapshot(JSON.stringify(rawSnapshot({ cost: { members: [], totalUsd: 49.77, today } })));
     expect(read.ok && read.snapshot.spend).toEqual({ total: 49.77, cap: undefined, today: { day: '2026-12-20', usd: 3.89, budget: 20, lowerBound: true } });
+    // No lifetime figure was measured: today's cost is not passed off as the lifetime total.
     const unmeasured = parseSnapshot(JSON.stringify(rawSnapshot({ cost: { members: [], today } })));
-    expect(unmeasured.ok && unmeasured.snapshot.spend).toEqual({ total: 3.89, today: { day: '2026-12-20', usd: 3.89, budget: 20, lowerBound: true } });
+    expect(unmeasured.ok && unmeasured.snapshot.spend).toEqual({ today: { day: '2026-12-20', usd: 3.89, budget: 20, lowerBound: true } });
   });
   it('keeps only active members, and has no spend when nothing was measured', () => {
     const s = snapshot({ members: [member('on'), member('gone', { state: 'retired' })], cost: { members: [] } });

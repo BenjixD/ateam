@@ -80,6 +80,8 @@ const file = () => join(h.store.folder('guess'), SNAPSHOT_FILE);
 
 /** Makes the team always-on (a $20 daily budget counting every turn, since two days ago) and writes its metrics journal: turns today, one yesterday, one unpriced. */
 function alwaysOnWithTurns(counts: 'all' | 'autonomous' = 'all'): string {
+  // Local noon of the day, so the turns of the last hours are on the same local day in every time zone.
+  clock = new Date(new Date(clock).getFullYear(), new Date(clock).getMonth(), new Date(clock).getDate(), 12).getTime();
   const team = h.team();
   team.alwaysOn = { dailyBudget: 20, since: '2026-12-15T00:00:00.000Z', budgetCounts: counts };
   h.store.save(team);
@@ -130,7 +132,7 @@ describe('snapshot.json: schema and writer cannot drift', () => {
     expect(missing).toEqual([]);
     expect(snapshot).toMatchObject({
       schema: 1,
-      generatedAt: '2026-12-17T10:00:00.000Z',
+      generatedAt: new Date(clock).toISOString(),
       team: { id: 'guess', orchestratorSessionId: 'ses_123' },
       mergeOrder: ['#28'],
       cost: { totalUsd: 4.3, budget: { usd: 40, goal: 'G1' }, orchestrator: { label: 'orchestrator', usd: 1.1 }, members: [{ label: 'coder', usd: 3.2, partial: true }], today: { day: localDay(clock), usd: 3.75, budgetUsd: 20, counts: 'all', lowerBound: true } },

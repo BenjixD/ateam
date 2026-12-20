@@ -148,7 +148,7 @@ function todayOf(team: Team, from: SnapshotSources): SnapshotToday | undefined {
   const counts = budgetCountsOf(team);
   return {
     day,
-    usd: Math.round(countedUsd(figures, counts) * 1e6) / 1e6,
+    usd: countedUsd(figures, counts),
     budgetUsd: dailyBudgetOf(team),
     counts,
     ...(figures.unpricedTurns > 0 ? { lowerBound: true } : {}),

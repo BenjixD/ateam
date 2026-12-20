@@ -134,11 +134,12 @@ export function spendView(snapshot: Snapshot, now: number = Date.now()): SpendVi
     return {
       text: `Today ${today.lowerBound ? '≥' : ''}${cents(today.usd)} / ${whole(today.budget)}`,
       bar: `${bar(fraction, 10)} ${Math.round(fraction * 100)}%`,
-      detail: `${money(spend.total)} since the start`,
+      ...(spend.total === undefined ? {} : { detail: `${money(spend.total)} since the start` }),
       fraction,
       level: fraction >= 1 ? 'over' : fraction >= WARN_SPEND ? 'warn' : 'ok',
     };
   }
+  if (spend.total === undefined) return undefined;
   if (!spend.cap) return { text: money(spend.total), level: 'ok' };
   const fraction = spend.total / spend.cap;
   return {
@@ -161,7 +162,8 @@ export function runHealth(snapshot: Snapshot, prs: PrView[], now: number): strin
   if (stuck) parts.push(`⚠${stuck}`);
   parts.push(`⎇${prs.length}`);
   const today = spend && todayOf(spend, now);
-  if (spend) parts.push(today ? `${today.lowerBound ? '≥' : ''}${cents(today.usd)}/${whole(today.budget)}` : spend.cap ? `${money(spend.total)}/${money(spend.cap)}` : money(spend.total));
+  const shown = today ? `${today.lowerBound ? '≥' : ''}${cents(today.usd)}/${whole(today.budget)}` : spend?.total === undefined ? undefined : spend.cap ? `${money(spend.total)}/${money(spend.cap)}` : money(spend.total);
+  if (shown) parts.push(shown);
   if (isStale(snapshot, now)) parts.push(`${ago(now - snapshot.generatedAt)} old`);
   return fit(parts.join(' '), ROW_WIDTH);
 }

@@ -85,8 +85,8 @@ export interface TrackedPR {
 }
 
 export interface Spend {
-  /** Everything the team has cost since it started. */
-  total: number;
+  /** Everything the team has cost since it started; absent when none of it was priced (an always-on team then has only `today`). */
+  total?: number;
   cap?: number;
   /** An always-on team: the counted spend of the local day against its daily budget (the figure `aoo status` and the budget gate use). */
   today?: { day: string; usd: number; budget: number; lowerBound: boolean };
@@ -147,7 +147,7 @@ export function adaptGoal(goal: SnapshotGoal): Goal {
 
 const spendOf = (cost: SnapshotFile['cost'] | undefined): Spend | undefined => {
   const today = cost?.today && { day: cost.today.day, usd: cost.today.usd, budget: cost.today.budgetUsd, lowerBound: cost.today.lowerBound === true };
-  if (cost?.totalUsd === undefined) return today ? { total: today.usd, today } : undefined;
+  if (cost?.totalUsd === undefined) return today ? { today } : undefined;
   return { total: cost.totalUsd, cap: cost.budget?.usd, ...(today ? { today } : {}) };
 };
 
