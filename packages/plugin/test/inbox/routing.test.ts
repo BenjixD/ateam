@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { clearTerminalAttached, Inbox, isTerminalAttached, markTerminalAttached, RoutedNoticeBox, Teller, tellUserTool } from '../../server/inbox';
-import { tellDescription } from '../../server/inbox/tellTool';
+import { STATE_IT, tellDescription } from '../../server/inbox/tellTool';
 import type { Identity } from '../../server/team/identity';
 import { fakeExec, makeTeam, NOW, tmp } from './helpers';
 
@@ -131,15 +131,26 @@ describe('tell_user', () => {
     expect(w.inbox.list()).toHaveLength(1);
   });
 
-  test('a call that told the user says so in its result and the description: end the turn with a line stating it, never NO_REPLY', async () => {
+  test('an always-on orchestrator\'s call that told the user says in its result to end the turn with a line stating it; the shared description stays neutral', async () => {
     const w = world();
-    expect((await call(w, { title: 'PR 12: a check failed' })).text).toMatch(/Told the user .*Now end your turn with one line stating this notice; NO_REPLY is for a turn that told nobody anything\.$/);
+    expect((await call(w, { title: 'PR 12: a check failed' })).text).toMatch(/^Told the user .*\). Now end your turn with one line stating this notice; NO_REPLY is only for a turn that did not call tell_user\.$/);
     markTerminalAttached(w.folder);
-    expect((await call(w, { title: 'PR 13: a check failed' })).text).toMatch(/Shown to the user in the attached terminal.*Now end your turn with one line stating this notice/);
+    expect((await call(w, { title: 'PR 13: a check failed' })).text).toMatch(/^Shown to the user in the attached terminal.*written\. Now end your turn with one line stating this notice/);
     clearTerminalAttached(w.folder);
-    expect(tellDescription).toMatch(/After a call that told the user something, end your turn with one line of chat text that states the notice/);
-    expect(tellDescription).toMatch(/never answer NO_REPLY after telling the user/);
+    expect(tellDescription).not.toMatch(/end your turn with one line|never answer NO_REPLY/);
     expect((await call(w, { title: 'NO_REPLY' })).text).toBe('NO_REPLY: nothing written.');
+  });
+
+  test('a normal team (no always-on) and the members of an always-on team keep the old receipts: no end-turn instruction', async () => {
+    const normal = world(null);
+    const told = await call(normal, { title: 'PR 12: a check failed' });
+    expect(told.text).toMatch(/^Told the user \(inbox entry written, notification shown\)\.$/);
+    markTerminalAttached(normal.folder);
+    expect((await call(normal, { title: 'PR 13' })).text).toBe('Shown to the user in the attached terminal: no inbox entry or notification written.');
+    const aoo = world();
+    const member = await call(aoo, { title: 'Review done' }, { kind: 'member', team: aoo.team, label: 'reviewer' });
+    expect(member.text).not.toMatch(/end your turn|STATE|NO_REPLY/);
+    for (const text of [told.text, member.text]) expect(text).not.toContain(STATE_IT);
   });
 
   test('NO_REPLY writes nothing', async () => {
