@@ -112,7 +112,7 @@ describe('amend_team', () => {
     const store = new TeamStore(join(root, 'teams'));
     const charter = buildCharter(parseTemplate(BUILTIN_TEMPLATES['solo-review.md']).template!);
     charter.approvedBy = 'm-1';
-    charter.members.find(m => m.label === 'reviewer')!.state = 'active';
+    Object.assign(charter.members.find(m => m.label === 'reviewer')!, { state: 'active', model: OFF });
     store.save({
       id: 'big-change', name: 'Big change', workspaceId: 'w', directory: '/repo', serverId: 'srv_1', createdAt: 'now', charter,
       members: [{ label: 'orchestrator', serverId: 'srv_1', agentId: 'o1', provider: 'opencode', addedAt: 'now' }, { label: 'reviewer', serverId: 'srv_1', agentId: 'r1', provider: 'opencode', model: OFF, addedAt: 'now' }],
@@ -133,10 +133,12 @@ describe('amend_team', () => {
     expect((await amend(OFF, listed(), { op: 'replace', id: 'reviewer' })).result.isError).toBe(true);
   });
 
-  test('a listed model passes; with no list any model passes; an unchanged member on an off-list model is not blocked', async () => {
+  test('a listed model passes; with no list any model passes; replacing or changing a member that already runs on an off-list model (no new model named) is not blocked', async () => {
     const ok = await amend('anthropic/claude-haiku-5-5', listed());
     expect(ok.result.isError).toBeUndefined();
     expect((await amend(OFF, { models: [] })).result.isError).toBeUndefined();
+    const kept = await amend(undefined, listed(), { op: 'replace', id: 'reviewer' }, [...ask(), { type: 'assistant_message', text: 'I would replace the reviewer with a new agent. OK?' }, { type: 'user_message', text: 'Yes, go ahead.', messageId: 'm-4' }]);
+    expect(kept.result.isError).toBeUndefined();
     const soft = await amend(undefined, listed(), { op: 'change', id: 'reviewer', role: 'Reviews with care' }, [...ask(), { type: 'assistant_message', text: 'I would give the reviewer a new role. OK?' }, { type: 'user_message', text: 'Yes, go ahead.', messageId: 'm-3' }]);
     expect(soft.result.isError).toBeUndefined();
   });

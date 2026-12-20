@@ -408,7 +408,7 @@ export class Health {
       const brief = `You take over as ${label} from an earlier ${label} ${byUser ? 'that the user had replaced' : 'that had stopped'}.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} Your open tasks follow as a prompt; answer them with task_update.`;
       let launched: LaunchResult;
       try {
-        launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false });
+        launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
       } catch (error) {
         this.deps.store.update(team.id, current => { if (current.charter) markCharterMember(current.charter, label, 'retired', resume); });
         throw error;
@@ -491,7 +491,7 @@ export class Health {
     const failures: string[] = [];
     for (const defaultModel of options.strictModel ? [false] : [false, true]) {
       try {
-        launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel });
+        launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel, existing: true });
         break;
       } catch (error) {
         failures.push((error as Error).message);

@@ -103,6 +103,8 @@ export interface LaunchOptions {
   reuseWorktree?: WorktreeInfo;
   /** Run on the provider's own default model: the charter's model was refused. */
   defaultModel?: boolean;
+  /** The member already existed (its dead agent is replaced): it keeps its model even when the user's allowed-models list does not name it. Only a new member is checked. */
+  existing?: boolean;
 }
 
 /** What the member is called: its label and, in at most six words, what it is for (the brief it was launched with, else its role). */
@@ -172,10 +174,10 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
   if (input.branch && (hostName || input.worktree === false || options.reuseWorktree)) {
     throw new Error(`branch needs ${planned.label} in its own worktree on this machine${hostName ? `, not on host ${hostName}` : ''}: drop ${hostName ? 'host' : 'worktree: false'}, or leave out branch.`);
   }
-  if (hostName) return launchRemote(paseo, deps, team, planned, input, hostName, orchestrator?.provider);
+  if (hostName) return launchRemote(paseo, deps, team, planned, input, hostName, orchestrator?.provider, options);
   const wanted = memberProvider(planned, orchestrator?.provider);
   const provider = await withModel(paseo, options.defaultModel ? baseProvider(wanted) : wanted);
-  assertAllowed(deps, provider, planned.label);
+  if (!options.existing) assertAllowed(deps, provider, planned.label);
 
   let worktree: WorktreeInfo | undefined = options.reuseWorktree;
   if (!worktree && (input.branch || (input.worktree ?? planned.worktree))) {
@@ -231,7 +233,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
  * add the team's text and the host cannot read the team file. Every check that can refuse the member runs before anything is
  * created there: an unknown or offline host, a worktree, no directory, a provider the plugin cannot set up there.
  */
-async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, planned: CharterMember, input: LaunchInput, hostName: string, orchestratorProvider: string | undefined): Promise<LaunchResult> {
+async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, planned: CharterMember, input: LaunchInput, hostName: string, orchestratorProvider: string | undefined, options: LaunchOptions): Promise<LaunchResult> {
   const { remote } = deps;
   if (!remote) throw new Error('This plugin has no support for connected hosts.');
   const wanted = input.worktree ?? planned.worktree;
@@ -245,7 +247,7 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
   const api = await remote.hosts.apiFor(paseo, host.serverId);
 
   const provider = await withModel(api, memberProvider(planned, orchestratorProvider));
-  assertAllowed(deps, provider, planned.label);
+  if (!options.existing) assertAllowed(deps, provider, planned.label);
   const meta: TeamMeta = { teamId: team.id, label: planned.label };
   const config = await remoteConfig(api, host.label, provider, team, meta);
   const roster = (agentId: string): RosterMember => ({

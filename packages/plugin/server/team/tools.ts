@@ -168,8 +168,8 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
         // A dry run on a copy: nothing is asked of the user, or changed, for a change that cannot be made.
         const dryRun = structuredClone(team.charter);
         amendCharter(dryRun, rosterOf(team), changes as Change[]);
-        // Only a member that gets a new agent or a new model is checked: one already running on an off-list model is left alone.
-        const starting = new Set((changes as Change[]).filter(c => c.op === 'add' || c.op === 'replace' || c.model !== undefined || c.provider !== undefined).map(c => c.id));
+        // Only a new member or a model the caller names is checked: a member that already exists keeps its model through replace, resume and self-heal, until the user changes it.
+        const starting = new Set((changes as Change[]).filter(c => c.op === 'add' || c.model !== undefined || c.provider !== undefined).map(c => c.id));
         const refused = membersRefusal(dryRun.members.filter(m => starting.has(m.label)), deps.allowedModels?.() ?? NO_LIST);
         if (refused) return { isError: true, text: `Not amended: ${refused}` };
         const known = new Map(team.charter.members.map(m => [m.label, m.kind] as [string, string | undefined]));
