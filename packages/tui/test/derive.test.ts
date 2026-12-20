@@ -60,6 +60,8 @@ describe('PRs', () => {
   });
 });
 
+const dayOf = (ms: number): string => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
 describe('spend and footer', () => {
   it('warns from 80% and flags the cap being passed', () => {
     expect(spendView(snapshot({ cost: cost(50, 100) }))?.level).toBe('ok');
@@ -69,14 +71,14 @@ describe('spend and footer', () => {
     expect(spendView(snapshot({ cost: { members: [] } }))).toBeUndefined();
   });
   it('an always-on team shows today against its daily budget, the lifetime total only as the detail (the sidebar read $49.8 and looked like a broken $20 budget)', () => {
-    const today = (usd: number, lowerBound = false) => ({ day: '2026-12-20', usd, budgetUsd: 20, counts: 'all' as const, ...(lowerBound ? { lowerBound } : {}) });
-    const view = spendView(snapshot({ cost: { ...cost(49.77), today: today(3.89, true) } }))!;
+    const today = (usd: number, lowerBound = false) => ({ day: dayOf(NOW), usd, budgetUsd: 20, counts: 'all' as const, ...(lowerBound ? { lowerBound } : {}) });
+    const view = spendView(snapshot({ cost: { ...cost(49.77), today: today(3.89, true) } }), NOW)!;
     expect(view).toMatchObject({ text: 'Today ≥$3.89 / $20', detail: '$49.8 since the start', level: 'ok', bar: expect.stringMatching(/ 19%$/) });
     expect(view.text).not.toContain('49');
-    expect(spendView(snapshot({ cost: { ...cost(49.77), today: today(17) } }))).toMatchObject({ text: 'Today $17.00 / $20', level: 'warn' });
-    expect(spendView(snapshot({ cost: { ...cost(49.77), today: today(20.5) } }))?.level).toBe('over');
-    expect(spendView(snapshot({ cost: { ...cost(49.77, 100), today: today(3.89) } }))?.text).toBe('Today $3.89 / $20');
-    expect(spendView(snapshot({ cost: cost(49.77, 100) }))?.detail).toBeUndefined();
+    expect(spendView(snapshot({ cost: { ...cost(49.77), today: today(17) } }), NOW)).toMatchObject({ text: 'Today $17.00 / $20', level: 'warn' });
+    expect(spendView(snapshot({ cost: { ...cost(49.77), today: today(20.5) } }), NOW)?.level).toBe('over');
+    expect(spendView(snapshot({ cost: { ...cost(49.77, 100), today: today(3.89) } }), NOW)?.text).toBe('Today $3.89 / $20');
+    expect(spendView(snapshot({ cost: cost(49.77, 100) }), NOW)?.detail).toBeUndefined();
   });
   it('is one short line: needs you, running, stuck, PRs, spend', () => {
     const s = snapshot();
@@ -85,9 +87,23 @@ describe('spend and footer', () => {
     expect(line.length).toBeLessThanOrEqual(ROW_WIDTH);
   });
   it('the footer shows today against the daily budget for an always-on team', () => {
-    const s = snapshot({ cost: { ...cost(49.77), today: { day: '2026-12-20', usd: 3.89, budgetUsd: 20, counts: 'all' } } });
+    const s = snapshot({ cost: { ...cost(49.77), today: { day: dayOf(NOW), usd: 3.89, budgetUsd: 20, counts: 'all' } } });
     expect(runHealth(s, [], NOW)).toContain('$3.89/$20');
     expect(runHealth(s, [], NOW)).not.toContain('49');
+  });
+  it('the footer carries the lower bound too: ≥ when some turns of the day have no price', () => {
+    const s = snapshot({ cost: { ...cost(49.77), today: { day: dayOf(NOW), usd: 3.89, budgetUsd: 20, counts: 'all', lowerBound: true } } });
+    expect(runHealth(s, [], NOW)).toContain('≥$3.89/$20');
+  });
+  it('past midnight, with no new snapshot, yesterday\'s figure is not shown as Today: it reads $0.00 until a turn rewrites the file (#94 review)', () => {
+    const yesterday = { day: dayOf(NOW - 24 * 3_600_000), usd: 17, budgetUsd: 20, counts: 'all', lowerBound: true };
+    const s = snapshot({ cost: { ...cost(49.77), today: yesterday } });
+    expect(spendView(s, NOW - 24 * 3_600_000 + 60_000)).toMatchObject({ text: 'Today ≥$17.00 / $20', level: 'warn' });
+    const view = spendView(s, NOW)!;
+    expect(view).toMatchObject({ text: 'Today $0.00 / $20', level: 'ok', detail: '$49.8 since the start' });
+    expect(view.bar).toMatch(/ 0%$/);
+    expect(runHealth(s, [], NOW)).toContain('$0.00/$20');
+    expect(runHealth(s, [], NOW)).not.toContain('17');
   });
   it('says how old the data is once it is old', () => {
     const s = snapshot();

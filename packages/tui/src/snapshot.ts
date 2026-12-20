@@ -89,7 +89,7 @@ export interface Spend {
   total: number;
   cap?: number;
   /** An always-on team: the counted spend of the local day against its daily budget (the figure `aoo status` and the budget gate use). */
-  today?: { usd: number; budget: number; lowerBound: boolean };
+  today?: { day: string; usd: number; budget: number; lowerBound: boolean };
 }
 
 export interface Snapshot {
@@ -146,7 +146,7 @@ export function adaptGoal(goal: SnapshotGoal): Goal {
 }
 
 const spendOf = (cost: SnapshotFile['cost'] | undefined): Spend | undefined => {
-  const today = cost?.today && { usd: cost.today.usd, budget: cost.today.budgetUsd, lowerBound: cost.today.lowerBound === true };
+  const today = cost?.today && { day: cost.today.day, usd: cost.today.usd, budget: cost.today.budgetUsd, lowerBound: cost.today.lowerBound === true };
   if (cost?.totalUsd === undefined) return today ? { total: today.usd, today } : undefined;
   return { total: cost.totalUsd, cap: cost.budget?.usd, ...(today ? { today } : {}) };
 };

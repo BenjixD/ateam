@@ -109,10 +109,26 @@ export interface SpendView {
   level: 'ok' | 'warn' | 'over';
 }
 
-export function spendView(snapshot: Snapshot): SpendView | undefined {
+/** The local day of `now`, YYYY-MM-DD: the form the plugin writes `today.day` in. */
+const dayOf = (ms: number): string => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/**
+ * What an always-on team spent today. The snapshot is written when something happens, so one that was last written yesterday
+ * still holds yesterday's figure: past midnight that is not today's, and nothing has been spent since (any turn rewrites it).
+ */
+const todayOf = (spend: NonNullable<Snapshot['spend']>, now: number): { day: string; usd: number; budget: number; lowerBound: boolean } | undefined => {
+  const today = spend.today;
+  if (!today) return undefined;
+  return today.day === dayOf(now) ? today : { day: dayOf(now), usd: 0, budget: today.budget, lowerBound: false };
+};
+
+export function spendView(snapshot: Snapshot, now: number = Date.now()): SpendView | undefined {
   const spend = snapshot.spend;
   if (!spend) return undefined;
-  const today = spend.today;
+  const today = todayOf(spend, now);
   if (today) {
     const fraction = today.budget > 0 ? today.usd / today.budget : 0;
     return {
@@ -144,7 +160,8 @@ export function runHealth(snapshot: Snapshot, prs: PrView[], now: number): strin
   const parts = alerts ? [`!${alerts}`, `▶${running}`] : [`▶${running}`];
   if (stuck) parts.push(`⚠${stuck}`);
   parts.push(`⎇${prs.length}`);
-  if (spend) parts.push(spend.today ? `${cents(spend.today.usd)}/${whole(spend.today.budget)}` : spend.cap ? `${money(spend.total)}/${money(spend.cap)}` : money(spend.total));
+  const today = spend && todayOf(spend, now);
+  if (spend) parts.push(today ? `${today.lowerBound ? '≥' : ''}${cents(today.usd)}/${whole(today.budget)}` : spend.cap ? `${money(spend.total)}/${money(spend.cap)}` : money(spend.total));
   if (isStale(snapshot, now)) parts.push(`${ago(now - snapshot.generatedAt)} old`);
   return fit(parts.join(' '), ROW_WIDTH);
 }

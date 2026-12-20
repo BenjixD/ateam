@@ -157,7 +157,7 @@ export function SidebarContent(props: Props) {
   const rows = createMemo(() => (ok() ? memberRows(ok()!.snapshot, ok()!.team.now) : []));
   const prs = createMemo(() => (ok() ? prViews(ok()!.snapshot, ok()!.team.prs) : { open: [], done: 0 }));
   const needs = createMemo(() => (ok() ? needsYou(ok()!.snapshot, prs().open) : []));
-  const spend = createMemo(() => (ok() ? spendView(ok()!.snapshot) : undefined));
+  const spend = createMemo(() => (ok() ? spendView(ok()!.snapshot, ok()!.team.now) : undefined));
   const needLines = createMemo(() => groupLines(needsGroups(needs()), props.expanded()));
   const goalLines = createMemo(() => (ok() ? goalRows(ok()!.snapshot) : []));
   const noteLines = createMemo(() => (ok() ? groupLines(notesGroups(ok()!.snapshot), props.expanded()) : []));
