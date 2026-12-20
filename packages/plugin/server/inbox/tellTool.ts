@@ -1,5 +1,5 @@
 // tell_user: an agent of an always-on team tells the user something: one inbox entry and one macOS notification. For a run that
-// found nothing new the answer is NO_REPLY and nothing is written. It only writes to the local inbox: it posts nothing outside.
+// found nothing new nothing is called and the turn ends with no text; a call that says NO_REPLY anyway writes nothing. It only writes to the local inbox: it posts nothing outside.
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import type { Identity } from '../team/identity';
@@ -11,11 +11,11 @@ export const TELL_TOOL = 'tell_user';
 export const tellDescription = [
   'Tells the user something they must know or decide, from a team that runs without a terminal: it adds an entry to the user\'s inbox (~/.agent-teams/inbox.jsonl) and shows a macOS notification. It posts nothing anywhere else.',
   `\`title\` is one line (what happened), \`text\` a sentence or two (what the user should do or know), \`url\` the link to open (a PR, a thread), \`kind\` one word (pr, watch, budget, notice; default notice).`,
-  `When a run finds nothing new, do not call this tool: end the turn with ${NO_REPLY}. A call whose title or text is ${NO_REPLY} writes nothing. The same entry still unread is not written twice.`,
+  `When a run finds nothing new, do not call this tool and do not write a final message: end the turn with no text at all. A call whose title or text is ${NO_REPLY} writes nothing. The same entry still unread is not written twice.`,
 ].join('\n');
 
 /** Appended to the result of an always-on orchestrator's call that told the user: the turn's reply is what the user reads in the session. Other callers' receipts are unchanged. */
-export const STATE_IT = `Now end your turn with one line stating this notice; ${NO_REPLY} is only for a turn that did not call ${TELL_TOOL}.`;
+export const STATE_IT = `Now end your turn with one line stating this notice; a turn that told the user something never ends silently.`;
 
 export const tellInput = z.object({
   title: z.string().describe('One line: what happened'),
@@ -47,7 +47,7 @@ export function tellUserTool(identity: Identity, teller: Pick<Teller, 'tell'>, t
       }
       const result = await teller.tell({ team: who.id, name: who.name, kind: input.kind ?? 'notice', title: input.title, text: input.text, url: input.url });
       if (result.written) return { text: `Told the user (inbox entry written${result.notified && result.notified !== 'failed' ? `, notification ${result.notified === 'off' ? 'off' : 'shown'}` : ''}).${endTurn}` };
-      return { text: result.skipped === 'no-reply' ? 'NO_REPLY: nothing written.' : result.skipped === 'duplicate' ? 'The same entry is still unread in the inbox: not written again.' : 'Nothing to tell: the title and text are empty.' };
+      return { text: result.skipped === 'no-reply' ? 'Nothing written: there was nothing new. End the turn with no text at all.' : result.skipped === 'duplicate' ? 'The same entry is still unread in the inbox: not written again.' : 'Nothing to tell: the title and text are empty.' };
     },
   });
 }

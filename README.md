@@ -129,7 +129,7 @@ agent-teams aoo disable <team>
 
 It reads the Paseo agent's status, the watchdog's log, the budget guard's pause, the inbox and the team's tasks; it changes none of them (`server/team/aooState.ts`).
 
-Stale sweeps skip always-on teams (`staleSweepCandidates`), and `agent-teams team end` asks first (`--yes` answers it; the `end_team` tool needs `confirmAlwaysOn`). The inbox is `~/.agent-teams/inbox.jsonl` (see [`docs/inbox.md`](docs/inbox.md)): `aoo attach` prints a team's unread entries, marks them read, and while the terminal is attached writes `attached.json` in the team's folder (removed on quitting), so notices go to the terminal instead of the inbox. An always-on orchestrator's prompt carries its rules: `tell_user` for what needs you, `NO_REPLY` when nothing is new, nothing posted outside without your yes, nothing deleted; it reads them when its session is next opened.
+Stale sweeps skip always-on teams (`staleSweepCandidates`), and `agent-teams team end` asks first (`--yes` answers it; the `end_team` tool needs `confirmAlwaysOn`). The inbox is `~/.agent-teams/inbox.jsonl` (see [`docs/inbox.md`](docs/inbox.md)): `aoo attach` prints a team's unread entries, marks them read, and while the terminal is attached writes `attached.json` in the team's folder (removed on quitting), so notices go to the terminal instead of the inbox. An always-on orchestrator's prompt carries its rules: `tell_user` for what needs you (and a line in its session saying so), no text at all when nothing is new (it never writes `NO_REPLY` or "all quiet" for you to read), nothing posted outside without your yes, nothing deleted; it reads them when its session is next opened.
 
 ### 4. Templates: the built-in ones and your own
 

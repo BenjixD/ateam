@@ -19,6 +19,7 @@ function world(alwaysOn: Record<string, unknown> | null = {}) {
 }
 
 const permission = '[permission] reviewer is waiting for your yes or no: bash `git push origin main`';
+const NOTHING_WRITTEN = 'Nothing written: there was nothing new. End the turn with no text at all.';
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
 
 describe('the attached marker', () => {
@@ -133,12 +134,12 @@ describe('tell_user', () => {
 
   test('an always-on orchestrator\'s call that told the user says in its result to end the turn with a line stating it; the shared description stays neutral', async () => {
     const w = world();
-    expect((await call(w, { title: 'PR 12: a check failed' })).text).toMatch(/^Told the user .*\). Now end your turn with one line stating this notice; NO_REPLY is only for a turn that did not call tell_user\.$/);
+    expect((await call(w, { title: 'PR 12: a check failed' })).text).toMatch(/^Told the user .*\). Now end your turn with one line stating this notice; a turn that told the user something never ends silently\.$/);
     markTerminalAttached(w.folder);
     expect((await call(w, { title: 'PR 13: a check failed' })).text).toMatch(/^Shown to the user in the attached terminal.*written\. Now end your turn with one line stating this notice/);
     clearTerminalAttached(w.folder);
     expect(tellDescription).not.toMatch(/end your turn with one line|never answer NO_REPLY/);
-    expect((await call(w, { title: 'NO_REPLY' })).text).toBe('NO_REPLY: nothing written.');
+    expect((await call(w, { title: 'NO_REPLY' })).text).toBe(NOTHING_WRITTEN);
   });
 
   test('a normal team (no always-on) and the members of an always-on team keep the old receipts: no end-turn instruction', async () => {
@@ -153,9 +154,17 @@ describe('tell_user', () => {
     for (const text of [told.text, member.text]) expect(text).not.toContain(STATE_IT);
   });
 
+  test('nothing the tool says tells an agent to write NO_REPLY: the user reads the session, so a quiet turn ends with no text', async () => {
+    const w = world();
+    expect(tellDescription).toContain('end the turn with no text at all');
+    expect(tellDescription).not.toMatch(/end the turn with NO_REPLY/);
+    expect(STATE_IT).not.toContain('NO_REPLY');
+    for (const text of [(await call(w, { title: 'NO_REPLY' })).text, (await call(w, { title: 'PR 12: a check failed' })).text]) expect(text).not.toMatch(/NO_REPLY/);
+  });
+
   test('NO_REPLY writes nothing', async () => {
     const w = world();
-    expect((await call(w, { title: 'NO_REPLY' })).text).toBe('NO_REPLY: nothing written.');
+    expect((await call(w, { title: 'NO_REPLY' })).text).toBe(NOTHING_WRITTEN);
     expect(w.inbox.list()).toEqual([]);
     expect(w.notifications.calls).toEqual([]);
   });
