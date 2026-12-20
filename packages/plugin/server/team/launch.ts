@@ -21,6 +21,7 @@ import { baseProvider, ensureTeamProviders, toTeamProvider } from './providers';
 import type { PolicyProvider } from './policy';
 import type { RemoteSupport } from './remote';
 import { markCharterMember, recordStartFailure } from '../teams/charter';
+import { modelRefusal, NO_LIST, type AllowedModels } from '../models';
 import { recordMember } from './roster';
 import { approvalSetup, needsStrictSetup } from './setup';
 import type { TeamStore } from './store';
@@ -39,6 +40,13 @@ export function memberProvider(member: CharterMember, orchestratorProvider: stri
   const provider: Provider = member.provider ?? (isProvider(base) ? base : 'opencode');
   const model = member.model ?? DEFAULT_WORKER_MODEL[provider];
   return model ? `${provider}/${model}` : provider;
+}
+
+/** Refuses a new agent on an opencode model that is off the user's allowed-models list; a running member is never stopped for it. */
+function assertAllowed(deps: Pick<LaunchDeps, 'allowedModels'>, provider: string, label: string): void {
+  if (!provider.startsWith('opencode/')) return;
+  const why = modelRefusal(provider.slice('opencode/'.length), (deps.allowedModels ?? (() => NO_LIST))(), label);
+  if (why) throw new Error(`Not launched: ${why}`);
 }
 
 /** `provider/model` for Paseo, which has no "default model" form: a provider with no model of ours gets the one Paseo's list marks as its default, else its first. */
@@ -78,6 +86,8 @@ export interface LaunchDeps {
   /** Connected hosts: without it a member can only run on this machine. */
   remote?: RemoteSupport;
   templatesDir?: () => Promise<string>;
+  /** The user's allowed-models list (G9), read when a member starts. Default: none, so every model is allowed. */
+  allowedModels?: () => AllowedModels;
   now?: () => Date;
   /** Who the caller is (identity.ts). Default: one over `store`. */
   identity?: Identity;
@@ -165,6 +175,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
   if (hostName) return launchRemote(paseo, deps, team, planned, input, hostName, orchestrator?.provider);
   const wanted = memberProvider(planned, orchestrator?.provider);
   const provider = await withModel(paseo, options.defaultModel ? baseProvider(wanted) : wanted);
+  assertAllowed(deps, provider, planned.label);
 
   let worktree: WorktreeInfo | undefined = options.reuseWorktree;
   if (!worktree && (input.branch || (input.worktree ?? planned.worktree))) {
@@ -234,6 +245,7 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
   const api = await remote.hosts.apiFor(paseo, host.serverId);
 
   const provider = await withModel(api, memberProvider(planned, orchestratorProvider));
+  assertAllowed(deps, provider, planned.label);
   const meta: TeamMeta = { teamId: team.id, label: planned.label };
   const config = await remoteConfig(api, host.label, provider, team, meta);
   const roster = (agentId: string): RosterMember => ({

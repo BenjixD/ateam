@@ -9,6 +9,7 @@ import { readWorkspaceWorktree } from '../worktrees';
 import { Identity } from './identity';
 import { recordMember } from './roster';
 import { readTeamMeta, readWorkspaceTeam, teamMetaValue, type TeamMeta } from './meta';
+import type { AllowedModels } from '../models';
 import { buildTeamPrompt } from './prompt';
 import type { TeamStore } from './store';
 import type { PolicyProvider } from './policy';
@@ -26,6 +27,8 @@ export interface TeamPluginDeps {
   /** The tools every team member gets (the task tools). */
   memberTools?: () => AgentToolDefinition[];
   templatesDir: () => Promise<string>;
+  /** The user's allowed-models list (G9), shown to an orchestrator. A list that cannot be read is left out of the prompt (the tools report it). */
+  allowedModels?: () => AllowedModels;
   /** Who an agent is on a team (identity.ts). Default: one over `store`. */
   identity?: Identity;
   /** Retires a member the user archived in Paseo (design 6.4). */
@@ -261,6 +264,7 @@ export class TeamPlugin {
       teamFile: this.deps.store.teamFilePath(team?.id ?? this.deps.store.idOf(meta.teamId)),
       adopted: isOrchestrator && Boolean(team?.orchestrator),
       templatesDir: await this.deps.templatesDir(),
+      ...(isOrchestrator ? { allowedModels: this.listedModels() } : {}),
     });
     const tools = this.toolsFor(isOrchestrator);
     // The autostart watchdog reads this to know an always-on orchestrator has its team tools after a reopen.
@@ -270,6 +274,15 @@ export class TeamPlugin {
       appendSystemPrompt: [...(request.appendSystemPrompt ?? []), prompt],
       tools: [...request.tools.filter(t => !tools.some(own => own.name === t.name)), ...tools],
     };
+  }
+
+  private listedModels(): AllowedModels | undefined {
+    try {
+      return this.deps.allowedModels?.();
+    } catch (error) {
+      this.deps.log?.(`allowed-models list not shown: ${(error as Error).message}`);
+      return undefined;
+    }
   }
 
   private toolsFor(orchestrator: boolean) {

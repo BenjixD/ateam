@@ -142,6 +142,20 @@ agent-teams templates copy feature-team      # copy it to ~/.config/agent-teams/
 agent-teams templates copy feature-team --to ./my-templates --force
 ```
 
+**Allowed models.** You can keep one global list of the models teams may use: `~/.config/agent-teams/models.json` (`$XDG_CONFIG_HOME` honoured), edited by hand or with `agent-teams models`. Ids are the ones `opencode models` prints; each may carry a short use hint, which the orchestrator reads when it picks a model for a worker.
+
+```bash
+agent-teams models list                       # the list (--json: as a file), or "every model is allowed" when there is none
+agent-teams models add anthropic/claude-opus-5-5 --hint "hard work: design, tricky code, adversarial review"
+agent-teams models add anthropic/claude-sonnet-5-5 --hint "general work"
+agent-teams models add anthropic/claude-haiku-5-5 --hint "light work: sweeps, status, ledgers"
+agent-teams models add openrouter/openai/gpt-6.2-sol --hint "second opinion from another vendor"
+agent-teams models remove anthropic/claude-haiku-5-5
+# or edit the file: {"models": [{"id": "anthropic/claude-sonnet-5-5", "hint": "general work"}]}
+```
+
+With a list, `approve_team`, `amend_team`, `launch_member`, `agent-teams aoo install` and `agent-teams team start --spawn` refuse an opencode model that is not on it, and the message names the allowed models. The orchestrator's prompt shows the list and tells it to choose each member's model from it by what the work needs. A member already running on an unlisted model keeps running (`team_state` flags it); only new launches and changes are checked. Without the file, or with an empty list, every model is allowed: nothing changes. A file that cannot be read is an error naming it, never "allow everything". Members on the `claude` or `codex` provider name their model their own way and are not checked.
+
 **Models.** The built-in templates pin no model: a member runs on its provider's default, or on the model the user names. A GPT model is `openrouter/openai/<name>` (for example `openrouter/openai/gpt-6.2-sol`), never a direct `openai/<name>` or `opencode/<name>` one: those run on the user's own OpenAI account, which this project does not use (it ran out of credit once, and the member stayed dead until its back-off ended). The orchestrator's prompt, its agent file and the `team-status` skill say so, and `test/teams/models.test.ts` fails if a template, prompt, skill or the README names a direct `openai/...` model. The one exception is `eval/elicitation`, whose ids are OpenRouter's own (it calls the OpenRouter API, not opencode).
 
 A file in `~/.config/agent-teams/templates` overrides the built-in with the same name, and a file with a new name adds a template. The folder is `$XDG_CONFIG_HOME/agent-teams/templates` when that is set. The plugin's `templatesFolder` setting overrides it (it has no settings screen yet, so pass `--templates <folder>` to the `templates` commands for another folder). The plugin writes an `INDEX.md` there listing both.

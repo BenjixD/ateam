@@ -2,6 +2,7 @@
 // The plugin's hooks do the rest: they move the orchestrator onto the team provider (no Paseo agent tools), record the team. No pane opens: the user asks for one with `agent-teams team pane <team> orchestrator`.
 import type { PaseoApi } from '@getpaseo/client';
 import { ORCHESTRATOR_LABEL } from '../shared';
+import { modelRefusal, type AllowedModels } from '../models';
 import { findTemplate, templatesDir } from '../teams/templates';
 import { teamMetaValue } from './meta';
 import { agentName, orchestratorSummary } from './names';
@@ -32,6 +33,8 @@ export interface StartTeamInput {
   model?: string;
   /** Where `template` is looked up for its `orchestrator-model`. Default: the user's templates folder, then the built-in ones. */
   templatesDir?: string;
+  /** The user's allowed-models list (G9): an opencode orchestrator on a model off it is not started. Absent: any model. */
+  allowedModels?: AllowedModels;
   /** Absent: for opencode `orchestrator`. */
   mode?: string;
   /** Absent: for opencode `medium`. */
@@ -83,6 +86,10 @@ export function orchestratorConfig(input: StartTeamInput) {
 
 export async function startTeam(paseo: PaseoApi, input: StartTeamInput): Promise<StartedTeam> {
   const config = orchestratorConfig(input);
+  if (input.allowedModels && config.provider.startsWith('opencode/')) {
+    const refused = modelRefusal(config.provider.slice('opencode/'.length), input.allowedModels, 'the orchestrator');
+    if (refused) throw new Error(`Not started: ${refused}`);
+  }
   const prompt = input.prompt ?? firstPrompt(input.template, input.task);
 
   const workspace = await paseo.workspaces.create({ source: { kind: 'directory', path: input.directory }, title: input.name });

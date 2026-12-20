@@ -1,6 +1,7 @@
 // The text the plugin adds to a team member's system prompt: its place on the team, the charter's rules and its brief.
 import { charterMemberOf, describeLinks, projectSummary, renderCharter, resolveRoleKind, WORKERS_DONT_ORCHESTRATE } from '../model';
 import type { Team } from '../model';
+import { describeAllowed, type AllowedModels } from '../models';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { dirname } from 'node:path';
 import type { TeamMeta } from './meta';
@@ -25,6 +26,8 @@ export interface PromptInput {
   remoteHost?: string;
   /** The orchestrator is the user's own session, adopted by `team adopt` (team.json has `orchestrator`), not an agent `team start --spawn` made. */
   adopted?: boolean;
+  /** The user's allowed-models list (G9). Empty or absent: every model is allowed, and the orchestrator is told nothing about it. */
+  allowedModels?: AllowedModels;
 }
 
 /**
@@ -104,7 +107,13 @@ export const ADOPTED_RULES = [
   `Notices ("[permission]", task updates, members the user steered) are held until the user's next message or your next task_wait, never while they are typing, and arrive in the result of your task tools: call task_wait with timeoutSeconds 0 at the start of each of the user's turns, and task_wait when you expect an answer. ${APPROVE_TOOL} accepts the user's own explicit request for the team, or a yes they gave after the adoption to your proposal: if their request is not explicit, put the proposal to them in a message of yours, then wait. Your own permission rules apply to you; this team's tools and read-only lookups are allowed without asking. ${END_TOOL} (or \`agent-teams team end\`) returns this session to a plain one, with the team's folder and history kept.`,
 ].join('\n\n');
 
-function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted }: PromptInput): string {
+/** For an orchestrator whose user keeps an allowed-models list: pick each member's model from it, by what the member's work needs. */
+export function modelRules(allowed: AllowedModels | undefined): string | undefined {
+  if (!allowed?.models.length) return undefined;
+  return `The user allows only these models for the team's members (an id as \`opencode models\` prints it); anything else is refused by approve_team, amend_team and launch_member:\n${describeAllowed(allowed).map(line => `- ${line}`).join('\n')}\nWhen you choose or change a member's model, pick from this list by what its work needs: the strongest for hard work (design, tricky code, adversarial review), a general one for ordinary work, the lightest for simple or high-volume work (sweeps, ledgers, status). Follow each model's hint. Do not propose a model that is not listed; if the work needs one, tell the user and let them add it (\`agent-teams models add <id>\`). A member already running on an unlisted model keeps running; do not replace it only for that.`;
+}
+
+function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted, allowedModels }: PromptInput): string {
   const charter = team?.charter;
   const dir = shellQuote(templatesDir);
   return [
@@ -113,6 +122,7 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted }: Pro
     charter
       ? `The user approved the charter "${charter.template}" (in the team file). Keep the team within it. ${AMEND_RULES}`
       : `The team has no approved charter yet. The templates (built-in, plus the user's own in ${templatesDir}) are listed in ${templatesDir}/INDEX.md; read one with \`agent-teams templates show <name> --templates ${dir}\`, and never edit them (adapt a copy: \`agent-teams templates copy <name> --templates ${dir} --to <your drafts folder>\`). If the user's own request already names the team (a template as an instruction, or the roles, how many of each and the models), call ${APPROVE_TOOL} at once: the plugin reads their message and approves it, and then launch and assign without asking. Otherwise propose one to the user in the conversation (name the template, say who is on it and what you would change), end your turn, and call ${APPROVE_TOOL} with the template name after their yes. The plugin refuses when neither happened, and its answer says why.`,
+    ...(modelRules(allowedModels) ? [modelRules(allowedModels)!] : []),
     PROJECT_RULES(projectFileOf(teamFile)),
     GOAL_RULES,
     `Paseo's own agent tools (create_agent, send_agent_prompt, ...) are off for this team. Start a charter member with ${LAUNCH_TOOL} (provider, model and brief come from the charter), then give it work with task_send. Work reaches members only as tasks; each answers with task_update. ${adopted ? 'Their changes do not start a turn in your session: they wait until the user writes to you or you call task_wait. After assigning work, end your turn with one line telling the user you will report what came back when they next write ("check" is enough); do not loop task_wait.' : 'Their changes arrive as prompts, or call task_wait.'} agent_card shows who is who.`,
