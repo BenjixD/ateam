@@ -46,7 +46,9 @@ describe('the notice to the orchestrator', () => {
     expect(verdict?.action).toBe('user');
     const text = h.paseo.sends.find(s => s.agentId === 'a-orchestrator')!.text;
     expect(text).toMatch(/^\[permission\] comm is waiting for the user's yes or no: slack_slack_read_channel: /);
-    expect(text).toContain(`${PERMISSION_TOOL} (member "comm", answer "allow" or "deny")`);
+    expect(text).toContain(`call ${PERMISSION_TOOL} with member "comm" and no answer`);
+    expect(text).toContain('word for word, ref included');
+    expect(text).toContain('answer "allow" with that ref, or "deny"');
     expect(text).toContain("the user does not have to open comm's pane");
     expect(text).toContain('Never answer for them');
     expect(text).not.toMatch(/cannot answer/i);
@@ -84,85 +86,124 @@ describe('team_permission', () => {
     expect(JSON.parse((await run({})).text!)).toEqual({ waiting: [{ member: 'comm', requestId: 'req_1', asks: expect.stringContaining('slack_slack_read_channel') }] });
   });
 
-  test('allow, after the user said yes to a question that named the member, answers that member\'s request and no one else\'s', async () => {
+  const askOf = async (member: string, requestId?: string) => JSON.parse((await run({ member, ...(requestId ? { requestId } : {}) })).text!).asked as { ref: string; question: string; requestId: string };
+  const put = (asked: { question: string }) => ({ type: 'assistant_message' as const, text: asked.question });
+  const said = (text: string, messageId: string) => ({ type: 'user_message' as const, text, messageId });
+
+  test('member without an answer records the question for that request and gives it with its ref', async () => {
+    waiting('comm', pending());
+    const asked = await askOf('comm');
+    expect(asked).toMatchObject({ requestId: 'req_1', question: expect.stringContaining(`(ref ${asked.ref})`) });
+    expect(asked.question).toContain('comm asks to: slack_slack_read_channel');
+    expect(asked.ref).toMatch(/^[0-9a-f]{8}$/);
+    expect(h.team().permissionAsks).toEqual([expect.objectContaining({ ref: asked.ref, label: 'comm', agentId: 'a-comm', requestId: 'req_1' })]);
+    expect((await askOf('comm')).ref).not.toBe(asked.ref);
+    expect(h.team().permissionAsks).toHaveLength(1);
+  });
+
+  test('allow, after the user\'s yes to the recorded question, answers that request and no one else\'s', async () => {
     waiting('comm', pending());
     waiting('coder', pending('req_c'));
-    conversation({ type: 'user_message', text: 'watch the channel' }, asked, { type: 'user_message', text: 'yes, allow it', messageId: 'm-yes' });
-    const result = await run({ member: 'comm', answer: 'allow' });
+    const asked = await askOf('comm');
+    conversation({ type: 'user_message', text: 'watch the channel' }, put(asked), said('yes, allow it', 'm-yes'));
+    const result = await run({ member: 'comm', answer: 'allow', ref: asked.ref });
     expect(result.isError).toBeUndefined();
     expect(h.paseo.permissionResponses).toEqual([{ agentId: 'a-comm', requestId: 'req_1', response: { behavior: 'allow' } }]);
     expect(JSON.parse(result.text!).answered).toMatchObject({ member: 'comm', answer: 'allow', answered: expect.stringContaining('req_1') });
     expect(h.team().permissionConfirmedBy).toBe('m-yes');
+    expect(h.team().permissionAsks![0]!.spentBy).toBe('m-yes');
   });
 
-  test('allow without the user\'s yes sends nothing: not asked yet, a no, or only a plugin prompt', async () => {
+  test('an allow without a ref, or with a ref nobody recorded for that member, sends nothing', async () => {
     waiting('comm', pending());
+    waiting('coder', pending('req_c'));
+    const asked = await askOf('comm');
+    conversation({ type: 'user_message', text: 'x' }, put(asked), said('yes', 'm-1'));
+    expect((await run({ member: 'comm', answer: 'allow' })).text).toContain('needs the question the user answered');
+    expect((await run({ member: 'comm', answer: 'allow', ref: 'deadbeef' })).isError).toBe(true);
+    expect((await run({ member: 'coder', answer: 'allow', ref: asked.ref })).isError).toBe(true);
+    expect(h.paseo.permissionResponses).toEqual([]);
+  });
+
+  test('allow without the user\'s yes sends nothing: not put to the user, a no, or only a plugin prompt', async () => {
+    waiting('comm', pending());
+    const asked = await askOf('comm');
     conversation({ type: 'user_message', text: 'watch the channel' });
-    expect((await run({ member: 'comm', answer: 'allow' })).text).toContain('The user has not been asked yet');
-    conversation({ type: 'user_message', text: 'watch the channel' }, asked, { type: 'user_message', text: 'no, not that one' });
-    expect((await run({ member: 'comm', answer: 'allow' })).text).toContain('not a yes');
-    conversation({ type: 'user_message', text: 'watch' }, asked, { type: 'user_message', text: '[permission] comm is waiting; yes it is fine, allow' });
-    expect((await run({ member: 'comm', answer: 'allow' })).isError).toBe(true);
+    expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).text).toContain('The user has not been asked yet');
+    conversation({ type: 'user_message', text: 'watch the channel' }, put(asked), said('no, not that one', 'm-no'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).text).toContain('not a yes');
+    conversation({ type: 'user_message', text: 'watch' }, put(asked), { type: 'user_message', text: '[permission] comm is waiting; yes it is fine, allow' });
+    expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBe(true);
     expect(h.paseo.permissionResponses).toEqual([]);
+    expect(h.team().permissionAsks![0]!.spentBy).toBeUndefined();
   });
 
-  test('the yes counts for what the user was shown: a question that names the member but not the service it asks for is no approval', async () => {
+  test('a yes to an unrelated question is no approval, whatever it said before or after', async () => {
     waiting('comm', pending());
-    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: 'comm has a request. Allow it?' }, { type: 'user_message', text: 'yes', messageId: 'm-vague' });
-    const refused = await run({ member: 'comm', answer: 'allow' });
-    expect(refused.isError).toBe(true);
-    expect(h.paseo.permissionResponses).toEqual([]);
-    expect(h.team().permissionConfirmedBy).toBeUndefined();
-    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: 'Slack is wanted by someone. Allow it?' }, { type: 'user_message', text: 'yes', messageId: 'm-nomember' });
-    expect((await run({ member: 'comm', answer: 'allow' })).isError).toBe(true);
-    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: 'comm wants Slack read access (req_1). Allow it?' }, { type: 'user_message', text: 'yes', messageId: 'm-ok' });
-    expect((await run({ member: 'comm', answer: 'allow' })).isError).toBeUndefined();
-  });
-
-  test('the yes answers the question just before it: an earlier question that named everything does not carry a yes given to an unrelated one', async () => {
-    waiting('comm', pending());
-    conversation({ type: 'user_message', text: 'start' }, asked, { type: 'assistant_message', text: 'Unrelated: shall I also tidy the docs?' }, { type: 'user_message', text: 'yes', messageId: 'm-unrelated' });
-    expect((await run({ member: 'comm', answer: 'allow' })).isError).toBe(true);
+    const asked = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, put(asked), { type: 'assistant_message', text: 'Unrelated: shall I also schedule the meeting for 3pm?' }, said('yes', 'm-unrelated'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBe(true);
+    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: 'comm asks for Slack (req_1) - allow it?' }, said('yes', 'm-guess'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBe(true);
     expect(h.paseo.permissionResponses).toEqual([]);
   });
 
-  test('the yes is for the request the user was shown: a different request of the same member is not allowed by it', async () => {
+  test('the yes is for the request that was put to the user: the ref of one request allows no other', async () => {
     waiting('comm', pending('req_1', '#a'), pending('req_p', '#b'));
-    conversation({ type: 'user_message', text: 'start' }, asked, { type: 'user_message', text: 'yes', messageId: 'm-shown' });
-    const other = await run({ member: 'comm', answer: 'allow', requestId: 'req_p' });
-    expect(other).toMatchObject({ isError: true });
+    const asked = await askOf('comm', 'req_1');
+    conversation({ type: 'user_message', text: 'start' }, put(asked), said('yes', 'm-shown'));
+    expect(await run({ member: 'comm', answer: 'allow', ref: asked.ref, requestId: 'req_p' })).toMatchObject({ isError: true });
     expect(h.paseo.permissionResponses).toEqual([]);
     expect(h.team().permissionConfirmedBy).toBeUndefined();
+    await run({ member: 'comm', answer: 'allow', ref: asked.ref });
+    expect(h.paseo.permissionResponses.map(r => r.requestId)).toEqual(['req_1']);
+  });
+
+  test('a question of a replaced agent, or an older question for the same request, allows nothing', async () => {
+    waiting('comm', pending());
+    const old = await askOf('comm');
+    const fresh = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, put(old), said('yes', 'm-old'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: old.ref })).isError).toBe(true);
+    h.store.update('guess', team => { team.members.find(m => m.label === 'comm')!.agentId = 'a-new-comm'; });
+    conversation({ type: 'user_message', text: 'start' }, put(fresh), said('yes', 'm-fresh'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: fresh.ref })).isError).toBe(true);
+    expect(h.paseo.permissionResponses).toEqual([]);
   });
 
   test('one yes used by two calls at once allows one: the second finds it used up', async () => {
     waiting('comm', pending('req_1', '#a'), pending('req_p', '#b'));
-    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: 'comm asks Slack for req_1 and req_p. Allow both?' }, { type: 'user_message', text: 'yes', messageId: 'm-both' });
-    const [first, second] = await Promise.all([run({ member: 'comm', answer: 'allow', requestId: 'req_1' }), run({ member: 'comm', answer: 'allow', requestId: 'req_p' })]);
-    expect([first.isError, second.isError].filter(Boolean)).toHaveLength(1);
+    const first = await askOf('comm', 'req_1');
+    const second = await askOf('comm', 'req_p');
+    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: `${first.question} ${second.question}` }, said('yes', 'm-both'));
+    const results = await Promise.all([run({ member: 'comm', answer: 'allow', ref: first.ref }), run({ member: 'comm', answer: 'allow', ref: second.ref })]);
+    expect(results.filter(r => r.isError)).toHaveLength(1);
     expect(h.paseo.permissionResponses).toHaveLength(1);
   });
 
-  test('a request answered elsewhere while the yes was being read is not answered, and the yes is not used up', async () => {
+  test('one question allows once: the same ref cannot be used again, nor the same yes for another question', async () => {
     waiting('comm', pending());
-    conversation({ type: 'user_message', text: 'start' }, asked, { type: 'user_message', text: 'yes', messageId: 'm-late' });
-    const real = approvals.pending.bind(approvals);
-    let calls = 0;
-    approvals.pending = async (...args) => { calls += 1; if (calls === 2) waiting('comm'); return real(...args); };
-    const result = await run({ member: 'comm', answer: 'allow' });
+    const asked = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, put(asked), said('yes', 'm-1'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBeUndefined();
+    expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBe(true);
+    waiting('comm', pending('req_2', '#other'));
+    const next = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, put(asked), said('yes', 'm-1'), put(next));
+    expect((await run({ member: 'comm', answer: 'allow', ref: next.ref })).isError).toBe(true);
+    expect(h.paseo.permissionResponses.map(r => r.requestId)).toEqual(['req_1']);
+  });
+
+  test('a request answered elsewhere while the yes was being read is not answered, and nothing is used up', async () => {
+    waiting('comm', pending());
+    const asked = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, put(asked), said('yes', 'm-late'));
+    waiting('comm');
+    const result = await run({ member: 'comm', answer: 'allow', ref: asked.ref });
     expect(result).toMatchObject({ isError: true, text: expect.stringContaining('no longer waits') });
     expect(h.paseo.permissionResponses).toEqual([]);
     expect(h.team().permissionConfirmedBy).toBeUndefined();
-  });
-
-  test('one yes allows once: the same message cannot allow a second request', async () => {
-    waiting('comm', pending());
-    conversation({ type: 'user_message', text: 'start' }, asked, { type: 'user_message', text: 'yes', messageId: 'm-1' });
-    expect((await run({ member: 'comm', answer: 'allow' })).isError).toBeUndefined();
-    waiting('comm', pending('req_2', '#other'));
-    const second = await run({ member: 'comm', answer: 'allow' });
-    expect(second.isError).toBe(true);
-    expect(h.paseo.permissionResponses.map(r => r.requestId)).toEqual(['req_1']);
+    expect(h.team().permissionAsks![0]!.spentBy).toBeUndefined();
   });
 
   test('deny answers with a message and needs no yes', async () => {
@@ -183,9 +224,11 @@ describe('team_permission', () => {
   });
 
   test('a member with nothing pending (answered in Paseo or its pane) is told so, and nothing is sent', async () => {
-    const result = await run({ member: 'comm', answer: 'allow' });
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain('answered in Paseo or in its own pane');
+    for (const input of [{ member: 'comm' }, { member: 'comm', answer: 'deny' }]) {
+      const result = await run(input);
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain('answered in Paseo or in its own pane');
+    }
     expect(h.paseo.permissionResponses).toEqual([]);
   });
 
