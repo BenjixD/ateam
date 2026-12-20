@@ -3,8 +3,8 @@ import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { PACK_RULES } from '../../server/team/packRules';
-import { PACK_BLOCK_MAX_BYTES } from '../../server/team/pack';
-import { HEADER, PACK, read, rel, walk } from './helpers';
+import { PACK_BLOCK_MAX_BYTES, packBlock, packDir } from '../../server/team/pack';
+import { HEADER, KINDS, PACK, PRECEDENCE, read, rel, walk } from './helpers';
 
 const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
 const BUDGET = { developer: PACK_BLOCK_MAX_BYTES, reviewer: 1000, research: 1200 } as const;
@@ -29,5 +29,42 @@ describe('size gate', () => {
     const big = files.filter(file => file.includes('/playbooks/') && statSync(file).size > PLAYBOOK).map(rel);
     expect(big).toEqual([]);
     expect(files.reduce((sum, file) => sum + statSync(file).size, 0)).toBeLessThanOrEqual(PACK_TOTAL);
+  });
+});
+
+describe('size gate on the expanded block (what is rendered into the prompt, not the template)', () => {
+  const nested = (parts: number[], tail = 'pack') => `/${parts.map(n => 'd'.repeat(n)).join('/')}/${tail}`;
+  const paths: Array<[string, string]> = [
+    ['this checkout', packDir()!],
+    ['a short path', '/p'],
+    ['a 120-character path', `/${'x'.repeat(120)}/pack`],
+    ['two 180-character components (a valid nested install, 366 bytes)', nested([180, 180])],
+    ['the longest a path can be (4096 bytes)', nested([255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 120])],
+    ['multi-byte characters (bytes, not characters)', `/${'é'.repeat(90)}/${'日'.repeat(60)}/pack`],
+  ];
+
+  test.each(paths)('%s: every kind is at most the cap in bytes, and the rules are never cut', (_name, dir) => {
+    for (const kind of KINDS) {
+      const block = packBlock(kind, dir)!;
+      expect(bytes(block), kind).toBeLessThanOrEqual(PACK_BLOCK_MAX_BYTES);
+      expect(block).not.toContain('{pack}');
+      expect(block.startsWith(PRECEDENCE)).toBe(true);
+      for (const line of PACK_RULES[kind].trimEnd().split('\n').filter(line => !line.includes('{pack}'))) expect(block, line).toContain(line);
+    }
+  });
+
+  test('the playbook pointers are kept when they fit, and dropped whole (never half a path) when they do not', () => {
+    const fits = packBlock('developer', '/x/pack')!;
+    expect(fits).toContain('/x/pack/playbooks/principles.md');
+    const long = packBlock('developer', nested([180, 180]))!;
+    expect(long).not.toContain('playbooks');
+    expect(long).not.toContain('ddd');
+    expect(packBlock('research', nested([180, 180]))).not.toContain('forensics');
+  });
+
+  test('the template with the longest realistic path of this checkout leaves room: the real block keeps its pointers', () => {
+    for (const kind of KINDS) expect(bytes(packBlock(kind, packDir())!)).toBeLessThanOrEqual(PACK_BLOCK_MAX_BYTES);
+    expect(packBlock('developer', packDir())).toContain('playbooks/principles.md');
+    expect(packBlock('research', packDir())).toContain('playbooks/runtime-forensics.md');
   });
 });

@@ -22,6 +22,7 @@ export const RULES = [
   { cls: 'test', decision: 'D7', negatable: true, pattern: /\bvitest\b|\bnpm (run )?test\b|\byarn test\b|\bpnpm test\b|\bnohup\b/i },
   { cls: 'test', decision: 'D7', negatable: true, pattern: /verify (each|every) (worker|runner|agent)|re-?run (each|every)|run the (full|whole) (suite|check)/i },
   { cls: 'impl', decision: 'D8', negatable: true, pattern: /stack(ed)? (follow-ups|prs?)\b|\/deslop|no-comments|in your own words|\borigin pr\b|\breply:|name each principle|\/loop|cursor-team-kit|~\/\.cursor|\.cursor\//i },
+  { cls: 'impl', decision: 'D8', negatable: true, pattern: /\bhotfix\w*|\bcdp\b|live code|without reload\w*|inject\w* instrumentation/i },
   { cls: 'mode', decision: 'D9', negatable: true, pattern: /\bhooks?\b|re-?inject|keep going|going to bed|autonomous/i },
 ];
 

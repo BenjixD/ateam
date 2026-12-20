@@ -28,12 +28,18 @@ export const packKindOf = (member: { kind?: RoleKind; label?: string; role?: str
   return kind && Object.hasOwn(PACK_RULES, kind) ? (kind as PackKind) : undefined;
 };
 
+const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
+
 /**
- * The block for a member kind: its rules, with `{pack}` filled in with the folder of the playbooks. A line that points into the playbooks is left
- * out when that folder is not on this machine (`dir` null; always so for a member on another host).
+ * The block for a member kind: its rules, with `{pack}` filled in with the folder of the playbooks. The lines that point into the playbooks are
+ * optional: they are left out when that folder is not on this machine (`dir` null; always so for a member on another host), and also when the
+ * folder's path is so long that the block would pass `PACK_BLOCK_MAX_BYTES` (the cap is on what is rendered, not on the template).
  */
 export function packBlock(kind: PackKind | undefined, dir: string | null = packDir() ?? null): string | undefined {
   if (!kind || !Object.hasOwn(PACK_RULES, kind)) return undefined;
   const lines = PACK_RULES[kind].trimEnd().split('\n');
-  return (dir ? lines.map(line => line.split('{pack}').join(dir)) : lines.filter(line => !line.includes('{pack}'))).join('\n');
+  const withoutPointers = lines.filter(line => !line.includes('{pack}')).join('\n');
+  if (!dir) return withoutPointers;
+  const full = lines.map(line => line.split('{pack}').join(dir)).join('\n');
+  return bytes(full) <= PACK_BLOCK_MAX_BYTES ? full : withoutPointers;
 }

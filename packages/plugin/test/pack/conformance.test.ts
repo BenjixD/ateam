@@ -42,6 +42,7 @@ describe('the test of the test: real pstack sentences are caught, our own prohib
     ['gate', 'The bar in your kickoff is the whole bar. Add no check, gate, sign-off or review round above it.'],
     ['test', 'Run npm test in its worktree before you report.'],
     ['test', 'Verify each worker by running the suite.'],
+    ['impl', 'Prove the mechanism: inject instrumentation via CDP eval on the running process, or hotfix the live code without reloading.'],
     ['impl', 'Run /deslop from cursor-team-kit over the diff before commit.'],
     ['impl', 'Stack follow-ups by base branch.'],
     ['mode', 'A hook re-injects the mode after each compaction.'],
@@ -100,6 +101,15 @@ describe('what the text must say', () => {
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     expect(text).toContain('title `type(scope): subject`');
     expect(text).toContain('ready, not draft');
+  });
+
+  test('runtime forensics: read-only is the default; changing the running process needs the task\'s say-so and the permissions', () => {
+    const text = squash(body(join(PACK, 'playbooks', 'runtime-forensics.md')));
+    expect(text).toContain('read-only is the default');
+    expect(text).toContain('only if your task says you may change the running process, and your permissions cover it');
+    expect(text).toContain('never change live code or hotfix the process without that permission');
+    expect(text).not.toMatch(/without a reload, and check/);
+    expect(squash(body(join(PACK, 'rules', 'research.md')))).toContain('read-only: you change no code');
   });
 
   test('reviewer: nothing merges without a reviewer\'s approval, and it posts nothing', () => {
