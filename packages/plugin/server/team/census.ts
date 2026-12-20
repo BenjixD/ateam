@@ -126,25 +126,12 @@ export function duration(seconds: number): string {
   return minutes >= 120 ? `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}` : `${Math.max(minutes, 1)} min`;
 }
 
-/** Programs a person would name when they run through a runner (`node x.mjs`, `npx vitest`); anything else about a command line is never read out. */
-const KNOWN_TOOLS = /^(vitest|jest|tsc|eslint|esbuild|vite|playwright|mocha|gh|git|npm|pnpm|yarn|pytest|cargo|make)$/;
-const SCRIPT = /^[\w.-]{1,40}\.(mjs|cjs|js|ts)$/;
-const RUNNER = /^(node|bun|npx|pnpm|npm|python3?|sh|zsh|bash)$/;
-
 /**
- * A safe name for a process: its executable's name, or for a runner the known tool or script file it runs. Arguments (tokens, URLs, paths,
- * messages) are never part of it, because the line goes to the log, the orchestrator and the user's inbox.
+ * The name of a process: its executable's basename, from the process table, and nothing else of the command line. Arguments (tokens, URLs,
+ * paths, script names, messages) are never read out, because the line goes to the log, the orchestrator and the user's inbox.
  */
 export function programOf(command: string): string {
-  const words = command.split(/\s+/);
-  const first = basename(words[0] ?? '').replace(/[^\w.+-]/g, '').slice(0, 40) || 'a process';
-  if (!RUNNER.test(first)) return first;
-  for (const word of words.slice(1)) {
-    const name = basename(word);
-    if (KNOWN_TOOLS.test(name)) return name;
-    if (SCRIPT.test(name)) return name.replace(/\.(mjs|cjs|js|ts)$/, '');
-  }
-  return first;
+  return basename(command.split(/\s+/)[0] ?? '').replace(/[^\w.+-]/g, '').slice(0, 40) || 'a process';
 }
 
 /**
@@ -187,7 +174,7 @@ export class HungWatch {
   constructor(private readonly deps: HungDeps) {}
 
   /**
-   * After `afterMs` of one turn the census is taken. When it holds a process, `again()` (the member's state read anew) must still show the
+   * After `afterMs` of one turn the census is taken (the turn is claimed first, so overlapping checks tell it once). When it holds a process, `again()` (the member's state read anew) must still show the
    * same agent in the same running turn; then the line is told, once. With nothing running under the worktree, or `ps` unreadable, the line
    * is only logged: a long model call is not a hung process, and nobody is bothered for it.
    */
@@ -199,23 +186,31 @@ export class HungWatch {
       return 'none';
     }
     const turn = `${who.agentId}|${state.turnStartedAt}`;
+    // The turn is claimed here, before anything is awaited: a second check that overlaps this one (a sweep and a send, a close hook) finds it taken.
     if (this.told.get(id) === turn) return 'quiet';
-    const runningSec = Math.round((now - state.turnStartedAt) / 1000);
-    const found = await (this.deps.census ?? census)(who.worktree, { sinceSec: runningSec + 60, ...(this.deps.run ? { run: this.deps.run } : {}) });
-    const line = hungLine(who.label, runningSec, found);
-    if (!found || !blocker(found)) {
-      this.deps.log?.(`${line} (nothing to tell: no process under its worktree${found ? '' : ', or ps and lsof could not be read'})`);
-      return 'quiet';
-    }
-    const latest = await again();
-    if (latest.agentId !== who.agentId || !latest.running || latest.turnStartedAt !== state.turnStartedAt) {
-      this.told.delete(id);
-      return 'none';
-    }
     this.told.set(id, turn);
-    this.deps.log?.(line);
-    await this.deps.tell({ label: who.label, teamId: who.teamId }, line);
-    return 'told';
+    const release = () => { if (this.told.get(id) === turn) this.told.delete(id); };
+    try {
+      const runningSec = Math.round((now - state.turnStartedAt) / 1000);
+      const found = await (this.deps.census ?? census)(who.worktree, { sinceSec: runningSec + 60, ...(this.deps.run ? { run: this.deps.run } : {}) });
+      const line = hungLine(who.label, runningSec, found);
+      if (!found || !blocker(found)) {
+        this.deps.log?.(`${line} (nothing to tell: no process under its worktree${found ? '' : ', or ps and lsof could not be read'})`);
+        release();
+        return 'quiet';
+      }
+      const latest = await again();
+      if (latest.agentId !== who.agentId || !latest.running || latest.turnStartedAt !== state.turnStartedAt) {
+        release();
+        return 'none';
+      }
+      this.deps.log?.(line);
+      await this.deps.tell({ label: who.label, teamId: who.teamId }, line);
+      return 'told';
+    } catch (error) {
+      release();
+      throw error;
+    }
   }
 
   /** The member is gone (retired, replaced, team ended). */

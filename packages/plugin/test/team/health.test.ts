@@ -366,7 +366,7 @@ describe('a member that runs and runs is flagged after 30 minutes, never touched
     for (let i = 0; i < 3; i++) await sweep();
     expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({ kind: 'notice', title: 'coder may be hung' });
-    expect(told[0].text).toContain('The oldest process under its worktree is vitest (pid 201');
+    expect(told[0].text).toContain('The oldest process under its worktree is node (pid 201');
     expect(told[0].text).toContain('nothing was stopped');
     expect(h.service.drainNotes({ team: h.team(), label: 'orchestrator' } as never).join('\n')).toContain('[team] hung? coder has been in one turn');
     expect(launches).toEqual([]);
@@ -395,6 +395,24 @@ describe('a member that runs and runs is flagged after 30 minutes, never touched
     h.store.save(team);
     await sweep();
     expect(told).toEqual([]);
+  });
+
+  test('two sweeps that overlap (a send or a close hook schedules another while one runs) tell the user once', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let reads = 0;
+    setup({ censusRun: async file => { if (file === 'ps') { reads++; await gate; } return run(file); }, teller: { tell: async entry => { told.push(entry as never); return undefined as never; } } });
+    await start();
+    const first = timers.filter(t => !t.canceled).pop()!;
+    first.fn();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    health.watch(h.paseo.api, 'guess', 1);
+    timers.filter(t => !t.canceled).pop()!.fn();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    release();
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect(reads).toBe(1);
+    expect(told).toHaveLength(1);
   });
 
   test('a member with nothing under its worktree is not told: a long model call is not a hung process', async () => {
@@ -435,6 +453,16 @@ describe('a member that runs and runs is flagged after 30 minutes, never touched
     const everything = [JSON.stringify(told), notes(), h.service.drainNotes({ team: h.team(), label: 'orchestrator' } as never).join('\n'), logs.join('\n')].join('\n');
     expect(everything).toContain('curl (pid 200');
     expect(everything).not.toMatch(/SECRET9|Bearer|example\.com|private\.txt/);
+  });
+
+  test('a script-like argument does not become the process name in any notice', async () => {
+    ps = line(200, 1, '2:09:58', 'node --require SECRET9.js /Users/me/key-SECRET9.mjs');
+    setup({ censusRun: run, teller: { tell: async entry => { told.push(entry as never); return undefined as never; } } });
+    await start();
+    await sweep();
+    expect(told).toHaveLength(1);
+    expect(JSON.stringify(told)).toContain('node (pid 200');
+    expect(JSON.stringify(told)).not.toMatch(/SECRET9|Users|\.mjs/);
   });
 });
 

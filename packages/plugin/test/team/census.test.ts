@@ -72,14 +72,15 @@ describe('the line', () => {
     expect(line).toContain('nothing was stopped');
   });
 
-  test('a program is named by its tool or script, and never by its arguments', () => {
-    expect(programOf('node /wt/node_modules/.bin/vitest.mjs run test/a.test.ts')).toBe('vitest');
-    expect(programOf('npx vitest run --token=SECRET9')).toBe('vitest');
+  test('a process is named by its executable\'s basename and nothing else of its command line: not a script, a tool name or any argument', () => {
+    expect(programOf('node /wt/node_modules/.bin/vitest.mjs run test/a.test.ts')).toBe('node');
     expect(programOf('/usr/bin/curl -H Authorization:Bearer-SECRET9 https://x.example/?key=SECRET9')).toBe('curl');
+    expect(programOf('node SECRET9.js')).toBe('node');
+    expect(programOf('node --require SECRET9.mjs tool.mjs')).toBe('node');
+    expect(programOf('npx vitest run --token=SECRET9.ts')).toBe('npx');
     expect(programOf('python3 -c SECRET9')).toBe('python3');
-    expect(programOf('node --require SECRET9 tool.mjs')).toBe('tool');
-    expect(programOf('node SECRET9')).toBe('node');
     expect(programOf('gh pr checks 12 --watch')).toBe('gh');
+    expect(programOf('')).toBe('a process');
   });
 
   test('no argument of a command reaches the line: not a token, a URL or a path', () => {
@@ -87,6 +88,9 @@ describe('the line', () => {
     const line = hungLine('c', 4000, secrets);
     expect(line).toContain('curl (pid 9');
     expect(line).not.toMatch(/SECRET9|Bearer|example\.com|private\.txt|Users/);
+    const script = hungLine('c', 4000, { processes: [{ pid: 8, ppid: 1, ageSec: 3000, cpuPercent: 0, cpuSec: 1, command: 'node --require SECRET9.js /Users/me/key-SECRET9.mjs SECRET9.ts' }] });
+    expect(script).toContain('node (pid 8');
+    expect(script).not.toMatch(/SECRET9|Users|\.mjs|\.js\b/);
   });
 
   test('no census, or nothing under the worktree: the line is only the head', () => {
@@ -137,6 +141,44 @@ describe('when it is told', () => {
     }
     expect(told).toHaveLength(1);
     expect(reads).toBe(1);
+  });
+
+  test('two checks of one turn that overlap tell it once: the turn is claimed before anything is awaited', async () => {
+    reset();
+    clock = START + 40 * MIN;
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const w = watch({ census: async () => { await gate; return { processes: [{ pid: 4, ppid: 1, ageSec: 60, cpuPercent: 0, cpuSec: 0, command: 'vitest' }] }; } });
+    const results = [w.check(who, running(), same()), w.check(who, running(), same()), w.check(who, running(), same())];
+    release();
+    expect((await Promise.all(results)).sort()).toEqual(['quiet', 'quiet', 'told']);
+    expect(told).toHaveLength(1);
+  });
+
+  test('overlap during the revalidation too, and an older check that gives up does not clear a newer turn\'s claim', async () => {
+    reset();
+    clock = START + 40 * MIN;
+    let open: () => void = () => {};
+    const slow = new Promise<{ agentId: string; running: boolean; turnStartedAt: number }>(resolve => { open = () => resolve(running(clock - MIN)); });
+    const w = watch();
+    const old = w.check(who, running(), () => slow);
+    expect(await w.check(who, running(), same())).toBe('quiet');
+    const next = clock - 35 * MIN;
+    expect(await w.check(who, running(next), same(next))).toBe('told');
+    open();
+    expect(await old).toBe('none');
+    expect(await w.check(who, running(next), same(next))).toBe('quiet');
+    expect(told).toHaveLength(1);
+  });
+
+  test('a census that throws does not keep the turn: the next sweep tries again', async () => {
+    reset();
+    clock = START + 40 * MIN;
+    let fail = true;
+    const w = watch({ census: async () => { if (fail) throw new Error('boom'); return { processes: [{ pid: 4, ppid: 1, ageSec: 60, cpuPercent: 0, cpuSec: 0, command: 'vitest' }] }; } });
+    await expect(w.check(who, running(), same())).rejects.toThrow('boom');
+    fail = false;
+    expect(await w.check(who, running(), same())).toBe('told');
   });
 
   test('a stale alert is not sent: the agent moved to a fresh turn, stopped running, or was replaced while the census was read', async () => {
