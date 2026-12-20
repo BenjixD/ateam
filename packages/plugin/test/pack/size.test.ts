@@ -62,9 +62,12 @@ describe('size gate on the expanded block (what is rendered into the prompt, not
     expect(packBlock('research', nested([180, 180]))).not.toContain('forensics');
   });
 
-  test('the template with the longest realistic path of this checkout leaves room: the real block keeps its pointers', () => {
+  test('the real block of this checkout is within the cap whatever its path is (pointers are kept only when they fit)', () => {
     for (const kind of KINDS) expect(bytes(packBlock(kind, packDir())!)).toBeLessThanOrEqual(PACK_BLOCK_MAX_BYTES);
-    expect(packBlock('developer', packDir())).toContain('playbooks/principles.md');
-    expect(packBlock('research', packDir())).toContain('playbooks/runtime-forensics.md');
+  });
+
+  test('a short, controlled path keeps the pointers (not dependent on where this checkout lives)', () => {
+    expect(packBlock('developer', '/opt/at/pack')).toContain('/opt/at/pack/playbooks/principles.md');
+    expect(packBlock('research', '/opt/at/pack')).toContain('/opt/at/pack/playbooks/runtime-forensics.md');
   });
 });

@@ -16,4 +16,4 @@ export async function openPaneViaDaemon(project: string, label: string, url: str
 
 /** The line `agent-teams team pane` prints. */
 export const describePane = (label: string, shown: ShownPane): string =>
-  `${label}: ${shown.opened ? 'pane opened' : 'pane brought to the front'}${shown.readOnly ? ' (its agent is closed: the last session is shown read only, nothing was restarted)' : ''} (${shown.paneId}).\n`;
+  `${label}: ${shown.opened ? 'pane opened' : 'pane brought to the front'}${shown.note ? ` (${shown.note})` : shown.readOnly ? ' (its agent is closed: the last session is shown read only, nothing was restarted)' : ''} (${shown.paneId}).\n`;

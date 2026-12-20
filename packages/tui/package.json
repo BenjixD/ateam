@@ -7,7 +7,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build": "npm run typecheck && node scripts/build.mjs",
+    "build": "npm run typecheck && node scripts/build.mjs && node scripts/install.mjs --if-installed",
     "install:plugin": "node scripts/install.mjs"
   },
   "devDependencies": {

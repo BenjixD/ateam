@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_ITERM_CLI, focusPane, openMemberPane, openPr, type Exec } from '../src/actions';
+import { DEFAULT_ITERM_CLI, focusPane, openMemberPane, openPr, paneFailure, paneToast, plainReason, type Exec } from '../src/actions';
 
 const recorder = (fail?: (file: string, args: string[]) => Error | undefined) => {
   const calls: [string, string[]][] = [];
@@ -106,5 +106,56 @@ describe('a click on a member row (openMemberPane)', () => {
     const { run, calls } = recorder(() => new Error('iTerm is not running'));
     await expect(openMemberPane('t1', 'coder', 'AB-12', opts(run))).rejects.toThrow();
     expect(calls.every(([file]) => file !== 'agent-teams')).toBe(true);
+  });
+});
+
+describe('what the user sees after a click on a member', () => {
+  const NOTE = 'reviewer runs on mac-mini: this pane is a read-only snapshot of its last turns; follow it live in Paseo on mac-mini.';
+  const plugin = (reply: string) => ({ run: (async () => reply) as Exec });
+
+  it('a member on another host: the plugin opens a snapshot pane and its note is what the user is told', async () => {
+    const shown = await openMemberPane('t1', 'reviewer', undefined, plugin(`{"paneId":"P","opened":true,"readOnly":true,"note":${JSON.stringify(NOTE)}}\n`));
+    expect(shown).toEqual({ opened: true, readOnly: true, note: NOTE });
+    expect(paneToast('reviewer', shown)).toBe(NOTE);
+  });
+
+  it('a closed member is told so; a live pane says nothing', () => {
+    expect(paneToast('coder', { opened: true, readOnly: true })).toBe('coder is closed: showing its last session, read only');
+    expect(paneToast('coder', { opened: true, readOnly: false })).toBeUndefined();
+    expect(paneToast('coder', { opened: false, readOnly: false })).toBeUndefined();
+  });
+
+  it("when nothing can be opened, the user reads the plugin's one-line reason, never \"has no pane\"", async () => {
+    const reason = 'reviewer runs on mac-mini, which did not answer (timed out): follow it in Paseo on mac-mini.';
+    const failing = await openMemberPane('t1', 'reviewer', undefined, { run: async () => { throw new Error(reason); } }).catch(error => error);
+    const message = paneFailure('reviewer', failing);
+    expect(message).toBe(`Could not open reviewer's pane: ${reason}`);
+    expect(message).not.toMatch(/has no pane/i);
+    expect(message).not.toContain('\n');
+  });
+});
+
+describe('a failure never reaches the user raw', () => {
+  it('strips the daemon RPC wrapper', () => {
+    const raw = 'agent-teams: Request failed: communicator is a claude member: only opencode sessions have a pane. requestType=plugin.rpc.invoke.request code=handler_error';
+    expect(plainReason(raw)).toBe('communicator is a claude member: only opencode sessions have a pane');
+    expect(paneFailure('communicator', new Error(raw))).toBe("Could not open communicator's pane: communicator is a claude member: only opencode sessions have a pane.");
+  });
+
+  it("takes the last line of a shell failure and drops the echoed command", () => {
+    const raw = 'Command failed: agent-teams team pane t1 coder --json\nagent-teams: Request failed: coder runs on mac-mini, which did not answer (timed out): follow it in Paseo on mac-mini. requestType=plugin.rpc.invoke.request code=handler_error\n';
+    expect(paneFailure('coder', new Error(raw))).toBe("Could not open coder's pane: coder runs on mac-mini, which did not answer (timed out): follow it in Paseo on mac-mini.");
+  });
+
+  it('says what to do when the CLI is missing or gave no reason', () => {
+    expect(paneFailure('coder', new Error('spawn agent-teams ENOENT'))).toMatch(/the `agent-teams` command was not found: install it/);
+    expect(paneFailure('coder', new Error('Command failed: agent-teams team pane t1 coder --json\n'))).toMatch(/run `agent-teams team pane <team> <member>` in a terminal/);
+    expect(paneFailure('coder', 'plain string')).toBe("Could not open coder's pane: plain string.");
+  });
+
+  it('never shows requestType, code= or "Request failed" for any of them', () => {
+    for (const raw of ['agent-teams: Request failed: x. requestType=plugin.rpc.invoke.request code=handler_error', 'Request failed: y code=timeout', 'Command failed: z\nrequestType=a code=b']) {
+      expect(paneFailure('m', new Error(raw))).not.toMatch(/requestType|code=|Request failed|Command failed/);
+    }
   });
 });
