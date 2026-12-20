@@ -2,11 +2,12 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, describe, expect, test } from 'vitest';
 import { DEFAULT_RATES, priceTokens, ratesFromFile, rateFor } from '../../server/metrics/pricing';
 
-const home = mkdtempSync(join(tmpdir(), 'rates-'));
+const home = mkdtempSync(join(tmpdir(), 'agent-teams-measure-'));
 afterEach(() => rmSync(join(home, 'rates.json'), { force: true }));
+afterAll(() => rmSync(home, { recursive: true, force: true }));
 
 describe('built-in rates', () => {
   test('OpenRouter list prices for gpt-5.6-sol and gpt-6.2-sol (dollars per million tokens)', () => {
