@@ -63,10 +63,10 @@ export class NotIdleError extends Error {
 
 /**
  * Asks opencode to compact a session; resolves with the id of the compaction message. Throws with a reason that holds no secret.
- * `guard` is asked once more, synchronously, just before the request goes out (after the server's address is found): false sends nothing
+ * `guard` is asked once more, as late as possible (after the server's address is found; the request goes out right after it answers) (after the server's address is found): false sends nothing
  * and throws `NotIdleError`.
  */
-export type Compact = (sessionId: string, guard?: () => boolean) => Promise<{ id: string }>;
+export type Compact = (sessionId: string, guard?: () => boolean | Promise<boolean>) => Promise<{ id: string }>;
 
 export interface CompactDeps {
   env?: NodeJS.ProcessEnv;
@@ -98,7 +98,7 @@ export function opencodeCompact(deps: CompactDeps = {}): Compact {
     let password: string | undefined;
     try { password = (JSON.parse(serviceFile()) as { password?: unknown }).password as string | undefined; } catch { /* no password: the server may not need one */ }
     const headers: Record<string, string> = { 'content-type': 'application/json', ...(typeof password === 'string' && password ? { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` } : {}) };
-    if (guard && !guard()) throw new NotIdleError();
+    if (guard && !(await guard())) throw new NotIdleError();
     const response = await doFetch(`${url}/api/session/${sessionId}/compact`, { method: 'POST', headers, body: JSON.stringify({ delivery: 'queue' }), signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) throw new Error(`opencode answered ${response.status} to the compact request`);
     const body = (await response.json()) as { data?: { id?: unknown } };

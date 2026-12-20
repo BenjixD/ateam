@@ -19,6 +19,7 @@ let retirer: Retirer;
 let watcher: RemoteWatcher;
 let hosts: RemoteHosts;
 let logs: string[];
+let turnEvents: string[];
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 /** The watcher handles events in a chain of promises: let it run. */
@@ -38,6 +39,7 @@ function setup(options: Options = {}): void {
     member('local', { role: 'codes here', state: 'planned' }),
   ];
   hosts = new RemoteHosts();
+  turnEvents = [];
   const deliver: Deliver = async (paseo, target, text, source) => queueDelivery(await hosts.apiFor(paseo, target.serverId), target, text, source);
   h = harness([], members, { service: { deliver, onCompleted: ({ team, label, message }) => retirer.noteCompleted(team, label, message) } });
   b = fakePaseo('srv_b');
@@ -45,7 +47,7 @@ function setup(options: Options = {}): void {
   h.paseo.workspaces.set('wks_1', { id: 'wks_1', name: 'Guess', directory: '/repo', metadata: {} });
   h.store.update('guess', team => { team.charter!.retire = options.retire ?? 'auto'; });
   const permissions = new PermissionPolicy({ store: h.store, log: m => logs.push(m) });
-  watcher = new RemoteWatcher({ store: h.store, tasks: h.service, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log: m => logs.push(m) });
+  watcher = new RemoteWatcher({ store: h.store, tasks: h.service, hosts, permissions, turns: { began: agent => turnEvents.push(`began ${agent.id}`), ended: agent => turnEvents.push(`ended ${agent.id}`) }, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log: m => logs.push(m) });
   const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };
   retirer = new Retirer({ store: h.store, tasks: h.service, windows: { close: async () => { throw new Error('a remote member has no pane'); }, open: async () => { throw new Error('a remote member has no pane'); } } as never, remote, now: () => new Date('2026-12-14T10:00:00Z') });
   launchDeps = { store: h.store, tasks: h.service, remote, templatesDir: async () => '/templates', recordedWithinMs: 20, sleep: async () => {} };
@@ -267,6 +269,21 @@ describe('a task for a member on another host', () => {
     const second = await sendTask('r-open', 'second');
     await turn(agentId, ['stopped'], { type: 'turn_canceled' });
     expect(tasksTo('r-open').find(t => t.id === second)?.status.state).toBe('TASK_STATE_WORKING');
+  });
+
+  test('a turn on the host is reported as begun when it starts (also one that starts with no task or is joined midway) and as ended when it ends, once each', async () => {
+    setup({ retire: 'keep' });
+    const { agentId } = await launch({ member: 'r-open' });
+    b.emit(agentId, { type: 'turn_started' });
+    b.emit(agentId, { type: 'timeline', item: { type: 'assistant_message', text: 'a' } });
+    await settle();
+    expect(turnEvents).toEqual([`began ${agentId}`]);
+    b.emit(agentId, { type: 'turn_completed' });
+    await settle();
+    expect(turnEvents).toEqual([`began ${agentId}`, `ended ${agentId}`]);
+    b.emit(agentId, { type: 'timeline', item: { type: 'assistant_message', text: 'a turn we joined after its start' } });
+    await settle();
+    expect(turnEvents).toEqual([`began ${agentId}`, `ended ${agentId}`, `began ${agentId}`]);
   });
 
   test('a task that arrives during a turn waits for the next one', async () => {

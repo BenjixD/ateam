@@ -13,7 +13,8 @@
 //   * only when the whole team is idle: no task of the team is `submitted` or `working` (for anyone), and no other member's agent is running
 //     or waits for a permission. This is read fresh after the slow reads and once more, synchronously, just before the request goes out;
 //   * a turn that begins anywhere on the team while the checks run, or after them and before the request goes out, stops it too: the plugin counts
-//     the turns that begin (`turnBegan`), and a member whose status cannot be read is taken as busy (only an agent Paseo no longer has is gone);
+//     the turns that begin (`turnBegan`, also those of members on other hosts, which the watcher reports), the statuses are asked again at the
+//     last moment, and a member whose status cannot be read is taken as busy (only an agent Paseo no longer has is gone);
 //   * never mid-turn: the compaction is queued (opencode's `delivery: queue` waits for the session to finish what it is doing; it does not know
 //     about the team, which is why the checks above are ours) and is not asked for while an earlier one of the session is running or after a
 //     compaction that is newer than the last model call. What cannot be closed: a task sent in the few milliseconds after the request is
@@ -65,14 +66,19 @@ export class IdleCompactor {
 
   constructor(private readonly deps: CompactorDeps) {}
 
-  /** `agent.turn.before`: somebody on the team starts a turn. Synchronous; the compaction in the making sees it (and so does a request about to go out). */
-  turnBegan(agent: PluginHookAgent): void {
+  /** `agent.turn.before`, or the start of a turn the watcher sees on another host: somebody on the team starts a turn. Synchronous; the compaction in the making sees it (and so does a request about to go out). */
+  turnBegan(agent: Pick<PluginHookAgent, 'id' | 'metadata'>): void {
     try {
       const found = this.deps.identity.lookup(agent);
       if (!found) return;
       this.began.set(found.team.id, (this.began.get(found.team.id) ?? 0) + 1);
       this.running.set(agent.id, (this.deps.now ?? Date.now)());
     } catch { /* a hook that only counts never breaks the turn */ }
+  }
+
+  /** A turn of an agent the plugin follows on another host ended (the hook runs only for this daemon's agents). */
+  turnEnded(agent: Pick<PluginHookAgent, 'id'>): void {
+    this.running.delete(agent.id);
   }
 
   /** `agent.turn.after`, after the turn is recorded. Resolves when the compaction (if any) is done and recorded. */
@@ -101,7 +107,9 @@ export class IdleCompactor {
       // The reads above took time: look at the team again, and once more (without waiting) as the request is about to go out.
       if ((await this.busy(paseo, teamId, agent.id)) !== undefined) return 'skipped';
       started = (this.deps.now ?? Date.now)();
-      const idle = () => this.busySync(teamId) === undefined && (this.began.get(teamId) ?? 0) === seen && ![...this.running.keys()].some(running => running !== agent.id && this.runningNow(running));
+      // The last look: the other agents' statuses are asked again (they include a member on another host, whose turn the plugin only hears of
+      // through its watch), then the records and the counted turn starts are read synchronously, and the request goes out right after.
+      const idle = async () => (await this.busy(paseo, teamId, agent.id)) === undefined && this.quiet(teamId, seen, agent.id);
       id = (await this.deps.compact(session, idle)).id;
       this.deps.requested?.(agent, id);
       log(`compaction: ${found.label} ended a turn with ${before.promptTokens} tokens of context (limit ${at}): compacting session ${session}`);
@@ -130,6 +138,11 @@ export class IdleCompactor {
     if (!compactionOf(team).enabled) return 'the definition opted out';
     const open = this.deps.openTasks(teamId).find(task => IN_PROGRESS.has(task.status.state));
     return open ? 'a task of the team is in progress' : undefined;
+  }
+
+  /** Nothing the plugin itself knows says the team is busy: records, no turn begun since `seen`, no other turn that has not ended. */
+  private quiet(teamId: string, seen: number, selfId: string): boolean {
+    return this.busySync(teamId) === undefined && (this.began.get(teamId) ?? 0) === seen && ![...this.running.keys()].some(running => running !== selfId && this.runningNow(running));
   }
 
   /** Whether the plugin saw this agent's turn begin, and not end, within `STALE_MS`. */

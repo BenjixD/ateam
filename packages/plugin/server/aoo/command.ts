@@ -5,7 +5,7 @@ import type { Team } from '../model/types';
 import { teamsDir } from '../shared';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describeSpend, localDay, spendOf } from '../metrics/spend';
+import { describeCompactions, describeSpend, localDay, spendOf } from '../metrics/spend';
 import { budgetCountsOf, compactionOf, dailyBudgetOf, isAlwaysOn, isPaused, listAlwaysOnTeams, markAlwaysOn, pauseAlwaysOn, resumeAlwaysOn, shellArg, unmarkAlwaysOn } from '../team/alwaysOn';
 import { TeamStore } from '../team/store';
 import { clearTerminalAttached, Inbox, markTerminalAttached, type InboxEntry } from '../inbox';
@@ -217,7 +217,8 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
       `  to do: ${info.todo}`,
       `  daily budget: $${info.dailyBudget} for ${info.budgetCounts === 'all' ? 'every turn' : 'autonomous turns (schedule, event, restart); what you ask for is not counted'}; always-on since ${day(info.since)}`,
       `  compaction: ${info.compaction.enabled ? `at idle, above ${info.compaction.at} tokens of context` : 'off (the definition opts out)'}`,
-      `  today: ${describeSpend(info.today)}`,
+      `  today: ${describeSpend(info.today, { compactionsApart: true })}`,
+      ...(describeCompactions(info.today) ? [`  compactions today: ${describeCompactions(info.today)}`] : []),
       ...(info.pausedAt ? [`  paused since ${day(info.pausedAt)}${info.pausedBy ? ` by ${info.pausedBy}` : ''}${info.pauseReason ? `: ${info.pauseReason}` : ''}`] : []),
       `  session: ${info.sessionId ?? 'none'}${info.agentId ? ` (agent ${info.agentId})` : ''}`,
       `  inbox: ${unread.length ? `${unread.length} unread` : 'nothing unread'}`,

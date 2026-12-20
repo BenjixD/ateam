@@ -40,7 +40,7 @@ import { charterMemberOf } from '../model';
 import type { TaskOrigin } from '../protocol';
 import { DEFAULT_RATES, lacksCost, priceTokens, type RatesSource, rateFor } from './pricing';
 import { isAutonomous, type Trigger } from './spend';
-import { addTokens, type CompactionUsage, type TokenSource, type Tokens, tokensSince } from './tokens';
+import { addTokens, type CompactionUsage, noTokens, sumTokens, type TokenSource, type Tokens, tokensSince } from './tokens';
 import { classifyTurn, type TurnPrompt } from './trigger';
 
 export interface Usage {
@@ -100,6 +100,8 @@ interface TurnRecord {
   tasks: string[];
   /** What started the turn (see spend.ts). Absent: a line from before turns were tagged. */
   trigger?: Trigger;
+  /** On a `compaction` turn: a line that adds what the compaction used after an earlier line was written (it timed out, or its usage was unread then). */
+  topUp?: boolean;
   /** On a `compaction` turn: how the compaction ended. A failed one is recorded too (the model may have been called). */
   compaction?: 'completed' | 'failed' | 'timeout';
   /** For a `task` turn: who the chain of tasks behind it is for. Absent: not known (counted as asked). */
@@ -141,6 +143,8 @@ interface Folded {
   tasks: Map<string, TaskUsage>;
   /** Per agent id: the last totals read, and of which session. */
   last: Map<string, { session: string; totals: Tokens }>;
+  /** Per `<agent id>:<compaction id>`: how its first line said it ended, whether its usage was unread then, what the lines of it hold so far and how many there are. */
+  compactions: Map<string, { status: string | undefined; unread: boolean; paid: Tokens; lines: number }>;
 }
 
 export interface MetricsDeps {
@@ -194,7 +198,7 @@ function addTurn(into: Usage, turn: TurnRecord, weight: number, shared: boolean)
 }
 
 function fold(text: string): Folded {
-  const folded: Folded = { keys: new Set(), agents: new Map(), tasks: new Map(), last: new Map() };
+  const folded: Folded = { keys: new Set(), agents: new Map(), tasks: new Map(), last: new Map(), compactions: new Map() };
   for (const line of text.split('\n')) {
     let record: Record_;
     try { record = JSON.parse(line) as Record_; } catch { continue; }
@@ -209,6 +213,15 @@ function fold(text: string): Folded {
       folded.agents.set(record.label, mine);
     } else if (record?.k === 'turn' && typeof record.key === 'string' && Array.isArray(record.tasks) && !folded.keys.has(record.key)) {
       folded.keys.add(record.key);
+      if (record.trigger === 'compaction') {
+        const id = /^(.+):compaction:(msg_[A-Za-z0-9]+)(?::\+\d+)?$/.exec(record.key);
+        if (id) {
+          const mine = folded.compactions.get(`${id[1]}:${id[2]}`) ?? { status: record.compaction, unread: record.gap !== undefined, paid: noTokens(), lines: 0 };
+          if (record.tokens) mine.paid = addTokens(mine.paid, record.tokens);
+          mine.lines++;
+          folded.compactions.set(`${id[1]}:${id[2]}`, mine);
+        }
+      }
       // A compaction is measured by its own usage, not by the totals: it leaves the agent's baseline where it is.
       if (record.trigger === 'compaction') { /* baseline untouched */ }
       else if (record.totals && record.session) folded.last.set(record.agent, { session: record.session, totals: record.totals });
@@ -330,9 +343,27 @@ export class Metrics {
   /** The ids of the compactions the plugin asked for on the agent's session: this process's requests and the ones in the journal. */
   private compactionsOf(teamId: string, agentId: string): string[] {
     const ids = new Set(this.asked.get(agentId) ?? []);
-    const prefix = `${agentId}:compaction:`;
-    for (const key of this.folded(teamId).keys) if (key.startsWith(prefix)) ids.add(key.slice(prefix.length));
+    const prefix = `${agentId}:`;
+    for (const key of this.folded(teamId).compactions.keys()) if (key.startsWith(prefix)) ids.add(key.slice(prefix.length));
     return [...ids];
+  }
+
+  /**
+   * A compaction that ended without its whole usage on record (it timed out, or its usage could not be read then) goes on using the model
+   * until it stops, and every turn is measured without what its message holds now. So whatever it holds beyond what its lines hold is added as
+   * a line of its own (`topUp`), each increment once: the budget and the compaction figure see all of it, whenever it arrived.
+   */
+  private topUp(teamId: string, agent: PluginHookAgent, session: string, used: Record<string, Tokens>, model: string | undefined): void {
+    for (const [id, usage] of Object.entries(used)) {
+      const mine = this.folded(teamId).compactions.get(`${agent.id}:${id}`);
+      if (!mine || (mine.status === 'completed' && !mine.unread)) continue;
+      const more = tokensSince(usage, mine.paid);
+      if (tokenTotal(more) === 0 && !(more.cost > 0)) continue;
+      const label = this.deps.identity.lookup(agent)?.label ?? agent.id;
+      const record: TurnRecord = { k: 'turn', key: `${agent.id}:compaction:${id}:+${mine.lines}`, label, agent: agent.id, provider: agent.provider, at: new Date(this.now()).toISOString(), tasks: [], toolCalls: 0, trigger: 'compaction', topUp: true, session, tokens: more, ...(mine.status ? { compaction: mine.status as never } : {}) };
+      this.price(record, model ?? this.modelOf(teamId, label));
+      this.append(teamId, record);
+    }
   }
 
   /**
@@ -350,7 +381,7 @@ export class Metrics {
         const key = `${agent.id}:compaction:${compaction.id}`;
         if (this.folded(teamId).keys.has(key)) return;
         const reading = await this.read(paseo, agent, teamId);
-        const own = reading.session && this.deps.compactionUsage ? await this.deps.compactionUsage(reading.session, [compaction.id]) : undefined;
+        const own = reading.session && this.deps.compactionUsage ? (await this.deps.compactionUsage(reading.session, [compaction.id]))?.[compaction.id] : undefined;
         const record: TurnRecord = { k: 'turn', key, label, agent: agent.id, provider: agent.provider, at: new Date(this.now()).toISOString(), tasks: [], toolCalls: 0, trigger: 'compaction', ...(compaction.status ? { compaction: compaction.status } : {}), ...(compaction.activeMs !== undefined ? { activeMs: compaction.activeMs } : {}) };
         if (reading.session) record.session = reading.session;
         if (own) record.tokens = own;
@@ -451,7 +482,8 @@ export class Metrics {
       if (ids.length > 0 && this.deps.compactionUsage) {
         const used = await this.deps.compactionUsage(session, ids);
         if (!used) return { session, gap: 'unread' };
-        totals = tokensSince(all, used);
+        totals = tokensSince(all, sumTokens(used));
+        this.topUp(teamId, agent, session, used, model);
       }
       return { session, totals, ...(model ? { model } : {}) };
     } catch {

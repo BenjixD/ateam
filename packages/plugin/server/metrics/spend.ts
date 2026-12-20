@@ -70,6 +70,7 @@ interface Line {
   estCost?: unknown;
   tokens?: Record<string, unknown>;
   compaction?: string;
+  topUp?: boolean;
 }
 
 const TOKEN_KINDS = ['input', 'output', 'reasoning', 'cacheRead', 'cacheWrite'] as const;
@@ -105,8 +106,11 @@ export function spendOf(metricsText: string, window: SpendWindow = {}): SpendFig
     out.turns++;
     const price = priceOf(line);
     if (line.trigger === 'compaction') {
-      out.compactions++;
-      if (line.compaction === 'failed' || line.compaction === 'timeout') out.compactionsFailed++;
+      // A top-up line adds what a compaction used after its first line was written: dollars, not another compaction.
+      if (!line.topUp) {
+        out.compactions++;
+        if (line.compaction === 'failed' || line.compaction === 'timeout') out.compactionsFailed++;
+      }
       if (price) out.compactionUsd += price.usd;
     }
     // A turn that measured no tokens at all cost nothing; one with tokens and no price, or that could not be measured, is a gap.
@@ -130,12 +134,18 @@ export const countedUsd = (figures: SpendFigures, counts: BudgetCounts): number 
 const usd = (value: number) => `$${value.toFixed(2)}`;
 
 /** One line for `aoo status` and the budget note: `autonomous $0.00, asked $8.53 (lower bound: 8 turns without a price)`. */
-export function describeSpend(figures: SpendFigures): string {
+export function describeSpend(figures: SpendFigures, options: { compactionsApart?: boolean } = {}): string {
   const parts = [`autonomous ${usd(figures.autonomousUsd)}`, `asked ${usd(figures.askedUsd)}`];
   if (figures.untaggedUsd > 0) parts.push(`untagged ${usd(figures.untaggedUsd)}`);
   const notes: string[] = [];
-  if (figures.compactions > 0) notes.push(`${figures.compactions} idle compaction${figures.compactions === 1 ? '' : 's'} cost ${usd(figures.compactionUsd)}, in the autonomous figure${figures.compactionsFailed ? `; ${figures.compactionsFailed} failed or timed out` : ''}`);
+  if (figures.compactions > 0 && !options.compactionsApart) notes.push(`${figures.compactions} idle compaction${figures.compactions === 1 ? '' : 's'} cost ${usd(figures.compactionUsd)}, in the autonomous figure${figures.compactionsFailed ? `; ${figures.compactionsFailed} failed or timed out` : ''}`);
   if (figures.estimatedUsd > 0) notes.push(`${usd(figures.estimatedUsd)} estimated from tokens`);
   if (figures.unpricedTurns > 0) notes.push(`lower bound: ${figures.unpricedTurns} turn${figures.unpricedTurns === 1 ? '' : 's'} without a price${figures.unpricedLabels.length ? ` (${figures.unpricedLabels.join(', ')})` : ''}`);
   return parts.join(', ') + (notes.length ? ` (${notes.join('; ')})` : '');
+}
+
+/** The compactions on a line of their own (`aoo status`): how many, what they cost (all of it, late charges included), and how many failed or timed out; undefined when there were none. */
+export function describeCompactions(figures: SpendFigures): string | undefined {
+  if (figures.compactions === 0) return undefined;
+  return `${figures.compactions} idle compaction${figures.compactions === 1 ? '' : 's'}, ${usd(figures.compactionUsd)}, in the autonomous figure${figures.compactionsFailed ? `; ${figures.compactionsFailed} failed or timed out (charges that arrive after are added)` : ''}`;
 }

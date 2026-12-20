@@ -73,10 +73,13 @@ export function opencodeTokens(options: { database?: () => string; run?: (databa
   };
 }
 
-/** What the compaction messages `ids` of a session used (their own tokens and cost), added up; undefined when it cannot be read. */
-export type CompactionUsage = (sessionId: string, ids: string[]) => Promise<Tokens | undefined>;
+/** What each of the compaction messages `ids` of a session used so far (its own tokens and cost), by id; undefined when it cannot be read. An id with no message is zero. */
+export type CompactionUsage = (sessionId: string, ids: string[]) => Promise<Record<string, Tokens> | undefined>;
 
 const MESSAGE_ID = /^msg_[A-Za-z0-9]+$/;
+
+/** The sum of what each of them used. */
+export const sumTokens = (by: Record<string, Tokens>): Tokens => Object.values(by).reduce((sum, t) => addTokens(sum, t), noTokens());
 
 /**
  * A compaction is a message of its own in the session, and the session's totals include what it used. This reads it by id, so the plugin can
@@ -86,15 +89,16 @@ export function opencodeCompactionUsage(options: { database?: () => string; run?
   const run = options.run ?? (async (database, query) => (await execCommand('sqlite3', ['-readonly', '-json', database, query], { timeout: 5_000 })).stdout);
   return async (sessionId, ids) => {
     if (!SESSION_ID.test(sessionId) || ids.some(id => !MESSAGE_ID.test(id))) return undefined;
-    if (ids.length === 0) return { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
-    const sum = (path: string) => `coalesce(sum(json_extract(data,'${path}')),0)`;
-    const query = `select count(*) as n, ${sum('$.tokens.input')} as input, ${sum('$.tokens.output')} as output, ${sum('$.tokens.reasoning')} as reasoning, `
-      + `${sum('$.tokens.cache.read')} as cacheRead, ${sum('$.tokens.cache.write')} as cacheWrite, ${sum('$.cost')} as cost `
+    if (ids.length === 0) return {};
+    const num = (path: string) => `coalesce(json_extract(data,'${path}'),0)`;
+    const query = `select id, ${num('$.tokens.input')} as input, ${num('$.tokens.output')} as output, ${num('$.tokens.reasoning')} as reasoning, `
+      + `${num('$.tokens.cache.read')} as cacheRead, ${num('$.tokens.cache.write')} as cacheWrite, ${num('$.cost')} as cost `
       + `from session_message where session_id='${sessionId}' and type='compaction' and id in (${ids.map(id => `'${id}'`).join(',')})`;
     try {
-      const [row] = JSON.parse(await run((options.database ?? (() => opencodeDatabase()))(), query)) as Array<Record<string, number>>;
-      if (!row) return undefined;
-      return { input: row.input, output: row.output, reasoning: row.reasoning, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite, cost: row.cost };
+      const rows = JSON.parse(await run((options.database ?? (() => opencodeDatabase()))(), query) || '[]') as Array<Record<string, number | string>>;
+      const by: Record<string, Tokens> = Object.fromEntries(ids.map(id => [id, noTokens()]));
+      for (const row of rows) by[String(row.id)] = { input: Number(row.input), output: Number(row.output), reasoning: Number(row.reasoning), cacheRead: Number(row.cacheRead), cacheWrite: Number(row.cacheWrite), cost: Number(row.cost) };
+      return by;
     } catch {
       return undefined;
     }

@@ -52,6 +52,11 @@ describe('asking for a compaction', () => {
     expect(sent).toBe(0);
     expect(await compact('ses_abc', () => true)).toEqual({ id: 'msg_1' });
     expect(sent).toBe(1);
+    // A guard that looks again (it asks other hosts) is waited for before anything goes out.
+    expect(await compact('ses_abc', async () => { await new Promise(resolve => setTimeout(resolve, 5)); return true; })).toEqual({ id: 'msg_1' });
+    expect(sent).toBe(2);
+    await expect(compact('ses_abc', async () => { await new Promise(resolve => setTimeout(resolve, 5)); return false; })).rejects.toBeInstanceOf(NotIdleError);
+    expect(sent).toBe(2);
   });
 
   test('an answer that is not ok is an error with the status and no password', async () => {

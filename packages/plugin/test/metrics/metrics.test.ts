@@ -721,12 +721,12 @@ describe('OpenRouter sol turns are priced from the built-in rates (G7)', () => {
 
 
 describe('what a compaction used, read by message id', () => {
-  const row = { n: 2, input: 5, output: 700, reasoning: 0, cacheRead: 9000, cacheWrite: 300, cost: 0.12 };
+  const row = { id: 'msg_a', input: 5, output: 700, reasoning: 0, cacheRead: 9000, cacheWrite: 300, cost: 0.12 };
 
-  test('sums the compaction messages asked for, in that session only, and nothing else', async () => {
+  test('reads each compaction message asked for (an id with no message is zero), in that session only, and nothing else', async () => {
     const queries: string[] = [];
     const read = opencodeCompactionUsage({ database: () => '/db', run: async (_db, query) => { queries.push(query); return JSON.stringify([row]); } });
-    expect(await read('ses_abc', ['msg_a', 'msg_b'])).toEqual({ input: 5, output: 700, reasoning: 0, cacheRead: 9000, cacheWrite: 300, cost: 0.12 });
+    expect(await read('ses_abc', ['msg_a', 'msg_b'])).toEqual({ msg_a: { input: 5, output: 700, reasoning: 0, cacheRead: 9000, cacheWrite: 300, cost: 0.12 }, msg_b: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 } });
     expect(queries[0]).toContain("session_id='ses_abc'");
     expect(queries[0]).toContain("type='compaction'");
     expect(queries[0]).toContain("id in ('msg_a','msg_b')");
@@ -735,7 +735,7 @@ describe('what a compaction used, read by message id', () => {
   test('no ids is nothing used, an id that is not a message id is never put in a query, and a read that fails is unknown', async () => {
     let ran = 0;
     const read = opencodeCompactionUsage({ run: async () => { ran++; return JSON.stringify([row]); } });
-    expect(await read('ses_abc', [])).toMatchObject({ input: 0, cost: 0 });
+    expect(await read('ses_abc', [])).toEqual({});
     expect(await read('ses_abc', ["msg_a') or ('1"])).toBeUndefined();
     expect(await read("ses_abc'; drop", ['msg_a'])).toBeUndefined();
     expect(ran).toBe(0);
