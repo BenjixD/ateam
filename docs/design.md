@@ -188,6 +188,9 @@ Tool naming differs per provider and the policy reads all of it: `mcp__<server>_
 
 *Known limits.* Claude's and opencode's `gh *` rules are only a deterrent (`bash -c` goes round a pattern); the plugin's regex over the whole command is the control. A Codex member inside the `auto` sandbox runs sandboxed commands without any request (including `gh pr comment --help`); a `gh` write needs the network, which the sandbox does not have, so it must ask to leave the sandbox and the plugin sees it then. opencode in `ask` shows its prompt for a moment before the plugin answers, so a pane may flash. The yes check is a text match, not a signed approval: it keeps a model from approving a team nobody asked about, not from lying about what the user typed.
 
+
+**Approvals from another orchestrator (G7, C11).** `Team.approvals.from` lists the teams whose permission requests also reach this team's orchestrator: `PermissionPolicy.tellHomes` adds a `[permission] <team>/<member> ...` notice to it (the notice box of an adopted orchestrator, a queued prompt for a spawned one), and the snapshot shows the requests Paseo still reports pending under Needs you (`Approvals.needsYou`). The orchestrator's tool `team_permission` lists them, gives the user's allow or deny to the waiting member's request (`respondToPermission`, read from Paseo at the time, so one answered elsewhere is simply gone), and sets `follow`/`unfollow`. Nothing is answered by the plugin itself.
+
 ### 6.4 Retire and resume
 
 **Built in phase 5** (`server/team/retire.ts`, `retireTools.ts`, `server/worktrees/`).

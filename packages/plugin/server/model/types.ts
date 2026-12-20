@@ -307,6 +307,12 @@ export interface Team {
   charter?: Charter;
   /** Present: an always-on orchestrator (see `AlwaysOn`). */
   alwaysOn?: AlwaysOn;
+  /**
+   * Present: this team's orchestrator, the user's own session, is also where the permission requests of the listed teams (ids) show up
+   * (a `[permission]` notice, the sidebar's Needs you) and where the user's yes or no for them is given (`team_permission`). The listed
+   * teams keep their own notices; answering in their own session or in Paseo works as before.
+   */
+  approvals?: { from: string[] };
   /** The project the team works on, once the orchestrator recorded it. */
   project?: Project;
   /** The id of the user's message that last confirmed a brief the plugin found unrelated (`launch_member` with `unrelated: true`): one yes confirms once. */

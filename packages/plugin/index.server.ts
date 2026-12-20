@@ -6,6 +6,7 @@ import { TeamPlugin } from './server/team/plugin';
 import { TeamStore } from './server/team/store';
 import { type LaunchDeps, launchMember, launchMemberTool } from './server/team/launch';
 import { PermissionPolicy } from './server/team/permissions';
+import { Approvals, homesOf, permissionTool } from './server/team/approvals';
 import { Identity } from './server/team/identity';
 import { agentCardTool, taskTools } from './server/team/taskTools';
 import { amendTeamTool, approveTeamTool } from './server/team/tools';
@@ -70,7 +71,8 @@ export default function contribute(server: PluginServerContext) {
   const namer = new Namer({ log });
   const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, wake: { mode: async () => (await read()).wakeOrchestrator, notify: async ({ agentId, title, body, key }) => { await server.notifications.send({ title, body, key, open: { type: 'agent', agentId } }); } }, wakeState: new WakeState(id => store.folder(id)), cursors: new CursorStore(id => store.folder(id)), log, originOf: async (agentId): Promise<TaskOrigin | undefined> => metrics.originOf(agentId), onSent: event => { nameForTask(namer, event); health.taskSent(event.paseo, event.team.id); state.touch(event.paseo, event.team.id); }, onUnreachable: ({ paseo, team, from, to, taskId, reason }) => { void health.unreachable(paseo, team.id, to, { from, taskId, reason }); }, onCompleted: ({ team, label, message }) => { retirer.noteCompleted(team, label, message); state.touch(undefined, team.id); } });
   const metrics = new Metrics({ store, tasks, identity, tokens: opencodeTokens(), rates: ratesFromFile(), log });
-  state = new TeamState({ store, tasks, notes, metrics, notices, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
+  const approvals = new Approvals({ store, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
+  state = new TeamState({ store, tasks, notes, metrics, notices, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), foreignPermissions: (paseo, team) => approvals.needsYou(paseo, team), log });
   const touched = (paseo: Parameters<TeamState['touch']>[0], agent: { id?: string; metadata?: unknown }) => { aooEnsure(); const meta = readTeamMeta(agent.metadata as never); if (meta) state.touch(paseo, store.idOf(meta.teamId)); if (agent.id) plugin.onTeamHook({ id: agent.id, metadata: agent.metadata }); };
   const permissions = new PermissionPolicy({ store, identity, notices, log });
   const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
@@ -88,7 +90,7 @@ export default function contribute(server: PluginServerContext) {
     retirer,
     templatesDir: folder,
     memberTools: () => [...taskTools(tasks), tellUserTool(identity, teller, { folder: id => store.folder(id) })].map(tool => withDryRun(tool, dryRun)),
-    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval), amendTeamTool(store, { replace: (paseo, team, label, why, origin) => health.replaceNow(paseo, team, label, why, { strictModel: true, origin }), verify: async (paseo, team, label) => { const entry = team.members.find(m => m.label === label); return entry ? (await health.inspect(paseo, team.id, entry))?.reason : undefined; }, impliedApproval: async () => (await read()).impliedApproval }, identity), launchMemberTool(launchDeps), agentCardTool(tasks), teamStateTool(store, state, notes, identity), projectUpdateTool(store, identity), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
+    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval), amendTeamTool(store, { replace: (paseo, team, label, why, origin) => health.replaceNow(paseo, team, label, why, { strictModel: true, origin }), verify: async (paseo, team, label) => { const entry = team.members.find(m => m.label === label); return entry ? (await health.inspect(paseo, team.id, entry))?.reason : undefined; }, impliedApproval: async () => (await read()).impliedApproval }, identity), launchMemberTool(launchDeps), agentCardTool(tasks), teamStateTool(store, state, notes, identity), permissionTool(store, approvals, identity), projectUpdateTool(store, identity), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
     log,
   });
 
@@ -149,6 +151,8 @@ export default function contribute(server: PluginServerContext) {
   server.addHook('agent.permission.before', async ({ agent, request }, { paseo }) => {
     await safely('agent.permission.before', () => permissions.onPermission(paseo, agent, request));
     touched(paseo, agent);
+    const meta = readTeamMeta(agent.metadata as never);
+    if (meta) for (const home of homesOf(store, store.idOf(meta.teamId))) state.touch(paseo, home.id);
   });
 
   // The always-on support is idle until something always-on exists (a definition installed with `agent-teams aoo install`, or a team marked

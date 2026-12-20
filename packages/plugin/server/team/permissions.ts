@@ -8,6 +8,7 @@ import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
 import { charterMemberOf, isAdopted, orchestratorMember, type Team } from '../model';
 import { resolveRoleKind } from '../model/roleKind';
 import type { NoticeBox } from '../tasks/NoticeBox';
+import { forwardedNotice, homesOf } from './approvals';
 import { Identity, type Principal } from './identity';
 import { readTeamMeta } from './meta';
 import { commandText, decide, rulesOf, type PolicyProvider, type PolicyClass, type Verdict } from './policy';
@@ -90,10 +91,36 @@ export class PermissionPolicy {
       await ref.respondToPermission({ requestId: request.id, response: { behavior: 'allow' } });
     } else if (verdict.action === 'deny') {
       await ref.respondToPermission({ requestId: request.id, response: { behavior: 'deny', message: verdict.message } });
-    } else if (policyClass !== 'orchestrator') {
-      await this.tellOrchestrator(remote?.home ?? paseo, team, label, request, verdict, remote?.host);
+    } else {
+      if (policyClass !== 'orchestrator') await this.tellOrchestrator(remote?.home ?? paseo, team, label, request, verdict, remote?.host);
+      if (team) await this.tellHomes(remote?.home ?? paseo, team, label, request, verdict, remote?.host);
     }
     return verdict;
+  }
+
+  /**
+   * The teams that take this team's approvals (`approvals.from`, set on the user's own orchestrator) hear of it too, whoever is waiting,
+   * the team's orchestrator included: an always-on team has no terminal, and the user answers from their own orchestrator.
+   */
+  private async tellHomes(paseo: PaseoApi, team: Team, label: string, request: AgentPermissionRequest, verdict: Verdict, host?: string): Promise<void> {
+    for (const home of homesOf(this.deps.store, team.id)) {
+      const key = `${home.id}:${team.id}:${request.id}`;
+      if (this.told.has(key)) continue;
+      this.told.add(key);
+      const notice = forwardedNotice(team, label, request, verdict.reason, host);
+      if (isAdopted(home)) {
+        if (this.deps.notices) this.deps.notices.add(home.id, notice);
+        else this.deps.log?.(`${label}: ${home.name} takes its approvals, but there is nowhere to keep a notice for it`);
+        continue;
+      }
+      const orchestrator = orchestratorMember(home);
+      if (!orchestrator) continue;
+      try {
+        await paseo.agents.ref(orchestrator.agentId).send(notice, { activeTurnBehavior: 'queue' });
+      } catch (error) {
+        this.deps.log?.(`${label}: could not tell ${home.name}'s orchestrator about a request left to the user: ${(error as Error).message}`);
+      }
+    }
   }
 
   /**
