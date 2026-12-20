@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_ITERM_CLI, focusPane, openMemberPane, openPr, type Exec } from '../src/actions';
+import { DEFAULT_ITERM_CLI, focusPane, openMemberPane, openPr, paneFailure, paneToast, type Exec } from '../src/actions';
 
 const recorder = (fail?: (file: string, args: string[]) => Error | undefined) => {
   const calls: [string, string[]][] = [];
@@ -106,5 +106,31 @@ describe('a click on a member row (openMemberPane)', () => {
     const { run, calls } = recorder(() => new Error('iTerm is not running'));
     await expect(openMemberPane('t1', 'coder', 'AB-12', opts(run))).rejects.toThrow();
     expect(calls.every(([file]) => file !== 'agent-teams')).toBe(true);
+  });
+});
+
+describe('what the user sees after a click on a member', () => {
+  const NOTE = 'reviewer runs on mac-mini: this pane is a read-only snapshot of its last turns; follow it live in Paseo on mac-mini.';
+  const plugin = (reply: string) => ({ run: (async () => reply) as Exec });
+
+  it('a member on another host: the plugin opens a snapshot pane and its note is what the user is told', async () => {
+    const shown = await openMemberPane('t1', 'reviewer', undefined, plugin(`{"paneId":"P","opened":true,"readOnly":true,"note":${JSON.stringify(NOTE)}}\n`));
+    expect(shown).toEqual({ opened: true, readOnly: true, note: NOTE });
+    expect(paneToast('reviewer', shown)).toBe(NOTE);
+  });
+
+  it('a closed member is told so; a live pane says nothing', () => {
+    expect(paneToast('coder', { opened: true, readOnly: true })).toBe('coder is closed: showing its last session, read only');
+    expect(paneToast('coder', { opened: true, readOnly: false })).toBeUndefined();
+    expect(paneToast('coder', { opened: false, readOnly: false })).toBeUndefined();
+  });
+
+  it("when nothing can be opened, the user reads the plugin's one-line reason, never \"has no pane\"", async () => {
+    const reason = 'reviewer runs on mac-mini, which did not answer (timed out): follow it in Paseo on mac-mini.';
+    const failing = await openMemberPane('t1', 'reviewer', undefined, { run: async () => { throw new Error(reason); } }).catch(error => error);
+    const message = paneFailure('reviewer', failing);
+    expect(message).toBe(`Could not open reviewer's pane: ${reason}`);
+    expect(message).not.toMatch(/has no pane/i);
+    expect(message).not.toContain('\n');
   });
 });

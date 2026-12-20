@@ -106,6 +106,14 @@ export class WindowManager {
     }
   }
 
+  /** Opens a pane that shows a text file in a pager (a snapshot of a session that cannot be attached to). Returns the pane id. */
+  async openFile(request: { group: string; title: string; cwd: string; file: string }, signal?: AbortSignal): Promise<string> {
+    const stdout = await this.options.run(['pane', 'open', '--group', request.group, '--title', request.title, '--cwd', request.cwd, '--', 'sh', '-c', 'less -R "$1"', 'sh', request.file], signal);
+    const paneId = stdout.trim().split('\n').pop()?.trim();
+    if (!paneId) throw new Error(`pane open printed no pane id: ${JSON.stringify(stdout)}`);
+    return paneId;
+  }
+
   /** The ids of the panes iTerm has now, or undefined when the CLI cannot say (iTerm not running, a CLI that does not know `pane list`). */
   async list(): Promise<Set<string> | undefined> {
     try {

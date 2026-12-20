@@ -1,10 +1,12 @@
 // A member's pane opens only when the user clicks the member in the sidebar (`show`): opened, or brought to the front when it is open
 // already, for a running, idle, closed or retired member. Nothing else opens one: not a heal, a resume, a replace or a restart.
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { Health } from '../../server/team/health';
 import { describePane } from '../../server/team/paneClient';
 import { openPaneRpc, Panes } from '../../server/team/panes';
+import { remoteTranscript } from '../../server/team/remote';
 import { paneCommand, WindowManager } from '../../server/team/windows';
 import { harness, member, type Harness } from '../helpers/tasks';
 
@@ -114,13 +116,13 @@ describe('a click on a member (show)', () => {
     await expect(Promise.resolve().then(() => panes.show(h.paseo.api, h.team(), 'ghost'))).rejects.toThrow('not a member');
   });
 
-  test('a non-opencode member, a remote one and an adopted orchestrator say why there is no pane', async () => {
+  test('a non-opencode member, a remote one (nothing to show it with) and an adopted orchestrator say why, in one line', async () => {
     h.store.update('guess', team => {
       team.members.find(m => m.label === 'coder')!.provider = 'claude';
       Object.assign(team.members.find(m => m.label === 'reviewer')!, { host: 'mac-mini', serverId: 'srv_remote' });
     });
     await expect(show()).rejects.toThrow('only opencode sessions have a pane');
-    await expect(show('reviewer')).rejects.toThrow('has no pane on this machine');
+    await expect(show('reviewer')).rejects.toThrow(/runs on mac-mini, another Paseo host: its session cannot be opened from this machine, follow it in Paseo on mac-mini\./);
     await expect(show('orchestrator')).rejects.toThrow('your own session');
     expect(opened).toEqual([]);
   });
@@ -195,6 +197,15 @@ describe('the command a pane runs', () => {
     await manager.focus('P1');
     expect(calls[1]).toEqual(['pane', 'focus', 'P1']);
   });
+
+  test('WindowManager.openFile opens a pane that pages the file, and returns its id', async () => {
+    const calls: string[][] = [];
+    const manager = new WindowManager({ run: async args => { calls.push(args); return 'P9\n'; } });
+    expect(await manager.openFile({ group: 'guess', title: 'reviewer', cwd: '/x', file: '/t/reviewer.txt' })).toBe('P9');
+    expect(calls[0]).toEqual(['pane', 'open', '--group', 'guess', '--title', 'reviewer', '--cwd', '/x', '--', 'sh', '-c', 'less -R "$1"', 'sh', '/t/reviewer.txt']);
+    const silent = new WindowManager({ run: async () => '' });
+    await expect(silent.openFile({ group: 'g', title: 't', cwd: '/x', file: '/f' })).rejects.toThrow('no pane id');
+  });
 });
 
 describe('the spawned orchestrator, through the real WindowManager', () => {
@@ -267,5 +278,74 @@ describe('agent-teams team pane', () => {
     expect(describePane('coder', { paneId: 'P', opened: true, readOnly: false })).toBe('coder: pane opened (P).\n');
     expect(describePane('coder', { paneId: 'P', opened: false, readOnly: false })).toContain('brought to the front');
     expect(describePane('coder', { paneId: 'P', opened: true, readOnly: true })).toContain('read only, nothing was restarted');
+  });
+});
+
+describe('a member on another Paseo host (its opencode server is on that host\'s loopback)', () => {
+  let files: string[];
+  let closed: string[];
+  let remoteText: (host: string) => Promise<string>;
+  const remoteWindows = { ...windows, openFile: async (request: { title: string; file: string }) => { files.push(request.file); const id = `snap-${files.length}`; live?.add(id); return id; }, close: async (_agent: string, pane?: string) => { closed.push(pane!); live?.delete(pane!); } };
+  const makeRemote = () => h.store.update('guess', team => { Object.assign(team.members.find(m => m.label === 'reviewer')!, { host: 'mac-mini', serverId: 'srv_remote' }); });
+
+  beforeEach(() => {
+    files = [];
+    closed = [];
+    remoteText = async host => `# snapshot from ${host}\n`;
+    makeRemote();
+    panes = new Panes({ store: h.store, windows: remoteWindows as never, remoteText: (_p, _t, _m, host) => remoteText(host), exists: () => true });
+  });
+
+  test('a click opens a read-only snapshot pane and says what it is', async () => {
+    const shown = await show('reviewer');
+    expect(shown).toEqual({ paneId: 'snap-1', opened: true, readOnly: true, note: expect.stringMatching(/^reviewer runs on mac-mini: this pane is a read-only snapshot of its last turns; follow it live in Paseo on mac-mini\.$/) });
+    expect(readFileSync(files[0]!, 'utf8')).toBe('# snapshot from mac-mini\n');
+    expect(entry('reviewer').paneSessionId).toBe('snap-1');
+    expect(opened).toEqual([]);
+    expect(describePane('reviewer', shown)).toContain('read-only snapshot');
+    expect(openPaneRpc.output.parse(shown)).toEqual(shown);
+  });
+
+  test('a second click replaces the snapshot (the old pane closes) instead of focusing a stale one', async () => {
+    await show('reviewer');
+    remoteText = async () => 'newer\n';
+    expect(await show('reviewer')).toMatchObject({ paneId: 'snap-2', opened: true });
+    expect(closed).toEqual(['snap-1']);
+    expect(readFileSync(files[1]!, 'utf8')).toBe('newer\n');
+    expect(focused).toEqual([]);
+  });
+
+  test('a host that does not answer is a one-line reason, with nothing opened', async () => {
+    remoteText = async () => { throw new Error('timed out'); };
+    const error = await show('reviewer').then(() => new Error('opened'), e => e as Error);
+    expect(error.message).toBe('reviewer runs on mac-mini, which did not answer (timed out): follow it in Paseo on mac-mini.');
+    expect(files).toEqual([]);
+  });
+
+  test('no way a click on a member ends in "has no pane"', async () => {
+    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.provider = 'claude'; });
+    const reasons: string[] = [];
+    for (const label of ['coder', 'orchestrator', 'ghost']) reasons.push(await show(label).then(() => '', e => (e as Error).message));
+    remoteText = async () => { throw new Error('x'); };
+    reasons.push(await show('reviewer').then(() => '', e => (e as Error).message));
+    expect(reasons.filter(Boolean)).toHaveLength(4);
+    for (const reason of reasons) { expect(reason).not.toMatch(/has no pane/i); expect(reason).not.toContain('\n'); }
+  });
+});
+
+describe('a remote member\'s snapshot text', () => {
+  const api = (entries: unknown[]) => ({ agents: { ref: () => ({ timeline: { refetch: async (options: unknown) => { expect(options).toMatchObject({ direction: 'tail', wholeTurns: true }); return { entries }; } } }) } }) as never;
+  const NOW = new Date('2026-12-20T10:00:00.000Z');
+
+  test('shows the user and assistant messages and the tools used, under a header naming the host', async () => {
+    const text = await remoteTranscript(api([{ item: { type: 'user_message', text: 'do it' } }, { item: { type: 'tool_call', name: 'bash' } }, { item: { type: 'assistant_message', text: 'done' } }]), { label: 'reviewer', agentId: 'a' }, 'mac-mini', NOW);
+    expect(text).toContain('# reviewer on mac-mini: a snapshot of its last turns, taken 2026-12-20T10:00:00.000Z (read only)');
+    expect(text).toContain('## user\ndo it\n');
+    expect(text).toContain('[tool: bash]');
+    expect(text).toContain('## assistant\ndone\n');
+  });
+
+  test('an empty timeline says so', async () => {
+    expect(await remoteTranscript(api([]), { label: 'reviewer', agentId: 'a' }, 'mac-mini', NOW)).toContain('(nothing in its timeline yet)');
   });
 });

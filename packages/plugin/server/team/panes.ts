@@ -3,7 +3,8 @@
 // open already), whatever the member's state; a closed or retired member's last session is shown read-only and its agent is never run.
 // The daemon closes every iTerm session it started when it restarts while team.json still names them, so a recorded pane id means
 // nothing until `pane list` shows it.
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { PaseoApi } from '@getpaseo/client';
 import { z } from 'zod';
 import { defineRpc } from '@getpaseo/plugin';
@@ -24,13 +25,17 @@ export const openPaneRpc = defineRpc({
     opened: z.boolean(),
     /** The member's agent is closed: its last session is shown as text, and the agent was not run. */
     readOnly: z.boolean(),
+    /** One line for the user when what opened is not the live session (a snapshot of a member on another host). */
+    note: z.string().optional(),
   }),
 });
 export type ShownPane = z.output<typeof openPaneRpc.output>;
 
 export interface PanesDeps {
   store: TeamStore;
-  windows: Pick<WindowManager, 'open' | 'list' | 'focus'>;
+  windows: Pick<WindowManager, 'open' | 'list' | 'focus'> & Partial<Pick<WindowManager, 'openFile' | 'close'>>;
+  /** A remote member's last turns as text (its session cannot be attached to from here): what its pane shows. */
+  remoteText?: (paseo: PaseoApi, team: Team, member: RosterMember, host: string) => Promise<string>;
   exists?: (path: string) => boolean;
   log?: (message: string) => void;
 }
@@ -66,13 +71,43 @@ export class Panes {
     return work;
   }
 
+  /**
+   * A member on another Paseo host: its opencode server listens on that host's loopback, so nothing here can attach to it. A click opens
+   * a read-only pane with a snapshot of its last turns (a fresh one each time; the one before is closed), and says what it is.
+   */
+  private async showRemote(paseo: PaseoApi, team: Team, entry: RosterMember): Promise<ShownPane> {
+    const host = entry.host ?? entry.serverId;
+    const { remoteText, windows } = this.deps;
+    if (!remoteText || !windows.openFile) throw new Error(`${entry.label} runs on ${host}, another Paseo host: its session cannot be opened from this machine, follow it in Paseo on ${host}.`);
+    const live = await windows.list();
+    if (!live) throw new Error('iTerm is not reachable (is it running, and is the iterm-mcp CLI built?).');
+    let text: string;
+    try {
+      text = await remoteText(paseo, team, entry, host);
+    } catch (error) {
+      throw new Error(`${entry.label} runs on ${host}, which did not answer (${(error as Error).message}): follow it in Paseo on ${host}.`);
+    }
+    if (entry.paneSessionId && live.has(entry.paneSessionId)) await windows.close?.(entry.agentId, entry.paneSessionId).catch(() => undefined);
+    const folder = join(this.deps.store.folder(team.id), 'panes');
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, `${entry.label.replace(/[^\w.-]/g, '_')}.txt`);
+    writeFileSync(file, text);
+    const paneId = await windows.openFile({ group: team.id, title: entry.label, cwd: team.directory, file });
+    this.deps.store.update(team.id, current => {
+      const onRoster = current.members.find(m => m.label === entry.label);
+      if (onRoster) onRoster.paneSessionId = paneId;
+    });
+    this.log(`${entry.label}: pane ${paneId} opened with a snapshot of its session on ${host}, asked for by the user`);
+    return { paneId, opened: true, readOnly: true, note: `${entry.label} runs on ${host}: this pane is a read-only snapshot of its last turns; follow it live in Paseo on ${host}.` };
+  }
+
   private async showNow(paseo: PaseoApi, team: Team, label: string): Promise<ShownPane> {
     const entry = team.members.find(m => m.label === label);
     const charter = charterMemberOf(team.charter, label);
     if (label === ORCHESTRATOR_LABEL && isAdopted(team)) throw new Error(`The orchestrator of ${team.name} is your own session: the one you are in.`);
     const agentId = entry?.agentId ?? charter?.resume?.agentId ?? charter?.agentId;
     if (!agentId) throw new Error(`${label} is not a member of ${team.name}${charter ? ' that has been started' : ''}: there is no session to show.`);
-    if (entry && isRemote(team, entry)) throw new Error(`${label} runs on ${entry.host ?? entry.serverId}: it has no pane on this machine.`);
+    if (entry && isRemote(team, entry)) return this.showRemote(paseo, team, entry);
     const provider = entry?.provider ?? charter?.provider;
     if (provider && !isOpencode(provider)) throw new Error(`${label} is a ${provider} member: only opencode sessions have a pane.`);
 

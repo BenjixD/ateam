@@ -239,7 +239,7 @@ Tool naming differs per provider and the policy reads all of it: `mcp__<server>_
 | **b. Team plugin on B too** | B's plugin attaches the same tools and forwards each call to A, which stays the only writer of tasks | Not available through the SDK (S8, below) |
 | **c. A's MCP endpoint, with a token** | When A creates the agent on B, it passes an `mcpServers` entry that points back to A, with an expiring token | Works whatever Paseo adds, but keeps a small part of today's A2A HTTP server and its token store (`auth/`), and B must be able to reach A over the network |
 
-4. **Panes.** The remote opencode server listens on B's loopback. A remote member has no pane (see "Not built"); the user follows it in Paseo on B.
+4. **Panes.** The remote opencode server listens on B's loopback. This machine cannot attach to a remote member, so a click on it in the sidebar opens a read-only pane with a snapshot of its last turns (fetched from B, a fresh one each click) and says so; the user follows it live in Paseo on B. A host that does not answer is a one-line reason.
 
 **Design rules from day one**, so remote members need no redesign later:
 
