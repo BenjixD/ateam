@@ -108,7 +108,7 @@ autostart: macOS only. install writes ~/Library/LaunchAgents/io.github.benjixd.a
         whether it is installed and loaded, its last run, and the health of the daemon and the server. (\`autostart run\` is the job itself.)
 
 models: the global allowed-models list (~/.config/agent-teams/models.json): the only models a team may use. approve_team, amend_team, launch_member, \`aoo install\`
-        and \`team start --spawn\` refuse any other, naming the list. Members already running on another model keep running. No list: every model is allowed.
+        and \`team start --spawn\` refuse any other (a Claude Code model such as claude-haiku-5-5 counts as anthropic/claude-haiku-5-5), naming the list. Members already running on another model keep running. No list: every model is allowed.
   list                  The list, with each model's use hint (--json: the file's content)
   add <id>              Adds a model (the ids \`opencode models\` prints, such as anthropic/claude-sonnet-5-5); --hint "what it is for" (Opus for hard work, Haiku for light work)
   remove <id>           Takes one off. Edit the file by hand if you prefer: {"models": [{"id": "...", "hint": "..."}]}

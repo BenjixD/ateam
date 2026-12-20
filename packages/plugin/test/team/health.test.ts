@@ -737,6 +737,15 @@ describe('G9: a member that already exists keeps an off-list model (replace, sel
     expect(created()).toEqual([`opencode/${OFF}`]);
   });
 
+  test('the same for a claude-provider member: its dead agent is replaced on its off-list model', async () => {
+    const team = h.team();
+    Object.assign(team.charter!.members[0], { provider: 'claude', model: 'claude-sonnet-4-6' });
+    h.store.save(team);
+    coder().status = 'closed';
+    expect((await health.replaceNow(h.paseo.api, h.team(), 'coder', 'the user asked')).replaced).toBe(true);
+    expect(created()).toEqual(['claude/claude-sonnet-4-6']);
+  });
+
   test('a new member (never started) on the same model is refused, and nothing is created', async () => {
     const team = h.team();
     team.members = team.members.filter(m => m.label !== 'coder');

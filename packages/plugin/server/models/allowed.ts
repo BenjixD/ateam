@@ -51,21 +51,46 @@ export function writeAllowedModels(allowed: AllowedModels, env: NodeJS.ProcessEn
 /** The list as lines for a person or an orchestrator: `id: hint`. */
 export const describeAllowed = (allowed: AllowedModels): string[] => allowed.models.map(m => (m.hint ? `${m.id}: ${m.hint}` : m.id));
 
-/** Only opencode ids (`provider/model`, as `opencode models` prints them) are on the list: a member on the claude or codex provider names its model its own way. */
-export const listedProvider = (provider: string | undefined): boolean => provider !== 'claude' && provider !== 'codex';
+const CLAUDE_ALIASES = ['opus', 'sonnet', 'haiku'];
 
-/** Why `model` may not be used, or nothing when it may (no list, no model named, or it is on the list). */
-export function modelRefusal(model: string | undefined, allowed: AllowedModels, who?: string): string | undefined {
-  const id = model?.trim();
-  if (!id || allowed.models.length === 0 || allowed.models.some(m => m.id === id)) return undefined;
-  return `${who ? `${who}: ` : ''}the model "${id}" is not on the user's allowed-models list (${allowedModelsFile()}). Allowed: ${allowed.models.map(m => m.id).join(', ')}. Pick one of them, or ask the user to add it (\`agent-teams models add ${id}\`).`;
+/**
+ * The list entry a model stands for. The list holds the ids `opencode models` prints, so a model named another way is mapped to one:
+ * a Claude Code model (`claude-haiku-5-5`, the aliases `opus`, `sonnet`, `haiku` as the Claude 5.5 models) is `anthropic/<model>`,
+ * and a Codex model (`gpt-5.5-codex`) is `openai/<model>`, the account Codex runs on, which the list does not name unless the user adds it.
+ * An id with a provider prefix is already a list id. With no provider given, a bare `claude-...` id is Anthropic's.
+ */
+export function listId(model: string, provider?: string): string {
+  const id = model.trim();
+  if (id.includes('/')) return id;
+  if (provider === 'codex') return `openai/${id}`;
+  if (CLAUDE_ALIASES.includes(id)) return `anthropic/claude-${id}-5-5`;
+  if (provider === 'claude' || id.startsWith('claude-')) return `anthropic/${id}`;
+  return id;
+}
+
+/** Why `model` (run by `provider`) may not be used, or nothing when it may (no list, no model named, or its list entry is on the list). */
+export function modelRefusal(model: string | undefined, allowed: AllowedModels, who?: string, provider?: string): string | undefined {
+  const named = model?.trim();
+  if (!named || allowed.models.length === 0) return undefined;
+  const id = listId(named, provider);
+  if (allowed.models.some(m => m.id === id)) return undefined;
+  const as = id === named ? '' : ` (${id} on the list)`;
+  return `${who ? `${who}: ` : ''}the model "${named}"${as} is not on the user's allowed-models list (${allowedModelsFile()}). Allowed: ${allowed.models.map(m => m.id).join(', ')}. Pick one of them, or ask the user to add it (\`agent-teams models add ${id}\`).`;
+}
+
+/** The same for a Paseo provider string (`opencode/anthropic/claude-haiku-5-5`, `claude/claude-haiku-5-5`, `codex/gpt-5.5`); one with no model named is not checked. */
+export function providerRefusal(provider: string, allowed: AllowedModels, who?: string): string | undefined {
+  const slash = provider.indexOf('/');
+  if (slash < 0) return undefined;
+  const head = provider.slice(0, slash);
+  const base = head.endsWith('-team') ? head.slice(0, -'-team'.length) : head;
+  return modelRefusal(provider.slice(slash + 1), allowed, who, base);
 }
 
 /** The first refusal among charter members (their own model, as approved or amended), or nothing. */
 export function membersRefusal(members: readonly { label: string; model?: string; provider?: string }[], allowed: AllowedModels): string | undefined {
   for (const member of members) {
-    if (!listedProvider(member.provider)) continue;
-    const why = modelRefusal(member.model, allowed, member.label);
+    const why = modelRefusal(member.model, allowed, member.label, member.provider);
     if (why) return why;
   }
   return undefined;
@@ -73,4 +98,4 @@ export function membersRefusal(members: readonly { label: string; model?: string
 
 /** Members whose model is off the list: running ones are not stopped, only reported. */
 export const offList = (members: readonly { label: string; model?: string; provider?: string }[], allowed: AllowedModels): { label: string; model: string }[] =>
-  members.flatMap(m => (listedProvider(m.provider) && m.model && modelRefusal(m.model, allowed) ? [{ label: m.label, model: m.model }] : []));
+  members.flatMap(m => (m.model && modelRefusal(m.model, allowed, undefined, m.provider) ? [{ label: m.label, model: m.model }] : []));

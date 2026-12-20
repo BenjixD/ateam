@@ -6,7 +6,7 @@
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import type { PaseoApi } from '@getpaseo/client';
-import { listedProvider, modelRefusal, NO_LIST, type AllowedModels } from '../models';
+import { modelRefusal, NO_LIST, type AllowedModels } from '../models';
 import { isTerminalState, messageText, type Task, toTaskStateName } from '../protocol';
 import type { RosterMember, Team, WorktreeInfo } from '../model';
 import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared';
@@ -281,7 +281,7 @@ export class TeamState {
 
   private offList(model: string | undefined, provider: string | undefined): boolean {
     try {
-      return Boolean(model) && listedProvider(provider) && modelRefusal(model, this.deps.allowedModels?.() ?? NO_LIST) !== undefined;
+      return Boolean(model) && modelRefusal(model, this.deps.allowedModels?.() ?? NO_LIST, undefined, provider) !== undefined;
     } catch {
       return false;
     }

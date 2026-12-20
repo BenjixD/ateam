@@ -21,7 +21,7 @@ import { baseProvider, ensureTeamProviders, toTeamProvider } from './providers';
 import type { PolicyProvider } from './policy';
 import type { RemoteSupport } from './remote';
 import { markCharterMember, recordStartFailure } from '../teams/charter';
-import { modelRefusal, NO_LIST, type AllowedModels } from '../models';
+import { NO_LIST, providerRefusal, type AllowedModels } from '../models';
 import { recordMember } from './roster';
 import { approvalSetup, needsStrictSetup } from './setup';
 import type { TeamStore } from './store';
@@ -42,10 +42,9 @@ export function memberProvider(member: CharterMember, orchestratorProvider: stri
   return model ? `${provider}/${model}` : provider;
 }
 
-/** Refuses a new agent on an opencode model that is off the user's allowed-models list; a running member is never stopped for it. */
+/** Refuses a new agent on a model (any provider: Claude Code and Codex names map to list entries) that is off the user's allowed-models list; a member that already exists is never stopped for it. */
 function assertAllowed(deps: Pick<LaunchDeps, 'allowedModels'>, provider: string, label: string): void {
-  if (!provider.startsWith('opencode/')) return;
-  const why = modelRefusal(provider.slice('opencode/'.length), (deps.allowedModels ?? (() => NO_LIST))(), label);
+  const why = providerRefusal(provider, (deps.allowedModels ?? (() => NO_LIST))(), label);
   if (why) throw new Error(`Not launched: ${why}`);
 }
 

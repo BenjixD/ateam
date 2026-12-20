@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { runAoo, type AooContext } from '../../server/aoo/command';
-import { allowedModelsFile, membersRefusal, modelRefusal, offList, readAllowedModels, writeAllowedModels } from '../../server/models';
+import { allowedModelsFile, listId, membersRefusal, modelRefusal, offList, providerRefusal, readAllowedModels, writeAllowedModels } from '../../server/models';
 import { runModels } from '../../server/models/command';
 import { buildCharter } from '../../server/teams';
 import { BUILTIN_TEMPLATES } from '../../server/teams/builtin';
@@ -62,14 +62,35 @@ describe('the allowed-models file and `agent-teams models`', () => {
     expect(runModels('list', undefined, {}, env)).toMatchObject({ code: 1, err: expect.stringContaining('every entry needs an "id"') });
   });
 
-  test('a refusal names the allowed models; claude and codex members (own model names) are not checked; running members are only reported', () => {
+  test('a refusal names the allowed models; running members are only reported', () => {
     const allowed = listed();
     const why = modelRefusal(OFF, allowed, 'coder')!;
     expect(why).toContain(`coder: the model "${OFF}" is not on the user's allowed-models list`);
     for (const { id } of USER_LIST) expect(why).toContain(id);
     expect(modelRefusal('anthropic/claude-haiku-5-5', allowed)).toBeUndefined();
-    expect(membersRefusal([{ label: 'c', model: 'claude-sonnet-4-6', provider: 'claude' }], allowed)).toBeUndefined();
     expect(offList([{ label: 'reviewer-claude', model: OFF }, { label: 'ok', model: 'anthropic/claude-haiku-5-5' }], allowed)).toEqual([{ label: 'reviewer-claude', model: OFF }]);
+  });
+
+  test('Claude Code and Codex model names map to list entries and are checked too', () => {
+    const allowed = listed();
+    expect(listId('claude-haiku-5-5', 'claude')).toBe('anthropic/claude-haiku-5-5');
+    expect(listId('claude-haiku-5-5')).toBe('anthropic/claude-haiku-5-5');
+    expect(listId('opus', 'claude')).toBe('anthropic/claude-opus-5-5');
+    expect(listId('gpt-5.5-codex', 'codex')).toBe('openai/gpt-5.5-codex');
+    expect(listId('openrouter/openai/gpt-6.2-sol', 'opencode')).toBe('openrouter/openai/gpt-6.2-sol');
+    for (const [model, provider] of [['claude-haiku-5-5', 'claude'], ['sonnet', 'claude'], ['anthropic/claude-opus-5-5', 'claude']] as const) expect(modelRefusal(model, allowed, 'c', provider)).toBeUndefined();
+    const claude = modelRefusal('claude-sonnet-4-6', allowed, 'c', 'claude')!;
+    expect(claude).toContain('the model "claude-sonnet-4-6" (anthropic/claude-sonnet-4-6 on the list) is not on the user\'s allowed-models list');
+    expect(claude).toContain('gpt-6.2-sol');
+    expect(modelRefusal('gpt-5.5-codex', allowed, 'c', 'codex')).toContain('openai/gpt-5.5-codex');
+    expect(membersRefusal([{ label: 'c', model: 'claude-sonnet-4-6', provider: 'claude' }], allowed)).toContain('claude-sonnet-4-6');
+    expect(membersRefusal([{ label: 'c', model: 'claude-haiku-5-5', provider: 'claude' }], allowed)).toBeUndefined();
+    expect(membersRefusal([{ label: 'c', model: 'claude-sonnet-4-6', provider: 'claude' }], { models: [] })).toBeUndefined();
+    expect(providerRefusal('claude-team/claude-haiku-5-5', allowed)).toBeUndefined();
+    expect(providerRefusal('claude/claude-sonnet-4-6', allowed)).toContain('allowed-models list');
+    expect(providerRefusal('codex/gpt-5.5-codex', allowed)).toContain('allowed-models list');
+    expect(providerRefusal('claude', allowed)).toBeUndefined();
+    expect(offList([{ label: 'old', model: 'claude-sonnet-4-6', provider: 'claude' }, { label: 'ok', model: 'claude-haiku-5-5', provider: 'claude' }], allowed)).toEqual([{ label: 'old', model: 'claude-sonnet-4-6' }]);
   });
 });
 
@@ -147,13 +168,13 @@ describe('amend_team', () => {
 describe('launch_member', () => {
   let h: Harness;
   afterEach(() => h?.cleanup());
-  const start = (model: string, allowed: ReturnType<typeof readAllowedModels> | undefined) => {
-    h = harness([], [member('p1', { state: 'planned', model, provider: 'opencode' })]);
+  const start = (model: string, allowed: ReturnType<typeof readAllowedModels> | undefined, provider: 'opencode' | 'claude' | 'codex' = 'opencode') => {
+    h = harness([], [member('p1', { state: 'planned', model, provider })]);
     const real = h.store.get.bind(h.store);
     let polls = 0;
     h.store.get = (id: string) => {
       const team = real(id)!;
-      if (++polls > 3) team.members.push({ label: 'p1', serverId: 'srv_1', agentId: 'agent-1', provider: 'opencode', addedAt: 'now' });
+      if (++polls > 3) team.members.push({ label: 'p1', serverId: 'srv_1', agentId: 'agent-1', provider, addedAt: 'now' });
       return team;
     };
     return launchMember(h.paseo.api, { store: h.store, tasks: h.service, sleep: async () => {}, ...(allowed ? { allowedModels: () => allowed } : {}) }, real('guess')!, { member: 'p1' });
@@ -162,6 +183,16 @@ describe('launch_member', () => {
   test('an opencode member on an off-list model is not launched; no agent is created', async () => {
     await expect(start(OFF, listed())).rejects.toThrow(/Not launched: p1: the model "anthropic\/claude-sonnet-4-6" is not on the user's allowed-models list.*gpt-6\.2-sol/);
     expect(h.paseo.calls.agentCreate ?? []).toHaveLength(0);
+  });
+
+  test('a claude or codex member is checked by its mapped list entry', async () => {
+    await expect(start('claude-sonnet-4-6', listed(), 'claude')).rejects.toThrow(/Not launched: p1: the model "claude-sonnet-4-6" \(anthropic\/claude-sonnet-4-6 on the list\) is not on the user's allowed-models list/);
+    expect(h.paseo.calls.agentCreate ?? []).toHaveLength(0);
+    h.cleanup();
+    await expect(start('gpt-5.5-codex', listed(), 'codex')).rejects.toThrow(/openai\/gpt-5\.5-codex/);
+    h.cleanup();
+    await start('claude-haiku-5-5', listed(), 'claude');
+    expect((h.paseo.calls.agentCreate as Array<{ config: { provider: string } }>).map(c => c.config.provider)).toEqual(['claude/claude-haiku-5-5']);
   });
 
   test('a listed model launches; no list (or no deps) launches any model', async () => {
@@ -206,6 +237,10 @@ describe('aoo install and team start', () => {
     await expect(startTeam(fakePaseo().api, { ...input, allowedModels: listed() })).rejects.toThrow(/Not started: the orchestrator: the model .* is not on the user's allowed-models list/);
     await expect(startTeam(fakePaseo().api, { ...input, allowedModels: { models: [] } })).resolves.toMatchObject({ provider: `opencode/${OFF}` });
     await expect(startTeam(fakePaseo().api, { ...input })).resolves.toBeDefined();
+    const claude = { directory: '/repo', name: 'Big change', provider: 'claude' as const };
+    await expect(startTeam(fakePaseo().api, { ...claude, model: 'claude-sonnet-4-6', allowedModels: listed() })).rejects.toThrow(/Not started: the orchestrator: the model "claude-sonnet-4-6" \(anthropic\/claude-sonnet-4-6 on the list\)/);
+    await expect(startTeam(fakePaseo().api, { ...claude, model: 'claude-opus-5-5', allowedModels: listed() })).resolves.toMatchObject({ provider: 'claude/claude-opus-5-5' });
+    await expect(startTeam(fakePaseo().api, { ...claude, allowedModels: listed() })).resolves.toMatchObject({ provider: 'claude' });
   });
 });
 
