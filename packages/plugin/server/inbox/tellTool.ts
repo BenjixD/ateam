@@ -11,11 +11,14 @@ export const TELL_TOOL = 'tell_user';
 export const tellDescription = [
   'Tells the user something they must know or decide, from a team that runs without a terminal: it adds an entry to the user\'s inbox (~/.agent-teams/inbox.jsonl) and shows a macOS notification. It posts nothing anywhere else.',
   `\`title\` is one line (what happened), \`text\` a sentence or two (what the user should do or know), \`url\` the link to open (a PR, a thread), \`kind\` one word (pr, watch, budget, notice; default notice).`,
-  `When a run finds nothing new, do not call this tool and do not write a final message: end the turn with no text at all. A call whose title or text is ${NO_REPLY} writes nothing. The same entry still unread is not written twice.`,
+  `When a run finds nothing new, do not call this tool. A call whose title or text is ${NO_REPLY} writes nothing. The same entry still unread is not written twice.`,
 ].join('\n');
 
 /** Appended to the result of an always-on orchestrator's call that told the user: the turn's reply is what the user reads in the session. Other callers' receipts are unchanged. */
 export const STATE_IT = `Now end your turn with one line stating this notice; a turn that told the user something never ends silently.`;
+
+/** Appended, for an always-on orchestrator only, to the result of a call that delivered nothing: such a call does not make the turn one that told the user. */
+export const NOTHING_DELIVERED = 'This call delivered no notice: if nothing else was told this turn, end the turn with no text at all.';
 
 export const tellInput = z.object({
   title: z.string().describe('One line: what happened'),
@@ -47,7 +50,9 @@ export function tellUserTool(identity: Identity, teller: Pick<Teller, 'tell'>, t
       }
       const result = await teller.tell({ team: who.id, name: who.name, kind: input.kind ?? 'notice', title: input.title, text: input.text, url: input.url });
       if (result.written) return { text: `Told the user (inbox entry written${result.notified && result.notified !== 'failed' ? `, notification ${result.notified === 'off' ? 'off' : 'shown'}` : ''}).${endTurn}` };
-      return { text: result.skipped === 'no-reply' ? 'Nothing written: there was nothing new. End the turn with no text at all.' : result.skipped === 'duplicate' ? 'The same entry is still unread in the inbox: not written again.' : 'Nothing to tell: the title and text are empty.' };
+      const quiet = principal.kind === 'orchestrator' && who.alwaysOn ? ` ${NOTHING_DELIVERED}` : '';
+      if (result.skipped === 'no-reply') return { text: quiet ? `Nothing written: there was nothing new.${quiet}` : 'NO_REPLY: nothing written.' };
+      return { text: `${result.skipped === 'duplicate' ? 'The same entry is still unread in the inbox: not written again.' : 'Nothing to tell: the title and text are empty.'}${quiet}` };
     },
   });
 }

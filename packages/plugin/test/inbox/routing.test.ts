@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { clearTerminalAttached, Inbox, isTerminalAttached, markTerminalAttached, RoutedNoticeBox, Teller, tellUserTool } from '../../server/inbox';
-import { STATE_IT, tellDescription } from '../../server/inbox/tellTool';
+import { NOTHING_DELIVERED, STATE_IT, tellDescription } from '../../server/inbox/tellTool';
 import type { Identity } from '../../server/team/identity';
 import { fakeExec, makeTeam, NOW, tmp } from './helpers';
 
@@ -19,7 +19,7 @@ function world(alwaysOn: Record<string, unknown> | null = {}) {
 }
 
 const permission = '[permission] reviewer is waiting for your yes or no: bash `git push origin main`';
-const NOTHING_WRITTEN = 'Nothing written: there was nothing new. End the turn with no text at all.';
+const NOTHING_WRITTEN = `Nothing written: there was nothing new. ${NOTHING_DELIVERED}`;
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
 
 describe('the attached marker', () => {
@@ -156,10 +156,24 @@ describe('tell_user', () => {
 
   test('nothing the tool says tells an agent to write NO_REPLY: the user reads the session, so a quiet turn ends with no text', async () => {
     const w = world();
-    expect(tellDescription).toContain('end the turn with no text at all');
-    expect(tellDescription).not.toMatch(/end the turn with NO_REPLY/);
+    expect(tellDescription).not.toMatch(/end the turn with NO_REPLY|end the turn with exactly NO_REPLY/);
     expect(STATE_IT).not.toContain('NO_REPLY');
     for (const text of [(await call(w, { title: 'NO_REPLY' })).text, (await call(w, { title: 'PR 12: a check failed' })).text]) expect(text).not.toMatch(/NO_REPLY/);
+  });
+
+  test('a call that delivered nothing says so to an always-on orchestrator (so the turn can end with no text); every other caller keeps the old receipts (#91 review)', async () => {
+    const aoo = world();
+    await call(aoo, { title: 'PR 12: a check failed' });
+    const again = await call(aoo, { title: 'PR 12: a check failed' });
+    expect(again.text).toBe(`The same entry is still unread in the inbox: not written again. ${NOTHING_DELIVERED}`);
+    expect((await call(aoo, { title: '', text: '' })).text).toBe(`Nothing to tell: the title and text are empty. ${NOTHING_DELIVERED}`);
+    const normal = world(null);
+    expect((await call(normal, { title: 'NO_REPLY' })).text).toBe('NO_REPLY: nothing written.');
+    await call(normal, { title: 'PR 12' });
+    expect((await call(normal, { title: 'PR 12' })).text).toBe('The same entry is still unread in the inbox: not written again.');
+    expect((await call(normal, { title: '', text: '' })).text).toBe('Nothing to tell: the title and text are empty.');
+    const member = { kind: 'member', team: aoo.team, label: 'reviewer' } as const;
+    expect((await call(aoo, { title: 'NO_REPLY' }, member)).text).toBe('NO_REPLY: nothing written.');
   });
 
   test('NO_REPLY writes nothing', async () => {
