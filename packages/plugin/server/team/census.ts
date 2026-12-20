@@ -10,9 +10,6 @@ import { basename, sep } from 'node:path';
 
 /** A turn that has run this long, with nothing moving, is flagged. */
 export const HUNG_AFTER_MS = 30 * 60_000;
-/** The same episode is told again after this long, or when what the member waits on is another process. */
-export const HUNG_AGAIN_MS = 2 * 3_600_000;
-
 export interface CensusProcess {
   pid: number;
   ppid: number;
@@ -129,66 +126,93 @@ export function duration(seconds: number): string {
   return minutes >= 120 ? `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}` : `${Math.max(minutes, 1)} min`;
 }
 
-/** `node /path/vitest.mjs run`, `npx vitest`: the program a person would name is the script or its argument. */
-function programOf(command: string): string {
+/** Programs a person would name when they run through a runner (`node x.mjs`, `npx vitest`); anything else about a command line is never read out. */
+const KNOWN_TOOLS = /^(vitest|jest|tsc|eslint|esbuild|vite|playwright|mocha|gh|git|npm|pnpm|yarn|pytest|cargo|make)$/;
+const SCRIPT = /^[\w.-]{1,40}\.(mjs|cjs|js|ts)$/;
+const RUNNER = /^(node|bun|npx|pnpm|npm|python3?|sh|zsh|bash)$/;
+
+/**
+ * A safe name for a process: its executable's name, or for a runner the known tool or script file it runs. Arguments (tokens, URLs, paths,
+ * messages) are never part of it, because the line goes to the log, the orchestrator and the user's inbox.
+ */
+export function programOf(command: string): string {
   const words = command.split(/\s+/);
-  const first = basename(words[0] ?? '');
-  const script = /^(node|bun|npx|pnpm|npm|python3?|sh|zsh|bash)$/.test(first) ? words.slice(1).find(w => !w.startsWith('-') && w !== 'x' && w !== 'run' && w !== 'exec') : undefined;
-  return (script ? basename(script) : first).replace(/\.(mjs|cjs|js|ts)$/, '');
+  const first = basename(words[0] ?? '').replace(/[^\w.+-]/g, '').slice(0, 40) || 'a process';
+  if (!RUNNER.test(first)) return first;
+  for (const word of words.slice(1)) {
+    const name = basename(word);
+    if (KNOWN_TOOLS.test(name)) return name;
+    if (SCRIPT.test(name)) return name.replace(/\.(mjs|cjs|js|ts)$/, '');
+  }
+  return first;
 }
 
-/** One line, as told to the orchestrator and the user: how long the turn has run, and what it waits on. */
+/**
+ * One line, as told to the orchestrator and the user: how long the turn has run, and the oldest process under its worktree. It is what
+ * runs there, not proof that the member waits on it (a process whose directory is in the worktree is only a candidate), and the command's
+ * arguments are left out.
+ */
 export function hungLine(label: string, runningSec: number, found: Census | undefined): string {
   const head = `${label} has been in one turn for ${duration(runningSec)} with no change`;
-  if (!found) return `${head}; the plugin could not read the processes under its worktree (ps or lsof failed). Nothing was stopped.`;
-  const first = blocker(found);
-  if (!first) return `${head}; nothing runs under its worktree, so it may be thinking, or its model call is stuck. Nothing was stopped.`;
+  const first = found ? blocker(found) : undefined;
+  if (!found || !first) return `${head}.`;
   const more = found.processes.length - 1;
-  const command = first.command.length > 90 ? `${first.command.slice(0, 87)}...` : first.command;
-  return `${head}; waiting on ${programOf(first.command)} (pid ${first.pid}, running ${duration(first.ageSec)}, ${first.cpuPercent.toFixed(1)} % CPU on average, ${Math.round(first.cpuSec)} s CPU in all; \`${command}\`)${more > 0 ? ` and ${more} more under its worktree` : ''}. It may be working: nothing was stopped.`;
+  return `${head}. The oldest process under its worktree is ${programOf(first.command)} (pid ${first.pid}, running ${duration(first.ageSec)}, ${first.cpuPercent.toFixed(1)} % CPU on average, ${Math.round(first.cpuSec)} s CPU in all)${more > 0 ? `, with ${more} more` : ''}. It may be working: nothing was stopped.`;
 }
 
 export interface HungDeps {
   now: () => number;
   census?: typeof census;
   run?: Run;
-  /** Told once per episode: the member, and the line. */
+  /** Told once per turn: the member, and the line. */
   tell: (who: { label: string; teamId: string }, line: string) => void | Promise<void>;
   log?: (message: string) => void;
   afterMs?: number;
-  againMs?: number;
 }
 
-interface Episode {
-  key: string;
-  toldAt: number;
+export interface TurnState {
+  running: boolean;
+  /** When the turn began (ms): the later of Paseo's `updatedAt` and the last turn the plugin saw. */
+  turnStartedAt: number | undefined;
 }
 
-/** Decides, member by member, when the census is taken and told. Reads and tells; has no way to stop a process or an agent. */
+/**
+ * Decides, member by member, when the census is taken and told. Reads and tells; has no way to stop a process or an agent. A turn is told
+ * at most once, and only when it is still the same running turn after the census was read (the census takes about a second, and the
+ * member may have moved on in that time).
+ */
 export class HungWatch {
-  private readonly episodes = new Map<string, Episode>();
+  private readonly told = new Map<string, string>();
 
   constructor(private readonly deps: HungDeps) {}
 
   /**
-   * `running` and `turnStartedAt` (Paseo's `updatedAt`, ms): after `afterMs` of one turn the census is taken. It is told when the episode is
-   * new, when what the member waits on is another process, or after `againMs`. A member that is not running, or whose turn moved on, ends it.
+   * After `afterMs` of one turn the census is taken. When it holds a process, `again()` (the member's state read anew) must still show the
+   * same agent in the same running turn; then the line is told, once. With nothing running under the worktree, or `ps` unreadable, the line
+   * is only logged: a long model call is not a hung process, and nobody is bothered for it.
    */
-  async check(who: { label: string; teamId: string; agentId: string; worktree: string }, state: { running: boolean; turnStartedAt: number | undefined }): Promise<'told' | 'quiet' | 'none'> {
+  async check(who: { label: string; teamId: string; agentId: string; worktree: string }, state: TurnState, again: () => Promise<{ agentId: string } & TurnState>): Promise<'told' | 'quiet' | 'none'> {
     const id = `${who.teamId}/${who.label}`;
     const now = this.deps.now();
     if (!state.running || state.turnStartedAt === undefined || now - state.turnStartedAt < (this.deps.afterMs ?? HUNG_AFTER_MS)) {
-      this.episodes.delete(id);
+      this.told.delete(id);
       return 'none';
     }
+    const turn = `${who.agentId}|${state.turnStartedAt}`;
+    if (this.told.get(id) === turn) return 'quiet';
     const runningSec = Math.round((now - state.turnStartedAt) / 1000);
     const found = await (this.deps.census ?? census)(who.worktree, { sinceSec: runningSec + 60, ...(this.deps.run ? { run: this.deps.run } : {}) });
-    const first = found ? blocker(found) : undefined;
-    const key = `${who.agentId}|${state.turnStartedAt}|${found ? (first ? first.pid : 'nothing') : 'unreadable'}`;
-    const known = this.episodes.get(id);
-    if (known && known.key === key && now - known.toldAt < (this.deps.againMs ?? HUNG_AGAIN_MS)) return 'quiet';
-    this.episodes.set(id, { key, toldAt: now });
     const line = hungLine(who.label, runningSec, found);
+    if (!found || !blocker(found)) {
+      this.deps.log?.(`${line} (nothing to tell: no process under its worktree${found ? '' : ', or ps and lsof could not be read'})`);
+      return 'quiet';
+    }
+    const latest = await again();
+    if (latest.agentId !== who.agentId || !latest.running || latest.turnStartedAt !== state.turnStartedAt) {
+      this.told.delete(id);
+      return 'none';
+    }
+    this.told.set(id, turn);
     this.deps.log?.(line);
     await this.deps.tell({ label: who.label, teamId: who.teamId }, line);
     return 'told';
@@ -196,6 +220,6 @@ export class HungWatch {
 
   /** The member is gone (retired, replaced, team ended). */
   forget(teamId: string, label: string): void {
-    this.episodes.delete(`${teamId}/${label}`);
+    this.told.delete(`${teamId}/${label}`);
   }
 }

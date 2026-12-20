@@ -73,10 +73,9 @@ export interface HealthDeps {
   firstLookMs?: number;
   aliveWithinMs?: number;
   pickupWithinMs?: number;
-  /** The hung-member check (census.ts): the `ps` and `lsof` it reads, how long a turn runs before it is flagged, and when it is told again. Tests give a table. */
+  /** The hung-member check (census.ts): the `ps` and `lsof` it reads, how long a turn runs before it is flagged, . Tests give a table. */
   censusRun?: CensusRun;
   hungAfterMs?: number;
-  hungAgainMs?: number;
 }
 
 /** Who decided a swap: the user asked for it (`user`), or the orchestrator did on a failure the plugin verified (`recovery`). It words the brief, the task hand-over and the history. */
@@ -119,7 +118,6 @@ export class Health {
       census: takeCensus,
       ...(deps.censusRun ? { run: deps.censusRun } : {}),
       ...(deps.hungAfterMs !== undefined ? { afterMs: deps.hungAfterMs } : {}),
-      ...(deps.hungAgainMs !== undefined ? { againMs: deps.hungAgainMs } : {}),
       log: message => this.log(message),
       tell: (who, line) => this.tellHung(who.teamId, who.label, line),
     });
@@ -270,13 +268,15 @@ export class Health {
     const worktree = entry.worktree?.path;
     if (!worktree || isRemote(team, entry)) return;
     const ref = (await this.apiOf(paseo, entry)).agents.ref(entry.agentId);
-    await ref.refresh();
-    const started = Date.parse(ref.current()?.updatedAt ?? '');
-    const moved = Math.max(Number.isNaN(started) ? 0 : started, this.deps.tasks.lastActivityAt(entry.agentId) ?? 0);
-    await this.hung.check(
-      { label: entry.label, teamId: team.id, agentId: entry.agentId, worktree },
-      { running: ref.status === 'running' && (ref.pendingPermissions ?? []).length === 0, turnStartedAt: moved > 0 ? moved : undefined },
-    );
+    const turnOf = async () => {
+      await ref.refresh();
+      const started = Date.parse(ref.current()?.updatedAt ?? '');
+      const moved = Math.max(Number.isNaN(started) ? 0 : started, this.deps.tasks.lastActivityAt(entry.agentId) ?? 0);
+      return { agentId: this.deps.store.get(team.id)?.members.find(m => m.label === entry.label)?.agentId ?? '', running: ref.status === 'running' && (ref.pendingPermissions ?? []).length === 0, turnStartedAt: moved > 0 ? moved : undefined };
+    };
+    const state = await turnOf();
+    if (state.agentId !== entry.agentId) return;
+    await this.hung.check({ label: entry.label, teamId: team.id, agentId: entry.agentId, worktree }, state, turnOf);
   }
 
   private async tellHung(teamId: string, label: string, line: string): Promise<void> {

@@ -366,7 +366,7 @@ describe('a member that runs and runs is flagged after 30 minutes, never touched
     for (let i = 0; i < 3; i++) await sweep();
     expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({ kind: 'notice', title: 'coder may be hung' });
-    expect(told[0].text).toContain('waiting on vitest (pid 201');
+    expect(told[0].text).toContain('The oldest process under its worktree is vitest (pid 201');
     expect(told[0].text).toContain('nothing was stopped');
     expect(h.service.drainNotes({ team: h.team(), label: 'orchestrator' } as never).join('\n')).toContain('[team] hung? coder has been in one turn');
     expect(launches).toEqual([]);
@@ -397,11 +397,44 @@ describe('a member that runs and runs is flagged after 30 minutes, never touched
     expect(told).toEqual([]);
   });
 
-  test('a member with nothing under its worktree is told as possibly thinking, not hung', async () => {
+  test('a member with nothing under its worktree is not told: a long model call is not a hung process', async () => {
     ps = '';
     await start();
     await sweep();
-    expect(told[0]?.text).toContain('nothing runs under its worktree');
+    expect(told).toEqual([]);
+  });
+
+  test('a turn that moved on while the census was read is not told: the agent is idle, or has started a fresh turn', async () => {
+    await start();
+    ps = line(200, 1, '2:09:58', 'vitest');
+    const moves: Array<() => void> = [() => { coder().status = 'idle'; }, () => { coder().updatedAt = new Date(Date.now() + offset).toISOString(); }];
+    for (const move of moves) {
+      health = new Health({ ...(health as any).deps, censusRun: async (file: string) => { move(); return run(file); } });
+      coder().status = 'running';
+      coder().updatedAt = new Date(Date.now() + offset - 140 * 60_000).toISOString();
+      health.watch(h.paseo.api, 'guess');
+      await sweep();
+    }
+    expect(told).toEqual([]);
+    // the same sweep with nothing moving is told: the probe is what stopped it
+    health = new Health({ ...(health as any).deps, censusRun: run });
+    coder().status = 'running';
+    coder().updatedAt = new Date(Date.now() + offset - 140 * 60_000).toISOString();
+    health.watch(h.paseo.api, 'guess');
+    await sweep();
+    expect(told).toHaveLength(1);
+  });
+
+  test('the notice, the orchestrator\'s note and the log carry no argument of the process: not a token, a URL or a path', async () => {
+    const logs: string[] = [];
+    ps = line(200, 1, '2:09:58', 'curl -H Authorization:Bearer-SECRET9 https://example.com/?key=SECRET9 --data @/Users/me/private.txt');
+    setup({ censusRun: run, log: m => logs.push(m), teller: { tell: async entry => { told.push(entry as never); return undefined as never; } } });
+    await start();
+    await sweep();
+    expect(told).toHaveLength(1);
+    const everything = [JSON.stringify(told), notes(), h.service.drainNotes({ team: h.team(), label: 'orchestrator' } as never).join('\n'), logs.join('\n')].join('\n');
+    expect(everything).toContain('curl (pid 200');
+    expect(everything).not.toMatch(/SECRET9|Bearer|example\.com|private\.txt/);
   });
 });
 
