@@ -14,6 +14,9 @@ export const tellDescription = [
   `When a run finds nothing new, do not call this tool: end the turn with ${NO_REPLY}. A call whose title or text is ${NO_REPLY} writes nothing. The same entry still unread is not written twice.`,
 ].join('\n');
 
+/** Appended to the result of an always-on orchestrator's call that told the user: the turn's reply is what the user reads in the session. Other callers' receipts are unchanged. */
+export const STATE_IT = `Now end your turn with one line stating this notice; ${NO_REPLY} is only for a turn that did not call ${TELL_TOOL}.`;
+
 export const tellInput = z.object({
   title: z.string().describe('One line: what happened'),
   text: z.string().optional().describe('A sentence or two: what the user should do or know'),
@@ -37,12 +40,13 @@ export function tellUserTool(identity: Identity, teller: Pick<Teller, 'tell'>, t
       const principal = await identity.resolve(context.paseo, context.agent);
       if (!principal) return { isError: true, text: `${TELL_TOOL} is for the agents of a team.` };
       const who = principal.team;
+      const endTurn = principal.kind === 'orchestrator' && who.alwaysOn ? ` ${STATE_IT}` : '';
       // The orchestrator's own call is on the screen of the terminal attached to it: that is the delivery. A member's is not.
       if (principal.kind === 'orchestrator' && terminal && !isNoReply(input.title) && !isNoReply(input.text) && (terminal.attached ?? isTerminalAttached)(terminal.folder(who.id))) {
-        return { text: 'Shown to the user in the attached terminal: no inbox entry or notification written.' };
+        return { text: `Shown to the user in the attached terminal: no inbox entry or notification written.${endTurn}` };
       }
       const result = await teller.tell({ team: who.id, name: who.name, kind: input.kind ?? 'notice', title: input.title, text: input.text, url: input.url });
-      if (result.written) return { text: `Told the user (inbox entry written${result.notified && result.notified !== 'failed' ? `, notification ${result.notified === 'off' ? 'off' : 'shown'}` : ''}).` };
+      if (result.written) return { text: `Told the user (inbox entry written${result.notified && result.notified !== 'failed' ? `, notification ${result.notified === 'off' ? 'off' : 'shown'}` : ''}).${endTurn}` };
       return { text: result.skipped === 'no-reply' ? 'NO_REPLY: nothing written.' : result.skipped === 'duplicate' ? 'The same entry is still unread in the inbox: not written again.' : 'Nothing to tell: the title and text are empty.' };
     },
   });
