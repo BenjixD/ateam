@@ -18,7 +18,7 @@ the first line of every file in `pack/` says so.
 
 | Id | Our decision | Where upstream says otherwise |
 |---|---|---|
-| D1 | One flat team: only the orchestrator sets the roster; a member may use sub-agents but never starts members or Paseo agents | `arena`, `swarm`, `interrogate`, "owner fans out", `Task`, `poteto-agent` |
+| D1 | One flat team: only the orchestrator sets the roster; a member may use sub-agents but never starts members or Paseo agents | `arena`, `swarm`, `interrogate`, "owner fans out", `Task`, `poteto-agent`; a nested orchestrator, sub-team or "team of workers" (class `nest`: a negation counts only right before the directive) |
 | D2 | A sub-agent uses the member's model and never runs tests or builds | per-role model files, "pick each sub-agent's reasoning level" |
 | D3 | Models only from the allowed list; GPT only through OpenRouter | `/setup-pstack`, default model names, multi-vendor panels |
 | D4 | A question for the user goes to the orchestrator (`input-required`, with a proposed answer) | "never call a tool that shows a person a question", "just do it" |
