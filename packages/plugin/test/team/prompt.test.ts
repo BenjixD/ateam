@@ -274,6 +274,13 @@ describe('an always-on orchestrator\'s rules (G7, C3, C6)', () => {
     expect(ALWAYS_ON_RULES).toContain('tell_user');
   });
 
+  test('an orchestrator that told the user something ends the turn with a line stating it, never NO_REPLY; NO_REPLY is for a turn that told nobody anything (the pilot\'s "NO REPLY" after tell_user)', () => {
+    expect(ALWAYS_ON_RULES).toMatch(/end that turn with one line of chat text that states the notice/);
+    expect(ALWAYS_ON_RULES).toMatch(/Never end a turn with NO_REPLY after a `tell_user` call/);
+    expect(ALWAYS_ON_RULES).toMatch(/Only when you find nothing new and called `tell_user` in no step of this turn/);
+    expect(ALWAYS_ON_RULES).not.toMatch(/do not write it as chat text/);
+  });
+
   test('a member\'s prompt does not carry them', () => {
     expect(buildTeamPrompt(input('coder-1', { team: team({ dailyBudget: 5, since: 'x' }) }))).not.toContain('always-on orchestrator');
   });
