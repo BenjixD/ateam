@@ -68,11 +68,26 @@ describe('spend and footer', () => {
     expect(spendView(snapshot({ cost: cost(12) }))).toMatchObject({ text: '$12.0', level: 'ok' });
     expect(spendView(snapshot({ cost: { members: [] } }))).toBeUndefined();
   });
+  it('an always-on team shows today against its daily budget, the lifetime total only as the detail (the sidebar read $49.8 and looked like a broken $20 budget)', () => {
+    const today = (usd: number, lowerBound = false) => ({ day: '2026-12-20', usd, budgetUsd: 20, counts: 'all' as const, ...(lowerBound ? { lowerBound } : {}) });
+    const view = spendView(snapshot({ cost: { ...cost(49.77), today: today(3.89, true) } }))!;
+    expect(view).toMatchObject({ text: 'Today ≥$3.89 / $20', detail: '$49.8 since the start', level: 'ok', bar: expect.stringMatching(/ 19%$/) });
+    expect(view.text).not.toContain('49');
+    expect(spendView(snapshot({ cost: { ...cost(49.77), today: today(17) } }))).toMatchObject({ text: 'Today $17.00 / $20', level: 'warn' });
+    expect(spendView(snapshot({ cost: { ...cost(49.77), today: today(20.5) } }))?.level).toBe('over');
+    expect(spendView(snapshot({ cost: { ...cost(49.77, 100), today: today(3.89) } }))?.text).toBe('Today $3.89 / $20');
+    expect(spendView(snapshot({ cost: cost(49.77, 100) }))?.detail).toBeUndefined();
+  });
   it('is one short line: needs you, running, stuck, PRs, spend', () => {
     const s = snapshot();
     const line = runHealth(s, prViews(s, {}).open, NOW);
     expect(line).toBe('!1 ▶1 ⚠1 ⎇2 $82.4/$100');
     expect(line.length).toBeLessThanOrEqual(ROW_WIDTH);
+  });
+  it('the footer shows today against the daily budget for an always-on team', () => {
+    const s = snapshot({ cost: { ...cost(49.77), today: { day: '2026-12-20', usd: 3.89, budgetUsd: 20, counts: 'all' } } });
+    expect(runHealth(s, [], NOW)).toContain('$3.89/$20');
+    expect(runHealth(s, [], NOW)).not.toContain('49');
   });
   it('says how old the data is once it is old', () => {
     const s = snapshot();

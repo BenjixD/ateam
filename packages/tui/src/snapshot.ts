@@ -85,8 +85,11 @@ export interface TrackedPR {
 }
 
 export interface Spend {
+  /** Everything the team has cost since it started. */
   total: number;
   cap?: number;
+  /** An always-on team: the counted spend of the local day against its daily budget (the figure `aoo status` and the budget gate use). */
+  today?: { usd: number; budget: number; lowerBound: boolean };
 }
 
 export interface Snapshot {
@@ -142,6 +145,12 @@ export function adaptGoal(goal: SnapshotGoal): Goal {
   };
 }
 
+const spendOf = (cost: SnapshotFile['cost'] | undefined): Spend | undefined => {
+  const today = cost?.today && { usd: cost.today.usd, budget: cost.today.budgetUsd, lowerBound: cost.today.lowerBound === true };
+  if (cost?.totalUsd === undefined) return today ? { total: today.usd, today } : undefined;
+  return { total: cost.totalUsd, cap: cost.budget?.usd, ...(today ? { today } : {}) };
+};
+
 export function adaptSnapshot(file: SnapshotFile): Snapshot {
   const needs = file.needsYou;
   const cost = file.cost;
@@ -163,7 +172,7 @@ export function adaptSnapshot(file: SnapshotFile): Snapshot {
     },
     goals: (file.goals ?? []).map(adaptGoal),
     trackedPRs: (file.trackedPRs ?? []).map(pr => ({ url: pr.url, repo: pr.repo, number: pr.number, member: pr.member })),
-    spend: cost?.totalUsd === undefined ? undefined : { total: cost.totalUsd, cap: cost.budget?.usd },
+    spend: spendOf(cost),
   };
 }
 

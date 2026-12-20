@@ -262,6 +262,9 @@ export function SidebarContent(props: Props) {
             <Show when={spend()!.bar}>
               <text fg={tone(context, spend()!.level === 'over' ? 'bad' : spend()!.level === 'warn' ? 'warn' : 'muted')} wrapMode="none" truncate>{spend()!.bar}</text>
             </Show>
+            <Show when={spend()!.detail}>
+              <text fg={tone(context, 'muted')} wrapMode="none" truncate>{spend()!.detail}</text>
+            </Show>
           </Section>
         </Show>
       </box>

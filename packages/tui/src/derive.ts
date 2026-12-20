@@ -97,9 +97,14 @@ export function needsYou(snapshot: Snapshot, prs: PrView[]): Need[] {
   return [...listed, ...ready];
 }
 
+const cents = (value: number): string => `$${value.toFixed(2)}`;
+const whole = (value: number): string => (Number.isInteger(value) ? `$${value}` : cents(value));
+
 export interface SpendView {
   text: string;
   bar?: string;
+  /** A second, quieter line: an always-on team's lifetime total. */
+  detail?: string;
   fraction?: number;
   level: 'ok' | 'warn' | 'over';
 }
@@ -107,6 +112,17 @@ export interface SpendView {
 export function spendView(snapshot: Snapshot): SpendView | undefined {
   const spend = snapshot.spend;
   if (!spend) return undefined;
+  const today = spend.today;
+  if (today) {
+    const fraction = today.budget > 0 ? today.usd / today.budget : 0;
+    return {
+      text: `Today ${today.lowerBound ? '≥' : ''}${cents(today.usd)} / ${whole(today.budget)}`,
+      bar: `${bar(fraction, 10)} ${Math.round(fraction * 100)}%`,
+      detail: `${money(spend.total)} since the start`,
+      fraction,
+      level: fraction >= 1 ? 'over' : fraction >= WARN_SPEND ? 'warn' : 'ok',
+    };
+  }
   if (!spend.cap) return { text: money(spend.total), level: 'ok' };
   const fraction = spend.total / spend.cap;
   return {
@@ -128,7 +144,7 @@ export function runHealth(snapshot: Snapshot, prs: PrView[], now: number): strin
   const parts = alerts ? [`!${alerts}`, `▶${running}`] : [`▶${running}`];
   if (stuck) parts.push(`⚠${stuck}`);
   parts.push(`⎇${prs.length}`);
-  if (spend) parts.push(spend.cap ? `${money(spend.total)}/${money(spend.cap)}` : money(spend.total));
+  if (spend) parts.push(spend.today ? `${cents(spend.today.usd)}/${whole(spend.today.budget)}` : spend.cap ? `${money(spend.total)}/${money(spend.cap)}` : money(spend.total));
   if (isStale(snapshot, now)) parts.push(`${ago(now - snapshot.generatedAt)} old`);
   return fit(parts.join(' '), ROW_WIDTH);
 }
