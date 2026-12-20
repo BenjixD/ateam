@@ -59,6 +59,8 @@ export interface Usage {
   toolCallsUnknown?: number;
   /** How many of the turns were shared with other tasks: the figures of those are estimates. */
   sharedTurns?: number;
+  /** Of the dollars in `tokens.cost`: how many are an estimate from the tokens at a rate (the provider reported no cost for those turns). */
+  estimatedUsd?: number;
 }
 
 export interface AgentUsage extends Usage {
@@ -176,7 +178,10 @@ function addTurn(into: Usage, turn: TurnRecord, weight: number, shared: boolean)
   if (turn.toolCalls === undefined) into.toolCallsUnknown = (into.toolCallsUnknown ?? 0) + 1; else into.toolCalls += turn.toolCalls * weight;
   if (turn.tokens) {
     const t = turn.tokens;
-    into.tokens = addTokens(into.tokens, { input: t.input * weight, output: t.output * weight, reasoning: t.reasoning * weight, cacheRead: t.cacheRead * weight, cacheWrite: t.cacheWrite * weight, cost: t.cost * weight });
+    // A turn the provider put no price on counts at its estimate, so a team's dollars (the sidebar, task.metrics) are not short by it.
+    const estimate = !(t.cost > 0) && turn.estCost ? turn.estCost : 0;
+    if (estimate) into.estimatedUsd = (into.estimatedUsd ?? 0) + estimate * weight;
+    into.tokens = addTokens(into.tokens, { input: t.input * weight, output: t.output * weight, reasoning: t.reasoning * weight, cacheRead: t.cacheRead * weight, cacheWrite: t.cacheWrite * weight, cost: (t.cost + estimate) * weight });
   } else {
     const gap = turn.gap ?? 'unread';
     into.gaps = { ...into.gaps, [gap]: (into.gaps?.[gap] ?? 0) + 1 };
@@ -474,7 +479,7 @@ export function describeUsage(usage: Usage & { elapsedMs?: number }): string {
   if (t) {
     const all = t.input + t.output + t.reasoning + t.cacheRead + t.cacheWrite;
     parts.push(`${compact(all)} tokens (in ${compact(t.input)}, out ${compact(t.output)}${t.reasoning ? `, reasoning ${compact(t.reasoning)}` : ''}, cache read ${compact(t.cacheRead)}, write ${compact(t.cacheWrite)})`);
-    if (t.cost) parts.push(`$${t.cost.toFixed(2)}`);
+    if (t.cost) parts.push(`$${t.cost.toFixed(2)}${usage.estimatedUsd ? ` (of which $${usage.estimatedUsd.toFixed(2)} estimated from tokens)` : ''}`);
   } else {
     parts.push('tokens not available');
   }

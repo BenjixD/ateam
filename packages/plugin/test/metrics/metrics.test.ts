@@ -685,6 +685,19 @@ describe('OpenRouter sol turns are priced from the built-in rates (G7)', () => {
     expect(figures.estimatedUsd).toBeCloseTo(6.5);
   });
 
+  test('the agent\'s dollars (what the sidebar and task.metrics show) include the estimate, and say so', async () => {
+    const priced = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: source, now: () => clock });
+    totals.ses_a = { ...free(0), model: 'openrouter/openai/gpt-6.2-sol' } as Tokens;
+    await priced.turnStarted(h.paseo.api, agent('coder'));
+    totals.ses_a = { ...free(1_000_000), model: 'openrouter/openai/gpt-6.2-sol' } as Tokens;
+    clock += 1;
+    await priced.turnEnded(h.paseo.api, agent('coder'), 't1');
+    const usage = priced.agent('guess', 'coder')!;
+    expect(usage.tokens?.cost).toBeCloseTo(2);
+    expect(usage.estimatedUsd).toBeCloseTo(2);
+    expect(describeUsage(usage)).toContain('$2.00 (of which $2.00 estimated from tokens)');
+  });
+
   test('a price the provider reported is never replaced by a rate', async () => {
     totals.ses_a = { ...free(0), model: 'openrouter/openai/gpt-5.6-sol' } as Tokens;
     await metrics.turnStarted(h.paseo.api, agent('coder'));
