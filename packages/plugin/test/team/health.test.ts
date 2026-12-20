@@ -375,6 +375,22 @@ describe('a member that runs and runs is flagged after 30 minutes, never touched
     expect(existsSync(join(h.store.folder('guess'), 'HISTORY.md'))).toBe(false);
   });
 
+  test('a permission wait in the middle of a reported turn does not rearm it: one notice for the turn', async () => {
+    await start();
+    await sweep();
+    expect(told).toHaveLength(1);
+    coder().pendingPermissions = [{ id: 'p', name: 'x', kind: 'tool' }] as never;
+    await sweep();
+    coder().pendingPermissions = [] as never;
+    await sweep();
+    await sweep();
+    expect(told).toHaveLength(1);
+    ps = line(200, 1, '0:38:00', 'npm test');
+    coder().updatedAt = new Date(Date.now() + offset - 40 * 60_000).toISOString();
+    await sweep();
+    expect(told).toHaveLength(2);
+  });
+
   test('a turn under 30 minutes, an idle member and a member waiting on a permission are not flagged', async () => {
     await start();
     coder().updatedAt = new Date(Date.now() + offset - 10 * 60_000).toISOString();

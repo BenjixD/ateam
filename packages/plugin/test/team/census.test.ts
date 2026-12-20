@@ -212,15 +212,26 @@ describe('when it is told', () => {
     expect(logs.join('\n')).toContain('nothing to tell');
   });
 
-  test('a new turn, or an idle member, starts over; members are told apart', async () => {
+  test('a reported turn stays reported while the member waits on a permission or idles, and is told again only when a new turn starts', async () => {
+    reset();
+    const w = watch();
+    clock = START + 40 * MIN;
+    expect(await w.check(who, running(), same())).toBe('told');
+    expect(await w.check(who, { running: false, turnStartedAt: START }, same())).toBe('none');
+    expect(await w.check(who, running(), same())).toBe('quiet');
+    expect(told).toHaveLength(1);
+    const next = clock - 35 * MIN;
+    expect(await w.check(who, running(next), same(next))).toBe('told');
+    expect(told).toHaveLength(2);
+  });
+
+  test('a new turn starts over; members are told apart', async () => {
     reset();
     const w = watch();
     clock = START + 40 * MIN;
     await w.check(who, running(), same());
     await w.check({ ...who, label: 'coder-2', agentId: 'a2' }, running(START, 'a2'), async () => running(START, 'a2'));
     expect(told).toHaveLength(2);
-    expect(await w.check(who, { running: false, turnStartedAt: START }, same())).toBe('none');
-    expect(await w.check(who, running(), same())).toBe('told');
     clock += 50 * MIN;
     const next = clock - 40 * MIN;
     expect(await w.check(who, running(next), same(next))).toBe('told');

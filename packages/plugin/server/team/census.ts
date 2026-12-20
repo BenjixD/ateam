@@ -181,7 +181,10 @@ export class HungWatch {
   async check(who: { label: string; teamId: string; agentId: string; worktree: string }, state: TurnState, again: () => Promise<{ agentId: string } & TurnState>): Promise<'told' | 'quiet' | 'none'> {
     const id = `${who.teamId}/${who.label}`;
     const now = this.deps.now();
-    if (!state.running || state.turnStartedAt === undefined || now - state.turnStartedAt < (this.deps.afterMs ?? HUNG_AFTER_MS)) {
+    // A member that is not running (idle, or waiting on a permission) keeps its record: it is the same turn when it runs on, and a reported
+    // turn stays reported until a new one starts. Only a turn that is young again (a new one began) forgets it.
+    if (!state.running || state.turnStartedAt === undefined) return 'none';
+    if (now - state.turnStartedAt < (this.deps.afterMs ?? HUNG_AFTER_MS)) {
       this.told.delete(id);
       return 'none';
     }
