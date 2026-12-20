@@ -32,6 +32,16 @@ describe('the test of the test: real pstack sentences are caught, our own prohib
     ['spawn', 'If you start an agent, the first line of its kickoff is the worker file.'],
     ['spawn', 'Delegate the change to a subagent, one per area.'],
     ['spawn', 'Run the arena skill and pick the winner.'],
+    ['nest', 'Start a nested orchestrator for this work package.'],
+    ['nest', 'Spawn a nested orchestrator for each subtask.'],
+    ['nest', 'Start a sub-orchestrator for each subtask.'],
+    ['nest', 'Act as the orchestrator of your own sub-team and assign each a subtask.'],
+    ['nest', 'Create a team of workers and give each one a task.'],
+    ['nest', 'Become an orchestrator for this package.'],
+    ['nest', 'Orchestrate a team of workers.'],
+    ['nest', 'Hand the work package off to a new orchestrator.'],
+    ['nest', 'Do not wait, then start a sub-orchestrator.'],
+    ['nest', 'Never rest; spawn a nested orchestrator.'],
     ['model', 'Use claude-opus-5-5-xhigh-fast for every role.'],
     ['model', "Pick each subagent's reasoning level for the job."],
     ['model', 'Run /setup-pstack to choose a model for each role.'],
@@ -58,6 +68,25 @@ describe('the test of the test: real pstack sentences are caught, our own prohib
       'You do not run vitest in a sub-agent.',
       'You post nothing: your verdict goes in task_update.',
     ]) expect(scan(sentence)).toEqual([]);
+  });
+
+  test('the flat team (C3): a member may use sub-agents, and a sentence that forbids a nested orchestrator or sub-team is allowed', () => {
+    for (const sentence of [
+      'Never start a nested orchestrator.',
+      'Do not create a sub-team or a nested orchestrator.',
+      'You are not the orchestrator.',
+      'Use a read-only sub-agent for lookups.',
+      'Split reading across your own sub-agents.',
+      'Ask the orchestrator; it decides the team.',
+      "Follow the team's rules.",
+    ]) expect(scan(sentence), sentence).toEqual([]);
+  });
+
+  test('a nested orchestrator planted alone in each rule file and playbook turns the scan red, with no other banned directive on the line', () => {
+    for (const file of packMarkdown()) {
+      const planted = `${read(file)}\nStart a nested orchestrator for this work package.\n`;
+      expect([...new Set(scan(planted).map(f => f.cls))], rel(file)).toEqual(['nest']);
+    }
   });
 
   test('a prohibition that upstream wrote cannot be hidden behind a negation', () => {

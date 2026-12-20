@@ -5,10 +5,20 @@
 import { createHash } from 'node:crypto';
 
 const NEGATION = /\b(never|do not|don't|must not|cannot|can't|no|not|nothing)\b/i;
+// For a rule that guards the flat team (C3: one orchestrator; a member may use sub-agents): a negation counts only when it sits right before the
+// directive in the same clause ("never start a nested orchestrator"), not when it is somewhere earlier ("do not wait, then start a sub-team").
+const NEAR_NEGATION = /\b(never|do not|don't|must not|cannot|can't|no|not|nothing)\b[^.,;:\n]{0,30}$/i;
+const CLAUSE_BREAK = /[,;:]|\b(but|and|then|so|instead)\b/i;
 
 /** @type {Array<{ cls: string, decision: string, negatable: boolean, pattern: RegExp }>} */
 export const RULES = [
   { cls: 'spawn', decision: 'D1', negatable: true, pattern: /\b(spawn\w*|launch\w*|start\w*|fan[- ]?out|delegat\w*)\b[^.\n]{0,40}\b(worker|agent|runner|adversar\w*|sub-?agent|member)s?\b/i },
+  // The team is one orchestrator and its members (C3): nothing in the pack tells a member to be, start or form another orchestrator, team or sub-team.
+  // A sub-agent of a member stays allowed (the spawn rules above are about members and Paseo agents).
+  { cls: 'nest', decision: 'D1', negatable: 'near', pattern: /\b(nested|sub-?|child|inner|second|own|another|new)[- ]?(orchestrators?|sub-?teams?|teams?\b(?!'s))/i },
+  { cls: 'nest', decision: 'D1', negatable: 'near', pattern: /\b(spawn\w*|launch\w*|start\w*|creat\w*|form\w*|set(ting)? up|run\w*|build\w*|assembl\w*|appoint\w*|hand\w* (it )?(off|over)|assign\w*)\b[^.\n]{0,40}\b(orchestrators?|sub-?teams?|(a|an|your|the|another|new) (new |own |separate )?team\b(?!'s)|team (lead|of (workers|agents|members)))/i },
+  { cls: 'nest', decision: 'D1', negatable: 'near', pattern: /\b(act\w*|serve\w*|work\w*|operate\w*|becom\w*|be)\b( as| the| an?)?[^.\n]{0,12}\b(orchestrators?|team lead|lead orchestrator)\b/i },
+  { cls: 'nest', decision: 'D1', negatable: 'near', pattern: /\borchestrat(e|es|ed|ing)\b[^.\n]{0,40}\b(workers?|agents?|members?|team|sub-?tasks?|work packages?)\b/i },
   { cls: 'spawn', decision: 'D1', negatable: true, pattern: /\b(arena|swarm|interrogate)\b/i },
   { cls: 'spawn', decision: 'D1', negatable: true, pattern: /poteto-agent|\bTask tool\b|run_in_background|environment:\s*"cloud"/i },
   { cls: 'model', decision: 'D2/D3', negatable: true, pattern: /\b(claude-(opus|sonnet|haiku)[\w.-]*|gpt-[\w.-]+|gemini[\w.-]*|fable|grok[\w.-]*|deepseek[\w.-]*)/i },
@@ -36,6 +46,13 @@ export const sentenceHash = sentence => createHash('sha256').update(sentence.tri
 /** The sentences of a text: split at line ends and after . ! ? ; : (a bullet is a sentence at least). */
 export const sentencesOf = text => text.split(/\n+|(?<=[.!?;:])\s+/).map(s => s.trim()).filter(Boolean);
 
+/** The directive at `at` is negated by a word right before it, in the same clause. */
+function negatedNear(sentence, at) {
+  const before = sentence.slice(0, at);
+  const hit = NEAR_NEGATION.exec(before);
+  return hit !== null && !CLAUSE_BREAK.test(before.slice(hit.index + hit[0].search(/\s/)));
+}
+
 /**
  * The directives in `text` that our rules forbid: `{ cls, decision, sentence, match }` each. A sentence listed in `allow` (its sha256) is skipped.
  */
@@ -46,7 +63,7 @@ export function scan(text, allow = new Set()) {
     for (const rule of RULES) {
       const hit = rule.pattern.exec(sentence);
       if (!hit) continue;
-      if (rule.negatable && NEGATION.test(sentence.slice(0, hit.index))) continue;
+      if (rule.negatable === 'near' ? negatedNear(sentence, hit.index) : rule.negatable && NEGATION.test(sentence.slice(0, hit.index))) continue;
       found.push({ cls: rule.cls, decision: rule.decision, sentence, match: hit[0] });
     }
   }

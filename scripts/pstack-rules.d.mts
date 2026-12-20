@@ -1,4 +1,4 @@
-export interface Rule { cls: string; decision: string; negatable: boolean; pattern: RegExp }
+export interface Rule { cls: string; decision: string; negatable: boolean | 'near'; pattern: RegExp }
 export interface Finding { cls: string; decision: string; sentence: string; match: string }
 export const RULES: Rule[];
 export const DECISIONS: string[];
