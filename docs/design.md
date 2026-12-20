@@ -10,7 +10,7 @@ iterm-mcp grew from an iTerm driver into an agent orchestrator: launching agents
 
 1. **iterm-mcp becomes the iTerm shim again.** Keep the pane tools; above all, creating and closing panes and windows.
 2. **The orchestration layer moves out**, to its own repo, [`BenjixD/agent-teams`](https://github.com/BenjixD/agent-teams), and is built on Paseo.
-3. **Every Paseo provider coordinates; only opencode gets iTerm (2026-12-14).** The orchestrator and members can be Claude Code, opencode or Codex agents: charter, roles, tasks, approvals and retire work the same for all three, through Paseo. The iTerm layer (a live pane per agent, typing into it) is built for opencode only for now; Claude and Codex agents are followed in Paseo (section 5.1).
+3. **Every Paseo provider coordinates; only opencode gets iTerm (2026-12-14).** The orchestrator and members can be Claude Code, opencode or Codex agents: charter, roles, tasks, approvals and retire work the same for all three, through Paseo. The iTerm layer (a live pane per agent, typing into it) is built for opencode only for now; Claude and Codex agents are followed in Paseo (section 5.1), and a click on one in the sidebar opens a read-only pane that follows it through `paseo attach` (`paseo logs` for a closed one).
 4. **The team layer sits on the orchestration layer:** starting the orchestrator, making a team from a template, roles, permissions and A2A tasks.
 5. **iTerm is how the user manages it:** every opencode worker gets a pane (point 3), so the user can follow the conversations they care about, review alongside the orchestrator, and type into a worker directly.
 
@@ -239,7 +239,7 @@ Tool naming differs per provider and the policy reads all of it: `mcp__<server>_
 | **b. Team plugin on B too** | B's plugin attaches the same tools and forwards each call to A, which stays the only writer of tasks | Not available through the SDK (S8, below) |
 | **c. A's MCP endpoint, with a token** | When A creates the agent on B, it passes an `mcpServers` entry that points back to A, with an expiring token | Works whatever Paseo adds, but keeps a small part of today's A2A HTTP server and its token store (`auth/`), and B must be able to reach A over the network |
 
-4. **Panes.** The remote opencode server listens on B's loopback. A remote member has no pane (see "Not built"); the user follows it in Paseo on B.
+4. **Panes.** The remote opencode server listens on B's loopback. This machine cannot attach to a remote member, so a click on it in the sidebar opens a read-only pane with a snapshot of its last turns (fetched from B, a fresh one each click) and says so; the user follows it live in Paseo on B. A host that does not answer is a one-line reason.
 
 **Design rules from day one**, so remote members need no redesign later:
 

@@ -28,7 +28,7 @@ import { watchAoo } from './server/aoo/signal';
 import { BudgetGuard, RoutedNoticeBox, Teller, tellUserTool } from './server/inbox';
 import { WakeState } from './server/tasks/WakeState';
 import { CursorStore } from './server/tasks/CursorStore';
-import { RemoteHosts, RemoteWatcher } from './server/team/remote';
+import { RemoteHosts, RemoteWatcher, remoteTranscript } from './server/team/remote';
 import { withDryRun } from './server/team/dryRun';
 import { openPaneRpc, Panes } from './server/team/panes';
 import { WindowManager } from './server/team/windows';
@@ -77,7 +77,7 @@ export default function contribute(server: PluginServerContext) {
   const watcher = new RemoteWatcher({ store, tasks, hosts, permissions, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log });
   const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };
   const launchDeps: LaunchDeps = { store, tasks, remote, templatesDir: folder, identity, health: { revive: (paseo, team, label) => health.revive(paseo, team, label) } };
-  const panes = new Panes({ store, windows, log });
+  const panes = new Panes({ store, windows, remoteText: async (paseo, _team, member, host) => remoteTranscript(await hosts.apiFor(paseo, member.serverId), member, host), log });
   health = new Health({ teller, store, tasks, windows, panes, remote, launch: (paseo, team, input, options) => launchMember(paseo, launchDeps, team, input, options), busy: (teamId, label) => retirer.isBusy(teamId, label), log });
   retirer = new Retirer({ store, tasks, windows, panes, remote, namer, health, notes, log });
   const dryRun = async () => (await read()).dryRun;
