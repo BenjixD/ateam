@@ -77,8 +77,24 @@ export interface OpenedPane {
 /** What the user is told after a click that opened something: the plugin's note, or that the member is closed; nothing for a live pane. */
 export const paneToast = (label: string, shown: OpenedPane): string | undefined => shown.note ?? (shown.readOnly ? `${label} is closed: showing its last session, read only` : undefined);
 
-/** What the user is told when a click opened nothing: the plugin's own one-line reason. */
-export const paneFailure = (label: string, error: unknown): string => `Could not open ${label}'s pane: ${(error as Error).message}`;
+/**
+ * The reason in a failure, as plain text: the daemon's RPC wrapper ("agent-teams: Request failed: ... requestType=plugin.rpc.invoke.request
+ * code=handler_error"), the shell's "Command failed: ..." echo and a missing CLI never reach the user as they are.
+ */
+export function plainReason(raw: string): string {
+  if (/ENOENT|not found/i.test(raw) && /agent-teams/.test(raw) && !/Request failed/.test(raw)) return 'the `agent-teams` command was not found: install it with `node dist/agent-teams.mjs agent install` in the agent-teams repo';
+  const lines = raw.split('\n').map(line => line.trim()).filter(line => line && !/^Command failed:/i.test(line));
+  const line = (lines.length ? lines[lines.length - 1]! : '')
+    .replace(/^(?:error:\s*)?agent-teams:\s*/i, '')
+    .replace(/^Request failed:\s*/i, '')
+    .replace(/\s*requestType=\S+.*$/i, '')
+    .replace(/\s*code=\S+\s*$/i, '')
+    .trim();
+  return line.replace(/[.\s]+$/, '') || 'the plugin gave no reason: run `agent-teams team pane <team> <member>` in a terminal to see why';
+}
+
+/** What the user is told when a click opened nothing: the plugin's one-line reason, in plain words. */
+export const paneFailure = (label: string, error: unknown): string => `Could not open ${label}'s pane: ${plainReason(error instanceof Error ? error.message : String(error))}.`;
 
 /**
  * A click on a member, whatever its state (running, idle, closed, retired): its pane, in front. The pane the snapshot names is
