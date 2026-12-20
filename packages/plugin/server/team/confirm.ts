@@ -86,6 +86,8 @@ function approvedByRequest(entries: Entry[], live: Entry[], boundary: AdoptionBo
 export interface ConfirmWording {
   tool: string;
   ask?: string;
+  /** Every name must be in one message of the orchestrator's (a grant is for this member, this service and this scope), not any one of them. */
+  every?: boolean;
 }
 
 /**
@@ -113,7 +115,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   const wanted = names.map(name => name.toLowerCase()).filter(Boolean);
   const proposed = entries.slice(0, Math.max(reply, 0)).some(entry => {
     const text = spoken(entry, 'assistant_message')?.toLowerCase();
-    return text !== undefined && wanted.some(name => text.includes(name));
+    return text !== undefined && (wording.every ? wanted.every(name => text.includes(name)) : wanted.some(name => text.includes(name)));
   });
 
   const unproposed = reply < 0 || !proposed;

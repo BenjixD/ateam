@@ -10,7 +10,10 @@ import { z } from 'zod';
 import { orchestratorMember, type Team } from '../model';
 import { confirmedByUser } from './confirm';
 import { failed, Identity, orchestratorCaller } from './identity';
+import { serviceName, serviceOf } from './grants';
 import { describeRequest } from './permissions';
+import { mcpIdentity, type PolicyProvider } from './policy';
+import { baseProvider } from './providers';
 import { PERMISSION_TOOL } from './prompt';
 import type { TeamStore } from './store';
 
@@ -34,6 +37,13 @@ function membersOf(team: Team): Array<{ label: string; agentId: string; serverId
   return team.members
     .filter(m => m.agentId !== orchestrator?.agentId && !team.charter?.members.some(c => c.label === m.label && c.state === 'retired'))
     .map(m => ({ label: m.label, agentId: m.agentId, serverId: m.serverId }));
+}
+
+/** The outside service a request is for (Slack, Atlassian), when it is a tool of one: the question the user said yes to has to name it. */
+function serviceAsked(team: Team, pending: PendingRequest): string | undefined {
+  const member = team.members.find(m => m.label === pending.label);
+  const identity = member ? mcpIdentity(pending.request, baseProvider(member.provider) as PolicyProvider) : undefined;
+  return identity ? serviceOf(identity.server) : undefined;
 }
 
 export class Approvals {
@@ -78,11 +88,18 @@ export class Approvals {
     if (input.answer === 'allow') {
       const { orchestrator } = team;
       const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
-      const confirmation = await confirmedByUser(paseo, orchestratorAgentId, [input.member], boundary, undefined, team.permissionConfirmedBy, {
+      // The yes counts for what the user was shown: the question must name this member and, for a tool of an outside service, that service.
+      const service = serviceAsked(team, chosen);
+      const confirmation = await confirmedByUser(paseo, orchestratorAgentId, [input.member, ...(service ? [serviceName(service)] : [])], boundary, undefined, team.permissionConfirmedBy, {
         tool: PERMISSION_TOOL,
-        ask: `Tell the user in one line what ${input.member} asks for (${describeRequest(chosen.request)}) and ask whether to allow it; then end your turn.`,
+        every: true,
+        ask: `Tell the user in one line what ${input.member} asks for (${describeRequest(chosen.request)}${service ? `; name ${serviceName(service)} in the question` : ''}) and ask whether to allow it; then end your turn.`,
       });
       if (!confirmation.ok) throw new Error(`${confirmation.reason} Nothing was sent to ${input.member}.`);
+      // The user may have answered elsewhere while the question was being read: the request must still wait, and this yes is used up in the same update.
+      if (!(await this.pending(paseo, team)).some(p => p.label === input.member && p.request.id === chosen.request.id)) {
+        throw new Error(`${input.member} no longer waits on ${chosen.request.id}: it was answered in Paseo or in its own pane. Nothing was sent.`);
+      }
       this.deps.store.update(team.id, current => { current.permissionConfirmedBy = confirmation.anchor; });
     }
     const api = this.deps.apiOf ? await this.deps.apiOf(paseo, chosen.serverId) : paseo;

@@ -106,6 +106,31 @@ describe('team_permission', () => {
     expect(h.paseo.permissionResponses).toEqual([]);
   });
 
+  test('the yes counts for what the user was shown: a question that names the member but not the service it asks for is no approval', async () => {
+    waiting('comm', pending());
+    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: 'comm has a request. Allow it?' }, { type: 'user_message', text: 'yes', messageId: 'm-vague' });
+    const refused = await run({ member: 'comm', answer: 'allow' });
+    expect(refused.isError).toBe(true);
+    expect(h.paseo.permissionResponses).toEqual([]);
+    expect(h.team().permissionConfirmedBy).toBeUndefined();
+    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: 'Slack is wanted by someone. Allow it?' }, { type: 'user_message', text: 'yes', messageId: 'm-nomember' });
+    expect((await run({ member: 'comm', answer: 'allow' })).isError).toBe(true);
+    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: 'comm wants Slack read access. Allow it?' }, { type: 'user_message', text: 'yes', messageId: 'm-ok' });
+    expect((await run({ member: 'comm', answer: 'allow' })).isError).toBeUndefined();
+  });
+
+  test('a request answered elsewhere while the yes was being read is not answered, and the yes is not used up', async () => {
+    waiting('comm', pending());
+    conversation({ type: 'user_message', text: 'start' }, asked, { type: 'user_message', text: 'yes', messageId: 'm-late' });
+    const real = approvals.pending.bind(approvals);
+    let calls = 0;
+    approvals.pending = async (...args) => { calls += 1; if (calls === 2) waiting('comm'); return real(...args); };
+    const result = await run({ member: 'comm', answer: 'allow' });
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('no longer waits') });
+    expect(h.paseo.permissionResponses).toEqual([]);
+    expect(h.team().permissionConfirmedBy).toBeUndefined();
+  });
+
   test('one yes allows once: the same message cannot allow a second request', async () => {
     waiting('comm', pending());
     conversation({ type: 'user_message', text: 'start' }, asked, { type: 'user_message', text: 'yes', messageId: 'm-1' });
