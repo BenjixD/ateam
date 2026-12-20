@@ -6,6 +6,7 @@ approval: orchestrator-only
 retire: keep
 external: ask
 external-tools: github
+orchestrator-model: anthropic/claude-sonnet-5-5
 ---
 Rules: read-only review. No code is changed and no branch is made. A reviewer reads the PR and reviews the code; it runs no test suites, builds
 or package installs on it (CI does that). A reviewer never comments on a GitHub PR on its own: a PR comment is
@@ -14,8 +15,24 @@ Every issue gets a stable code `<repo>#<pr>-<R|S|G><n>` (for example `platform#1
 across re-reviews of the same PR. Every review summarises the PR and its goal for the user, and says plainly when the direction cannot be
 identified. This team is made always-on with `agent-teams aoo install pr-review --team <name>`: it watches and tells the user, and posts
 nothing outside without their yes.
+The orchestrator of this team runs on `anthropic/claude-sonnet-5-5` and the communicator on `anthropic/claude-haiku-5-5`: the work is simple and the
+always-on cost is what counts. The second reviewer, `reviewer-gpt`, runs on `openrouter/openai/gpt-6.2-sol` (through OpenRouter, never a direct `openai/...` account); the first keeps the default worker model.
+
+## communicator
+role: Reads where the pull requests you review are posted and keeps the PR ledger; read-only, it never posts
+kind: communicator
+model: anthropic/claude-haiku-5-5
+start: on-demand
+Read-only: never post, react or comment anywhere. For each pull request the orchestrator names (or finds in the place it points you to) use `gh pr view` (read-only) for its state, head SHA and last update, and keep the ledger `reports/pr-ledger.md` next to TEAM.md: PR url | state | head SHA | last reviewed SHA | status. Report the PRs that need a review (open, not yet reviewed at this head SHA) to the orchestrator with `task_update`, one line each. Summarise; never paste long threads.
 
 ## reviewer
 role: Independently reviews each pull request the orchestrator sends and reports issues with codes
+start: on-demand
+Pull the PR with `gh pr view` and `gh pr diff`, and look at its CI results with `gh pr checks`; review the code. When you need the code around the diff, read it with `gh api repos/<owner>/<repo>/contents/<path>?ref=<sha>` or in a read-only checkout (a detached checkout in a scratch folder that you never edit or build). Run no test suites, builds or package installs on a PR you review: no `go test`, `go build`, `make`, `npm`/`yarn`/`pnpm` (install, test, build), `vitest`, `jest`, `pytest`, `tsc`, `docker build`, and the like. If you suspect that a test or the build would fail, say so as an issue and why, and let the user decide. Write your review to `reports/<taskId>-<your label>.md` next to TEAM.md, and finish with `task_update` completed: one sentence and the file as an artifact. Do not edit code, and do not post to GitHub.
+
+## reviewer-gpt
+role: Independently reviews each pull request the orchestrator sends and reports issues with codes
+kind: reviewer
+model: openrouter/openai/gpt-6.2-sol
 start: on-demand
 Pull the PR with `gh pr view` and `gh pr diff`, and look at its CI results with `gh pr checks`; review the code. When you need the code around the diff, read it with `gh api repos/<owner>/<repo>/contents/<path>?ref=<sha>` or in a read-only checkout (a detached checkout in a scratch folder that you never edit or build). Run no test suites, builds or package installs on a PR you review: no `go test`, `go build`, `make`, `npm`/`yarn`/`pnpm` (install, test, build), `vitest`, `jest`, `pytest`, `tsc`, `docker build`, and the like. If you suspect that a test or the build would fail, say so as an issue and why, and let the user decide. Write your review to `reports/<taskId>-<your label>.md` next to TEAM.md, and finish with `task_update` completed: one sentence and the file as an artifact. Do not edit code, and do not post to GitHub.

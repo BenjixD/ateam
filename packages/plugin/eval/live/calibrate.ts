@@ -24,10 +24,10 @@ import { renderSpend, summariseSpend, type Usage } from './spend';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = [resolve(here, '..', '..'), resolve(here, '..')].find(dir => existsSync(join(dir, 'eval', 'audit', 'calibration'))) ?? process.cwd();
 
-/** The reviewers of the team, as the opencode model each runs on (reviewer-claude: Claude Sonnet 4.6; reviewer-sol: GPT 5.6 Sol on OpenRouter). */
+/** The reviewers of the team, as the opencode model each runs on (reviewer-claude: Claude Sonnet 4.6; reviewer-sol: GPT 6.2 Sol on OpenRouter). */
 const MODELS: Record<string, string> = {
   'reviewer-claude': 'anthropic/claude-sonnet-4-6',
-  'reviewer-sol': 'openrouter/openai/gpt-5.6-sol',
+  'reviewer-sol': 'openrouter/openai/gpt-6.2-sol',
 };
 
 const { values } = parseArgs({ args: process.argv.slice(2), options: { out: { type: 'string' }, parallel: { type: 'string' }, margin: { type: 'string' }, reviewers: { type: 'string' }, 'time-limit': { type: 'string' }, opencode: { type: 'string' }, keep: { type: 'boolean' }, probe: { type: 'boolean' } } });

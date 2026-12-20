@@ -12,7 +12,9 @@ import { signalAoo, watchAoo } from '../../server/aoo/signal';
 import type { Launchd } from '../../server/aoo/install';
 import { parseTemplate } from '../../server/teams/format';
 import type { Team } from '../../server/model/types';
+import { startTeam } from '../../server/team/start';
 import { TeamStore } from '../../server/team/store';
+import { fakePaseo } from '../helpers/fakes';
 
 let root: string;
 let home: string;
@@ -140,6 +142,43 @@ describe('install', () => {
     expect(reviewer.context).toMatch(/`go test`.*`npm`\/`yarn`\/`pnpm`.*`vitest`/);
     await run('install', watcherArgs);
     expect(readFileSync(join(root, 'cfg', 'agent-teams', 'templates', 'pr-review-team.md'), 'utf8')).toBe(source);
+  });
+
+  test('the pr-review definition is light: a Haiku 5.5 communicator, the orchestrator told to run on Sonnet 5.5, the GPT reviewer on openrouter gpt-6.2-sol (no direct openai/ model)', async () => {
+    const dir = join(builtinDefinitionsDir(env)!, 'pr-review');
+    const parsed = parseTemplate(readFileSync(join(dir, 'pr-review-team.md'), 'utf8'));
+    expect(parsed.errors).toEqual([]);
+    const members = parsed.template!.members;
+    expect(members.find(member => member.label === 'communicator')).toMatchObject({ kind: 'communicator', model: 'anthropic/claude-haiku-5-5' });
+    expect(members.find(member => member.label === 'reviewer')!.model).toBeUndefined();
+    expect(members.find(member => member.label === 'communicator')!.context).toMatch(/never post/);
+    const gpt = members.find(member => member.label === 'reviewer-gpt')!;
+    expect(gpt).toMatchObject({ kind: 'reviewer', model: 'openrouter/openai/gpt-6.2-sol', provider: 'opencode' });
+    expect(gpt.context).toBe(members.find(member => member.label === 'reviewer')!.context);
+    expect(members.filter(member => member.model).map(member => member.model).filter(model => !/^(anthropic|openrouter)\//.test(model!))).toEqual([]);
+    expect(members.some(member => /^openai\//.test(member.model ?? ''))).toBe(false);
+    expect(parsed.template!.rules).toContain('anthropic/claude-sonnet-5-5');
+    expect(JSON.parse(readFileSync(join(dir, 'aoo.json'), 'utf8')).next).toMatch(/`agent-teams team start pr-review-team --spawn`/);
+    expect(readFileSync(join(dir, '..', 'README.md'), 'utf8')).toMatch(/team start pr-review-team --spawn.*orchestrator-model.*anthropic\/claude-sonnet-5-5.*anthropic\/claude-haiku-5-5/);
+  });
+
+  test('team start --spawn pr-review-team, with no --model, starts the orchestrator on Sonnet 5.5 (the template\'s orchestrator-model); an explicit model, another template and other providers keep their own default', async () => {
+    const source = readFileSync(join(builtinDefinitionsDir(env)!, 'pr-review', 'pr-review-team.md'), 'utf8');
+    expect(parseTemplate(source).template!.orchestratorModel).toBe('anthropic/claude-sonnet-5-5');
+    const dir = join(root, 'spawn-templates');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'pr-review-team.md'), source);
+    writeFileSync(join(dir, 'plain-team.md'), source.replace(/^orchestrator-model:.*\n/m, '').replace('name: pr-review-team', 'name: plain-team'));
+    const start = async (extra: Record<string, unknown>) => {
+      const paseo = fakePaseo();
+      await startTeam(paseo.api, { directory: '/repo', name: 'watch', templatesDir: dir, ...extra });
+      return (paseo.calls.agentCreate[0] as { config: { provider: string } }).config.provider;
+    };
+    expect(await start({ template: 'pr-review-team' })).toBe('opencode/anthropic/claude-sonnet-5-5');
+    expect(await start({ template: 'pr-review-team', model: 'anthropic/claude-opus-5-5' })).toBe('opencode/anthropic/claude-opus-5-5');
+    expect(await start({ template: 'plain-team' })).toBe('opencode/anthropic/claude-opus-5-5');
+    expect(await start({ template: 'no-such-team' })).toBe('opencode/anthropic/claude-opus-5-5');
+    expect(await start({ template: 'pr-review-team', provider: 'claude' })).toBe('claude');
   });
 
   test('without a team the steps that need one wait, and a later install with --team finishes them', async () => {
