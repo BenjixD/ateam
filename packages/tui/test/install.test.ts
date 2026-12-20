@@ -1,7 +1,7 @@
 // The sidebar OpenCode loads is a copy (~/.config/opencode/plugins/agent-teams/tui.js). A build that leaves it behind keeps showing an old
 // bug ("<member> has no pane" after a click) long after the fix is merged and built, so `npm run build` refreshes an installed copy.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -10,7 +10,8 @@ const script = join(__dirname, '..', 'scripts', 'install.mjs');
 let work: string;
 let config: string;
 const installed = () => join(config, 'plugins', 'agent-teams', 'tui.js');
-const run = (...args: string[]) => execFileSync(process.execPath, [script, ...args], { cwd: work, env: { ...process.env, OPENCODE_CONFIG_DIR: config }, encoding: 'utf8' });
+const run = (...args: string[]) => execFileSync(process.execPath, [script, ...args], { cwd: work, env: { ...process.env, OPENCODE_CONFIG_DIR: config }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const folder = () => join(config, 'plugins', 'agent-teams');
 
 beforeEach(() => {
   work = mkdtempSync(join(tmpdir(), 'tui-install-'));
@@ -41,5 +42,37 @@ describe('installing the sidebar', () => {
   it('--if-installed installs nothing for a user who never installed the sidebar', () => {
     expect(run('--if-installed')).toMatch(/not installed/);
     expect(existsSync(installed())).toBe(false);
+  });
+
+  it('--if-installed replaces a tui.js that is a symlink, and leaves what it pointed to alone', () => {
+    const outside = join(work, 'outside.js');
+    writeFileSync(outside, 'someone else\'s file');
+    mkdirSync(folder(), { recursive: true });
+    symlinkSync(outside, installed());
+    expect(run('--if-installed')).toMatch(/symlink: the link is replaced/);
+    expect(lstatSync(installed()).isSymbolicLink()).toBe(false);
+    expect(readFileSync(installed(), 'utf8')).toBe('new build');
+    expect(readFileSync(outside, 'utf8')).toBe("someone else's file");
+    expect(readdirSync(folder())).toEqual(['tui.js']);
+  });
+
+  it('install does the same for a symlink, and for a dangling one', () => {
+    mkdirSync(folder(), { recursive: true });
+    symlinkSync(join(work, 'nowhere.js'), installed());
+    run();
+    expect(lstatSync(installed()).isSymbolicLink()).toBe(false);
+    expect(existsSync(join(work, 'nowhere.js'))).toBe(false);
+  });
+
+  it('a plugin folder that is a symlink is not written to: the build warns and carries on, install fails', () => {
+    const elsewhere = join(work, 'elsewhere');
+    mkdirSync(elsewhere);
+    mkdirSync(join(config, 'plugins'), { recursive: true });
+    symlinkSync(elsewhere, folder());
+    writeFileSync(join(elsewhere, 'tui.js'), 'untouched');
+    expect(() => run('--if-installed')).not.toThrow();
+    expect(() => run()).toThrow(/is a symlink/);
+    expect(readFileSync(join(elsewhere, 'tui.js'), 'utf8')).toBe('untouched');
+    expect(readdirSync(elsewhere)).toEqual(['tui.js']);
   });
 });
