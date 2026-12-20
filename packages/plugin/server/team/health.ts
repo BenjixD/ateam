@@ -14,6 +14,7 @@ import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
 import { appendHistory, createMemberWorktree, type Git, planWorktree, runGit } from '../worktrees';
 import type { LaunchInput, LaunchOptions, LaunchResult } from './launch';
+import { clearHung, setHung } from './hungFile';
 import { census as takeCensus, HungWatch, type Run as CensusRun } from './census';
 import { readTeamMeta } from './meta';
 import { providerLimit } from './providerFault';
@@ -119,7 +120,8 @@ export class Health {
       ...(deps.censusRun ? { run: deps.censusRun } : {}),
       ...(deps.hungAfterMs !== undefined ? { afterMs: deps.hungAfterMs } : {}),
       log: message => this.log(message),
-      tell: (who, line) => this.tellHung(who.teamId, who.label, line),
+      tell: (who, line) => this.tellHung(who, line),
+      cleared: (teamId, label) => this.clearHungRecord(teamId, label),
     });
   }
 
@@ -276,12 +278,20 @@ export class Health {
     };
     const state = await turnOf();
     if (state.agentId !== entry.agentId) return;
+    if (ref.status !== 'running') this.hung.ended(team.id, entry.label);
     await this.hung.check({ label: entry.label, teamId: team.id, agentId: entry.agentId, worktree }, state, turnOf);
   }
 
-  private async tellHung(teamId: string, label: string, line: string): Promise<void> {
-    const team = this.deps.store.get(teamId);
+  private clearHungRecord(teamId: string, label: string): void {
+    try { clearHung(this.deps.store.folder(teamId), label); } catch (error) { this.log(`${label}: could not clear its hung record: ${(error as Error).message}`); }
+  }
+
+  private async tellHung(who: { teamId: string; label: string; agentId: string; turnStartedAt: number }, line: string): Promise<void> {
+    const { label } = who;
+    const team = this.deps.store.get(who.teamId);
     if (!team) return;
+    // The record first: team_state and `aoo status` read it, and they must show the member whatever happens to the notices.
+    try { setHung(this.deps.store.folder(team.id), { label, agentId: who.agentId, turnStartedAt: who.turnStartedAt, toldAt: this.now(), line }); } catch (error) { this.log(`${label}: could not record that it may be hung: ${(error as Error).message}`); }
     this.deps.tasks.noteOrchestrator(team, `[team] hung? ${line}`);
     try {
       await this.deps.teller?.tell({ team: team.id, name: team.name, kind: 'notice', title: `${label} may be hung`, text: `${line} Tell it, wait, or reload it; the plugin does nothing on its own.` });

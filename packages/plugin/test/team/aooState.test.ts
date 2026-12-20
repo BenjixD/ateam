@@ -18,6 +18,45 @@ const base = (extra: Partial<AooSignals> = {}): AooSignals => ({
 });
 const word = (extra: Partial<AooSignals>) => aooState(base(extra)).state;
 
+describe('a member reported as hung (G11 N1b)', () => {
+  const hung = [{ label: 'communicator', line: 'communicator has been in one turn for 3 h with no change. The oldest process under its worktree is gh (pid 7).' }];
+
+  test('an orchestrator with nothing going is stuck, and says which member and what it waits on', () => {
+    const result = aooState(base({ hung }));
+    expect(result.state).toBe('stuck');
+    expect(result.reason).toContain('communicator has been in one turn for 3 h');
+    expect(result.reason).toContain('gh (pid 7)');
+  });
+
+  test('an open task that is moving is no work while the member it is for is reported hung; the orchestrator\'s own running turn still is', () => {
+    expect(word({ active: 1 })).toBe('working');
+    expect(word({ active: 1, hung })).toBe('stuck');
+    const running = aooState(base({ agent: 'running', hung }));
+    expect(running.state).toBe('working');
+    expect(running.reason).toContain('its agent is running a turn; communicator has been in one turn');
+  });
+
+  test('a request for the user still comes before it; the paused and down words are untouched', () => {
+    expect(word({ hung, needsYou: [{ kind: 'permission', title: 'x' }] })).toBe('blocked');
+    expect(word({ hung, paused: { by: 'user', at: '2026-12-17T09:00:00.000Z' } })).toBe('paused');
+    expect(word({ hung, agent: 'closed', watchdog: { lastRunAt: minutesAgo(1), repair: { kind: 'failed', at: minutesAgo(1), detail: 'x' } } })).toBe('down');
+  });
+
+  test('readAooSignals keeps a record only while its agent runs', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-teams-aoo-hung-'));
+    try {
+      const team = { id: 't', name: 'T', orchestrator: { agentId: 'ag' } } as unknown as Team;
+      const records = [{ label: 'comm', agentId: 'a-comm', turnStartedAt: 1, toldAt: 2, line: 'comm has been in one turn.' }, { label: 'old', agentId: 'a-old', turnStartedAt: 1, toldAt: 2, line: 'old.' }];
+      const read = (agents: Map<string, string> | undefined) => readAooSignals({ team, now: NOW, agents, unread: [], teamFolder: id => join(root, id), autostartLog: '', dailyBudget: 5, hung: records }).hung;
+      expect(read(new Map([['ag', 'idle'], ['a-comm', 'running'], ['a-old', 'idle']]))).toEqual([{ label: 'comm', line: 'comm has been in one turn.' }]);
+      expect(read(new Map([['ag', 'idle']]))).toEqual([]);
+      expect(read(undefined)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('aooState: one word, one fixed order (G7 C9)', () => {
   test('each state, forced', () => {
     expect(word({ paused: { by: 'user', at: '2026-12-17T09:00:00.000Z' } })).toBe('paused');

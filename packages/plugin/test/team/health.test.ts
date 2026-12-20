@@ -1,3 +1,4 @@
+import { readHung } from '../../server/team/hungFile';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -373,6 +374,31 @@ describe('a member that runs and runs is flagged after 30 minutes, never touched
     expect(h.paseo.calls.reload).toEqual([]);
     expect(paneCloses).toEqual([]);
     expect(existsSync(join(h.store.folder('guess'), 'HISTORY.md'))).toBe(false);
+  });
+
+  test('the report is kept where team_state and aoo status read it, until the member goes idle (G11 N1b)', async () => {
+    await start();
+    await sweep();
+    expect(told).toHaveLength(1);
+    const records = () => readHung(h.store.folder('guess'));
+    expect(records()).toEqual([expect.objectContaining({ label: 'coder', agentId: 'a-coder', line: expect.stringContaining('coder has been in one turn') })]);
+    expect(JSON.stringify(records())).not.toMatch(/\bnpm\b.*--/);
+    coder().pendingPermissions = [{ id: 'p', name: 'x', kind: 'tool' }] as never;
+    await sweep();
+    expect(records()).toHaveLength(1);
+    coder().pendingPermissions = [] as never;
+    coder().status = 'idle';
+    await sweep();
+    expect(records()).toEqual([]);
+  });
+
+  test('a record is cleared when a new turn begins, and nothing is recorded when nothing is told', async () => {
+    await start();
+    await sweep();
+    expect(readHung(h.store.folder('guess'))).toHaveLength(1);
+    coder().updatedAt = new Date(Date.now() + offset - 5 * 60_000).toISOString();
+    await sweep();
+    expect(readHung(h.store.folder('guess'))).toEqual([]);
   });
 
   test('a permission wait in the middle of a reported turn does not rearm it: one notice for the turn', async () => {

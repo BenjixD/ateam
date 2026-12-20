@@ -7,6 +7,7 @@ import type { InboxEntry } from '../inbox/Inbox';
 import { type Task, teamMeta } from '../protocol';
 import { TaskStore } from '../tasks/TaskStore';
 import { shellArg } from './alwaysOn';
+import type { HungRecord } from './hungFile';
 
 /**
  * In the order they win when several apply:
@@ -17,7 +18,7 @@ import { shellArg } from './alwaysOn';
  *  working    doing work now (its agent is running a turn, or a task is moving): an orchestrator that is working is not "blocked",
  *             whatever is also waiting for the user, so the reason mentions what waits
  *  blocked    it has nothing going and needs the user: a permission request, a "needs you" notice, a task waiting for a login
- *  stuck      it has nothing going and a task failed lately or has not moved for hours
+ *  stuck      it has nothing going and a task failed lately or has not moved for hours, or a member's turn has run 30 minutes with no change
  *  unknown    Paseo did not answer, so nothing more is known
  *  idle       on, with nothing to do
  */
@@ -31,7 +32,7 @@ export const AOO_STATE_DOCS: Readonly<Record<AooStateWord, { meaning: string; to
   recovering: { meaning: 'the agent is not running and the watchdog is bringing it back', todo: 'Nothing: the watchdog looks every 2 minutes. If it stays this way for long, read `~/.agent-teams/logs/autostart.log`.' },
   down: { meaning: 'the agent or the opencode server is not running and nothing is bringing it back', todo: 'Check that the watchdog is installed (`agent-teams autostart status`) and read `~/.agent-teams/logs/autostart.log`; reopen it by hand with `agent-teams team attach <name>`.' },
   blocked: { meaning: 'it needs you: a member waits for your yes or no, or it left you a notice that asks something', todo: 'Open it with `agent-teams aoo attach <name>`: it prints the inbox first, and answering unblocks it.' },
-  stuck: { meaning: 'a task failed lately or has not moved for hours', todo: 'Look at it with `agent-teams aoo attach <name>` and tell the orchestrator what to do with the task.' },
+  stuck: { meaning: 'a task failed lately or has not moved for hours, or a member\'s turn has run 30 minutes with no change (it may be hung)', todo: 'Look at it with `agent-teams aoo attach <name>` and tell the orchestrator what to do with the task.' },
   unknown: { meaning: 'Paseo did not answer, so the agent\'s state is not known', todo: 'Nothing, usually: the machine is busy. If it lasts, check `paseo daemon status`.' },
   working: { meaning: 'doing a task now', todo: 'Nothing.' },
   idle: { meaning: 'on, with nothing to do', todo: 'Nothing.' },
@@ -72,6 +73,8 @@ export interface AooSignals {
   active: number;
   /** Open tasks (recent) that wait for an answer from the orchestrator (input-required): not moving, but not stalled yet. */
   waiting: Array<{ id: string; to: string }>;
+  /** Members whose turn the plugin reported as long with no change, and whose agent still runs (hungFile.ts). Absent: none. */
+  hung?: Array<{ label: string; line: string }>;
 }
 
 export interface AooState {
@@ -119,12 +122,16 @@ export function aooState(s: AooSignals): AooState {
   const asks = s.needsYou.length
     ? `${s.needsYou.length === 1 ? '1 unread inbox entry asks' : `${s.needsYou.length} unread inbox entries ask`} for you: [${s.needsYou[0]!.kind}] ${s.needsYou[0]!.title}`
     : undefined;
-  const ongoing = s.agent === 'running' || (s.agent !== 'unknown' && s.active > 0);
+  const hung = s.hung ?? [];
+  const hungNote = hung.length ? `; ${hung[0]!.line}${hung.length > 1 ? ` (and ${plural(hung.length - 1, 'other')})` : ''}` : '';
+  // A task that is open and moving is not work while the member it is for is reported hung: its turn has run long with no change.
+  const ongoing = s.agent === 'running' || (s.agent !== 'unknown' && s.active > 0 && hung.length === 0);
   if (ongoing) {
     const doing = s.agent === 'running' ? 'its agent is running a turn' : `${plural(s.active, 'task')} open and moving`;
-    return done('working', asks ? `${doing}; ${asks}` : s.failed.length ? `${doing}; task ${s.failed[0]!.id} failed lately` : doing);
+    return done('working', `${asks ? `${doing}; ${asks}` : s.failed.length ? `${doing}; task ${s.failed[0]!.id} failed lately` : doing}${hungNote}`);
   }
   if (asks) return done('blocked', asks);
+  if (hung.length) return done('stuck', `${hung[0]!.line}${hung.length > 1 ? ` (and ${plural(hung.length - 1, 'other')})` : ''}`);
   if (s.failed.length) {
     const first = s.failed[0]!;
     return done('stuck', `task ${first.id} (to ${first.to}) failed in the last ${FAILED_WINDOW_MS / 3_600_000} hours${s.failed.length > 1 ? `, and ${plural(s.failed.length - 1, 'other')}` : ''}`);
@@ -191,6 +198,8 @@ export interface SignalSources {
   /** The autostart log's text (empty when there is none). */
   autostartLog: string;
   dailyBudget: number;
+  /** What the plugin reported as hung (`hung.json`); the ones whose agent no longer runs are dropped here. */
+  hung?: HungRecord[];
 }
 
 const KNOWN_AGENT = new Set(['running', 'idle', 'closed', 'error', 'archived']);
@@ -237,6 +246,7 @@ export function readAooSignals(src: SignalSources): AooSignals {
     stalled,
     active,
     waiting,
+    hung: (src.hung ?? []).filter(r => src.agents?.get(r.agentId) === 'running').map(r => ({ label: r.label, line: r.line })),
   };
 }
 
