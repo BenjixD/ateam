@@ -47,6 +47,11 @@ function serviceAsked(team: Team, pending: PendingRequest): string | undefined {
   return identity ? serviceOf(identity.server) : undefined;
 }
 
+/** The question put to the user, in one fixed shape: it names the member, the service, the request and the scope, and holds the ref. */
+export function permissionQuestion(q: { member: string; requestId: string; service: string | undefined; scope: string; what: string; ref: string }): string {
+  return `Permission question. Member: ${q.member}. Service: ${q.service ?? 'none'}. Request: ${q.requestId}. Scope: ${q.scope}. ${q.member} asks to: ${q.what}. Allow it, yes or no? (ref ${q.ref})`;
+}
+
 export class Approvals {
   constructor(private readonly deps: ApprovalsDeps) {}
 
@@ -79,12 +84,13 @@ export class Approvals {
     const { chosen } = await this.choose(paseo, team, input);
     const service = serviceAsked(team, chosen);
     const ref = randomBytes(4).toString('hex');
-    const ask: PermissionAsk = { ref, label: chosen.label, agentId: chosen.agentId, requestId: chosen.request.id, ...(service ? { service } : {}), askedAt: new Date().toISOString() };
+    const question = permissionQuestion({ member: chosen.label, requestId: chosen.request.id, service: service ? serviceName(service) : undefined, scope: 'this one request only', what: describeRequest(chosen.request), ref });
+    const ask: PermissionAsk = { ref, label: chosen.label, agentId: chosen.agentId, requestId: chosen.request.id, ...(service ? { service } : {}), question, askedAt: new Date().toISOString() };
     this.deps.store.update(team.id, current => {
       const kept = (current.permissionAsks ?? []).filter(a => a.spentBy === undefined && !(a.agentId === ask.agentId && a.requestId === ask.requestId));
       current.permissionAsks = [...kept, ask].slice(-30);
     });
-    return { ref, requestId: chosen.request.id, question: `${chosen.label} asks to: ${describeRequest(chosen.request)}${service ? ` (${serviceName(service)})` : ''}. Allow it? (ref ${ref})` };
+    return { ref, requestId: chosen.request.id, question };
   }
 
   private async choose(paseo: PaseoApi, team: Team, input: { member: string; requestId?: string }): Promise<{ chosen: PendingRequest; waiting: PendingRequest[] }> {
@@ -122,8 +128,8 @@ export class Approvals {
       const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
       const confirmation = await confirmedByUser(paseo, orchestratorAgentId, [ask.ref], boundary, undefined, team.permissionConfirmedBy, {
         tool: PERMISSION_TOOL,
-        every: true,
-        ask: `Put the question from ${PERMISSION_TOOL} (member "${input.member}", no answer) to the user word for word, the ref included; then end your turn. The yes counts only for the question just before it.`,
+        question: ask.question ?? `${ask.ref}`,
+        ask: `Put the question from ${PERMISSION_TOOL} (member "${input.member}", no answer) to the user word for word, the ref and request id included; then end your turn. The yes counts only as the user's very next reply to that question.`,
       });
       if (!confirmation.ok) throw new Error(`${confirmation.reason} Nothing was sent to ${input.member}.`);
       // The question and the yes are used up here, in one update that checks both are still unused: two calls on one yes allow once.

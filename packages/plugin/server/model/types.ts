@@ -124,6 +124,8 @@ export interface PermissionAsk {
   agentId: string;
   requestId: string;
   service?: string;
+  /** The exact question put to the user (member, service, request id, scope, ref): the yes counts only as the first real reply after a message that holds it in full. */
+  question?: string;
   askedAt: string;
   /** The id of the user's message whose yes was used up on this question. */
   spentBy?: string;

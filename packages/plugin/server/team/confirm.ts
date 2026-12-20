@@ -86,9 +86,16 @@ function approvedByRequest(entries: Entry[], live: Entry[], boundary: AdoptionBo
 export interface ConfirmWording {
   tool: string;
   ask?: string;
-  /** The user's yes must answer a question that holds every name (the member, the request, the service): the last message of the orchestrator's before it, not any earlier one. */
-  every?: boolean;
+  /**
+   * The exact question the plugin recorded (member, service, request id, scope, ref). The user's yes counts only as the first real reply
+   * after the latest message of the orchestrator's that holds this question in full: a message that only mentions the ref is no question,
+   * and a refusal answers it, so a later yes does not.
+   */
+  question?: string;
 }
+
+/** A question compared apart from the markup and spacing the orchestrator's chat adds (bold, quotes, line breaks). */
+export const plain = (text: string) => text.toLowerCase().replace(/[*_`"'\u2018\u2019\u201c\u201d>]/g, '').replace(/\s+/g, ' ').trim();
 
 /**
  * Whether the user said yes to this team: the last thing the user wrote to the orchestrator is a yes, and before it the
@@ -113,11 +120,28 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     if (text !== undefined && !PLUGIN_PROMPT.test(text.trimStart())) reply = index;
   });
   const wanted = names.map(name => name.toLowerCase()).filter(Boolean);
-  // `every`: the yes answers the question just before it (the last thing the orchestrator said), and that question holds all the names.
+  const asked = wording.question !== undefined ? plain(wording.question) : undefined;
+  if (asked !== undefined) {
+    // The structured question: the latest message that holds it in full, and the first real reply after that message is the answer.
+    let at = -1;
+    entries.forEach((entry, index) => {
+      const text = spoken(entry, 'assistant_message');
+      if (text !== undefined && plain(text).includes(asked)) at = index;
+    });
+    reply = -1;
+    if (at >= 0) {
+      for (let index = at + 1; index < entries.length; index++) {
+        // Another message of the orchestrator's between the question and the reply: the reply answers that one, not the question.
+        if (spoken(entries[index]!, 'assistant_message') !== undefined) break;
+        const text = spoken(entries[index]!, 'user_message');
+        if (text !== undefined && !PLUGIN_PROMPT.test(text.trimStart())) { reply = index; break; }
+      }
+    }
+  }
   const said = entries.slice(0, Math.max(reply, 0)).filter(entry => spoken(entry, 'assistant_message') !== undefined);
-  const proposed = (wording.every ? said.slice(-1) : said).some(entry => {
+  const proposed = asked !== undefined ? reply >= 0 : said.some(entry => {
     const text = spoken(entry, 'assistant_message')?.toLowerCase();
-    return text !== undefined && (wording.every ? wanted.every(name => text.includes(name)) : wanted.some(name => text.includes(name)));
+    return text !== undefined && wanted.some(name => text.includes(name));
   });
 
   const unproposed = reply < 0 || !proposed;

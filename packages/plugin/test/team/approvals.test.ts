@@ -138,6 +138,52 @@ describe('team_permission', () => {
     expect(h.team().permissionAsks![0]!.spentBy).toBeUndefined();
   });
 
+  test('the question names the member, the service, the request id, the scope and the ref (G10 C3)', async () => {
+    waiting('comm', pending());
+    const asked = await askOf('comm');
+    expect(asked.question).toContain('Member: comm.');
+    expect(asked.question).toMatch(/Service: \w[^.]*\./);
+    expect(asked.question).toContain('Request: req_1.');
+    expect(asked.question).toContain('Scope: this one request only.');
+    expect(asked.question).toContain(`(ref ${asked.ref})`);
+    expect(h.team().permissionAsks![0]!.question).toBe(asked.question);
+  });
+
+  test('a message that only mentions the ref is no question: a yes to it allows nothing', async () => {
+    waiting('comm', pending());
+    const asked = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: `Shall I merge the PR? (ref ${asked.ref}, comm, req_1)` }, said('yes', 'm-other'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBe(true);
+    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: asked.question.replace('Request: req_1.', 'Request: req_9.') }, said('yes', 'm-wrong-request'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBe(true);
+    expect(h.paseo.permissionResponses).toEqual([]);
+    expect(h.team().permissionConfirmedBy).toBeUndefined();
+  });
+
+  test('a refusal answers the question: a later yes does not allow it, and only a new question can be answered', async () => {
+    waiting('comm', pending());
+    const asked = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, put(asked), said('no, not now', 'm-no'), said('ok yes do it', 'm-later-yes'));
+    const refused = await run({ member: 'comm', answer: 'allow', ref: asked.ref });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain('not a yes');
+    expect(h.paseo.permissionResponses).toEqual([]);
+    const again = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, put(asked), said('no, not now', 'm-no'), put(again), said('yes', 'm-yes-again'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: again.ref })).isError).toBeUndefined();
+    expect(h.paseo.permissionResponses).toHaveLength(1);
+  });
+
+  test('the question in the orchestrator\'s own words (markup, line breaks) still counts; another message after it, before the reply, takes the reply', async () => {
+    waiting('comm', pending());
+    const asked = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: `Sure:\n\n> **${asked.question.replace(/\. /g, '.\n')}**` }, said('yes', 'm-md'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBeUndefined();
+    const next = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, put(next), { type: 'assistant_message', text: 'Anything else?' }, said('yes', 'm-late'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: next.ref })).isError).toBe(true);
+  });
+
   test('a yes to an unrelated question is no approval, whatever it said before or after', async () => {
     waiting('comm', pending());
     const asked = await askOf('comm');
