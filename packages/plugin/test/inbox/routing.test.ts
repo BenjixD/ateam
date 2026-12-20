@@ -2,6 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { clearTerminalAttached, Inbox, isTerminalAttached, markTerminalAttached, RoutedNoticeBox, Teller, tellUserTool } from '../../server/inbox';
+import { tellDescription } from '../../server/inbox/tellTool';
 import type { Identity } from '../../server/team/identity';
 import { fakeExec, makeTeam, NOW, tmp } from './helpers';
 
@@ -128,6 +129,17 @@ describe('tell_user', () => {
     const w = world();
     await call(w, { title: 'Review done' }, { kind: 'member', team: w.team, label: 'reviewer' });
     expect(w.inbox.list()).toHaveLength(1);
+  });
+
+  test('a call that told the user says so in its result and the description: end the turn with a line stating it, never NO_REPLY', async () => {
+    const w = world();
+    expect((await call(w, { title: 'PR 12: a check failed' })).text).toMatch(/Told the user .*Now end your turn with one line stating this notice; NO_REPLY is for a turn that told nobody anything\.$/);
+    markTerminalAttached(w.folder);
+    expect((await call(w, { title: 'PR 13: a check failed' })).text).toMatch(/Shown to the user in the attached terminal.*Now end your turn with one line stating this notice/);
+    clearTerminalAttached(w.folder);
+    expect(tellDescription).toMatch(/After a call that told the user something, end your turn with one line of chat text that states the notice/);
+    expect(tellDescription).toMatch(/never answer NO_REPLY after telling the user/);
+    expect((await call(w, { title: 'NO_REPLY' })).text).toBe('NO_REPLY: nothing written.');
   });
 
   test('NO_REPLY writes nothing', async () => {
