@@ -6,7 +6,7 @@ import { teamsDir } from '../shared';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describeSpend, localDay, spendOf } from '../metrics/spend';
-import { budgetCountsOf, dailyBudgetOf, isAlwaysOn, isPaused, listAlwaysOnTeams, markAlwaysOn, pauseAlwaysOn, resumeAlwaysOn, shellArg, unmarkAlwaysOn } from '../team/alwaysOn';
+import { budgetCountsOf, compactionOf, dailyBudgetOf, isAlwaysOn, isPaused, listAlwaysOnTeams, markAlwaysOn, pauseAlwaysOn, resumeAlwaysOn, shellArg, unmarkAlwaysOn } from '../team/alwaysOn';
 import { TeamStore } from '../team/store';
 import { clearTerminalAttached, Inbox, markTerminalAttached, type InboxEntry } from '../inbox';
 import { inboxFile } from './inbox';
@@ -206,6 +206,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
       id: team.id, name: team.name, state: health.state, reason: health.reason, todo: health.todo, dailyBudget: dailyBudgetOf(team), since: team.alwaysOn!.since,
       ...(team.alwaysOn!.pausedAt ? { pausedAt: team.alwaysOn!.pausedAt, pausedBy: team.alwaysOn!.pausedBy, ...(team.alwaysOn!.pauseReason ? { pauseReason: team.alwaysOn!.pauseReason } : {}) } : {}),
       budgetCounts: budgetCountsOf(team),
+      compaction: compactionOf(team),
       today: spendOf(readMetrics(store, team), { day: localDay(now().getTime()), since: team.alwaysOn!.since }),
       sessionId: team.orchestrator?.sessionId, agentId: team.orchestrator?.agentId, inboxUnread: unread.length,
     };
@@ -215,6 +216,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
       `  state: ${info.state}: ${info.reason}`,
       `  to do: ${info.todo}`,
       `  daily budget: $${info.dailyBudget} for ${info.budgetCounts === 'all' ? 'every turn' : 'autonomous turns (schedule, event, restart); what you ask for is not counted'}; always-on since ${day(info.since)}`,
+      `  compaction: ${info.compaction.enabled ? `at idle, above ${info.compaction.at} tokens of context` : 'off (the definition opts out)'}`,
       `  today: ${describeSpend(info.today)}`,
       ...(info.pausedAt ? [`  paused since ${day(info.pausedAt)}${info.pausedBy ? ` by ${info.pausedBy}` : ''}${info.pauseReason ? `: ${info.pauseReason}` : ''}`] : []),
       `  session: ${info.sessionId ?? 'none'}${info.agentId ? ` (agent ${info.agentId})` : ''}`,

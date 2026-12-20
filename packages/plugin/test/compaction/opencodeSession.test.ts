@@ -1,0 +1,69 @@
+// The two things the idle compactor asks of opencode: the context of a session (its session store) and a compaction (its HTTP API).
+import { describe, expect, test } from 'vitest';
+import { opencodeCompact, opencodeContext } from '../../server/compaction';
+
+describe('the context of a session', () => {
+  const row = { assistantSeq: 43, promptTokens: 19339, compactionId: 'msg_c', compactionSeq: 53, compactionStatus: 'completed', compactionModel: JSON.stringify({ id: 'deepseek/x', providerID: 'openrouter', variant: 'default' }) };
+
+  test('the last prompt, and the latest compaction with its status and model', async () => {
+    const queries: string[] = [];
+    const read = opencodeContext({ database: () => '/db', run: async (db, query) => { queries.push(`${db}|${query}`); return JSON.stringify([row]); } });
+    expect(await read('ses_abc123')).toEqual({ promptTokens: 19339, assistantSeq: 43, compaction: { id: 'msg_c', seq: 53, status: 'completed', model: 'openrouter/deepseek/x' } });
+    expect(queries[0]).toMatch(/^\/db\|select .*session_id='ses_abc123'.*type='assistant'.*type='compaction'/);
+  });
+
+  test('a session with no compaction has none', async () => {
+    const read = opencodeContext({ run: async () => JSON.stringify([{ assistantSeq: 3, promptTokens: 10, compactionId: null, compactionSeq: null }]) });
+    expect(await read('ses_abc')).toEqual({ promptTokens: 10, assistantSeq: 3 });
+  });
+
+  test('an id that is not a session id runs no SQL, and a store that cannot be read says nothing', async () => {
+    let ran = 0;
+    const read = opencodeContext({ run: async () => { ran++; return '[]'; } });
+    expect(await read("ses_x'; drop table session_v2; --")).toBeUndefined();
+    expect(ran).toBe(0);
+    expect(await opencodeContext({ run: async () => { throw new Error('no sqlite3'); } })('ses_a')).toBeUndefined();
+    expect(await opencodeContext({ run: async () => 'nope' })('ses_a')).toBeUndefined();
+  });
+});
+
+describe('asking for a compaction', () => {
+  const PASSWORD = 'hunter2-secret';
+  const base = {
+    opencodePath: '/bin/opencode',
+    serviceFile: () => JSON.stringify({ password: PASSWORD }),
+    exec: async () => ({ code: 0, stdout: 'http://127.0.0.1:49374\n', stderr: '', timedOut: false }),
+  };
+
+  test('POSTs to the server `opencode service status` names, queued, with basic auth, and returns the compaction id', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const compact = opencodeCompact({ ...base, fetch: (async (url: string, init: RequestInit) => { calls.push({ url, init }); return new Response(JSON.stringify({ data: { id: 'msg_1', type: 'compaction' } }), { status: 200 }); }) as never });
+    expect(await compact('ses_abc')).toEqual({ id: 'msg_1' });
+    expect(calls[0].url).toBe('http://127.0.0.1:49374/api/session/ses_abc/compact');
+    expect(calls[0].init.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ delivery: 'queue' });
+    expect((calls[0].init.headers as Record<string, string>).authorization).toBe(`Basic ${Buffer.from(`opencode:${PASSWORD}`).toString('base64')}`);
+  });
+
+  test('an answer that is not ok is an error with the status and no password', async () => {
+    const compact = opencodeCompact({ ...base, fetch: (async () => new Response('{}', { status: 401 })) as never });
+    const error = await compact('ses_abc').catch(e => e as Error);
+    expect((error as Error).message).toContain('401');
+    expect((error as Error).message).not.toContain(PASSWORD);
+  });
+
+  test('a server that is not running, an answer with no id, and an id that is not a session id are errors', async () => {
+    const down = opencodeCompact({ ...base, exec: async () => ({ code: 1, stdout: '', stderr: 'not running', timedOut: false }), fetch: (async () => { throw new Error('no call'); }) as never });
+    await expect(down('ses_abc')).rejects.toThrow('not running');
+    const empty = opencodeCompact({ ...base, fetch: (async () => new Response('{"data":{}}', { status: 200 })) as never });
+    await expect(empty('ses_abc')).rejects.toThrow('no compaction id');
+    await expect(empty('../../x')).rejects.toThrow('not an opencode session id');
+  });
+
+  test('a missing service.json sends no authorization header rather than failing', async () => {
+    let headers: Record<string, string> = {};
+    const compact = opencodeCompact({ ...base, serviceFile: () => { throw new Error('ENOENT'); }, fetch: (async (_u: string, init: RequestInit) => { headers = init.headers as Record<string, string>; return new Response('{"data":{"id":"m"}}', { status: 200 }); }) as never });
+    await compact('ses_abc');
+    expect(headers.authorization).toBeUndefined();
+  });
+});

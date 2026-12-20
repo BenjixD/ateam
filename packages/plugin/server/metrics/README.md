@@ -10,7 +10,7 @@ The plugin records, per agent and per task, the turns, the wall-clock time in tu
 
 ## What started a turn, and what it cost (G7)
 
-A `turn` line also carries `trigger` (`user`, `task`, `schedule`, `event`, `plugin-restart`, `unknown`; see `spend.ts` and `trigger.ts`), `model` and, for a provider that reports no cost, `estCost` (tokens at a rate in `~/.agent-teams/rates.json`, `pricing.ts`). A `task` turn also has `origin` (`autonomous` or `asked`), inherited through the chain of tasks from the turn that started it (`Metrics.originOf`, kept on the task as `origin`). `spendOf` folds them into autonomous and asked dollars and says when a total is a lower bound; the budget guard, `aoo status` and the team's `idle-cost.py` read that.
+A `turn` line also carries `trigger` (`user`, `task`, `schedule`, `event`, `plugin-restart`, `compaction`, `unknown`; see `spend.ts` and `trigger.ts`), `model` and, for a provider that reports no cost, `estCost` (tokens at a rate: the built-in OpenRouter `sol` rates or `~/.agent-teams/rates.json` on top, `pricing.ts`; the model is the session's own, from opencode's store). A `task` turn also has `origin` (`autonomous` or `asked`), inherited through the chain of tasks from the turn that started it (`Metrics.originOf`, kept on the task as `origin`). `spendOf` folds them into autonomous and asked dollars and says when a total is a lower bound; the budget guard, `aoo status` and the team's `idle-cost.py` read that.
 
 ## Durability
 
@@ -37,6 +37,8 @@ A turn without tokens carries a reason, counted in `gaps`, per agent and per tas
 - `unsupported:<provider>`: no token source for that provider (claude and codex members). Their agents show time, turns and tool calls and "tokens not available". Paseo's `lastUsage` could serve them, but it is not documented whether it is per turn or running, so it is not used.
 - `unread`: `sqlite3`, the store or the session id could not be read for this turn.
 - `no-baseline`: the agent had no earlier reading (its first turn when the start read failed, or after a gap, or another session).
+
+A `compaction` turn is written by the idle compactor (`server/compaction/`, `Metrics.compactionEnded`) once opencode has finished compacting a session: no task, the tokens the session used for it, autonomous in the spend. It moves the baseline, so the next turn is not charged for them.
 
 A gap turn adds **no** tokens, and the baseline starts again from the next reading: what an unread turn used is never charged to a later turn or task. A total with gaps is a lower bound.
 

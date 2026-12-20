@@ -313,6 +313,39 @@ export class Metrics {
   }
 
   /**
+   * The compaction the plugin asked for at idle has finished: its own turn in the journal (trigger `compaction`, no task), with the tokens
+   * the session used for it, so the baseline moves past them and the next turn is not charged for them. Skipped (and logged) when a turn of
+   * the agent is in flight, because the totals then also hold that turn's tokens. Never throws.
+   */
+  compactionEnded(paseo: PaseoApi, agent: PluginHookAgent, compaction: { id: string; model?: string; activeMs?: number }): Promise<void> {
+    const found = this.deps.identity.lookup(agent);
+    if (!found) return Promise.resolve();
+    const { teamId, label } = { teamId: found.team.id, label: found.label };
+    return this.serial(agent.id, async () => {
+      try {
+        const key = `${agent.id}:compaction:${compaction.id}`;
+        if (this.folded(teamId).keys.has(key)) return;
+        if (this.started.has(agent.id)) {
+          this.log(`metrics: ${label} began a turn before its compaction was recorded: the compaction's tokens are charged to that turn`);
+          return;
+        }
+        const reading = await this.read(paseo, agent);
+        const last = this.folded(teamId).last.get(agent.id);
+        const record: TurnRecord = { k: 'turn', key, label, agent: agent.id, provider: agent.provider, at: new Date(this.now()).toISOString(), tasks: [], toolCalls: 0, trigger: 'compaction', ...(compaction.activeMs !== undefined ? { activeMs: compaction.activeMs } : {}) };
+        if (reading.session) record.session = reading.session;
+        if (reading.totals) record.totals = reading.totals;
+        if (reading.gap) record.gap = reading.gap;
+        else if (reading.totals && last && last.session === reading.session) record.tokens = tokensSince(reading.totals, last.totals);
+        else record.gap = 'no-baseline';
+        this.price(record, compaction.model ?? reading.model ?? this.modelOf(teamId, label));
+        this.append(teamId, record);
+      } catch (error) {
+        this.log(`metrics: could not record the compaction of ${label}: ${(error as Error).message}`);
+      }
+    });
+  }
+
+  /**
    * `agent.turn.after`. Appends the turn to the journal and then writes the events that are missing. The caller waits; never throws.
    * It must run before the member can be retired (a retired member is no longer on the roster): the identity noted at the turn's start
    * stands in when the roster no longer has the agent.

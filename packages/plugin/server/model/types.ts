@@ -283,6 +283,10 @@ export interface AlwaysOn {
   dailyBudget: number;
   /** What the daily budget counts: every turn, what the user typed included (`all`, the default), or only the turns nobody asked for (`autonomous`: schedule, event, restart). */
   budgetCounts?: 'autonomous' | 'all';
+  /** Compact a member's (or the orchestrator's) session when it ends a turn with a context above `compactAt`, while the prompt cache is still warm. Default on; `false` opts out. */
+  compact?: boolean;
+  /** The context size (tokens of the last prompt) above which a session is compacted at idle. Default 60000. */
+  compactAt?: number;
   /** When it was marked (ISO 8601). */
   since: string;
   /** Set while it is paused (`aoo pause`, or the budget guard): its watchdog does not bring it back and its schedules stay off. */

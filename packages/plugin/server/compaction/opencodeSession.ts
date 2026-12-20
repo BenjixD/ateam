@@ -1,0 +1,98 @@
+// What the idle compactor needs from opencode: how big a session's context is and what its latest compaction is doing (read from the
+// session store, as the token totals are), and a way to ask for a compaction (opencode's HTTP API: `POST /api/session/:id/compact`).
+//
+// The call goes to the background server `opencode service` runs, which also holds the sessions Paseo drives (confirmed with a session
+// created by `paseo run`: the compaction ran, was priced and recorded as a `compaction` message, and the agent stayed idle). The server's
+// address is what `opencode service status` prints; its password is in `service.json` in opencode's config folder (basic auth, user
+// `opencode`). The password is read for the call and never logged or kept.
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { execCommand } from '@getpaseo/plugin/server';
+import { runCommand, type Exec } from '../autostart/exec';
+import { findOpencode } from '../aoo/opencode';
+import { modelName, opencodeDatabase } from '../metrics/tokens';
+
+const SESSION_ID = /^ses_[A-Za-z0-9]+$/;
+
+export interface SessionContext {
+  /** The tokens of the prompt of the session's latest model call (input, cache read and cache write): what the next turn sends, and what a cold cache rewrites. */
+  promptTokens?: number;
+  /** The sequence number of that call's message, and of the latest compaction: a compaction after the call has already shrunk the context. */
+  assistantSeq?: number;
+  compaction?: { id: string; seq: number; status: 'running' | 'completed' | 'failed' | string; model?: string };
+}
+
+export type ContextSource = (sessionId: string) => Promise<SessionContext | undefined>;
+
+const QUERY = (id: string) => {
+  const last = (type: string) => `from session_message where session_id='${id}' and type='${type}' order by seq desc limit 1`;
+  return `select (select seq ${last('assistant')}) as assistantSeq, `
+    + `(select coalesce(json_extract(data,'$.tokens.input'),0)+coalesce(json_extract(data,'$.tokens.cache.read'),0)+coalesce(json_extract(data,'$.tokens.cache.write'),0) ${last('assistant')}) as promptTokens, `
+    + `(select id ${last('compaction')}) as compactionId, (select seq ${last('compaction')}) as compactionSeq, `
+    + `(select json_extract(data,'$.status') ${last('compaction')}) as compactionStatus, (select json_extract(data,'$.model') ${last('compaction')}) as compactionModel`;
+};
+
+/** Reads the context of a session with the `sqlite3` command, read-only (the file is opencode's). Undefined when it cannot be read. */
+export function opencodeContext(options: { database?: () => string; run?: (database: string, query: string) => Promise<string> } = {}): ContextSource {
+  const run = options.run ?? (async (database, query) => (await execCommand('sqlite3', ['-readonly', '-json', database, query], { timeout: 5_000 })).stdout);
+  return async sessionId => {
+    if (!SESSION_ID.test(sessionId)) return undefined;
+    try {
+      const [row] = JSON.parse(await run((options.database ?? (() => opencodeDatabase()))(), QUERY(sessionId))) as Array<Record<string, unknown>>;
+      if (!row) return undefined;
+      const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+      const context: SessionContext = {};
+      if (num(row.promptTokens) !== undefined) context.promptTokens = num(row.promptTokens);
+      if (num(row.assistantSeq) !== undefined) context.assistantSeq = num(row.assistantSeq);
+      if (typeof row.compactionId === 'string' && num(row.compactionSeq) !== undefined) {
+        const model = modelName(row.compactionModel);
+        context.compaction = { id: row.compactionId, seq: num(row.compactionSeq)!, status: typeof row.compactionStatus === 'string' ? row.compactionStatus : 'running', ...(model ? { model } : {}) };
+      }
+      return context;
+    } catch {
+      return undefined;
+    }
+  };
+}
+
+/** Asks opencode to compact a session; resolves with the id of the compaction message. Throws with a reason that holds no secret. */
+export type Compact = (sessionId: string) => Promise<{ id: string }>;
+
+export interface CompactDeps {
+  env?: NodeJS.ProcessEnv;
+  exec?: Exec;
+  home?: string;
+  /** The `opencode` program; default: found as `aoo attach` finds it. */
+  opencodePath?: string;
+  fetch?: typeof fetch;
+  /** The contents of opencode's `service.json`; default: read from the config folder. */
+  serviceFile?: () => string;
+  timeoutMs?: number;
+}
+
+const URL_IN = /https?:\/\/[^\s"']+/;
+
+export function opencodeCompact(deps: CompactDeps = {}): Compact {
+  const env = deps.env ?? process.env;
+  const exec = deps.exec ?? runCommand;
+  const doFetch = deps.fetch ?? fetch;
+  const timeoutMs = deps.timeoutMs ?? 30_000;
+  const serviceFile = deps.serviceFile ?? (() => readFileSync(join(env.XDG_CONFIG_HOME || join(deps.home ?? homedir(), '.config'), 'opencode', 'service.json'), 'utf8'));
+  return async sessionId => {
+    if (!SESSION_ID.test(sessionId)) throw new Error('not an opencode session id');
+    const found = deps.opencodePath ? { path: deps.opencodePath } : await findOpencode(env, { exec, ...(deps.home ? { home: deps.home } : {}) });
+    if (!('path' in found)) throw new Error('opencode was not found');
+    const status = await exec(found.path, ['service', 'status'], { timeoutMs: 10_000, env });
+    const url = status.code === 0 ? URL_IN.exec(status.stdout)?.[0]?.replace(/\/+$/, '') : undefined;
+    if (!url) throw new Error('the opencode server is not running (opencode service status)');
+    let password: string | undefined;
+    try { password = (JSON.parse(serviceFile()) as { password?: unknown }).password as string | undefined; } catch { /* no password: the server may not need one */ }
+    const headers: Record<string, string> = { 'content-type': 'application/json', ...(typeof password === 'string' && password ? { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` } : {}) };
+    const response = await doFetch(`${url}/api/session/${sessionId}/compact`, { method: 'POST', headers, body: JSON.stringify({ delivery: 'queue' }), signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok) throw new Error(`opencode answered ${response.status} to the compact request`);
+    const body = (await response.json()) as { data?: { id?: unknown } };
+    if (typeof body.data?.id !== 'string') throw new Error('opencode gave no compaction id');
+    return { id: body.data.id };
+  };
+}

@@ -300,6 +300,14 @@ describe('your own definition', () => {
     expect((await run('install', { name: 'broken', yes: true })).code).toBe(1);
   });
 
+  test('an always-on step can opt out of compaction at idle or set the threshold; nonsense is refused', () => {
+    const base = { name: 'x', description: 'd', requires: [] };
+    expect(parseDefinition({ ...base, steps: [{ type: 'always-on', compact: false }] }, root, 'yours')).toMatchObject({ steps: [{ type: 'always-on', compact: false }] });
+    expect(parseDefinition({ ...base, steps: [{ type: 'always-on', compactAt: 90000 }] }, root, 'yours')).toMatchObject({ steps: [{ type: 'always-on', compactAt: 90000 }] });
+    expect(parseDefinition({ ...base, steps: [{ type: 'always-on', compact: 'no' }] }, root, 'yours')).toContain('"compact" is true or false');
+    expect(parseDefinition({ ...base, steps: [{ type: 'always-on', compactAt: -1 }] }, root, 'yours')).toContain('"compactAt" must be a number of tokens');
+  });
+
   test('parseDefinition refuses the plugin\'s own files, an undeclared setting and a missing template file', () => {
     const base = { name: 'x', description: 'd' };
     expect(parseDefinition({ ...base, steps: [{ type: 'team-file', file: 'team.json', json: {} }] }, root, 'yours')).toContain('not one of the plugin');

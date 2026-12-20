@@ -9,7 +9,7 @@ run a command of its own). Edit it, then check it:
 Fields: `name` (the folder's name), `description`, `requires` (other definitions, installed first), `settings` (values the user gives with
 `--set key=value`; a `list` is comma separated), `steps`, and `next` (what to tell the user when a step waits for a team).
 
-Steps: `launchd` (the watchdog job), `gate` (`pr`: the PR gate), `always-on` (marks `--team` always-on, with a budget), `team-file` (writes a
+Steps: `launchd` (the watchdog job), `gate` (`pr`: the PR gate), `always-on` (marks `--team` always-on, with a budget; `"compact": false` or `"compactAt": <tokens>` change compaction at idle), `team-file` (writes a
 file in the team's folder; `"{{name}}"` is a setting; a file that is there is left alone), `template` (copies a `.md` of this folder to your
 templates folder, so `team start <name>` finds it).
 

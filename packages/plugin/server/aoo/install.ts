@@ -135,9 +135,9 @@ function plan(def: Definition, entry: Installed | undefined, args: InstallArgs, 
         const budget = args.budget ?? step.budget;
         const counts = args.budgetCounts ?? step.budgetCounts;
         out.push({
-          ...base, action: 'add', text: `always-on: mark ${team.name} always-on (${budget !== undefined ? `$${budget}/day` : 'default daily budget'}, retire keep, external ask)`,
+          ...base, action: 'add', text: `always-on: mark ${team.name} always-on (${budget !== undefined ? `$${budget}/day` : 'default daily budget'}, retire keep, external ask${step.compact === false ? ', no compaction at idle' : step.compactAt !== undefined ? `, compaction at idle above ${step.compactAt} tokens` : ''})`,
           run: async () => {
-            markAlwaysOn(ctx.store, team.id, { ...(budget !== undefined ? { dailyBudget: budget } : {}), ...(counts ? { budgetCounts: counts } : {}), now: (ctx.now ?? (() => new Date()))() });
+            markAlwaysOn(ctx.store, team.id, { ...(budget !== undefined ? { dailyBudget: budget } : {}), ...(counts ? { budgetCounts: counts } : {}), ...(step.compact !== undefined ? { compact: step.compact } : {}), ...(step.compactAt !== undefined ? { compactAt: step.compactAt } : {}), now: (ctx.now ?? (() => new Date()))() });
             return { key };
           },
         });

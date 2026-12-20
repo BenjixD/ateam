@@ -3,9 +3,10 @@
 //
 // Trigger: what started a turn. `user` typed it; `task` is a prompt the plugin or another agent sent (a task, an update, a note);
 // `schedule` a Paseo schedule fired; `event` something nobody typed started it (a change-request subscription, a gate, a heartbeat);
-// `plugin-restart` the plugin restarted or replaced the agent and sent its work again; `unknown` the plugin could not tell.
+// `plugin-restart` the plugin restarted or replaced the agent and sent its work again; `compaction` the plugin compacted the session at idle (G7);
+// `unknown` the plugin could not tell.
 // A `task` turn carries `origin`: whether the chain of tasks behind it began with a turn nobody asked for (`autonomous`) or one the user typed (`asked`, also when absent); a task turn from an autonomous root counts as autonomous, so a schedule cannot fan out unbudgeted work through its tasks.
-// Autonomous = what runs with nobody asking: schedule, event, plugin-restart (and unknown, which is counted so that a turn the plugin
+// Autonomous = what runs with nobody asking: schedule, event, plugin-restart, compaction (and unknown, which is counted so that a turn the plugin
 // could not read is never a hole in the cap). A line written before turns were tagged has no trigger: it is `untagged`, and is not
 // counted as autonomous (it cannot be shown to be).
 //
@@ -17,19 +18,19 @@ export function localDay(ms: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-export type Trigger = 'user' | 'task' | 'schedule' | 'event' | 'plugin-restart' | 'unknown';
+export type Trigger = 'user' | 'task' | 'schedule' | 'event' | 'plugin-restart' | 'compaction' | 'unknown';
 
-export const TRIGGERS: readonly Trigger[] = ['user', 'task', 'schedule', 'event', 'plugin-restart', 'unknown'];
+export const TRIGGERS: readonly Trigger[] = ['user', 'task', 'schedule', 'event', 'plugin-restart', 'compaction', 'unknown'];
 
 /** What the daily budget counts: every turn (the default), or only the turns nobody asked for. */
 export type BudgetCounts = 'autonomous' | 'all';
 
 export const DEFAULT_BUDGET_COUNTS: BudgetCounts = 'all';
 
-export const isAutonomous = (trigger: Trigger | undefined): boolean => trigger === 'schedule' || trigger === 'event' || trigger === 'plugin-restart' || trigger === 'unknown';
+export const isAutonomous = (trigger: Trigger | undefined): boolean => trigger === 'schedule' || trigger === 'event' || trigger === 'plugin-restart' || trigger === 'compaction' || trigger === 'unknown';
 
 export interface SpendFigures {
-  /** Dollars of turns nobody asked for (schedule, event, plugin-restart, unknown). */
+  /** Dollars of turns nobody asked for (schedule, event, plugin-restart, compaction, unknown). */
   autonomousUsd: number;
   /** Dollars of turns the user (or an agent's task) asked for. */
   askedUsd: number;
