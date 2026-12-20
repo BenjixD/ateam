@@ -1,7 +1,7 @@
 // Makes snapshot.json (snapshotFile.ts) from what TeamState gathered for STATE.md and from the team's other records. Pure: no reads
 // of its own, so what the file holds is what the callers passed in.
 import { messageText, type Task } from '../protocol';
-import { goalFileOf, type ProjectItem, type Team } from '../model';
+import { goalFileOf, isRemote, type ProjectItem, type Team } from '../model';
 import { parseSpecs, type ParsedSpec } from '../model/specParse';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import type { AgentUsage } from '../metrics';
@@ -138,7 +138,9 @@ export interface SnapshotSources {
 export function buildSnapshotFile(from: SnapshotSources): SnapshotFile {
   const { team, view } = from;
   const members: SnapshotFile['members'] = view.members.map(m => {
-    const pane = team.members.find(r => r.label === m.label)?.paneSessionId ?? team.charter?.members.find(c => c.label === m.label)?.paneSessionId;
+    const entry = team.members.find(r => r.label === m.label);
+    // A member on another host has only a snapshot pane (a copy of its last turns): naming it would make a click focus the old copy, so it names none and every click asks the plugin for a fresh one.
+    const pane = entry && isRemote(team, entry) ? undefined : entry?.paneSessionId ?? team.charter?.members.find(c => c.label === m.label)?.paneSessionId;
     return {
       label: m.label,
       ...(m.role ? { role: m.role } : {}),

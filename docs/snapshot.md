@@ -101,7 +101,7 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 | `members[].task.title` | string, optional | The first line of the task, up to 80 characters. |
 | `members[].openTasks` | integer | How many tasks it has that are not finished. |
 | `members[].lastActiveAt` | time, optional | The last time it did anything: a turn, or an update of a task. This is the clock to age "idle 14m" from. |
-| `members[].paneSessionId` | string, optional | The iTerm session showing it (opencode members on this machine). |
+| `members[].paneSessionId` | string, optional | The iTerm session showing it (opencode members on this machine; never for a member on another host, whose pane is a snapshot: a click on it asks the plugin for a fresh one). |
 | `members[].worktree` | string, optional | Its worktree's path. |
 | `members[].branch` | string, optional | Its worktree's branch. |
 | `members[].pr` | string, optional | The PR the orchestrator recorded for it, else the newest PR URL in its tasks. |

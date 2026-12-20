@@ -183,6 +183,15 @@ describe('snapshot.json: what it holds', () => {
     expect(JSON.stringify(theirs)).not.toContain('reviewers starting');
   });
 
+  test('a member on another host names no pane: its pane is a snapshot, so every click asks the plugin for a fresh one', async () => {
+    h.store.update('guess', team => {
+      Object.assign(team.members.find(m => m.label === 'coder')!, { serverId: 'srv_remote', host: 'mac-mini', paneSessionId: 'w0t1p9:SNAP' });
+    });
+    const members = (await build()).members;
+    expect(members.find(m => m.label === 'coder')!.paneSessionId).toBeUndefined();
+    expect(members.find(m => m.label === 'reviewer')).toBeDefined();
+  });
+
   test('each team\'s snapshot.json is written in its own folder from its own records', async () => {
     h.store.save({ ...structuredClone(h.team()), id: 'other', name: 'Other team', orchestrator: undefined, project: undefined });
     notes.apply('other', { decisions: { add: ['only the other team'] } });

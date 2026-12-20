@@ -75,4 +75,36 @@ describe('installing the sidebar', () => {
     expect(readFileSync(join(elsewhere, 'tui.js'), 'utf8')).toBe('untouched');
     expect(readdirSync(elsewhere)).toEqual(['tui.js']);
   });
+
+  it('a `plugins` folder that is a symlink is not written through either, even when a real agent-teams folder is behind it', () => {
+    const elsewhere = join(work, 'elsewhere');
+    mkdirSync(join(elsewhere, 'agent-teams'), { recursive: true });
+    writeFileSync(join(elsewhere, 'agent-teams', 'tui.js'), 'untouched');
+    mkdirSync(config, { recursive: true });
+    symlinkSync(elsewhere, join(config, 'plugins'));
+    expect(() => run('--if-installed')).not.toThrow();
+    expect(() => run()).toThrow(/is a symlink/);
+    expect(readFileSync(join(elsewhere, 'agent-teams', 'tui.js'), 'utf8')).toBe('untouched');
+    expect(readdirSync(join(elsewhere, 'agent-teams'))).toEqual(['tui.js']);
+  });
+
+  it('a symlink already at the staging path is not written through: the install stops, the link\'s target is untouched', () => {
+    mkdirSync(folder(), { recursive: true });
+    writeFileSync(installed(), 'old build');
+    const victim = join(work, 'victim.txt');
+    writeFileSync(victim, 'precious');
+    symlinkSync(victim, `${installed()}.new-fixed`);
+    expect(() => run('--if-installed', '--staging-suffix=fixed')).toThrow(/EEXIST/);
+    expect(readFileSync(victim, 'utf8')).toBe('precious');
+    expect(readFileSync(installed(), 'utf8')).toBe('old build');
+    expect(lstatSync(`${installed()}.new-fixed`).isSymbolicLink()).toBe(true);
+  });
+
+  it('a config folder that is itself a symlink (a dotfiles setup) still installs', () => {
+    const real = join(work, 'dotfiles-opencode');
+    mkdirSync(real);
+    symlinkSync(real, config);
+    run();
+    expect(readFileSync(join(real, 'plugins', 'agent-teams', 'tui.js'), 'utf8')).toBe('new build');
+  });
 });
