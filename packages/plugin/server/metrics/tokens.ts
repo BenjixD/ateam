@@ -72,3 +72,31 @@ export function opencodeTokens(options: { database?: () => string; run?: (databa
     }
   };
 }
+
+/** What the compaction messages `ids` of a session used (their own tokens and cost), added up; undefined when it cannot be read. */
+export type CompactionUsage = (sessionId: string, ids: string[]) => Promise<Tokens | undefined>;
+
+const MESSAGE_ID = /^msg_[A-Za-z0-9]+$/;
+
+/**
+ * A compaction is a message of its own in the session, and the session's totals include what it used. This reads it by id, so the plugin can
+ * give it to the compaction and keep it out of the turn that happens to be measured around it.
+ */
+export function opencodeCompactionUsage(options: { database?: () => string; run?: (database: string, query: string) => Promise<string> } = {}): CompactionUsage {
+  const run = options.run ?? (async (database, query) => (await execCommand('sqlite3', ['-readonly', '-json', database, query], { timeout: 5_000 })).stdout);
+  return async (sessionId, ids) => {
+    if (!SESSION_ID.test(sessionId) || ids.some(id => !MESSAGE_ID.test(id))) return undefined;
+    if (ids.length === 0) return { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+    const sum = (path: string) => `coalesce(sum(json_extract(data,'${path}')),0)`;
+    const query = `select count(*) as n, ${sum('$.tokens.input')} as input, ${sum('$.tokens.output')} as output, ${sum('$.tokens.reasoning')} as reasoning, `
+      + `${sum('$.tokens.cache.read')} as cacheRead, ${sum('$.tokens.cache.write')} as cacheWrite, ${sum('$.cost')} as cost `
+      + `from session_message where session_id='${sessionId}' and type='compaction' and id in (${ids.map(id => `'${id}'`).join(',')})`;
+    try {
+      const [row] = JSON.parse(await run((options.database ?? (() => opencodeDatabase()))(), query)) as Array<Record<string, number>>;
+      if (!row) return undefined;
+      return { input: row.input, output: row.output, reasoning: row.reasoning, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite, cost: row.cost };
+    } catch {
+      return undefined;
+    }
+  };
+}

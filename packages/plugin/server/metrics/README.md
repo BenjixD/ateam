@@ -38,7 +38,7 @@ A turn without tokens carries a reason, counted in `gaps`, per agent and per tas
 - `unread`: `sqlite3`, the store or the session id could not be read for this turn.
 - `no-baseline`: the agent had no earlier reading (its first turn when the start read failed, or after a gap, or another session).
 
-A `compaction` turn is written by the idle compactor (`server/compaction/`, `Metrics.compactionEnded`) once opencode has finished compacting a session: no task, the tokens the session used for it, autonomous in the spend. It moves the baseline, so the next turn is not charged for them.
+A `compaction` turn is written by the idle compactor (`server/compaction/`, `Metrics.compactionEnded`) once opencode has finished compacting a session: no task, the tokens that compaction used (read from its own message, by id), autonomous in the spend. The session totals every turn is measured by are without the usage of the compactions the plugin asked for (this process's requests, and the `<agent>:compaction:<id>` keys in this journal), so no turn absorbs a compaction that ran around it, whatever the order the two are recorded in; the compaction leaves the baseline alone. If that usage cannot be read, the turn is a gap (`unread`), not a guess.
 
 A gap turn adds **no** tokens, and the baseline starts again from the next reading: what an unread turn used is never charged to a later turn or task. A total with gaps is a lower bound.
 

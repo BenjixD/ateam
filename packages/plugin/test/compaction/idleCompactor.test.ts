@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { IdleCompactor, NotIdleError, type SessionContext } from '../../server/compaction';
 import { countedUsd, Metrics, spendOf, type Tokens } from '../../server/metrics';
+import { addTokens } from '../../server/metrics/tokens';
 import { toTaskState } from '../../server/protocol';
 import { Identity } from '../../server/team/identity';
 import { onTurnEnd } from '../../server/team/turnEnd';
@@ -13,6 +14,8 @@ import { harness, member, type Harness } from '../helpers/tasks';
 let h: Harness;
 let clock: number;
 let totals: Tokens & { model?: string };
+/** What each compaction message used, by id (opencode keeps it on the message; the session's totals include it). */
+let used: Record<string, Tokens>;
 let context: SessionContext;
 let compacts: string[];
 let compactError: Error | undefined;
@@ -46,6 +49,7 @@ function build(options: { finishes?: boolean } = {}) {
       compacts.push(session);
       context = { ...context, compaction: { id: 'msg_c1', seq: (context.assistantSeq ?? 0) + 2, status: 'running' } };
       if (options.finishes !== false) {
+        used.msg_c1 = tokens(700, 200, 0.25);
         totals = { ...totals, input: totals.input + 700, output: totals.output + 200, cost: totals.cost + 0.25 };
         context = { ...context, compaction: { ...context.compaction!, status: 'completed' } };
       }
@@ -68,11 +72,12 @@ beforeEach(() => {
   compacts = [];
   compactError = undefined;
   totals = tokens(1000, 100, 1);
+  used = {};
   context = { promptTokens: 80_000, assistantSeq: 10 };
   h = harness(['coder', 'other'], [member('coder'), member('other')]);
   h.paseo.addAgent('a-coder', { sessionId: 'ses_a', provider: 'opencode-team' });
   h.paseo.addAgent('a-other', { sessionId: 'ses_b', provider: 'opencode-team' });
-  metrics = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: async () => totals, now: () => clock });
+  metrics = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: async () => totals, compactionUsage: async (_session, ids) => ids.reduce((sum, id) => addTokens(sum, used[id] ?? tokens(0)), tokens(0)), now: () => clock });
   build();
 });
 afterEach(() => h?.cleanup());
@@ -112,7 +117,7 @@ describe('when it compacts', () => {
     alwaysOn();
     totals = { ...tokens(0), model: 'openrouter/openai/gpt-6.2-sol' };
     await turn('t1', () => { totals = { ...tokens(200_000), model: 'openrouter/openai/gpt-6.2-sol' }; });
-    compactor['deps'].compact = async () => { totals = { ...totals, input: totals.input + 200_000 }; context = { ...context, compaction: { id: 'msg_c2', seq: 12, status: 'completed' } }; return { id: 'msg_c2' }; };
+    compactor['deps'].compact = async () => { used.msg_c2 = tokens(200_000); totals = { ...totals, input: totals.input + 200_000 }; context = { ...context, compaction: { id: 'msg_c2', seq: 12, status: 'completed' } }; return { id: 'msg_c2' }; };
     await compactor.afterTurn(h.paseo.api, agent(), 'completed');
     expect(journal().at(-1)).toMatchObject({ trigger: 'compaction', estCost: expect.closeTo(0.4) });
   });
@@ -212,6 +217,79 @@ describe('when it does not', () => {
     expect(compacts).toEqual([]);
   });
 
+  test('a member that starts a turn with no task while the server is being found (before the request goes out) stops it', async () => {
+    alwaysOn();
+    beforeRequest = () => compactor.turnBegan(agent('other'));
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    expect(compacts).toEqual([]);
+    beforeRequest = undefined;
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    await compactor.afterTurn(h.paseo.api, agent('other'), 'failed');
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+  });
+
+  test('the member that ended the turn starting its next one while the session is read stops it too', async () => {
+    alwaysOn();
+    compactor['deps'].context = async () => { compactor.turnBegan(agent()); return context; };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    expect(compacts).toEqual([]);
+  });
+
+  test('a turn the plugin saw begin and not end counts as busy though Paseo has not yet said running; a turn nobody ended for 30 minutes does not', async () => {
+    alwaysOn();
+    compactor.turnBegan(agent('other'));
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    clock += 31 * 60_000;
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+  });
+
+  test('an adopted orchestrator, which is not on the roster, that is running (or waits for a permission) stops it', async () => {
+    h.store.update('guess', team => {
+      team.members = team.members.filter(m => m.label !== 'orchestrator');
+      team.orchestrator = { sessionId: 'ses_o', agentId: 'a-adopted', serverId: 'srv_1', adoptedAt: 'now' } as never;
+    });
+    alwaysOn();
+    const orchestrator = h.paseo.addAgent('a-adopted', { sessionId: 'ses_o', provider: 'opencode' });
+    orchestrator.status = 'running';
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    orchestrator.status = 'idle';
+    orchestrator.pendingPermissions = [{ id: 'p' }];
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    orchestrator.pendingPermissions = [];
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+  });
+
+  test('a member whose status is unknown, or cannot be read, is busy; only one Paseo no longer has is gone', async () => {
+    alwaysOn();
+    const other = h.paseo.agents.get('a-other')!;
+    other.status = undefined as never;
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    other.status = 'initializing';
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    other.status = 'idle';
+    const real = h.paseo.api.agents.ref.bind(h.paseo.api.agents);
+    h.paseo.api.agents.ref = ((id: string) => { if (id === 'a-other') throw new Error('connection reset'); return real(id); }) as never;
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    h.paseo.api.agents.ref = ((id: string) => { if (id === 'a-other') throw new Error('agent not found'); return real(id); }) as never;
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+    h.paseo.api.agents.ref = real as never;
+    context = { promptTokens: 80_000, assistantSeq: 40 };
+    other.status = 'closed';
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+  });
+
+  test('a member on another host is asked on that host, and busy there stops it', async () => {
+    alwaysOn();
+    h.store.update('guess', team => { team.members.find(m => m.label === 'other')!.serverId = 'srv_2'; });
+    const asked: string[] = [];
+    const remote = { agents: { ref: () => ({ refresh: async () => {}, status: 'running', pendingPermissions: [] }) } };
+    compactor['deps'].apiOf = async (paseo, serverId) => { asked.push(serverId); return serverId === 'srv_2' ? (remote as never) : paseo; };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    expect(asked).toContain('srv_2');
+    remote.agents.ref = () => ({ refresh: async () => {}, status: 'idle', pendingPermissions: [] });
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+  });
+
   test('a compaction already running, or one newer than the last model call (the context is small already)', async () => {
     alwaysOn();
     context = { promptTokens: 80_000, assistantSeq: 10, compaction: { id: 'msg_x', seq: 12, status: 'running' } };
@@ -259,11 +337,54 @@ describe('when opencode does not cooperate', () => {
     expect(journal()[0]).toMatchObject({ trigger: 'compaction', compaction: 'failed' });
   });
 
-  test('while a turn of the member is in flight its compaction is not recorded on its own: the tokens stay with that turn, once', async () => {
+  test('a turn in flight while the compaction is recorded: the compaction keeps its own usage, the turn is not charged for it, and the turn\'s own tokens stay', async () => {
     alwaysOn();
     await metrics.turnStarted(h.paseo.api, agent());
+    totals = { ...totals, input: totals.input + 300, cost: totals.cost + 0.1 };
+    used.msg_z = tokens(700, 200, 0.25);
+    totals = { ...totals, input: totals.input + 700, output: totals.output + 200, cost: totals.cost + 0.25 };
+    metrics.compactionRequested('a-coder', 'msg_z');
     await metrics.compactionEnded(h.paseo.api, agent(), { id: 'msg_z' });
-    expect(logs.length + journal().filter(l => l.trigger === 'compaction').length).toBe(0);
+    totals = { ...totals, input: totals.input + 50, cost: totals.cost + 0.05 };
+    await metrics.turnEnded(h.paseo.api, agent(), 't-flight');
+    const lines = journal();
+    expect(lines.find(l => l.trigger === 'compaction').tokens).toMatchObject({ input: 700, output: 200, cost: expect.closeTo(0.25) });
+    expect(lines.find(l => l.key === 'a-coder:t-flight').tokens).toMatchObject({ input: 350, output: 0, cost: expect.closeTo(0.15) });
+  });
+
+  test('the next turn finishing before the compaction is recorded does not absorb it: the compaction subtotal is its cost, not $0 (the usage is split by id)', async () => {
+    alwaysOn();
+    await turn('t1');
+    expect(await compactor['deps'].compact('ses_a')).toEqual({ id: 'msg_c1' });
+    metrics.compactionRequested('a-coder', 'msg_c1');
+    await turn('t2', () => { totals = { ...totals, input: totals.input + 40, cost: totals.cost + 0.04 }; });
+    await metrics.compactionEnded(h.paseo.api, agent(), { id: 'msg_c1', status: 'completed' });
+    const lines = journal();
+    expect(lines.find(l => l.key === 'a-coder:t2').tokens).toMatchObject({ input: 40, cost: expect.closeTo(0.04) });
+    const figures = spendOf(lines.map(l => JSON.stringify(l)).join('\n'));
+    expect(figures.compactionUsd).toBeCloseTo(0.25);
+    expect(figures.compactions).toBe(1);
+    expect(figures.autonomousUsd).toBeGreaterThanOrEqual(0.25);
+  });
+
+  test('a compaction asked for by an earlier run of the plugin stays split by id after a restart (the journal knows its id)', async () => {
+    alwaysOn();
+    await turn('t1');
+    await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+    const again = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: async () => totals, compactionUsage: async (_s, ids) => ids.reduce((sum, id) => addTokens(sum, used[id] ?? tokens(0)), tokens(0)), now: () => clock });
+    await again.turnStarted(h.paseo.api, agent());
+    totals = { ...totals, input: totals.input + 10 };
+    await again.turnEnded(h.paseo.api, agent(), 't2');
+    expect(journal().find(l => l.key === 'a-coder:t2').tokens).toMatchObject({ input: 10, cost: 0 });
+  });
+
+  test('when the compaction\'s usage cannot be read, the turn is a gap (not a guess)', async () => {
+    alwaysOn();
+    await turn('t1');
+    await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+    metrics['deps'].compactionUsage = async () => undefined;
+    await turn('t2', () => { totals = { ...totals, input: totals.input + 10 }; });
+    expect(journal().find(l => l.key === 'a-coder:t2')).toMatchObject({ gap: 'unread' });
   });
 });
 
