@@ -40,6 +40,20 @@ export interface PanesDeps {
   log?: (message: string) => void;
 }
 
+const PAUSE = `printf 'Press Enter to close this pane. '; read -r _`;
+
+/**
+ * What a claude or codex member's pane runs: `paseo attach` for a running agent, `paseo logs` in a pager for a closed one. A failure (no
+ * `paseo` on the PATH, no daemon) is printed in the pane and held until Enter, so the user reads why instead of a pane that closes at once.
+ */
+export function followCommand(agentId: string, readOnly: boolean): string[] {
+  const failed = (what: string) => `printf '\\n%s\\n' "${what} failed (exit $s): is the Paseo CLI installed and the daemon running? Follow the member in Paseo instead."; ${PAUSE}`;
+  const script = readOnly
+    ? `f=$(mktemp) || exit 1; paseo logs "$1" >"$f" 2>&1; s=$?; if [ $s -eq 0 ]; then less -R "$f"; else cat "$f"; ${failed('paseo logs')}; fi; rm -f "$f"`
+    : `paseo attach "$1"; s=$?; if [ $s -ne 0 ] && [ $s -ne 130 ]; then ${failed('paseo attach')}; fi`;
+  return ['sh', '-c', script, 'sh', agentId];
+}
+
 export class Panes {
   private readonly log: (message: string) => void;
   private readonly exists: (path: string) => boolean;
@@ -110,7 +124,7 @@ export class Panes {
   private async showForeign(paseo: PaseoApi, team: Team, label: string, view: { agentId: string; provider: string; cwd: string; readOnly: boolean; ref: ReturnType<PaseoApi['agents']['ref']> }): Promise<ShownPane> {
     const { windows } = this.deps;
     if (!windows.openCommand) throw new Error(`${label} is a ${baseProvider(view.provider)} member and this machine cannot open its pane (the iterm-mcp CLI is missing): follow it in Paseo.`);
-    const command = view.readOnly ? ['sh', '-c', 'paseo logs "$1" | less -R', 'sh', view.agentId] : ['paseo', 'attach', view.agentId];
+    const command = followCommand(view.agentId, view.readOnly);
     const paneId = await windows.openCommand({ group: team.id, title: label, cwd: view.cwd, command });
     this.deps.store.update(team.id, current => {
       const onRoster = current.members.find(m => m.label === label);
@@ -131,8 +145,6 @@ export class Panes {
     const agentId = entry?.agentId ?? charter?.resume?.agentId ?? charter?.agentId;
     if (!agentId) throw new Error(`${label} is not a member of ${team.name}${charter ? ' that has been started' : ''}: there is no session to show.`);
     if (entry && isRemote(team, entry)) return this.showRemote(paseo, team, entry);
-    const provider = entry?.provider ?? charter?.provider;
-
     const recorded = entry?.paneSessionId ?? charter?.paneSessionId;
     const live = await this.deps.windows.list();
     if (!live) throw new Error('iTerm is not reachable (is it running, and is the iterm-mcp CLI built?).');
@@ -143,6 +155,8 @@ export class Panes {
 
     const ref = paseo.agents.ref(agentId);
     await ref.refresh();
+    // A member whose provider the roster and the charter do not name (inherited from the orchestrator's, retired since) is what its saved agent is.
+    const provider = entry?.provider ?? charter?.provider ?? ref.current()?.provider;
     const readOnly = !entry || !!ref.archivedAt || ref.status === 'closed';
     const wanted = entry?.worktree?.path ?? ref.cwd ?? team.directory;
     const cwd = this.exists(wanted) ? wanted : team.directory;

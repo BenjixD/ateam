@@ -1,11 +1,13 @@
 // A member's pane opens only when the user clicks the member in the sidebar (`show`): opened, or brought to the front when it is open
 // already, for a running, idle, closed or retired member. Nothing else opens one: not a heal, a resume, a replace or a restart.
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { Health } from '../../server/team/health';
 import { describePane } from '../../server/team/paneClient';
-import { openPaneRpc, Panes } from '../../server/team/panes';
+import { followCommand, openPaneRpc, Panes } from '../../server/team/panes';
 import { remoteTranscript } from '../../server/team/remote';
 import { paneCommand, WindowManager } from '../../server/team/windows';
 import { harness, member, type Harness } from '../helpers/tasks';
@@ -347,6 +349,35 @@ describe('a remote member\'s snapshot text', () => {
   });
 });
 
+describe('what the follower pane runs, for real', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'follow-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = (name: string, body: string) => { mkdirSync(join(dir, name), { recursive: true }); writeFileSync(join(dir, name, 'paseo'), `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return join(dir, name); };
+  const run = (command: string[], path: string) => spawnSync(command[0]!, command.slice(1), { env: { PATH: `${path}:/usr/bin:/bin`, PAGER: 'cat' }, input: '\n', encoding: 'utf8' });
+
+  test('a paseo that fails at once is explained in the pane, which waits for Enter, instead of closing', () => {
+    const failing = bin('fail', 'echo "cannot reach the daemon" >&2; exit 1');
+    for (const readOnly of [false, true]) {
+      const out = run(followCommand('a-coder', readOnly), failing);
+      expect(out.stdout).toContain(readOnly ? 'paseo logs failed (exit 1)' : 'paseo attach failed (exit 1)');
+      expect(out.stdout).toContain('Follow the member in Paseo instead.');
+      expect(out.stdout).toContain('Press Enter to close');
+      if (readOnly) expect(out.stdout).toContain('cannot reach the daemon');
+    }
+  });
+
+  test('a missing paseo is explained the same way', () => {
+    const out = run(followCommand('a-coder', false), join(dir, 'nowhere'));
+    expect(out.stdout).toContain('paseo attach failed (exit 127)');
+  });
+
+  test('a paseo that works runs without the message: attach passes the agent id, logs go to the pager', () => {
+    const ok = bin('ok', 'echo "args: $*"');
+    expect(run(followCommand('a-coder', false), ok).stdout).toBe('args: attach a-coder\n');
+    expect(run(followCommand('a-coder', true), ok).stdout).toBe('args: logs a-coder\n');
+  });
+});
+
 describe('a click on a claude or codex member (no opencode session to attach to)', () => {
   let commands: Array<{ group: string; title: string; cwd: string; command: string[] }>;
   const foreignWindows = { ...windows, openCommand: async (request: { group: string; title: string; cwd: string; command: string[] }) => { commands.push(request); const id = `cmd-${commands.length}`; live?.add(id); return id; } };
@@ -361,7 +392,7 @@ describe('a click on a claude or codex member (no opencode session to attach to)
     asProvider('claude');
     const shown = await show();
     expect(shown).toEqual({ paneId: 'cmd-1', opened: true, readOnly: true, note: 'coder is a claude member: this pane follows its session live and is read only; ask the orchestrator to send it work.' });
-    expect(commands).toEqual([{ group: 'guess', title: 'coder', cwd: '/agent/cwd', command: ['paseo', 'attach', 'a-coder'] }]);
+    expect(commands).toEqual([{ group: 'guess', title: 'coder', cwd: '/agent/cwd', command: followCommand('a-coder', false) }]);
     expect(opened).toEqual([]);
     expect(recorded()).toBe('cmd-1');
     expect(h.paseo.agents.get('a-coder')!.setMetadataCalls).toHaveLength(1);
@@ -370,7 +401,7 @@ describe('a click on a claude or codex member (no opencode session to attach to)
   test('the same for a codex member, and for a team provider name', async () => {
     asProvider('codex-team');
     expect(await show()).toMatchObject({ opened: true, note: expect.stringContaining('is a codex member') });
-    expect(commands[0]!.command).toEqual(['paseo', 'attach', 'a-coder']);
+    expect(commands[0]!.command).toEqual(followCommand('a-coder', false));
   });
 
   test('a closed or archived one shows its last session in a pager and is never run again', async () => {
@@ -378,9 +409,23 @@ describe('a click on a claude or codex member (no opencode session to attach to)
     const agent = h.paseo.agents.get('a-coder')!;
     agent.status = 'closed';
     expect(await show()).toMatchObject({ opened: true, readOnly: true, note: 'coder is closed: showing its last session, read only' });
-    expect(commands[0]!.command).toEqual(['sh', '-c', 'paseo logs "$1" | less -R', 'sh', 'a-coder']);
+    expect(commands[0]!.command).toEqual(followCommand('a-coder', true));
     expect(agent.status).toBe('closed');
     expect(agent.setMetadataCalls).toEqual([]);
+  });
+
+  test('a retired member whose provider no roster or charter names is what its saved agent is: followed through Paseo, not attached as opencode', async () => {
+    h.store.update('guess', team => {
+      team.members = team.members.filter(m => m.label !== 'coder');
+      const planned = team.charter!.members.find(m => m.label === 'coder')!;
+      delete planned.provider;
+      planned.state = 'retired';
+      planned.resume = { serverId: 'srv_1', agentId: 'a-coder', retiredAt: 'then' };
+    });
+    h.paseo.agents.get('a-coder')!.provider = 'claude';
+    expect(await show()).toMatchObject({ opened: true, readOnly: true, note: 'coder is closed: showing its last session, read only' });
+    expect(commands[0]!.command).toEqual(followCommand('a-coder', true));
+    expect(opened).toEqual([]);
   });
 
   test('a second click focuses the pane the first one opened', async () => {
