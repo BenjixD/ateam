@@ -1,8 +1,10 @@
-// Price from tokens, for a model whose provider reports no cost (OpenRouter's gpt-5.6 reports $0). Only for a rate the user has given:
-// `rates.json` in the agent-teams home (`~/.agent-teams/rates.json`), dollars per million tokens by model, e.g.
-//   { "openrouter/openai/gpt-5.6-sol": { "input": 5, "output": 30, "cacheRead": 0.5, "cacheWrite": 6 } }
-// A model with no entry is not priced: its turns stay unpriced and the totals say they are a lower bound. No rate is built in: a
-// made-up price would be worse than a marked gap.
+// Price from tokens, for a model whose provider reports no cost (OpenRouter's gpt-5.6 and gpt-6.2 `sol` report $0). The rates are
+// dollars per million tokens by model. A few are built in (`DEFAULT_RATES`: OpenRouter's list prices for the `sol` models, fetched
+// 2026-12-18 from https://openrouter.ai/api/v1/models); `rates.json` in the agent-teams home (`~/.agent-teams/rates.json`) adds to them
+// and wins where it names the same model, e.g.
+//   { "openrouter/openai/gpt-5.6-sol": { "input": 5, "output": 30, "cacheRead": 0.5, "cacheWrite": 6.25 } }
+// A model with no entry is not priced: its turns stay unpriced and the totals say they are a lower bound. A rate is only used for a turn
+// whose provider reported no cost, so a built-in rate never overrides a price the provider gave.
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentTeamsHome } from '../shared';
@@ -18,6 +20,18 @@ export interface Rate {
 }
 
 export type Rates = Record<string, Rate>;
+
+/**
+ * OpenRouter's list prices (per million tokens, up to a 272k-token prompt: above that OpenRouter charges about double, which a total
+ * over several calls cannot tell, so a very large prompt is priced low). The `-pro` variants cost the same as the plain model today
+ * and are listed so that the longest-prefix match does not price them as something else.
+ */
+export const DEFAULT_RATES: Rates = {
+  'openrouter/openai/gpt-5.6-sol': { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 },
+  'openrouter/openai/gpt-5.6-sol-pro': { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 },
+  'openrouter/openai/gpt-6.2-sol': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  'openrouter/openai/gpt-6.2-sol-pro': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+};
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
@@ -54,7 +68,10 @@ export const lacksCost = (tokens: Tokens): boolean => !(tokens.cost > 0) && toke
 
 export type RatesSource = () => Rates;
 
-/** The rates file, read again only when it changed. */
+/** The built-in rates with the user's on top (the user's entry for a model replaces the built-in one). */
+export const withDefaultRates = (rates: Rates): Rates => ({ ...DEFAULT_RATES, ...rates });
+
+/** The rates file on top of the built-in rates, read again only when it changed. */
 export function ratesFromFile(env: NodeJS.ProcessEnv = process.env): RatesSource {
   const file = join(agentTeamsHome(env), 'rates.json');
   let cached: { mtime: number; rates: Rates } | undefined;
@@ -62,9 +79,9 @@ export function ratesFromFile(env: NodeJS.ProcessEnv = process.env): RatesSource
     try {
       const mtime = statSync(file).mtimeMs;
       if (!cached || cached.mtime !== mtime) cached = { mtime, rates: parseRates(readFileSync(file, 'utf8')) };
-      return cached.rates;
+      return withDefaultRates(cached.rates);
     } catch {
-      return {};
+      return withDefaultRates({});
     }
   };
 }

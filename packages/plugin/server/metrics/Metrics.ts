@@ -38,7 +38,7 @@ import type { TeamStore } from '../team/store';
 import { baseProvider } from '../team/providers';
 import { charterMemberOf } from '../model';
 import type { TaskOrigin } from '../protocol';
-import { lacksCost, priceTokens, type RatesSource, rateFor } from './pricing';
+import { DEFAULT_RATES, lacksCost, priceTokens, type RatesSource, rateFor } from './pricing';
 import { isAutonomous, type Trigger } from './spend';
 import { addTokens, type TokenSource, type Tokens, tokensSince } from './tokens';
 import { classifyTurn, type TurnPrompt } from './trigger';
@@ -150,7 +150,7 @@ export interface MetricsDeps {
   readMs?: number;
   /** The kind of prompt the plugin queued for this agent that its next turn will be (it does not consume it); absent: none was queued. */
   expected?: (agentId: string) => 'task' | 'plugin-restart' | undefined;
-  /** Rates for tokens a provider put no price on (default: `rates.json` in the agent-teams home). Absent: none. */
+  /** Rates for tokens a provider put no price on (default: the built-in rates, see pricing.ts, and `rates.json` in the agent-teams home on top). */
   rates?: RatesSource;
 }
 
@@ -356,12 +356,7 @@ export class Metrics {
           else record.gap = 'no-baseline';
           record.trigger = classifyTurn(begun?.expected, timeline.prompt);
           if (record.trigger === 'task' && begun?.origin) record.origin = begun.origin;
-          const model = this.modelOf(teamId, label);
-          if (model) record.model = model;
-          if (record.tokens && lacksCost(record.tokens)) {
-            const rate = rateFor(this.deps.rates?.() ?? {}, model);
-            if (rate) record.estCost = priceTokens(record.tokens, rate);
-          }
+          this.price(record, reading.model ?? this.modelOf(teamId, label));
           this.append(teamId, record);
         }
       }
@@ -369,20 +364,31 @@ export class Metrics {
     });
   }
 
+  /** The model the turn ran on (the session's own, else the charter's) and, for tokens the provider put no price on, what they cost at a rate. */
+  private price(record: TurnRecord, model: string | undefined): void {
+    if (model) record.model = model;
+    if (record.tokens && lacksCost(record.tokens)) {
+      const rate = rateFor(this.deps.rates?.() ?? DEFAULT_RATES, model);
+      if (rate) record.estCost = priceTokens(record.tokens, rate);
+    }
+  }
+
   private modelOf(teamId: string, label: string): string | undefined {
     return charterMemberOf(this.deps.store.get(teamId)?.charter, label)?.model;
   }
 
   /** The session id and its totals, or why not: no source for the provider, or a read that failed. */
-  private async read(paseo: PaseoApi, agent: PluginHookAgent): Promise<{ session?: string; totals?: Tokens; gap?: string }> {
+  private async read(paseo: PaseoApi, agent: PluginHookAgent): Promise<{ session?: string; totals?: Tokens; model?: string; gap?: string }> {
     const provider = baseProvider(agent.provider);
     if (provider !== 'opencode') return { gap: `unsupported:${provider}` };
     try {
       const ref = paseo.agents.ref(agent.id);
       if (!ref.runtimeInfo?.sessionId) await withTimeout(ref.refresh(), this.deps.readMs ?? 5_000);
       const session = ref.runtimeInfo?.sessionId ?? undefined;
-      const totals = session ? await this.deps.tokens(agent.provider, session) : undefined;
-      return totals && session ? { session, totals } : { ...(session ? { session } : {}), gap: 'unread' };
+      const read = session ? await this.deps.tokens(agent.provider, session) : undefined;
+      if (!read || !session) return { ...(session ? { session } : {}), gap: 'unread' };
+      const { model, ...totals } = read;
+      return { session, totals, ...(model ? { model } : {}) };
     } catch {
       return { gap: 'unread' };
     }

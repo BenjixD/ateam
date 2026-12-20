@@ -30,7 +30,21 @@ export function tokensSince(now: Tokens, before: Tokens): Tokens {
 }
 
 /** The running totals of a provider session, or undefined when they cannot be read (no source for the provider, no store, no such session). */
-export type TokenSource = (provider: string, sessionId: string) => Promise<Tokens | undefined>;
+export type TokenSource = (provider: string, sessionId: string) => Promise<SessionTotals | undefined>;
+
+/** The totals, and the model the session runs (`openrouter/openai/gpt-5.6-sol`: provider and model id, as a charter names it) when the source knows. */
+export type SessionTotals = Tokens & { model?: string };
+
+/** `{"id":"openai/gpt-5.6-sol","providerID":"openrouter","variant":"high"}` as the `provider/model` a rate is keyed by. */
+export function modelName(raw: unknown): string | undefined {
+  try {
+    const value = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    const { id, providerID } = (value ?? {}) as { id?: unknown; providerID?: unknown };
+    return typeof id === 'string' && id ? (typeof providerID === 'string' && providerID ? `${providerID}/${id}` : id) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 const SESSION_ID = /^ses_[A-Za-z0-9]+$/;
 
@@ -40,7 +54,8 @@ export function opencodeDatabase(env: NodeJS.ProcessEnv = process.env): string {
 
 const QUERY = (id: string) => `with recursive s(id) as (select id from session_v2 where id='${id}' union all select c.id from session_v2 c join s on c.parent_id=s.id) `
   + 'select count(*) as n, coalesce(sum(tokens_input),0) as input, coalesce(sum(tokens_output),0) as output, coalesce(sum(tokens_reasoning),0) as reasoning, '
-  + 'coalesce(sum(tokens_cache_read),0) as cacheRead, coalesce(sum(tokens_cache_write),0) as cacheWrite, coalesce(sum(cost),0) as cost from session_v2 where id in (select id from s)';
+  + 'coalesce(sum(tokens_cache_read),0) as cacheRead, coalesce(sum(tokens_cache_write),0) as cacheWrite, coalesce(sum(cost),0) as cost, '
+  + `(select model from session_v2 where id='${id}') as model from session_v2 where id in (select id from s)`;
 
 /** Reads the totals with the `sqlite3` command (read-only: the file is opencode's), counting the session and the ones it started. */
 export function opencodeTokens(options: { database?: () => string; run?: (database: string, query: string) => Promise<string> } = {}): TokenSource {
@@ -50,7 +65,8 @@ export function opencodeTokens(options: { database?: () => string; run?: (databa
     try {
       const [row] = JSON.parse(await run((options.database ?? (() => opencodeDatabase()))(), QUERY(sessionId))) as Array<Record<string, number>>;
       if (!row || !(row.n > 0)) return undefined;
-      return { input: row.input, output: row.output, reasoning: row.reasoning, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite, cost: row.cost };
+      const model = modelName((row as { model?: unknown }).model);
+      return { input: row.input, output: row.output, reasoning: row.reasoning, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite, cost: row.cost, ...(model ? { model } : {}) };
     } catch {
       return undefined;
     }
