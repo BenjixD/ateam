@@ -1,6 +1,6 @@
 // The two things the idle compactor asks of opencode: the context of a session (its session store) and a compaction (its HTTP API).
 import { describe, expect, test } from 'vitest';
-import { opencodeCompact, opencodeContext } from '../../server/compaction';
+import { NotIdleError, opencodeCompact, opencodeContext } from '../../server/compaction';
 
 describe('the context of a session', () => {
   const row = { assistantSeq: 43, promptTokens: 19339, compactionId: 'msg_c', compactionSeq: 53, compactionStatus: 'completed', compactionModel: JSON.stringify({ id: 'deepseek/x', providerID: 'openrouter', variant: 'default' }) };
@@ -43,6 +43,15 @@ describe('asking for a compaction', () => {
     expect(calls[0].init.method).toBe('POST');
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ delivery: 'queue' });
     expect((calls[0].init.headers as Record<string, string>).authorization).toBe(`Basic ${Buffer.from(`opencode:${PASSWORD}`).toString('base64')}`);
+  });
+
+  test('the guard is asked just before the request: when it says no, nothing is sent', async () => {
+    let sent = 0;
+    const compact = opencodeCompact({ ...base, fetch: (async () => { sent++; return new Response(JSON.stringify({ data: { id: 'msg_1' } }), { status: 200 }); }) as never });
+    await expect(compact('ses_abc', () => false)).rejects.toBeInstanceOf(NotIdleError);
+    expect(sent).toBe(0);
+    expect(await compact('ses_abc', () => true)).toEqual({ id: 'msg_1' });
+    expect(sent).toBe(1);
   });
 
   test('an answer that is not ok is an error with the status and no password', async () => {

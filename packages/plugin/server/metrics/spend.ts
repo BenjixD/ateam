@@ -38,6 +38,10 @@ export interface SpendFigures {
   untaggedUsd: number;
   /** Of the dollars above: how much is an estimate from tokens at a rate the user gave. */
   estimatedUsd: number;
+  /** Of the autonomous dollars: what the idle compactions cost (G7), and how many ran and how many of those failed or timed out (their calls are paid for all the same). */
+  compactionUsd: number;
+  compactions: number;
+  compactionsFailed: number;
   turns: number;
   /** Turns with no price at all (no cost, no rate, or no tokens): every figure is a lower bound by them. */
   unpricedTurns: number;
@@ -45,7 +49,7 @@ export interface SpendFigures {
   unpricedLabels: string[];
 }
 
-export const emptyFigures = (): SpendFigures => ({ autonomousUsd: 0, askedUsd: 0, untaggedUsd: 0, estimatedUsd: 0, turns: 0, unpricedTurns: 0, unpricedLabels: [] });
+export const emptyFigures = (): SpendFigures => ({ autonomousUsd: 0, askedUsd: 0, untaggedUsd: 0, estimatedUsd: 0, compactionUsd: 0, compactions: 0, compactionsFailed: 0, turns: 0, unpricedTurns: 0, unpricedLabels: [] });
 
 export interface SpendWindow {
   /** A local day, YYYY-MM-DD. */
@@ -65,6 +69,7 @@ interface Line {
   origin?: string;
   estCost?: unknown;
   tokens?: Record<string, unknown>;
+  compaction?: string;
 }
 
 const TOKEN_KINDS = ['input', 'output', 'reasoning', 'cacheRead', 'cacheWrite'] as const;
@@ -99,6 +104,11 @@ export function spendOf(metricsText: string, window: SpendWindow = {}): SpendFig
     if (Number.isFinite(until) && at >= until) continue;
     out.turns++;
     const price = priceOf(line);
+    if (line.trigger === 'compaction') {
+      out.compactions++;
+      if (line.compaction === 'failed' || line.compaction === 'timeout') out.compactionsFailed++;
+      if (price) out.compactionUsd += price.usd;
+    }
     // A turn that measured no tokens at all cost nothing; one with tokens and no price, or that could not be measured, is a gap.
     if (!price && line.tokens && TOKEN_KINDS.every(kind => !(Number(line.tokens![kind]) > 0))) continue;
     if (!price) { out.unpricedTurns++; unpriced.set(line.label ?? '?', (unpriced.get(line.label ?? '?') ?? 0) + 1); continue; }
@@ -124,6 +134,7 @@ export function describeSpend(figures: SpendFigures): string {
   const parts = [`autonomous ${usd(figures.autonomousUsd)}`, `asked ${usd(figures.askedUsd)}`];
   if (figures.untaggedUsd > 0) parts.push(`untagged ${usd(figures.untaggedUsd)}`);
   const notes: string[] = [];
+  if (figures.compactions > 0) notes.push(`${figures.compactions} idle compaction${figures.compactions === 1 ? '' : 's'} cost ${usd(figures.compactionUsd)}, in the autonomous figure${figures.compactionsFailed ? `; ${figures.compactionsFailed} failed or timed out` : ''}`);
   if (figures.estimatedUsd > 0) notes.push(`${usd(figures.estimatedUsd)} estimated from tokens`);
   if (figures.unpricedTurns > 0) notes.push(`lower bound: ${figures.unpricedTurns} turn${figures.unpricedTurns === 1 ? '' : 's'} without a price${figures.unpricedLabels.length ? ` (${figures.unpricedLabels.join(', ')})` : ''}`);
   return parts.join(', ') + (notes.length ? ` (${notes.join('; ')})` : '');

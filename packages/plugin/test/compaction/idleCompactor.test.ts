@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { IdleCompactor, type SessionContext } from '../../server/compaction';
+import { IdleCompactor, NotIdleError, type SessionContext } from '../../server/compaction';
 import { countedUsd, Metrics, spendOf, type Tokens } from '../../server/metrics';
 import { toTaskState } from '../../server/protocol';
 import { Identity } from '../../server/team/identity';
@@ -19,6 +19,7 @@ let compactError: Error | undefined;
 let metrics: Metrics;
 let compactor: IdleCompactor;
 let logs: string[];
+let beforeRequest: (() => void) | undefined;
 
 const agent = (label = 'coder', provider = 'opencode-team/anthropic/x') => hookAgent({ id: `a-${label}`, provider, metadata: { team: { id: 'Guess', label } } });
 const tokens = (input: number, output = 0, cost = 0, cacheRead = 0): Tokens => ({ input, output, reasoning: 0, cacheRead, cacheWrite: 0, cost });
@@ -36,9 +37,11 @@ const journal = () => (existsSync(join(h.store.folder('guess'), 'metrics.jsonl')
 function build(options: { finishes?: boolean } = {}) {
   compactor = new IdleCompactor({
     identity: new Identity({ store: h.store }),
-    openTasks: (teamId, label) => h.service.store.list(teamId, { to: label }),
+    openTasks: teamId => h.service.store.list(teamId),
     context: async () => context,
-    compact: async session => {
+    compact: async (session, guard) => {
+      beforeRequest?.();
+      if (guard && !guard()) throw new NotIdleError();
       if (compactError) throw compactError;
       compacts.push(session);
       context = { ...context, compaction: { id: 'msg_c1', seq: (context.assistantSeq ?? 0) + 2, status: 'running' } };
@@ -61,12 +64,14 @@ function build(options: { finishes?: boolean } = {}) {
 beforeEach(() => {
   clock = Date.now();
   logs = [];
+  beforeRequest = undefined;
   compacts = [];
   compactError = undefined;
   totals = tokens(1000, 100, 1);
   context = { promptTokens: 80_000, assistantSeq: 10 };
-  h = harness(['coder'], [member('coder')]);
+  h = harness(['coder', 'other'], [member('coder'), member('other')]);
   h.paseo.addAgent('a-coder', { sessionId: 'ses_a', provider: 'opencode-team' });
+  h.paseo.addAgent('a-other', { sessionId: 'ses_b', provider: 'opencode-team' });
   metrics = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: async () => totals, now: () => clock });
   build();
 });
@@ -106,10 +111,10 @@ describe('when it compacts', () => {
   test('the compaction of a sol model is priced from the rates, since OpenRouter reports $0', async () => {
     alwaysOn();
     totals = { ...tokens(0), model: 'openrouter/openai/gpt-6.2-sol' };
-    await turn('t1', () => { totals = { ...tokens(1_000_000), model: 'openrouter/openai/gpt-6.2-sol' }; });
-    compactor['deps'].compact = async () => { totals = { ...totals, input: totals.input + 1_000_000 }; context = { ...context, compaction: { id: 'msg_c2', seq: 12, status: 'completed' } }; return { id: 'msg_c2' }; };
+    await turn('t1', () => { totals = { ...tokens(200_000), model: 'openrouter/openai/gpt-6.2-sol' }; });
+    compactor['deps'].compact = async () => { totals = { ...totals, input: totals.input + 200_000 }; context = { ...context, compaction: { id: 'msg_c2', seq: 12, status: 'completed' } }; return { id: 'msg_c2' }; };
     await compactor.afterTurn(h.paseo.api, agent(), 'completed');
-    expect(journal().at(-1)).toMatchObject({ trigger: 'compaction', estCost: expect.closeTo(2) });
+    expect(journal().at(-1)).toMatchObject({ trigger: 'compaction', estCost: expect.closeTo(0.4) });
   });
 });
 
@@ -158,6 +163,55 @@ describe('when it does not', () => {
     expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
   });
 
+  test('while another member has a task in progress (the whole team has to be idle, not only the member that ended the turn)', async () => {
+    alwaysOn();
+    const id = h.service.store.create('guess', { from: 'orchestrator', to: 'other', message: 'do it' }).id;
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    h.service.store.update('guess', id, { by: 'other', state: toTaskState('working' as never), message: 'on it' });
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    expect(compacts).toEqual([]);
+    h.service.store.update('guess', id, { by: 'other', state: toTaskState('completed' as never), message: 'ok' });
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+  });
+
+  test('while another member\'s agent is running a turn or waits for a permission, though it has no task', async () => {
+    alwaysOn();
+    const other = h.paseo.agents.get('a-other')!;
+    other.status = 'running';
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    other.status = 'idle';
+    other.pendingPermissions = [{ id: 'p1' }];
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    expect(compacts).toEqual([]);
+    other.pendingPermissions = [];
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+  });
+
+  test('while the team is paused', async () => {
+    alwaysOn({ pausedAt: '2026-12-02T00:00:00Z' });
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    expect(compacts).toEqual([]);
+  });
+
+  test('a task that arrives while the session is being read (after the first look) stops it before anything is sent', async () => {
+    alwaysOn();
+    compactor['deps'].context = async () => { h.service.store.create('guess', { from: 'orchestrator', to: 'other', message: 'new work' }); return context; };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    expect(compacts).toEqual([]);
+  });
+
+  test('a task or a pause that arrives in the last moment before the request goes out (the guard, read synchronously) sends nothing', async () => {
+    alwaysOn();
+    beforeRequest = () => { h.service.store.create('guess', { from: 'orchestrator', to: 'other', message: 'new work' }); };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    expect(compacts).toEqual([]);
+    expect(journal()).toEqual([]);
+    beforeRequest = () => { h.store.update('guess', team => { team.alwaysOn = { ...team.alwaysOn!, pausedAt: '2026-12-02T00:00:00Z' }; }); };
+    h.service.store.list('guess').forEach(task => h.service.store.update('guess', task.id, { by: 'other', state: toTaskState('completed' as never), message: 'ok' }));
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    expect(compacts).toEqual([]);
+  });
+
   test('a compaction already running, or one newer than the last model call (the context is small already)', async () => {
     alwaysOn();
     context = { promptTokens: 80_000, assistantSeq: 10, compaction: { id: 'msg_x', seq: 12, status: 'running' } };
@@ -187,20 +241,22 @@ describe('when opencode does not cooperate', () => {
     expect(journal()).toEqual([]);
   });
 
-  test('a compaction that never finishes is given up on after the wait, and not recorded', async () => {
+  test('a compaction that never finishes is given up on after the wait, and what it may have cost is recorded as a timeout', async () => {
     alwaysOn();
     build({ finishes: false });
     expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
     expect(logs.join('\n')).toContain('did not finish in time');
-    expect(journal()).toEqual([]);
+    expect(journal()).toHaveLength(1);
+    expect(journal()[0]).toMatchObject({ trigger: 'compaction', compaction: 'timeout' });
   });
 
-  test('a failed compaction is not recorded either', async () => {
+  test('a failed compaction is recorded too: the model may have been called, and the budget must see it', async () => {
     alwaysOn();
     build({ finishes: false });
     compactor['deps'].context = async () => ({ ...context, compaction: context.compaction && { ...context.compaction, status: 'failed' } });
     expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
-    expect(journal()).toEqual([]);
+    expect(journal()).toHaveLength(1);
+    expect(journal()[0]).toMatchObject({ trigger: 'compaction', compaction: 'failed' });
   });
 
   test('while a turn of the member is in flight its compaction is not recorded on its own: the tokens stay with that turn, once', async () => {

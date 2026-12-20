@@ -47,6 +47,21 @@ describe('spendOf', () => {
     expect(describeSpend(figures)).toBe('autonomous $2.00, asked $0.00 (lower bound: 3 turns without a price (reviewer-gpt, coder))');
   });
 
+  test('compactions are autonomous dollars and are also shown on their own, failed ones counted (their calls are paid for)', () => {
+    const t = text(
+      line({ trigger: 'compaction', compaction: 'completed', tokens: tok(0.25) }),
+      line({ trigger: 'compaction', compaction: 'timeout', tokens: tok(0.5) }),
+      line({ trigger: 'compaction', compaction: 'failed', tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 } }),
+      line({ trigger: 'user', tokens: tok(2) }),
+    );
+    const figures = spendOf(t, {});
+    expect(figures).toMatchObject({ autonomousUsd: 0.75, askedUsd: 2, compactionUsd: 0.75, compactions: 3, compactionsFailed: 2 });
+    expect(countedUsd(figures, 'autonomous')).toBeCloseTo(0.75);
+    expect(countedUsd(figures, 'all')).toBeCloseTo(2.75);
+    expect(describeSpend(figures)).toBe('autonomous $0.75, asked $2.00 (3 idle compactions cost $0.75, in the autonomous figure; 2 failed or timed out)');
+    expect(describeSpend(spendOf(text(line({ trigger: 'user', tokens: tok(1) })), {}))).not.toContain('compaction');
+  });
+
   test('an estimated cost counts, is marked as an estimate, and a reported cost wins', () => {
     const t = text(line({ trigger: 'user', tokens: tok(0, 1000), estCost: 3 }), line({ trigger: 'user', tokens: tok(1), estCost: 99 }));
     const figures = spendOf(t, {});

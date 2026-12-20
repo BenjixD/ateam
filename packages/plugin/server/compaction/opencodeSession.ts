@@ -56,8 +56,17 @@ export function opencodeContext(options: { database?: () => string; run?: (datab
   };
 }
 
-/** Asks opencode to compact a session; resolves with the id of the compaction message. Throws with a reason that holds no secret. */
-export type Compact = (sessionId: string) => Promise<{ id: string }>;
+/** The `guard` of a request said the team is no longer idle: nothing was sent. */
+export class NotIdleError extends Error {
+  constructor(reason = 'the team is not idle') { super(reason); this.name = 'NotIdleError'; }
+}
+
+/**
+ * Asks opencode to compact a session; resolves with the id of the compaction message. Throws with a reason that holds no secret.
+ * `guard` is asked once more, synchronously, just before the request goes out (after the server's address is found): false sends nothing
+ * and throws `NotIdleError`.
+ */
+export type Compact = (sessionId: string, guard?: () => boolean) => Promise<{ id: string }>;
 
 export interface CompactDeps {
   env?: NodeJS.ProcessEnv;
@@ -79,7 +88,7 @@ export function opencodeCompact(deps: CompactDeps = {}): Compact {
   const doFetch = deps.fetch ?? fetch;
   const timeoutMs = deps.timeoutMs ?? 30_000;
   const serviceFile = deps.serviceFile ?? (() => readFileSync(join(env.XDG_CONFIG_HOME || join(deps.home ?? homedir(), '.config'), 'opencode', 'service.json'), 'utf8'));
-  return async sessionId => {
+  return async (sessionId, guard) => {
     if (!SESSION_ID.test(sessionId)) throw new Error('not an opencode session id');
     const found = deps.opencodePath ? { path: deps.opencodePath } : await findOpencode(env, { exec, ...(deps.home ? { home: deps.home } : {}) });
     if (!('path' in found)) throw new Error('opencode was not found');
@@ -89,6 +98,7 @@ export function opencodeCompact(deps: CompactDeps = {}): Compact {
     let password: string | undefined;
     try { password = (JSON.parse(serviceFile()) as { password?: unknown }).password as string | undefined; } catch { /* no password: the server may not need one */ }
     const headers: Record<string, string> = { 'content-type': 'application/json', ...(typeof password === 'string' && password ? { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` } : {}) };
+    if (guard && !guard()) throw new NotIdleError();
     const response = await doFetch(`${url}/api/session/${sessionId}/compact`, { method: 'POST', headers, body: JSON.stringify({ delivery: 'queue' }), signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) throw new Error(`opencode answered ${response.status} to the compact request`);
     const body = (await response.json()) as { data?: { id?: unknown } };

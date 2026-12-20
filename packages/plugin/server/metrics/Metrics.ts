@@ -100,6 +100,8 @@ interface TurnRecord {
   tasks: string[];
   /** What started the turn (see spend.ts). Absent: a line from before turns were tagged. */
   trigger?: Trigger;
+  /** On a `compaction` turn: how the compaction ended. A failed one is recorded too (the model may have been called). */
+  compaction?: 'completed' | 'failed' | 'timeout';
   /** For a `task` turn: who the chain of tasks behind it is for. Absent: not known (counted as asked). */
   origin?: TaskOrigin;
   /** The model the member runs on, from its charter entry: what a rate is looked up by. */
@@ -317,7 +319,7 @@ export class Metrics {
    * the session used for it, so the baseline moves past them and the next turn is not charged for them. Skipped (and logged) when a turn of
    * the agent is in flight, because the totals then also hold that turn's tokens. Never throws.
    */
-  compactionEnded(paseo: PaseoApi, agent: PluginHookAgent, compaction: { id: string; model?: string; activeMs?: number }): Promise<void> {
+  compactionEnded(paseo: PaseoApi, agent: PluginHookAgent, compaction: { id: string; model?: string; activeMs?: number; status?: 'completed' | 'failed' | 'timeout' }): Promise<void> {
     const found = this.deps.identity.lookup(agent);
     if (!found) return Promise.resolve();
     const { teamId, label } = { teamId: found.team.id, label: found.label };
@@ -331,7 +333,7 @@ export class Metrics {
         }
         const reading = await this.read(paseo, agent);
         const last = this.folded(teamId).last.get(agent.id);
-        const record: TurnRecord = { k: 'turn', key, label, agent: agent.id, provider: agent.provider, at: new Date(this.now()).toISOString(), tasks: [], toolCalls: 0, trigger: 'compaction', ...(compaction.activeMs !== undefined ? { activeMs: compaction.activeMs } : {}) };
+        const record: TurnRecord = { k: 'turn', key, label, agent: agent.id, provider: agent.provider, at: new Date(this.now()).toISOString(), tasks: [], toolCalls: 0, trigger: 'compaction', ...(compaction.status ? { compaction: compaction.status } : {}), ...(compaction.activeMs !== undefined ? { activeMs: compaction.activeMs } : {}) };
         if (reading.session) record.session = reading.session;
         if (reading.totals) record.totals = reading.totals;
         if (reading.gap) record.gap = reading.gap;

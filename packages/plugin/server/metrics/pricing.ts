@@ -17,23 +17,37 @@ export interface Rate {
   cacheWrite?: number;
   /** Reasoning tokens; default: the output rate. */
   reasoning?: number;
+  /**
+   * The rates of a call whose prompt is `above` tokens or more (OpenRouter charges about double past 272k). Opencode's totals are summed
+   * over a turn's calls, so a call's own size is unknown: a turn whose prompt tokens add up to `above` is priced at the premium rate as a
+   * whole, which can only overestimate (a budget that counts too much stops early; one that counts too little does not stop).
+   */
+  premium?: PremiumRate;
 }
+
+export type PremiumRate = Omit<Rate, 'premium'> & { above: number };
 
 export type Rates = Record<string, Rate>;
 
 /**
- * OpenRouter's list prices (per million tokens, up to a 272k-token prompt: above that OpenRouter charges about double, which a total
- * over several calls cannot tell, so a very large prompt is priced low). The `-pro` variants cost the same as the plain model today
- * and are listed so that the longest-prefix match does not price them as something else.
+ * OpenRouter's list prices (per million tokens), and the premium tier it charges from a 272k-token prompt (see `Rate.premium`). The `-pro`
+ * variants cost the same as the plain model today and are listed so that the longest-prefix match does not price them as something else.
  */
+const SOL_5_6: Rate = { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25, premium: { above: 272_000, input: 10, output: 45, cacheRead: 1, cacheWrite: 12.5 } };
+const SOL_6_2: Rate = { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, premium: { above: 272_000, input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5 } };
 export const DEFAULT_RATES: Rates = {
-  'openrouter/openai/gpt-5.6-sol': { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 },
-  'openrouter/openai/gpt-5.6-sol-pro': { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 },
-  'openrouter/openai/gpt-6.2-sol': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-  'openrouter/openai/gpt-6.2-sol-pro': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  'openrouter/openai/gpt-5.6-sol': SOL_5_6,
+  'openrouter/openai/gpt-5.6-sol-pro': SOL_5_6,
+  'openrouter/openai/gpt-6.2-sol': SOL_6_2,
+  'openrouter/openai/gpt-6.2-sol-pro': SOL_6_2,
 };
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+function parseRate(rate: Record<string, unknown> | undefined): Rate | undefined {
+  if (!rate || !finite(rate.input) || !finite(rate.output)) return undefined;
+  return { input: rate.input, output: rate.output, ...(finite(rate.cacheRead) ? { cacheRead: rate.cacheRead } : {}), ...(finite(rate.cacheWrite) ? { cacheWrite: rate.cacheWrite } : {}), ...(finite(rate.reasoning) ? { reasoning: rate.reasoning } : {}) };
+}
 
 /** The rates in a rates file's text; an entry that is not a rate is left out, a text that is not JSON gives none. */
 export function parseRates(text: string): Rates {
@@ -41,9 +55,12 @@ export function parseRates(text: string): Rates {
   try { raw = JSON.parse(text); } catch { return {}; }
   const rates: Rates = {};
   if (!raw || typeof raw !== 'object') return rates;
-  for (const [model, rate] of Object.entries(raw as Record<string, Record<string, unknown>>)) {
-    if (!rate || !finite(rate.input) || !finite(rate.output)) continue;
-    rates[model] = { input: rate.input, output: rate.output, ...(finite(rate.cacheRead) ? { cacheRead: rate.cacheRead } : {}), ...(finite(rate.cacheWrite) ? { cacheWrite: rate.cacheWrite } : {}), ...(finite(rate.reasoning) ? { reasoning: rate.reasoning } : {}) };
+  for (const [model, entry] of Object.entries(raw as Record<string, Record<string, unknown>>)) {
+    const rate = parseRate(entry);
+    if (!rate) continue;
+    const premium = entry.premium && typeof entry.premium === 'object' ? parseRate(entry.premium as Record<string, unknown>) : undefined;
+    const above = (entry.premium as Record<string, unknown> | undefined)?.above;
+    rates[model] = premium && finite(above) && above > 0 ? { ...rate, premium: { ...premium, above } } : rate;
   }
   return rates;
 }
@@ -57,8 +74,9 @@ export function rateFor(rates: Rates, model: string | undefined): Rate | undefin
 }
 
 /** Dollars for the tokens at the rate (per million). A cache rate that is missing falls back to the input rate. */
-export function priceTokens(tokens: Tokens, rate: Rate): number {
+export function priceTokens(tokens: Tokens, base: Rate): number {
   const million = 1_000_000;
+  const rate: Rate = base.premium && tokens.input + tokens.cacheRead + tokens.cacheWrite >= base.premium.above ? base.premium : base;
   return (tokens.input * rate.input + tokens.output * rate.output + tokens.reasoning * (rate.reasoning ?? rate.output)
     + tokens.cacheRead * (rate.cacheRead ?? rate.input) + tokens.cacheWrite * (rate.cacheWrite ?? rate.input)) / million;
 }

@@ -650,7 +650,7 @@ describe('OpenRouter sol turns are priced from the built-in rates (G7)', () => {
     totals.ses_a = { ...free(0), model } as Tokens;
     const priced = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: source, now: () => clock, ...(rates ? { rates } : {}) });
     await priced.turnStarted(h.paseo.api, agent('coder'));
-    totals.ses_a = { ...free(1_000_000, 100_000, 10_000_000, 1_000_000), model } as Tokens;
+    totals.ses_a = { ...free(100_000, 10_000, 100_000, 10_000), model } as Tokens;
     clock += 1;
     await priced.turnEnded(h.paseo.api, agent('coder'), 't1');
     return records()[0];
@@ -660,42 +660,52 @@ describe('OpenRouter sol turns are priced from the built-in rates (G7)', () => {
     const line = await solTurn('openrouter/openai/gpt-5.6-sol');
     expect(line.model).toBe('openrouter/openai/gpt-5.6-sol');
     expect(line.tokens.cost).toBe(0);
-    expect(line.estCost).toBeCloseTo(5 + 3 + 5 + 6.25);
+    expect(line.estCost).toBeCloseTo(0.5 + 0.3 + 0.05 + 0.0625);
   });
 
   test('gpt-6.2-sol: $2 in, $10 out, $0.1 cache read, $2.5 cache write', async () => {
-    expect((await solTurn('openrouter/openai/gpt-6.2-sol')).estCost).toBeCloseTo(2 + 1 + 1 + 2.5);
+    expect((await solTurn('openrouter/openai/gpt-6.2-sol')).estCost).toBeCloseTo(0.2 + 0.1 + 0.01 + 0.025);
   });
 
   test('the -pro variants are not priced as the plain model by prefix, and an unknown model stays unpriced', async () => {
-    expect((await solTurn('openrouter/openai/gpt-5.6-sol-pro')).estCost).toBeCloseTo(5 + 3 + 5 + 6.25);
+    expect((await solTurn('openrouter/openai/gpt-5.6-sol-pro')).estCost).toBeCloseTo(0.5 + 0.3 + 0.05 + 0.0625);
     rmSync(journal());
     expect((await solTurn('openrouter/openai/gpt-7-mystery')).estCost).toBeUndefined();
   });
 
   test('a rate the user gave replaces the built-in one', async () => {
-    expect((await solTurn('openrouter/openai/gpt-5.6-sol', () => ({ 'openrouter/openai/gpt-5.6-sol': { input: 1, output: 1 } }))).estCost).toBeCloseTo(1 + 0.1 + 10 + 1);
+    expect((await solTurn('openrouter/openai/gpt-5.6-sol', () => ({ 'openrouter/openai/gpt-5.6-sol': { input: 1, output: 1 } }))).estCost).toBeCloseTo(0.1 + 0.01 + 0.1 + 0.01);
   });
 
   test('the budget counts the estimate: the day\'s spend is not zero, and it is marked as estimated', async () => {
     await solTurn('openrouter/openai/gpt-6.2-sol');
     const figures = spendOf(readFileSync(journal(), 'utf8'));
     expect(figures.unpricedTurns).toBe(0);
-    expect(countedUsd(figures, 'all')).toBeCloseTo(6.5);
-    expect(figures.estimatedUsd).toBeCloseTo(6.5);
+    expect(countedUsd(figures, 'all')).toBeCloseTo(0.335);
+    expect(figures.estimatedUsd).toBeCloseTo(0.335);
+  });
+
+  test('a turn of 272k prompt tokens or more is priced at the premium rate, so the budget is never short by the base rate', async () => {
+    totals.ses_a = { ...free(0), model: 'openrouter/openai/gpt-6.2-sol' } as Tokens;
+    await metrics.turnStarted(h.paseo.api, agent('coder'));
+    totals.ses_a = { ...free(100_000, 10_000, 200_000, 0), model: 'openrouter/openai/gpt-6.2-sol' } as Tokens;
+    clock += 1;
+    await metrics.turnEnded(h.paseo.api, agent('coder'), 't1');
+    expect(records()[0].estCost).toBeCloseTo(0.4 + 0.15 + 0.04);
+    expect(records()[0].estCost).toBeGreaterThan(0.2 + 0.1 + 0.02);
   });
 
   test('the agent\'s dollars (what the sidebar and task.metrics show) include the estimate, and say so', async () => {
     const priced = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: source, now: () => clock });
     totals.ses_a = { ...free(0), model: 'openrouter/openai/gpt-6.2-sol' } as Tokens;
     await priced.turnStarted(h.paseo.api, agent('coder'));
-    totals.ses_a = { ...free(1_000_000), model: 'openrouter/openai/gpt-6.2-sol' } as Tokens;
+    totals.ses_a = { ...free(200_000), model: 'openrouter/openai/gpt-6.2-sol' } as Tokens;
     clock += 1;
     await priced.turnEnded(h.paseo.api, agent('coder'), 't1');
     const usage = priced.agent('guess', 'coder')!;
-    expect(usage.tokens?.cost).toBeCloseTo(2);
-    expect(usage.estimatedUsd).toBeCloseTo(2);
-    expect(describeUsage(usage)).toContain('$2.00 (of which $2.00 estimated from tokens)');
+    expect(usage.tokens?.cost).toBeCloseTo(0.4);
+    expect(usage.estimatedUsd).toBeCloseTo(0.4);
+    expect(describeUsage(usage)).toContain('$0.40 (of which $0.40 estimated from tokens)');
   });
 
   test('a price the provider reported is never replaced by a rate', async () => {
