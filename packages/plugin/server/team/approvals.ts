@@ -90,17 +90,23 @@ export class Approvals {
       const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
       // The yes counts for what the user was shown: the question must name this member and, for a tool of an outside service, that service.
       const service = serviceAsked(team, chosen);
-      const confirmation = await confirmedByUser(paseo, orchestratorAgentId, [input.member, ...(service ? [serviceName(service)] : [])], boundary, undefined, team.permissionConfirmedBy, {
+      const confirmation = await confirmedByUser(paseo, orchestratorAgentId, [input.member, chosen.request.id, ...(service ? [serviceName(service)] : [])], boundary, undefined, team.permissionConfirmedBy, {
         tool: PERMISSION_TOOL,
         every: true,
-        ask: `Tell the user in one line what ${input.member} asks for (${describeRequest(chosen.request)}${service ? `; name ${serviceName(service)} in the question` : ''}) and ask whether to allow it; then end your turn.`,
+        ask: `Tell the user in one line what ${input.member} asks for (${describeRequest(chosen.request)}), naming ${input.member}${service ? `, ${serviceName(service)}` : ''} and the request id ${chosen.request.id} in the question, and ask whether to allow it; then end your turn. The yes counts only for the question just before it.`,
       });
       if (!confirmation.ok) throw new Error(`${confirmation.reason} Nothing was sent to ${input.member}.`);
-      // The user may have answered elsewhere while the question was being read: the request must still wait, and this yes is used up in the same update.
+      // The user may have answered elsewhere while the question was being read: the request must still wait.
       if (!(await this.pending(paseo, team)).some(p => p.label === input.member && p.request.id === chosen.request.id)) {
         throw new Error(`${input.member} no longer waits on ${chosen.request.id}: it was answered in Paseo or in its own pane. Nothing was sent.`);
       }
-      this.deps.store.update(team.id, current => { current.permissionConfirmedBy = confirmation.anchor; });
+      // The yes is used up here, in one update that checks it is still unused: two calls on one yes (or a call racing a plain replay) allow once.
+      let reused = false;
+      this.deps.store.update(team.id, current => {
+        if (current.permissionConfirmedBy === confirmation.anchor) reused = true;
+        else current.permissionConfirmedBy = confirmation.anchor;
+      });
+      if (reused) throw new Error(`That yes was already used for another answer. Ask the user again. Nothing was sent to ${input.member}.`);
     }
     const api = this.deps.apiOf ? await this.deps.apiOf(paseo, chosen.serverId) : paseo;
     await api.agents.ref(chosen.agentId).respondToPermission({ requestId: chosen.request.id, response: input.answer === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: input.message ?? 'The user said no.' } });

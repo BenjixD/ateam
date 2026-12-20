@@ -33,7 +33,7 @@ afterEach(() => h.cleanup());
 const hook = (label: string) => hookAgent({ id: `a-${label}`, provider: 'opencode-team', metadata: { team: { id: 'Guess', label } } });
 const waiting = (label: string, ...requests: Array<ReturnType<typeof pending>>) => { (h.paseo.agents.get(`a-${label}`) ?? h.paseo.addAgent(`a-${label}`)).pendingPermissions = requests; };
 const conversation = (...entries: Array<{ type: 'user_message' | 'assistant_message'; text: string; messageId?: string }>) => { (h.paseo.agents.get('a-orchestrator') ?? h.paseo.addAgent('a-orchestrator')).timeline = entries; };
-const asked = { type: 'assistant_message' as const, text: 'comm wants to read #epsilon-platform-team in Slack. Allow it?' };
+const asked = { type: 'assistant_message' as const, text: 'comm wants to read #epsilon-platform-team in Slack (request req_1). Allow it?' };
 const run = (input: Record<string, unknown>, as = 'a-orchestrator') => {
   const t = permissionTool(h.store, approvals);
   const context: AgentToolContext = { agent: hookAgent({ id: as, metadata: { team: { id: 'Guess', label: as === 'a-orchestrator' ? 'orchestrator' : as.slice(2) } } }), paseo: h.paseo.api, signal: new AbortController().signal };
@@ -115,8 +115,32 @@ describe('team_permission', () => {
     expect(h.team().permissionConfirmedBy).toBeUndefined();
     conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: 'Slack is wanted by someone. Allow it?' }, { type: 'user_message', text: 'yes', messageId: 'm-nomember' });
     expect((await run({ member: 'comm', answer: 'allow' })).isError).toBe(true);
-    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: 'comm wants Slack read access. Allow it?' }, { type: 'user_message', text: 'yes', messageId: 'm-ok' });
+    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: 'comm wants Slack read access (req_1). Allow it?' }, { type: 'user_message', text: 'yes', messageId: 'm-ok' });
     expect((await run({ member: 'comm', answer: 'allow' })).isError).toBeUndefined();
+  });
+
+  test('the yes answers the question just before it: an earlier question that named everything does not carry a yes given to an unrelated one', async () => {
+    waiting('comm', pending());
+    conversation({ type: 'user_message', text: 'start' }, asked, { type: 'assistant_message', text: 'Unrelated: shall I also tidy the docs?' }, { type: 'user_message', text: 'yes', messageId: 'm-unrelated' });
+    expect((await run({ member: 'comm', answer: 'allow' })).isError).toBe(true);
+    expect(h.paseo.permissionResponses).toEqual([]);
+  });
+
+  test('the yes is for the request the user was shown: a different request of the same member is not allowed by it', async () => {
+    waiting('comm', pending('req_1', '#a'), pending('req_p', '#b'));
+    conversation({ type: 'user_message', text: 'start' }, asked, { type: 'user_message', text: 'yes', messageId: 'm-shown' });
+    const other = await run({ member: 'comm', answer: 'allow', requestId: 'req_p' });
+    expect(other).toMatchObject({ isError: true });
+    expect(h.paseo.permissionResponses).toEqual([]);
+    expect(h.team().permissionConfirmedBy).toBeUndefined();
+  });
+
+  test('one yes used by two calls at once allows one: the second finds it used up', async () => {
+    waiting('comm', pending('req_1', '#a'), pending('req_p', '#b'));
+    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: 'comm asks Slack for req_1 and req_p. Allow both?' }, { type: 'user_message', text: 'yes', messageId: 'm-both' });
+    const [first, second] = await Promise.all([run({ member: 'comm', answer: 'allow', requestId: 'req_1' }), run({ member: 'comm', answer: 'allow', requestId: 'req_p' })]);
+    expect([first.isError, second.isError].filter(Boolean)).toHaveLength(1);
+    expect(h.paseo.permissionResponses).toHaveLength(1);
   });
 
   test('a request answered elsewhere while the yes was being read is not answered, and the yes is not used up', async () => {

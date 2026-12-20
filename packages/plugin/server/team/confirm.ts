@@ -86,7 +86,7 @@ function approvedByRequest(entries: Entry[], live: Entry[], boundary: AdoptionBo
 export interface ConfirmWording {
   tool: string;
   ask?: string;
-  /** Every name must be in one message of the orchestrator's (a grant is for this member, this service and this scope), not any one of them. */
+  /** The user's yes must answer a question that holds every name (the member, the request, the service): the last message of the orchestrator's before it, not any earlier one. */
   every?: boolean;
 }
 
@@ -113,7 +113,9 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     if (text !== undefined && !PLUGIN_PROMPT.test(text.trimStart())) reply = index;
   });
   const wanted = names.map(name => name.toLowerCase()).filter(Boolean);
-  const proposed = entries.slice(0, Math.max(reply, 0)).some(entry => {
+  // `every`: the yes answers the question just before it (the last thing the orchestrator said), and that question holds all the names.
+  const said = entries.slice(0, Math.max(reply, 0)).filter(entry => spoken(entry, 'assistant_message') !== undefined);
+  const proposed = (wording.every ? said.slice(-1) : said).some(entry => {
     const text = spoken(entry, 'assistant_message')?.toLowerCase();
     return text !== undefined && (wording.every ? wanted.every(name => text.includes(name)) : wanted.some(name => text.includes(name)));
   });
