@@ -1,6 +1,5 @@
 // pstack-derived text that lands in our own files (not under pack/) sits between `<!-- pstack:begin IDS (credit) -->` and `<!-- pstack:end -->`. It is rewritten
-// text with a credit and the pin, it starts with the precedence line, it is small, and it passes the same firewall as pack/ (D1 to D9), except that the spawn class is
-// left out for orchestrator.md (that file names launch_member): a separate check there keeps the region from telling anyone to start members.
+// text with a credit and the pin, it starts with the precedence line, it is small, and it passes the same firewall as pack/ (D1 to D9), every class, orchestrator.md included.
 import { readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, test } from 'vitest';
@@ -26,8 +25,8 @@ const where = (dir: string): string[] => {
 const candidates = () => [...['agents', 'skills', 'templates', 'server'].flatMap(dir => where(join(PLUGIN, dir))), ...['aoo', 'docs'].flatMap(dir => where(join(REPO, dir))).filter(file => !file.includes('/docs/upstream/'))];
 
 export const regionsOf = (text: string) => [...text.matchAll(REGION)].map(m => ({ ids: m[1].trim(), credit: m[2], body: m[3] }));
-/** The text of a region the firewall reads: its lines, without the marker; the spawn class is left out where the file names launch_member. */
-export const scanRegion = (body: string, keepSpawn: boolean) => scan(body).filter(finding => keepSpawn || finding.cls !== 'spawn');
+/** What the firewall finds in the text of a region: every class, in every file. */
+export const scanRegion = (body: string) => scan(body);
 
 const files = candidates().filter(file => read(file).includes('pstack:begin'));
 const ORCHESTRATOR = join(PLUGIN, 'agents', 'orchestrator.md');
@@ -58,8 +57,7 @@ describe('marked regions of pstack-derived text outside pack/', () => {
   });
 
   test.each(files.map(file => [relative(REPO, file), file]))('%s: no region tells anyone to do what our rules forbid (D1 to D9)', (_name, file) => {
-    const keepSpawn = file !== ORCHESTRATOR;
-    const found = regionsOf(read(file)).flatMap(region => scanRegion(region.body, keepSpawn).map(f => `[${f.decision} ${f.cls}] "${f.match}" in: ${f.sentence.slice(0, 100)}`));
+    const found = regionsOf(read(file)).flatMap(region => scanRegion(region.body).map(f => `[${f.decision} ${f.cls}] "${f.match}" in: ${f.sentence.slice(0, 100)}`));
     expect(found).toEqual([]);
   });
 
@@ -75,11 +73,21 @@ describe('marked regions of pstack-derived text outside pack/', () => {
 });
 
 describe('the region scan catches what it must', () => {
-  test('a planted banned directive in a region is flagged, with spawn left out and without', () => {
-    const planted = ['Never call a tool that shows a person a question.', 'Run npm test in each worktree before you report.', 'Use claude-opus-5-5 for this slice.', 'Post the result to Slack.'];
-    for (const sentence of planted) expect(scanRegion(sentence, false), sentence).not.toEqual([]);
-    expect(scanRegion('Start a worker for each slice.', true)).not.toEqual([]);
-    expect(scanRegion('Start a worker for each slice.', false)).toEqual([]);
+  test('a planted banned directive in a region is flagged', () => {
+    const planted = ['Never call a tool that shows a person a question.', 'Run npm test in each worktree before you report.', 'Use claude-opus-5-5 for this slice.', 'Post the result to Slack.', 'Start a worker for each slice.'];
+    for (const sentence of planted) expect(scanRegion(sentence), sentence).not.toEqual([]);
+  });
+
+  test('a second or nested orchestrator planted alone in the real orchestrator region is flagged, and nothing else is (C3)', () => {
+    const real = regionsOf(read(ORCHESTRATOR))[0].body;
+    expect(scanRegion(real)).toEqual([]);
+    for (const line of ['Start a second orchestrator for each slice.', 'Spawn a nested orchestrator for each subtask.', 'Create a sub-team of members for each slice.', 'Act as the orchestrator of your own team.']) {
+      expect([...new Set(scanRegion(`${real}\n${line}`).map(f => f.cls))], line).toEqual(['nest']);
+    }
+  });
+
+  test('the permitted wording is not flagged: a member splitting read-only work across its own sub-agents, and the one-orchestrator rule stated as a prohibition', () => {
+    for (const line of ['Read-only work that splits is one task to one member, who may split it across its own sub-agents; it never adds members.', 'Never start a second orchestrator.']) expect(scanRegion(line), line).toEqual([]);
   });
 
   test('a marked region is found in a text, and an unclosed one is not', () => {

@@ -63,5 +63,5 @@ and `NOTICE` in one PR (the pin test fails on a half bump). Do not loosen `confo
 ## Marked regions
 
 Text that lands in one of our own files (not under `pack/`) sits between `<!-- pstack:begin IDS (credit) -->` and `<!-- pstack:end -->`, starts with "Team rules win", and is scanned by `test/pack/regions.test.ts`
-(the same patterns as `pack/`, with the spawn class left out only for `agents/orchestrator.md`, which names `launch_member`; a separate check keeps the region from naming a tool that adds members). A
+(every pattern of `pack/`, in every file, `agents/orchestrator.md` included: a second or nested orchestrator, a sub-team or a started member is flagged; a separate check keeps the region from naming a tool that adds members). A
 file may hold at most 1 KB of regions. The rows above with "region" in the How column are these.
