@@ -133,8 +133,8 @@ export interface SnapshotSources {
   /** The notices still waiting for the orchestrator. */
   notices: string[];
   usageOf: (label: string) => AgentUsage | undefined;
-  /** Requests of the teams this one takes the approvals of that still wait: shown under Needs you whether or not the notice was read. */
-  foreignPermissions?: Array<{ member: string; text: string }>;
+  /** The requests members still wait on: shown under Needs you whether or not the notice was read, and gone once answered. */
+  pendingPermissions?: Array<{ member: string; text: string }>;
 }
 
 export function buildSnapshotFile(from: SnapshotSources): SnapshotFile {
@@ -159,7 +159,7 @@ export function buildSnapshotFile(from: SnapshotSources): SnapshotFile {
     const found = PERMISSION.exec(text);
     return found ? { member: found[1], text: `${found[1]}: ${found[2]}` } : { text: text.split('\n')[0] };
   });
-  for (const item of from.foreignPermissions ?? []) if (!permissions.some(p => p.text === item.text)) permissions.push(item);
+  for (const item of from.pendingPermissions ?? []) if (!permissions.some(p => p.text === item.text)) permissions.push(item);
   const questions: SnapshotFile['needsYou']['questions'] = [];
   for (const goal of (team.project?.goals ?? []).filter(g => g.status !== 'done')) {
     for (const q of goalFileOf(team.project!, goal.id)?.questions ?? []) {

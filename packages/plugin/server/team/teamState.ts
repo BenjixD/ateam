@@ -181,8 +181,8 @@ export interface TeamStateDeps {
   metrics?: Pick<Metrics, 'agent' | 'task'>;
   /** The notices still waiting for the orchestrator (the permission requests among them are in snapshot.json). Absent: none. */
   notices?: { pending: (teamId: string) => string[] };
-  /** Requests of other teams this team's orchestrator takes the approvals of, as long as they wait (Needs you). Absent: none. */
-  foreignPermissions?: (paseo: PaseoApi, team: Team) => Promise<Array<{ member: string; text: string }>>;
+  /** The requests the team's members still wait on, read from Paseo (Needs you). Absent: only the notices. */
+  pendingPermissions?: (paseo: PaseoApi, team: Team) => Promise<Array<{ member: string; text: string }>>;
   /** The API that reaches a member's agent (a member on a connected host is reached through that host). Default: the daemon's own. */
   apiOf?: (paseo: PaseoApi, serverId: string) => Promise<PaseoApi>;
   now?: () => number;
@@ -355,7 +355,7 @@ export class TeamState {
   }
 
   /** snapshot.json (docs/snapshot.md): the same state as STATE.md and the team's other records, for a reader that is not an agent. */
-  fileOf(team: Team, view: Snapshot, foreignPermissions: Array<{ member: string; text: string }> = []): SnapshotFile {
+  fileOf(team: Team, view: Snapshot, pendingPermissions: Array<{ member: string; text: string }> = []): SnapshotFile {
     const records = this.deps.notes.read(team.id);
     return buildSnapshotFile({
       team,
@@ -364,7 +364,7 @@ export class TeamState {
       recordedPr: label => records.members[label]?.pr,
       notices: this.deps.notices?.pending(team.id) ?? [],
       usageOf: label => this.deps.metrics?.agent(team.id, label),
-      foreignPermissions,
+      pendingPermissions,
     });
   }
 
@@ -379,7 +379,7 @@ export class TeamState {
       writeFileAtomic(this.statePath(teamId), text);
     }
     try {
-      const foreign = await this.deps.foreignPermissions?.(this.paseo, team).catch(() => []);
+      const foreign = await this.deps.pendingPermissions?.(this.paseo, team).catch(() => []);
       const file = this.fileOf(team, view, foreign);
       const body = JSON.stringify({ ...file, generatedAt: '' });
       if (this.writtenFile.get(teamId) !== body) {

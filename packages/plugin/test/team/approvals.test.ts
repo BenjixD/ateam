@@ -1,10 +1,10 @@
-// An always-on team's permission requests reach the user's own orchestrator, which answers them (G7, C11): the notice, Needs you, the answer
-// given from there, and everything that must stay as it was (nothing answered by itself, the other team still told, its own answer still works).
+// A member's permission request, answered from its team's own orchestrator (G7, C11): the notice says what to do, the user says yes or
+// no in the orchestrator's conversation, and `team_permission` carries it to the waiting member. Nothing is allowed without the user's yes.
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
-import type { Team } from '../../server/model';
-import { Approvals, forwardedNotice, homesOf, permissionTool } from '../../server/team/approvals';
+import { Approvals, permissionTool } from '../../server/team/approvals';
 import { PermissionPolicy } from '../../server/team/permissions';
+import { PERMISSION_TOOL } from '../../server/team/prompt';
 import { buildSnapshotFile } from '../../server/team/snapshotBuild';
 import { NoticeBox } from '../../server/tasks/NoticeBox';
 import { hookAgent } from '../helpers/fakes';
@@ -18,20 +18,11 @@ let logs: string[];
 
 const comm = { kind: 'communicator' as const };
 const slackRead = (id = 'req_1', channel = '#epsilon-platform-team') => ({ id, provider: 'opencode', name: 'slack_slack_read_channel', kind: 'tool', mcp: { server: 'slack', tool: 'slack_read_channel' }, title: `Read ${channel}` }) as never;
-const pending = (id = 'req_1') => ({ id, provider: 'opencode', name: 'slack_slack_read_channel', kind: 'tool', title: 'Read #epsilon-platform-team' });
+const pending = (id = 'req_1', channel = '#epsilon-platform-team') => ({ id, provider: 'opencode', name: 'slack_slack_read_channel', kind: 'tool', title: `Read ${channel}` });
 
-/** `guess` is the always-on team (a communicator); `home` is the user's own adopted orchestrator, which takes its approvals. */
 beforeEach(() => {
   h = harness(['comm', 'coder'], [member('comm', comm), member('coder')]);
-  h.store.update('guess', team => { team.name = 'PR review'; team.charter = { ...charter([member('comm', comm), member('coder')]), approval: 'orchestrator-only', externalTools: ['slack'], externalRead: [] }; });
-  const home: Team = {
-    id: 'home', name: 'Self improvement', workspaceId: 'wks_2', directory: '/home', serverId: 'srv_1', createdAt: 'now',
-    orchestrator: { sessionId: 'ses_a-home', agentId: 'a-home', serverId: 'srv_1', adoptedAt: 'now', boundarySeq: 0 },
-    members: [],
-    approvals: { from: ['guess'] },
-  };
-  h.store.save(home);
-  h.paseo.addAgent('a-home');
+  h.store.update('guess', team => { team.charter = { ...charter([member('comm', comm), member('coder')]), approval: 'orchestrator-only', externalTools: ['slack'], externalRead: [] }; });
   notices = new NoticeBox();
   logs = [];
   policy = new PermissionPolicy({ store: h.store, notices, log: m => logs.push(m) });
@@ -39,148 +30,132 @@ beforeEach(() => {
 });
 afterEach(() => h.cleanup());
 
-const hook = (label: string) => hookAgent({ id: `a-${label}`, provider: 'opencode-team', metadata: { team: { id: 'PR review', label } } });
-const home = () => h.store.get('home')!;
-const run = (input: Record<string, unknown>, as = 'a-home') => {
+const hook = (label: string) => hookAgent({ id: `a-${label}`, provider: 'opencode-team', metadata: { team: { id: 'Guess', label } } });
+const waiting = (label: string, ...requests: Array<ReturnType<typeof pending>>) => { (h.paseo.agents.get(`a-${label}`) ?? h.paseo.addAgent(`a-${label}`)).pendingPermissions = requests; };
+const conversation = (...entries: Array<{ type: 'user_message' | 'assistant_message'; text: string; messageId?: string }>) => { (h.paseo.agents.get('a-orchestrator') ?? h.paseo.addAgent('a-orchestrator')).timeline = entries; };
+const asked = { type: 'assistant_message' as const, text: 'comm wants to read #epsilon-platform-team in Slack. Allow it?' };
+const run = (input: Record<string, unknown>, as = 'a-orchestrator') => {
   const t = permissionTool(h.store, approvals);
-  const context: AgentToolContext = { agent: hookAgent({ id: as, metadata: {} }), paseo: h.paseo.api, signal: new AbortController().signal };
+  const context: AgentToolContext = { agent: hookAgent({ id: as, metadata: { team: { id: 'Guess', label: as === 'a-orchestrator' ? 'orchestrator' : as.slice(2) } } }), paseo: h.paseo.api, signal: new AbortController().signal };
   return t.execute(t.input.parse(input), context);
 };
-const waiting = (label: string, ...ids: string[]) => { (h.paseo.agents.get(`a-${label}`) ?? h.paseo.addAgent(`a-${label}`)).pendingPermissions = ids.map(pending); };
 
-describe('a request left to the user reaches the orchestrator that takes the team\'s approvals', () => {
-  test('a [permission] notice, naming the team and the member, with how to answer it', async () => {
+describe('the notice to the orchestrator', () => {
+  test('says what to do: ask the user, carry the answer with team_permission, never open the pane', async () => {
     const verdict = await policy.onPermission(h.paseo.api, hook('comm'), slackRead());
     expect(verdict?.action).toBe('user');
-    const [notice] = notices.pending('home');
-    expect(notice).toMatch(/^\[permission\] PR-review\/comm is waiting for the user's yes or no: slack_slack_read_channel: /);
-    expect(notice).toContain('team_permission (team "PR review", member "comm", answer "allow" or "deny")');
-    expect(notice).toContain('never on your own');
+    const text = h.paseo.sends.find(s => s.agentId === 'a-orchestrator')!.text;
+    expect(text).toMatch(/^\[permission\] comm is waiting for the user's yes or no: slack_slack_read_channel: /);
+    expect(text).toContain(`${PERMISSION_TOOL} (member "comm", answer "allow" or "deny")`);
+    expect(text).toContain("the user does not have to open comm's pane");
+    expect(text).toContain('Never answer for them');
+    expect(text).not.toMatch(/cannot answer/i);
     expect(h.paseo.permissionResponses).toEqual([]);
   });
 
-  test('the team\'s own orchestrator is told as before, and so is a request of its orchestrator', async () => {
-    await policy.onPermission(h.paseo.api, hook('comm'), slackRead());
-    expect(h.paseo.sends.map(s => s.agentId)).toEqual(['a-orchestrator']);
-    await policy.onPermission(h.paseo.api, hookAgent({ id: 'a-orchestrator', provider: 'opencode-team', metadata: { team: { id: 'PR review', label: 'orchestrator' } } }), { id: 'req_o', provider: 'opencode', name: 'bash', kind: 'tool', input: { command: 'rm -rf x' } } as never);
-    expect(notices.pending('home').some(n => n.startsWith('[permission] PR-review/orchestrator is waiting'))).toBe(true);
-  });
-
-  test('the same request twice is told once; a second request is told too', async () => {
-    await policy.onPermission(h.paseo.api, hook('comm'), slackRead());
-    await policy.onPermission(h.paseo.api, hook('comm'), slackRead());
-    await policy.onPermission(h.paseo.api, hook('comm'), slackRead('req_2', '#other'));
-    expect(notices.pending('home')).toHaveLength(2);
-  });
-
-  test('what the policy answers itself is not forwarded, and a team nobody takes the approvals of tells no one', async () => {
-    h.store.update('guess', team => { team.charter!.externalTools = []; });
-    await policy.onPermission(h.paseo.api, hook('coder'), { id: 'r', provider: 'opencode', name: 'read', kind: 'tool' } as never);
-    expect(notices.pending('home')).toEqual([]);
-    h.store.update('home', team => { delete team.approvals; });
-    await policy.onPermission(h.paseo.api, hook('comm'), slackRead('req_9'));
-    expect(notices.pending('home')).toEqual([]);
-  });
-
-  test('a home that is a spawned orchestrator is sent a prompt instead', async () => {
-    h.store.update('home', team => { delete team.orchestrator; team.members.push({ label: 'orchestrator', serverId: 'srv_1', agentId: 'a-spawned', provider: 'opencode', addedAt: 'now' }); });
-    h.paseo.addAgent('a-spawned');
-    await policy.onPermission(h.paseo.api, hook('comm'), slackRead());
-    expect(h.paseo.sends.filter(s => s.agentId === 'a-spawned').map(s => s.text)).toEqual([expect.stringContaining('PR-review/comm is waiting')]);
-  });
-
-  test('homesOf finds only teams that have not ended and list this one', () => {
-    expect(homesOf(h.store, 'guess').map(t => t.id)).toEqual(['home']);
-    h.store.update('home', team => { team.endedAt = 'then'; });
-    expect(homesOf(h.store, 'guess')).toEqual([]);
+  test('for a remote member it says the same, naming the host', async () => {
+    const text = (await import('../../server/team/permissions')).permissionNotice('comm', pending() as never, { action: 'user', class: { kind: 'action', what: 'mcp' }, reason: 'external: ask' }, 'mac-mini');
+    expect(text).toContain('or Paseo on mac-mini');
+    expect(text).toContain(PERMISSION_TOOL);
   });
 });
 
 describe('Needs you', () => {
-  test('lists a waiting request for as long as it waits, once its notice was read, and not after it is answered elsewhere', async () => {
-    waiting('comm', 'req_1');
-    expect(await approvals.needsYou(h.paseo.api, home())).toEqual([{ member: 'PR-review/comm', text: expect.stringMatching(/^PR-review\/comm: slack_slack_read_channel: Read #epsilon-platform-team/) }]);
+  test('lists a request for as long as it waits, once its notice was read, and not after it is answered elsewhere', async () => {
+    waiting('comm', pending());
+    expect(await approvals.needsYou(h.paseo.api, h.team())).toEqual([{ member: 'comm', text: expect.stringMatching(/^comm: slack_slack_read_channel: Read #epsilon-platform-team/) }]);
     waiting('comm');
-    expect(await approvals.needsYou(h.paseo.api, home())).toEqual([]);
+    expect(await approvals.needsYou(h.paseo.api, h.team())).toEqual([]);
   });
 
-  test('the snapshot file shows it among the permissions, without repeating the notice', async () => {
-    await policy.onPermission(h.paseo.api, hook('comm'), slackRead());
-    waiting('comm', 'req_1');
-    const foreign = await approvals.needsYou(h.paseo.api, home());
-    const build = (notes: string[]) => buildSnapshotFile({ team: home(), view: { team: 'home', at: 'now', members: [], decisions: [], mergeOrder: [], followUps: [], resolved: [] }, tasksOf: () => [], recordedPr: () => undefined, notices: notes, usageOf: () => undefined, foreignPermissions: foreign });
-    expect(build(notices.pending('home')).needsYou.permissions).toHaveLength(1);
-    expect(build([]).needsYou.permissions).toEqual([{ member: 'PR-review/comm', text: expect.stringContaining('PR-review/comm: slack_slack_read_channel') }]);
+  test('the snapshot file shows it among the permissions once, with the notice and without it', async () => {
+    waiting('comm', pending());
+    const live = await approvals.needsYou(h.paseo.api, h.team());
+    const notice = ['[permission] comm is waiting for the user\'s yes or no: slack_slack_read_channel: Read #epsilon-platform-team.\nWhy: x'];
+    const build = (notes: string[]) => buildSnapshotFile({ team: h.team(), view: { team: 'guess', at: 'now', members: [], decisions: [], mergeOrder: [], followUps: [], resolved: [] }, tasksOf: () => [], recordedPr: () => undefined, notices: notes, usageOf: () => undefined, pendingPermissions: live });
+    expect(build(notice).needsYou.permissions).toHaveLength(1);
+    expect(build([]).needsYou.permissions).toEqual([{ member: 'comm', text: expect.stringContaining('comm: slack_slack_read_channel') }]);
   });
 });
 
 describe('team_permission', () => {
   test('lists what waits', async () => {
-    waiting('comm', 'req_1');
-    const result = await run({});
-    expect(JSON.parse(result.text!)).toEqual({ takesApprovalsOf: ['PR review'], waiting: [{ team: 'PR review', member: 'comm', requestId: 'req_1', asks: expect.stringContaining('slack_slack_read_channel') }] });
+    waiting('comm', pending());
+    expect(JSON.parse((await run({})).text!)).toEqual({ waiting: [{ member: 'comm', requestId: 'req_1', asks: expect.stringContaining('slack_slack_read_channel') }] });
   });
 
-  test('allow answers the waiting member\'s request, and only that member\'s', async () => {
-    waiting('comm', 'req_1');
-    waiting('coder', 'req_c');
-    const result = await run({ team: 'PR review', member: 'comm', answer: 'allow' });
+  test('allow, after the user said yes to a question that named the member, answers that member\'s request and no one else\'s', async () => {
+    waiting('comm', pending());
+    waiting('coder', pending('req_c'));
+    conversation({ type: 'user_message', text: 'watch the channel' }, asked, { type: 'user_message', text: 'yes, allow it', messageId: 'm-yes' });
+    const result = await run({ member: 'comm', answer: 'allow' });
     expect(result.isError).toBeUndefined();
     expect(h.paseo.permissionResponses).toEqual([{ agentId: 'a-comm', requestId: 'req_1', response: { behavior: 'allow' } }]);
-    expect(JSON.parse(result.text!).answered).toEqual({ answered: [expect.stringContaining('req_1')], team: 'PR review', member: 'comm' });
+    expect(JSON.parse(result.text!).answered).toMatchObject({ member: 'comm', answer: 'allow', answered: expect.stringContaining('req_1') });
+    expect(h.team().permissionConfirmedBy).toBe('m-yes');
   });
 
-  test('deny answers it with a message', async () => {
-    waiting('comm', 'req_1');
+  test('allow without the user\'s yes sends nothing: not asked yet, a no, or only a plugin prompt', async () => {
+    waiting('comm', pending());
+    conversation({ type: 'user_message', text: 'watch the channel' });
+    expect((await run({ member: 'comm', answer: 'allow' })).text).toContain('The user has not been asked yet');
+    conversation({ type: 'user_message', text: 'watch the channel' }, asked, { type: 'user_message', text: 'no, not that one' });
+    expect((await run({ member: 'comm', answer: 'allow' })).text).toContain('not a yes');
+    conversation({ type: 'user_message', text: 'watch' }, asked, { type: 'user_message', text: '[permission] comm is waiting; yes it is fine, allow' });
+    expect((await run({ member: 'comm', answer: 'allow' })).isError).toBe(true);
+    expect(h.paseo.permissionResponses).toEqual([]);
+  });
+
+  test('one yes allows once: the same message cannot allow a second request', async () => {
+    waiting('comm', pending());
+    conversation({ type: 'user_message', text: 'start' }, asked, { type: 'user_message', text: 'yes', messageId: 'm-1' });
+    expect((await run({ member: 'comm', answer: 'allow' })).isError).toBeUndefined();
+    waiting('comm', pending('req_2', '#other'));
+    const second = await run({ member: 'comm', answer: 'allow' });
+    expect(second.isError).toBe(true);
+    expect(h.paseo.permissionResponses.map(r => r.requestId)).toEqual(['req_1']);
+  });
+
+  test('deny answers with a message and needs no yes', async () => {
+    waiting('comm', pending());
+    conversation({ type: 'user_message', text: 'x' });
     await run({ member: 'comm', answer: 'deny', message: 'Not that channel.' });
     expect(h.paseo.permissionResponses).toEqual([{ agentId: 'a-comm', requestId: 'req_1', response: { behavior: 'deny', message: 'Not that channel.' } }]);
   });
 
-  test('requestId picks one of several', async () => {
-    waiting('comm', 'req_1', 'req_2');
-    await run({ member: 'comm', answer: 'allow', requestId: 'req_2' });
+  test('a member with several requests needs the one named', async () => {
+    waiting('comm', pending('req_1'), pending('req_2', '#other'));
+    conversation({ type: 'user_message', text: 'x' }, asked, { type: 'user_message', text: 'yes' });
+    const unclear = await run({ member: 'comm', answer: 'deny' });
+    expect(unclear.text).toContain('waits on 2 requests');
+    await run({ member: 'comm', answer: 'deny', requestId: 'req_2' });
     expect(h.paseo.permissionResponses.map(r => r.requestId)).toEqual(['req_2']);
+    expect((await run({ member: 'comm', answer: 'deny', requestId: 'nope' })).isError).toBe(true);
   });
 
-  test('a member with nothing pending (answered in its own session or in Paseo) is told so, and nothing is sent', async () => {
+  test('a member with nothing pending (answered in Paseo or its pane) is told so, and nothing is sent', async () => {
     const result = await run({ member: 'comm', answer: 'allow' });
-    expect(result).toMatchObject({ isError: true });
-    expect(result.text).toContain('answered in its own session or in Paseo');
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('answered in Paseo or in its own pane');
     expect(h.paseo.permissionResponses).toEqual([]);
   });
 
-  test('a team this one does not take the approvals of cannot be answered for', async () => {
-    h.store.update('home', team => { delete team.approvals; });
-    waiting('comm', 'req_1');
-    expect(await run({ member: 'comm', answer: 'allow' })).toMatchObject({ isError: true });
-    expect(h.paseo.permissionResponses).toEqual([]);
-  });
-
-  test('only the orchestrator calls it: a member of the watched team, or any other agent, is refused', async () => {
-    waiting('comm', 'req_1');
-    for (const as of ['a-comm', 'a-orchestrator', 'a-nobody']) {
-      expect(await run({ member: 'comm', answer: 'allow' }, as)).toEqual({ isError: true, text: 'Only the orchestrator can call team_permission.' });
+  test('only the orchestrator calls it', async () => {
+    waiting('comm', pending());
+    for (const as of ['a-comm', 'a-coder', 'a-nobody']) {
+      expect(await run({ member: 'comm', answer: 'deny' }, as)).toEqual({ isError: true, text: `Only the orchestrator can call ${PERMISSION_TOOL}.` });
     }
     expect(h.paseo.permissionResponses).toEqual([]);
   });
 
   test('an answer needs a member', async () => {
-    expect(await run({ answer: 'allow' })).toMatchObject({ isError: true, text: expect.stringContaining('which member') });
+    expect(await run({ answer: 'deny' })).toMatchObject({ isError: true, text: expect.stringContaining('which member') });
   });
 
-  test('follow and unfollow set which teams it takes the approvals of', async () => {
-    h.store.update('home', team => { delete team.approvals; });
-    expect(JSON.parse((await run({ follow: 'PR review' })).text!).takesApprovalsOf).toEqual(['PR review']);
-    expect(home().approvals).toEqual({ from: ['guess'] });
-    expect(JSON.parse((await run({ unfollow: 'guess' })).text!).takesApprovalsOf).toEqual([]);
-    expect(home().approvals).toBeUndefined();
-    expect(await run({ follow: 'Self improvement' })).toMatchObject({ isError: true });
-    expect(await run({ follow: 'nothing' })).toMatchObject({ isError: true });
-  });
-
-  test('the notice names the tool and the host', () => {
-    const text = forwardedNotice(h.store.get('guess')!, 'comm', pending() as never, 'external posts are the user\'s', 'mac-mini');
-    expect(text).toContain('(host mac-mini)');
-    expect(text).toContain('team_permission');
+  test('a retired member is not listed, and the orchestrator\'s own prompts are not either', async () => {
+    h.store.update('guess', team => { team.charter!.members.find(m => m.label === 'coder')!.state = 'retired'; });
+    waiting('coder', pending('req_c'));
+    waiting('orchestrator', pending('req_o'));
+    expect(JSON.parse((await run({})).text!)).toEqual({ waiting: [] });
   });
 });

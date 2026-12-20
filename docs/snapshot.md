@@ -217,4 +217,4 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 - **teamRecords.** The other open decisions and follow-ups of `state.json`.
 - **cost.** `metrics.jsonl`, folded as `team_state` shows it. No estimate is made: a member without a measured turn is absent.
 - **cost.budget.** A goal records a cap by saying it in its text or spec, in a line such as `Budget: $40` (or `spend cap`, `cost cap`). The first goal that does is the one; no goal, no `budget`.
-- **Known limit.** `needsYou.permissions` lists a request until the orchestrator reads its notice, because that is the only record the plugin keeps of it; a request the user has not answered by then is no longer listed. A durable record of open requests would be a later change.
+- **Known limit.** `needsYou.permissions` lists the `[permission]` notices the orchestrator has not read yet and, read from Paseo when the snapshot is written, every member request that still waits (so it stays listed after the notice was read, and drops off once answered anywhere). The snapshot is rewritten on the plugin's own events, so a request answered in Paseo disappears on the next one.
