@@ -46,6 +46,9 @@ the first line of every file in `pack/` says so.
 | `packages/plugin/pack/playbooks/principles.md` | `pstack/skills/principle-fix-root-causes/SKILL.md` | 1060 | `79afd7e67d8951203231f6f1ccfc7b4a1f30d8d6cdb68e92755c80012414dbeb` | rewritten | kept: all of it, shortened. Left out: the "cheap always-on signal" proposal (an extra task for the member). |
 | `packages/plugin/pack/playbooks/principles.md` | `pstack/skills/principle-make-operations-idempotent/SKILL.md` | 1052 | `76ad0a99b6ff2a05a159accfeee48412d62f62774eb8d05bbff26a1f3aa3eab5` | rewritten | kept: all of it, shortened. Left out: nothing of substance. |
 | `packages/plugin/pack/playbooks/principles.md` | `pstack/skills/principle-explain-the-number/SKILL.md` | 1200 | `e6a3f00991f4949cf18a0b5c77dd3126ca4402b8553f88c9c7905e577512676e` | rewritten | kept: the decision before the run, why not double, what else it measures, run count and spread. Left out: the benchmark-checklist and eval skills it links to (not taken). |
+| `packages/plugin/agents/orchestrator.md` | `pstack/skills/poteto-mode/playbooks/feature.md` | 2800 | `beb7b527049eab12052deac8a32e6ee7f6cf26e7ebffb3c3f5d6cead1ec7df7e` | region B1 | kept: the four-point throughput checkpoint (blocking first steps, disjoint files, split shared state before serializing, smallest safe split and "name why"), written beside the file split in each coder's task. Left out: delegating code-writing to a subagent on a configured feature model, `arena`, `architect`, `interrogate`, stacking follow-ups, "the owner fans out internally" (D1, D2, D3, D8). The roster stays the orchestrator's. |
+| `packages/plugin/agents/orchestrator.md` | `pstack/skills/swarm/SKILL.md` | 2718 | `8558089df5320e4ddf61126ca3d638404341584c8307dd6d20f8984e5ae3bbd1` | region B2 | kept: done predicate, one slice and one writable output per worker, collect all answers and report once, go on with N-1 and say so. Changed: read-only work only, one task to one member who splits it across its own sub-agents, never new members. Left out: the Task tool, cloud environments, the worker model line, racing arms, respawn (D1, D2, D3). |
+| `packages/plugin/agents/orchestrator.md` | `pstack/skills/swarm/SKILL.md` | 2718 | `8558089df5320e4ddf61126ca3d638404341584c8307dd6d20f8984e5ae3bbd1` | region B5 | kept: a measurement brief names the exact SHAs and the method; a result without them does not count. Left out: respawn once (the orchestrator decides). |
 
 ## Not taken
 
@@ -56,3 +59,9 @@ and the multi-vendor review panels: they conflict with D1 to D9. A later PR may 
 
 Read what changed upstream since the pin, rewrite only what we want, then change `PIN`, the snapshot files and hashes in the table, the header line of each derived file
 and `NOTICE` in one PR (the pin test fails on a half bump). Do not loosen `conformance.test.ts`'s patterns or add an allowed sentence without the user's yes.
+
+## Marked regions
+
+Text that lands in one of our own files (not under `pack/`) sits between `<!-- pstack:begin IDS (credit) -->` and `<!-- pstack:end -->`, starts with "Team rules win", and is scanned by `test/pack/regions.test.ts`
+(the same patterns as `pack/`, with the spawn class left out only for `agents/orchestrator.md`, which names `launch_member`; a separate check keeps the region from naming a tool that adds members). A
+file may hold at most 1 KB of regions. The rows above with "region" in the How column are these.
