@@ -340,6 +340,148 @@ describe('noticing', () => {
   });
 });
 
+describe('a member that runs and runs is flagged after 30 minutes, never touched (G11)', () => {
+  let told: Array<{ title: string; text?: string; kind?: string }>;
+  let ps: string;
+  const sweep = async () => { timers.filter(t => !t.canceled).pop()!.fn(); await new Promise(resolve => setTimeout(resolve, 30)); };
+  const run = async (file: string) => (file === 'ps' ? ps : 'p100\nn/wt/coder\np200\nn/wt/coder\n');
+  const line = (pid: number, ppid: number, age: string, command: string) => `${pid} ${ppid} ${age} 0.0 0:01.00 ${command}\n`;
+  beforeEach(() => {
+    told = [];
+    ps = line(200, 1, '2:10:00', 'npm test') + line(201, 200, '2:09:58', 'node /wt/coder/node_modules/.bin/vitest.mjs run');
+    setup({ censusRun: run, teller: { tell: async entry => { told.push(entry as never); return undefined as never; } } });
+  });
+  const start = async () => {
+    await sendTask();
+    const team = h.team();
+    team.members.find(m => m.label === 'coder')!.worktree = { path: '/wt/coder', branch: 'b', repo: '/repo' } as never;
+    h.store.save(team);
+    coder().status = 'running';
+    coder().updatedAt = new Date(Date.now() + offset - 140 * 60_000).toISOString();
+    health.watch(h.paseo.api, 'guess');
+  };
+
+  test('a running member whose turn is 2 h old is told once to the user and the orchestrator, with what it waits on, and nothing is done to it', async () => {
+    await start();
+    for (let i = 0; i < 3; i++) await sweep();
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ kind: 'notice', title: 'coder may be hung' });
+    expect(told[0].text).toContain('The oldest process under its worktree is node (pid 201');
+    expect(told[0].text).toContain('nothing was stopped');
+    expect(h.service.drainNotes({ team: h.team(), label: 'orchestrator' } as never).join('\n')).toContain('[team] hung? coder has been in one turn');
+    expect(launches).toEqual([]);
+    expect(h.paseo.calls.reload).toEqual([]);
+    expect(paneCloses).toEqual([]);
+    expect(existsSync(join(h.store.folder('guess'), 'HISTORY.md'))).toBe(false);
+  });
+
+  test('a permission wait in the middle of a reported turn does not rearm it: one notice for the turn', async () => {
+    await start();
+    await sweep();
+    expect(told).toHaveLength(1);
+    coder().pendingPermissions = [{ id: 'p', name: 'x', kind: 'tool' }] as never;
+    await sweep();
+    coder().pendingPermissions = [] as never;
+    await sweep();
+    await sweep();
+    expect(told).toHaveLength(1);
+    ps = line(200, 1, '0:38:00', 'npm test');
+    coder().updatedAt = new Date(Date.now() + offset - 40 * 60_000).toISOString();
+    await sweep();
+    expect(told).toHaveLength(2);
+  });
+
+  test('a turn under 30 minutes, an idle member and a member waiting on a permission are not flagged', async () => {
+    await start();
+    coder().updatedAt = new Date(Date.now() + offset - 10 * 60_000).toISOString();
+    await sweep();
+    coder().updatedAt = new Date(Date.now() + offset - 140 * 60_000).toISOString();
+    coder().status = 'idle';
+    await sweep();
+    coder().status = 'running';
+    coder().pendingPermissions = [{ id: 'p', name: 'x', kind: 'tool' }] as never;
+    await sweep();
+    expect(told).toEqual([]);
+  });
+
+  test('a member on another host has no worktree here to read: it is not flagged', async () => {
+    await start();
+    const team = h.team();
+    team.members.find(m => m.label === 'coder')!.serverId = 'srv_other';
+    h.store.save(team);
+    await sweep();
+    expect(told).toEqual([]);
+  });
+
+  test('two sweeps that overlap (a send or a close hook schedules another while one runs) tell the user once', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let reads = 0;
+    setup({ censusRun: async file => { if (file === 'ps') { reads++; await gate; } return run(file); }, teller: { tell: async entry => { told.push(entry as never); return undefined as never; } } });
+    await start();
+    const first = timers.filter(t => !t.canceled).pop()!;
+    first.fn();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    health.watch(h.paseo.api, 'guess', 1);
+    timers.filter(t => !t.canceled).pop()!.fn();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    release();
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect(reads).toBe(1);
+    expect(told).toHaveLength(1);
+  });
+
+  test('a member with nothing under its worktree is not told: a long model call is not a hung process', async () => {
+    ps = '';
+    await start();
+    await sweep();
+    expect(told).toEqual([]);
+  });
+
+  test('a turn that moved on while the census was read is not told: the agent is idle, or has started a fresh turn', async () => {
+    await start();
+    ps = line(200, 1, '2:09:58', 'vitest');
+    const moves: Array<() => void> = [() => { coder().status = 'idle'; }, () => { coder().updatedAt = new Date(Date.now() + offset).toISOString(); }];
+    for (const move of moves) {
+      health = new Health({ ...(health as any).deps, censusRun: async (file: string) => { move(); return run(file); } });
+      coder().status = 'running';
+      coder().updatedAt = new Date(Date.now() + offset - 140 * 60_000).toISOString();
+      health.watch(h.paseo.api, 'guess');
+      await sweep();
+    }
+    expect(told).toEqual([]);
+    // the same sweep with nothing moving is told: the probe is what stopped it
+    health = new Health({ ...(health as any).deps, censusRun: run });
+    coder().status = 'running';
+    coder().updatedAt = new Date(Date.now() + offset - 140 * 60_000).toISOString();
+    health.watch(h.paseo.api, 'guess');
+    await sweep();
+    expect(told).toHaveLength(1);
+  });
+
+  test('the notice, the orchestrator\'s note and the log carry no argument of the process: not a token, a URL or a path', async () => {
+    const logs: string[] = [];
+    ps = line(200, 1, '2:09:58', 'curl -H Authorization:Bearer-SECRET9 https://example.com/?key=SECRET9 --data @/Users/me/private.txt');
+    setup({ censusRun: run, log: m => logs.push(m), teller: { tell: async entry => { told.push(entry as never); return undefined as never; } } });
+    await start();
+    await sweep();
+    expect(told).toHaveLength(1);
+    const everything = [JSON.stringify(told), notes(), h.service.drainNotes({ team: h.team(), label: 'orchestrator' } as never).join('\n'), logs.join('\n')].join('\n');
+    expect(everything).toContain('curl (pid 200');
+    expect(everything).not.toMatch(/SECRET9|Bearer|example\.com|private\.txt/);
+  });
+
+  test('a script-like argument does not become the process name in any notice', async () => {
+    ps = line(200, 1, '2:09:58', 'node --require SECRET9.js /Users/me/key-SECRET9.mjs');
+    setup({ censusRun: run, teller: { tell: async entry => { told.push(entry as never); return undefined as never; } } });
+    await start();
+    await sweep();
+    expect(told).toHaveLength(1);
+    expect(JSON.stringify(told)).toContain('node (pid 200');
+    expect(JSON.stringify(told)).not.toMatch(/SECRET9|Users|\.mjs/);
+  });
+});
+
 describe('a provider that refuses the turns (G7 C4)', () => {
   const LIMIT = 'Workspace monthly budget of $10000.00 exceeded';
   let told: Array<{ title: string; text?: string; kind?: string }>;
