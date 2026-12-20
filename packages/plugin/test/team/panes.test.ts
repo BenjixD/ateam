@@ -116,12 +116,10 @@ describe('a click on a member (show)', () => {
     await expect(Promise.resolve().then(() => panes.show(h.paseo.api, h.team(), 'ghost'))).rejects.toThrow('not a member');
   });
 
-  test('a non-opencode member, a remote one (nothing to show it with) and an adopted orchestrator say why, in one line', async () => {
+  test('a remote member (nothing to show it with) and an adopted orchestrator say why, in one line', async () => {
     h.store.update('guess', team => {
-      team.members.find(m => m.label === 'coder')!.provider = 'claude';
       Object.assign(team.members.find(m => m.label === 'reviewer')!, { host: 'mac-mini', serverId: 'srv_remote' });
     });
-    await expect(show()).rejects.toThrow('only opencode sessions have a pane');
     await expect(show('reviewer')).rejects.toThrow(/runs on mac-mini, another Paseo host: its session cannot be opened from this machine, follow it in Paseo on mac-mini\./);
     await expect(show('orchestrator')).rejects.toThrow('your own session');
     expect(opened).toEqual([]);
@@ -323,12 +321,11 @@ describe('a member on another Paseo host (its opencode server is on that host\'s
   });
 
   test('no way a click on a member ends in "has no pane"', async () => {
-    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.provider = 'claude'; });
     const reasons: string[] = [];
-    for (const label of ['coder', 'orchestrator', 'ghost']) reasons.push(await show(label).then(() => '', e => (e as Error).message));
+    for (const label of ['orchestrator', 'ghost']) reasons.push(await show(label).then(() => '', e => (e as Error).message));
     remoteText = async () => { throw new Error('x'); };
     reasons.push(await show('reviewer').then(() => '', e => (e as Error).message));
-    expect(reasons.filter(Boolean)).toHaveLength(4);
+    expect(reasons.filter(Boolean)).toHaveLength(3);
     for (const reason of reasons) { expect(reason).not.toMatch(/has no pane/i); expect(reason).not.toContain('\n'); }
   });
 });
@@ -347,5 +344,70 @@ describe('a remote member\'s snapshot text', () => {
 
   test('an empty timeline says so', async () => {
     expect(await remoteTranscript(api([]), { label: 'reviewer', agentId: 'a' }, 'mac-mini', NOW)).toContain('(nothing in its timeline yet)');
+  });
+});
+
+describe('a click on a claude or codex member (no opencode session to attach to)', () => {
+  let commands: Array<{ group: string; title: string; cwd: string; command: string[] }>;
+  const foreignWindows = { ...windows, openCommand: async (request: { group: string; title: string; cwd: string; command: string[] }) => { commands.push(request); const id = `cmd-${commands.length}`; live?.add(id); return id; } };
+  const asProvider = (provider: string, label = 'coder') => h.store.update('guess', team => { team.members.find(m => m.label === label)!.provider = provider; });
+
+  beforeEach(() => {
+    commands = [];
+    panes = new Panes({ store: h.store, windows: foreignWindows as never, exists: () => true });
+  });
+
+  test('a running claude member: a pane that follows its session through Paseo, in its own directory', async () => {
+    asProvider('claude');
+    const shown = await show();
+    expect(shown).toEqual({ paneId: 'cmd-1', opened: true, readOnly: true, note: 'coder is a claude member: this pane follows its session live and is read only; ask the orchestrator to send it work.' });
+    expect(commands).toEqual([{ group: 'guess', title: 'coder', cwd: '/agent/cwd', command: ['paseo', 'attach', 'a-coder'] }]);
+    expect(opened).toEqual([]);
+    expect(recorded()).toBe('cmd-1');
+    expect(h.paseo.agents.get('a-coder')!.setMetadataCalls).toHaveLength(1);
+  });
+
+  test('the same for a codex member, and for a team provider name', async () => {
+    asProvider('codex-team');
+    expect(await show()).toMatchObject({ opened: true, note: expect.stringContaining('is a codex member') });
+    expect(commands[0]!.command).toEqual(['paseo', 'attach', 'a-coder']);
+  });
+
+  test('a closed or archived one shows its last session in a pager and is never run again', async () => {
+    asProvider('claude');
+    const agent = h.paseo.agents.get('a-coder')!;
+    agent.status = 'closed';
+    expect(await show()).toMatchObject({ opened: true, readOnly: true, note: 'coder is closed: showing its last session, read only' });
+    expect(commands[0]!.command).toEqual(['sh', '-c', 'paseo logs "$1" | less -R', 'sh', 'a-coder']);
+    expect(agent.status).toBe('closed');
+    expect(agent.setMetadataCalls).toEqual([]);
+  });
+
+  test('a second click focuses the pane the first one opened', async () => {
+    asProvider('claude');
+    await show();
+    expect(await show()).toEqual({ paneId: 'cmd-1', opened: false, readOnly: false });
+    expect(commands).toHaveLength(1);
+    expect(focused).toEqual(['cmd-1']);
+  });
+
+  test('a pane that was closed meanwhile is opened again', async () => {
+    asProvider('claude');
+    await show();
+    live!.delete('cmd-1');
+    expect(await show()).toMatchObject({ paneId: 'cmd-2', opened: true });
+  });
+
+  test('a machine whose iterm-mcp cannot run commands gets a plain line, not a failure to read', async () => {
+    asProvider('claude');
+    panes = new Panes({ store: h.store, windows: windows as never, exists: () => true });
+    await expect(show()).rejects.toThrow('coder is a claude member and this machine cannot open its pane (the iterm-mcp CLI is missing): follow it in Paseo.');
+  });
+
+  test('WindowManager.openCommand runs pane open with the command, and openFile is a pager through it', async () => {
+    const calls: string[][] = [];
+    const manager = new WindowManager({ run: async args => { calls.push(args); return 'P1\n'; } });
+    expect(await manager.openCommand({ group: 'g', title: 'coder', cwd: '/x', command: ['paseo', 'attach', 'a'] })).toBe('P1');
+    expect(calls[0]).toEqual(['pane', 'open', '--group', 'g', '--title', 'coder', '--cwd', '/x', '--', 'paseo', 'attach', 'a']);
   });
 });
