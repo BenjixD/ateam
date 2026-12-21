@@ -278,6 +278,7 @@ export class Approvals {
             recorded.sending = recorded.sending.filter(s => !sameTarget(s, t));
             if (!recorded.sending.length) delete recorded.sending;
           });
+          this.deps.released?.(team.id, t.label);
         }
         ask = (this.deps.store.get(team.id)?.permissionAsks ?? []).find(a => a.ref === refNow) ?? ask;
         if (!ask.undelivered?.length) {
@@ -325,7 +326,7 @@ export class Approvals {
     const answered: string[] = [];
     const failed: string[] = [];
     const stillOwed: Target[] = [];
-    const sent: Target[] = [];
+    const sent: Array<Target & { text: string }> = [];
     const labels = new Set<string>();
     const askRef = ask?.ref;
     // Each request is taken off the question's owed list in the store before it is sent, and only the call that took it sends it: an answer reaches a member at most once, however slow another call is. A failed send puts it back.
@@ -370,10 +371,8 @@ export class Approvals {
       try {
         const api = this.deps.apiOf ? await this.deps.apiOf(paseo, p.serverId) : paseo;
         await api.agents.ref(p.agentId).respondToPermission({ requestId: p.request.id, response: input.answer === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: input.message ?? 'The user said no.' } });
-        answered.push(`${p.label}: ${p.request.id}: ${describeRequest(p.request)}`);
-        labels.add(p.label);
-        // Paseo's client does not wait for the host: a send that returned is not a delivery. The claim stays until the host stops listing the request (below).
-        sent.push(target);
+        // Paseo's client does not wait for the host: a send that returned is not a delivery, so it is not answered yet. The claim stays until the host stops listing the request (below).
+        sent.push({ ...target, text: `${p.label}: ${p.request.id}: ${describeRequest(p.request)}` });
       } catch (error) {
         finish(target, true);
         stillOwed.push(target);
@@ -391,6 +390,8 @@ export class Approvals {
           if ((await this.peek(paseo, team, target)).state !== 'answered') continue;
           open.delete(target);
           finish(target, false);
+          answered.push(target.text);
+          labels.add(target.label);
         }
         if (open.size === 0 || Date.now() >= until) break;
         await new Promise(resolve => setTimeout(resolve, 100));
@@ -400,7 +401,7 @@ export class Approvals {
         unconfirmed.push(`${target.label}: ${target.requestId}`);
       }
     }
-    if (retrying && answered.length === 0 && failed.length === 0) throw new Error(`Nothing is left for the question ${input.ref} to deliver: its answers were sent, or another call is sending them. Nothing was sent by this call. Look at what waits (${PERMISSION_TOOL} with no member) and ask again only if something still does.`);
+    if (retrying && answered.length === 0 && failed.length === 0 && unconfirmed.length === 0) throw new Error(`Nothing is left for the question ${input.ref} to deliver: its answers were sent, or another call is sending them. Nothing was sent by this call. Look at what waits (${PERMISSION_TOOL} with no member) and ask again only if something still does.`);
     for (const label of labels) this.deps.released?.(team.id, label);
     const signIns: string[] = [];
     if (input.answer === 'allow') {
@@ -411,8 +412,10 @@ export class Approvals {
     }
     this.deps.log?.(`${[...labels].join(', ') || 'no member'}: ${answered.length} request(s) ${input.answer === 'allow' ? 'allowed' : 'denied'} through the orchestrator in one batch, on the user's word${failed.length ? `; ${failed.length} not delivered` : ''}`);
     const retry = input.answer === 'allow' && stillOwed.length ? `Call ${PERMISSION_TOOL} again with member "${ALL_MEMBERS}", answer allow and the same ref to deliver the rest: the user's yes is recorded and is not asked for again. It sends only what the question listed.` : undefined;
-    if (answered.length === 0 && failed.length > 0) throw new Error(`Nothing could be delivered: ${failed.join('; ')}. ${retry ?? ''}`.trim());
-    return { answered, member: ALL_MEMBERS, answer: input.answer, ...(grants.length ? { granted: grants.map(g => `${g.label}: read-only ${serviceName(g.service)} access`).join('; ') } : {}), ...(signIns.length ? { signIn: signIns.join('; ') } : {}), ...(unconfirmed.length ? { unconfirmed, note: `Sent, but the host still lists ${unconfirmed.join(', ')} as waiting (it may not have received the answer yet). Call ${PERMISSION_TOOL} again with member "${ALL_MEMBERS}", answer allow and the same ref: what the host no longer lists is marked delivered, what it still lists after ${Math.ceil(SEND_SETTLES_MS / 1000)} seconds is sent again, once. Nothing is assumed delivered.` } : {}), ...(failed.length ? { failed, ...(retry ? { retry } : {}) } : {}) };
+    if (answered.length === 0 && unconfirmed.length === 0 && failed.length > 0) throw new Error(`Nothing could be delivered: ${failed.join('; ')}. ${retry ?? ''}`.trim());
+    return { answered, member: ALL_MEMBERS, answer: input.answer, ...(grants.length ? { granted: grants.map(g => `${g.label}: read-only ${serviceName(g.service)} access`).join('; ') } : {}), ...(signIns.length ? { signIn: signIns.join('; ') } : {}), ...(unconfirmed.length ? { unconfirmed, note: input.answer === 'allow'
+      ? `Sent, but the host still lists ${unconfirmed.join(', ')} as waiting (it may not have received the answer yet), so they are not answered. Call ${PERMISSION_TOOL} again with member "${ALL_MEMBERS}", answer allow and the same ref: what the host no longer lists is marked delivered, what it still lists after ${Math.ceil(SEND_SETTLES_MS / 1000)} seconds is sent again, once. Nothing is assumed delivered.`
+      : `The no was sent, but the host still lists ${unconfirmed.join(', ')} as waiting (it may not have received it yet), so they are not answered. Do not answer allow: nobody said yes. Call ${PERMISSION_TOOL} again with member "${ALL_MEMBERS}", answer deny (no ref): it denies what the host still lists, and nothing it no longer lists.` } : {}), ...(failed.length ? { failed, ...(retry ? { retry } : {}) } : {}) };
   }
 
   /**

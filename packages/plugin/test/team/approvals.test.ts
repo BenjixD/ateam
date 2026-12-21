@@ -19,6 +19,7 @@ let policy: PermissionPolicy;
 let approvals: Approvals;
 let logs: string[];
 let hostTakes: boolean;
+let releases: string[];
 
 const comm = { kind: 'communicator' as const };
 const slackRead = (id = 'req_1', channel = '#epsilon-platform-team') => ({ id, provider: 'opencode', name: 'slack_slack_read_channel', kind: 'tool', mcp: { server: 'slack', tool: 'slack_read_channel' }, title: `Read ${channel}` }) as never;
@@ -30,6 +31,7 @@ beforeEach(() => {
   h = harness(['comm', 'coder'], [member('comm', comm), member('coder')]);
   h.store.update('guess', team => { team.charter = { ...charter([member('comm', comm), member('coder')]), approval: 'orchestrator-only', externalTools: ['slack', 'atlassian'], externalRead: [] }; });
   hostTakes = true;
+  releases = [];
   // The host as Paseo has it: a response it received takes the request off the list it shows. (`hostTakes = false`: the call returns and the response is lost on the way, as when the transport drops after the client wrote it.)
   const refOf = h.paseo.api.agents.ref.bind(h.paseo.api.agents);
   (h.paseo.api.agents as { ref: unknown }).ref = (agentId: string) => {
@@ -44,7 +46,7 @@ beforeEach(() => {
   notices = new NoticeBox();
   logs = [];
   policy = new PermissionPolicy({ store: h.store, notices, log: m => logs.push(m) });
-  approvals = new Approvals({ store: h.store, log: m => logs.push(m), released: (teamId, label) => policy.release(teamId, label) });
+  approvals = new Approvals({ store: h.store, log: m => logs.push(m), released: (teamId, label) => { releases.push(label); policy.release(teamId, label); } });
 });
 afterEach(() => h.cleanup());
 
@@ -994,6 +996,8 @@ describe('T-789: one question for every waiting request (member "all")', () => {
       reply(asked, 'approve all');
       hostTakes = false;
       const first = JSON.parse((await go(asked)).text!).answered;
+      expect(first.answered).toEqual([]);
+      expect(releases).toEqual([]);
       expect(first.unconfirmed.sort()).toEqual(['coder: req_c1', 'coder: req_c2', 'comm: req_1', 'comm: req_2']);
       expect(first.note).toContain('Nothing is assumed delivered');
       expect(h.team().permissionAsks![0]!.sending).toHaveLength(4);
@@ -1010,6 +1014,25 @@ describe('T-789: one question for every waiting request (member "all")', () => {
       expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
       expect((await go(asked)).isError).toBe(true);
       expect(answered()).toHaveLength(4);
+    });
+
+    test('T-893 (the T-887 repro, deny): an unconfirmed deny is not answered, never tells the orchestrator to answer allow, and a deny retried is a deny', async () => {
+      setup();
+      approvals['deps'].confirmMs = 0;
+      hostTakes = false;
+      const first = JSON.parse((await run({ member: 'all', answer: 'deny' })).text!).answered;
+      expect(first.answered).toEqual([]);
+      expect(first.unconfirmed.sort()).toEqual(['coder: req_c1', 'coder: req_c2', 'comm: req_1', 'comm: req_2', 'comm: req_p']);
+      expect(first.note).not.toContain('answer allow and');
+      expect(first.note).toContain('answer deny');
+      expect(first.note).toContain('Do not answer allow');
+      expect(releases).toEqual([]);
+      hostTakes = true;
+      const again = JSON.parse((await run({ member: 'all', answer: 'deny' })).text!).answered;
+      expect(again.answered).toHaveLength(5);
+      expect(again.unconfirmed).toBeUndefined();
+      expect(h.paseo.permissionResponses.every(r => (r.response as { behavior: string }).behavior === 'deny')).toBe(true);
+      expect(releases.sort()).toEqual(['coder', 'comm']);
     });
 
     test('T-866: an unconfirmed send that reached the host after all (it no longer lists the request) is marked delivered by the next call, and nothing is sent again, even past the window', async () => {
