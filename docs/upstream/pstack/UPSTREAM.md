@@ -53,7 +53,7 @@ the first line of every file in `pack/` says so.
 ## Code, not loaded at launch
 
 `packages/plugin/server/autostart/evidence.ts` (G11 S3) is our own design: when the autostart job logs "paseo unknown" or an opencode server that is slow or silent, it also logs the load,
-the busiest processes and what the server is doing in a one-second `sample` (idle or spinning). Read-only, nothing is signalled. It follows the pin's reading of the process-view idea
+the busiest processes and the most frequent frame of a one-second `sample` of the server (a wait or running code). Nothing is signalled, but `sample` pauses the server's threads briefly: its report goes to a folder of its own that is removed again, and it is never logged. The job looks at the server again before it restarts it. It follows the pin's reading of the process-view idea
 (pin `aa9d1df`); no upstream text or code is copied, so it is not a row of the table. Its header carries the credit and the precedence line.
 
 ## Not taken

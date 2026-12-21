@@ -4,7 +4,8 @@ import { runAutostartCommand } from '../../server/autostart/command';
 import { busiest, collectEvidence, reduceSample } from '../../server/autostart/evidence';
 import { runAutostart, type RunDeps } from '../../server/autostart/run';
 import { fail, fakeExec, ok, tmp } from './helpers';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const PS = ['    1  0.1  3-02:11:09 /sbin/launchd', '  412 91.5     12:03 /usr/local/bin/node', '  777 12.0  01:00:00 /Applications/Foo.app/Contents/MacOS/Foo', ' 5001  0.0     00:10 -zsh', '  900 55.2     02:00 vitest', '  901  3.3     02:00 /usr/bin/git', ''].join('\n');
@@ -15,7 +16,7 @@ const calls = (list: string[], name: string) => list.filter(c => c.startsWith(`$
 const world = (sample = IDLE_SAMPLE, owners = '4242\n') => fakeExec((file, args) => {
   if (file === 'ps') return ok(PS);
   if (file === 'lsof') return ok(owners);
-  if (file === 'sample') return ok(sample);
+  if (file === 'sample') { writeFileSync(args[args.indexOf('-file') + 1], sample); return ok('Sampling process 4242 for 1 seconds\n'); }
   return undefined;
 });
 const deps = (exec: RunDeps['exec']) => ({ exec, loadavg: () => [8.5, 4.25, 2], cpuCount: () => 8, platform: 'darwin' as const });
@@ -26,10 +27,27 @@ describe('the parts', () => {
     expect(busiest('nonsense\n')).toEqual([]);
   });
 
-  test('a sample reduces to idle in its top function, or busy in it', () => {
-    expect(reduceSample(IDLE_SAMPLE)).toBe('idle in kevent64: 97 %');
-    expect(reduceSample(BUSY_SAMPLE)).toBe('busy in v8::internal::Heap::CollectGarbage: 97 %');
+  test('a sample reduces to its most frequent top frame over all threads, and says it is a wait or running code, not that the server is idle', () => {
+    expect(reduceSample(IDLE_SAMPLE)).toBe('most sampled frame kevent64 (a wait): 97 %');
+    expect(reduceSample(BUSY_SAMPLE)).toBe('most sampled frame v8::internal::Heap::CollectGarbage (running code): 97 %');
     expect(reduceSample('no report')).toBeUndefined();
+  });
+});
+
+describe('what sample leaves behind', () => {
+  const leftovers = () => readdirSync(tmpdir()).filter(name => name.startsWith('agent-teams-sample-'));
+
+  test('its report goes to a folder of its own, which is gone again after a good run, a failed one and a throw', async () => {
+    const before = leftovers().length;
+    await collectEvidence(deps(world().exec), { url: 'http://127.0.0.1:49374' });
+    await collectEvidence(deps(fakeExec((file, args) => (file === 'sample' ? (writeFileSync(args[args.indexOf('-file') + 1], IDLE_SAMPLE), fail(1)) : file === 'lsof' ? ok('4242\n') : undefined)).exec), { url: 'http://127.0.0.1:49374' });
+    await collectEvidence(deps(fakeExec((file, args) => { if (file === 'sample') { writeFileSync(args[args.indexOf('-file') + 1], IDLE_SAMPLE); throw new Error('boom'); } return file === 'lsof' ? ok('4242\n') : undefined; }).exec), { url: 'http://127.0.0.1:49374' });
+    expect(leftovers()).toHaveLength(before);
+  });
+
+  test('the raw report is not in the log lines', async () => {
+    const lines = await collectEvidence(deps(world().exec), { url: 'http://127.0.0.1:49374' });
+    expect(lines.join('\n')).not.toMatch(/Call graph|Binary Images|Sort by top of stack/);
   });
 });
 
@@ -39,8 +57,9 @@ describe('collectEvidence', () => {
     const lines = await collectEvidence(deps(w.exec), { url: 'http://127.0.0.1:49374' });
     expect(lines[0]).toBe('evidence: load average 8.50 4.25 2.00 on 8 cpu(s)');
     expect(lines[1]).toContain('busiest processes: node (pid 412');
-    expect(lines[2]).toBe('evidence: opencode server (pid 4242, port 49374): idle in kevent64: 97 %');
-    expect(w.calls).toEqual(['ps -Ao pid=,pcpu=,etime=,comm=', 'lsof -nP -iTCP:49374 -sTCP:LISTEN -t', 'sample 4242 1']);
+    expect(lines[2]).toBe('evidence: opencode server (pid 4242, port 49374): most sampled frame kevent64 (a wait): 97 %');
+    expect(w.calls).toEqual(['ps -Ao pid=,pcpu=,etime=,comm=', 'lsof -nP -iTCP:49374 -sTCP:LISTEN -t', expect.stringMatching(/^sample 4242 1 -file \/.*agent-teams-sample-.*\/report\.txt$/)]);
+    expect(w.calls.join('\n')).not.toMatch(/\/tmp\/opencode/);
     expect(w.calls.join('\n')).not.toMatch(/\bkill\b|-STOP|-TERM/);
   });
 
@@ -88,6 +107,26 @@ describe('the job writes it next to the failures it cannot explain, and only the
     await run(w.exec, { answers: async () => ++tries > 2, alwaysOn: () => [{ team: 't', agentId: 'a', folder: '/x' }] });
     expect(logged).toContain('evidence: for http://127.0.0.1:49374');
     expect(logged.findIndex(l => l.startsWith('evidence:'))).toBeLessThan(logged.findIndex(l => l.includes('slow to answer but up')));
+  });
+
+  test('a server that answers again while the evidence is collected is not restarted', async () => {
+    const w = fakeExec((file, args) => (file === 'paseo' ? ok(paseoUp) : file === 'opencode' ? ok('http://127.0.0.1:49374\n') : undefined));
+    let answered = 0;
+    let evidenceDone = false;
+    await run(w.exec, {
+      alwaysOn: () => [{ team: 't', agentId: 'a', folder: '/x' }],
+      answers: async () => { answered++; return evidenceDone; },
+      evidence: async () => { evidenceDone = true; return ['evidence: slow']; },
+    });
+    expect(w.calls.filter(c => c.includes('service restart'))).toEqual([]);
+    expect(logged.some(l => l.includes('answered again while the evidence was collected; left alone, not restarted'))).toBe(true);
+    expect(answered).toBeGreaterThan(3);
+  });
+
+  test('a server that still does not answer after the evidence is restarted, as before', async () => {
+    const w = fakeExec((file, args) => (file === 'paseo' ? ok(paseoUp) : file === 'opencode' ? ok('http://127.0.0.1:49374\n') : undefined));
+    await run(w.exec, { alwaysOn: () => [{ team: 't', agentId: 'a', folder: '/x' }], answers: async () => false });
+    expect(w.calls.filter(c => c.includes('service restart'))).toHaveLength(1);
   });
 
   test('a healthy run writes none, and a collector that throws does not fail the job', async () => {

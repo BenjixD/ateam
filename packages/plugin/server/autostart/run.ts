@@ -78,12 +78,15 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
   const paseo = deps.paseo ?? 'paseo';
   const opencode = deps.opencode ?? 'opencode';
   log('run start');
-  const evidence = async (url?: string): Promise<void> => {
+  /** Whether anything was collected: it takes seconds, so what it was collected for is looked at again before anything is acted on. */
+  const evidence = async (url?: string): Promise<boolean> => {
+    if (!deps.evidence) return false;
     try {
-      for (const line of (await deps.evidence?.({ url })) ?? []) log(line);
+      for (const line of await deps.evidence({ url })) log(line);
     } catch {
       // the evidence is a help; it must never fail the job
     }
+    return true;
   };
 
   /* ---- the Paseo daemon ---- */
@@ -161,8 +164,9 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
       if (answering) {
         await evidence(first.url);
         log(`opencode server: at ${first.url}, slow to answer but up; left alone`);
+      } else if ((await evidence(first.url)) && (await deps.answers(first.url, 3000))) {
+        log(`opencode server: at ${first.url} answered again while the evidence was collected; left alone, not restarted`);
       } else {
-        await evidence(first.url);
         log(`opencode server: listed at ${first.url} but not answering (3 tries), and ${alwaysOn.filter(t => !t.paused).length} always-on team(s) need it: restarting it (opencode service restart)`);
         opencodeState = (await restartOpencode()) ? 'started' : 'failed';
         log(opencodeState === 'started' ? 'opencode server: restarted' : 'opencode server: still not up');
