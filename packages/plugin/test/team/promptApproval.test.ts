@@ -142,7 +142,16 @@ describe('operations need no approval', () => {
     expect(AMEND_RULES).toContain('tell the user in one line who changed and on which model');
     expect(AMEND_RULES).toContain('Never propose it again, never ask for a second yes');
     expect(AMEND_RULES).toContain('remove the ones with no agent, and say in the same line which of them still had open work');
+    expect(AMEND_RULES).toContain('a member that is running: when the user\'s own message asks to remove or replace it, even with open work, do it');
+    expect(AMEND_RULES).toContain('call `retire_member` with `cancelOpenTasks`');
+    expect(AMEND_RULES).toContain('say in the same line which of them had open work and what became of it');
+    expect(AMEND_RULES).toContain('keeps, excepts or says not to remove still stays');
     expect(AMEND_RULES).toContain('Only a change nobody asked for (your own idea, or a member\'s request) is put to the user first');
+  });
+  test('T-870: the orchestrator agent file and the team-status skill carry the same running-member rule', () => {
+    const rule = 'The same goes for a member that is running: when the user\'s own message asks to remove or replace it, even with open work, do it.';
+    for (const file of ['agents/orchestrator.md', 'skills/team-status/SKILL.md']) expect(readFileSync(join(__dirname, '..', '..', file), 'utf8'), file).toContain(rule);
+    expect(AMEND_RULES).toContain(rule);
   });
   test('members are not told about it', () => {
     expect(buildTeamPrompt(input('coder-1'))).not.toContain('Operations are yours');

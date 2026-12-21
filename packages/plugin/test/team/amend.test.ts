@@ -278,6 +278,33 @@ describe('explicitAmendment', () => {
     expect(yes('Shall I remove coder-2? Keep coder-1.', 'coder-2')).toBe(true);
   });
 
+  test('T-870: the user\'s own message covers removing or replacing a member that is running (open work or not), and every exclusion still protects', () => {
+    const known = new Map<string, string | undefined>([['coder-2', 'developer'], ['coder-3', 'developer'], ['reviewer-1', 'reviewer']]);
+    const running = { idle: new Set<string>(), ran: new Set(known.keys()) };
+    const ok = (text: string, change: Change) => explicitAmendment(text, [change], known, running).ok;
+    const rm = (id: string): Change => ({ op: 'remove', id });
+    const rp = (id: string, model?: string): Change => ({ op: 'replace', id, ...(model ? { model } : {}) });
+    expect(ok('Remove coder-2', rm('coder-2'))).toBe(true);
+    expect(ok('Get rid of the coders', rm('coder-3'))).toBe(true);
+    expect(ok('Replace coder-2 with a new agent', rp('coder-2'))).toBe(true);
+    expect(ok('Replace the reviewers', rp('reviewer-1'))).toBe(true);
+    expect(ok('Swap coder-2 to anthropic/claude-sonnet-5-5', rp('coder-2', 'anthropic/claude-sonnet-5-5'))).toBe(true);
+    expect(ok('Replace coder-2 with a new agent', rp('coder-2', 'anthropic/claude-sonnet-5-5'))).toBe(false);
+    // what is not asked, or is kept, stays
+    expect(ok('Remove coder-2', rm('coder-3'))).toBe(false);
+    expect(ok('Remove all the coders except coder-3', rm('coder-3'))).toBe(false);
+    expect(ok('Remove all the coders except coder-3', rm('coder-2'))).toBe(true);
+    expect(ok('Remove coder-2. Keep coder-3.', rm('coder-3'))).toBe(false);
+    expect(ok('Replace all coders but coder-3', rp('coder-3'))).toBe(false);
+    expect(ok('Replace the coders. Leave coder-3 alone.', rp('coder-3'))).toBe(false);
+    expect(ok('Replace the coders. Leave coder-3 alone.', rp('coder-2'))).toBe(true);
+    // and a yes to a proposal of it, with the proposal's exclusions
+    expect(offerCovers([rm('coder-2')], ['Shall I remove coder-2?'], 'yes', known, running)).toBe(true);
+    expect(offerCovers([rp('coder-2')], ['Shall I replace coder-2 with a new agent?'], 'yes', known, running)).toBe(true);
+    expect(offerCovers([rm('coder-3')], ['Shall I remove coder-2 and coder-3? Keep coder-3.'], 'yes', known, running)).toBe(false);
+    expect(offerCovers([rp('coder-3')], ['Shall I replace coder-2 and coder-3? Do not replace coder-3.'], 'yes', known, running)).toBe(false);
+  });
+
   test('is not explicit: a question, a negation, a model the message does not name, a member it does not mention, no verb', () => {
     const add: Change = { op: 'add', id: 'reviewer-gpt', role: 'r', model: 'openai/gpt-5.6' };
     expect(ask('Should I add a reviewer on gpt 5.6?', add).ok).toBe(false);
