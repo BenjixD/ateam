@@ -246,7 +246,7 @@ export class Approvals {
 
   /**
    * The user's answer to a batch question. A deny needs nothing and refuses everything that waits. An allow needs the ref of a recorded
-   * batch question and the user's own reply to it: a plain yes or an approve-all, as the very next reply, used once. It allows exactly the
+   * batch question and the user's own reply to it: any clear yes (`replyKind`: "yes", "approve all", "yes approve coder-1"), the first decisive reply after it while the requests wait, used once. It allows exactly the
    * requests the question listed. Each request is delivered on its own: one that fails (the member's host is unreachable) stays listed
    * as undelivered, the others go through, and calling again with the same ref delivers the rest under the same yes (it never needs
    * a second one and never adds a request the question did not list). A request answered elsewhere is dropped.

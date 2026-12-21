@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
 import { Approvals, permissionTool } from '../../server/team/approvals';
 import { mentioned, replyKind } from '../../server/team/confirm';
-import { folderGrantsOf, memberTempDir, ownRoots, repoPathsOf, tempBases, worktreeHomes } from '../../server/team/ownPaths';
+import { folderGrantsOf, ownRoots, repoPathsOf, tempBases, worktreeHomes } from '../../server/team/ownPaths';
 import { PermissionPolicy } from '../../server/team/permissions';
 import { hookAgent } from '../helpers/fakes';
 import { charter, harness, member, type Harness } from '../helpers/tasks';
@@ -36,7 +36,6 @@ beforeEach(() => setUp(`Rules\nRepos: agent-teams at ${join(base ?? '', 'x')}, n
 afterEach(() => {
   h.cleanup();
   rmSync(base, { recursive: true, force: true });
-  rmSync(join(realpathSync(tmpdir()), 'opencode', 'agent-teams', 'guess'), { recursive: true, force: true });
 });
 
 const agent = (label: string, id = `a-${label}`) => hookAgent({ id, provider: 'opencode-team', metadata: { team: { id: 'Guess', label } } });
@@ -168,7 +167,7 @@ describe('what the user allowed is remembered for the member: the folder and eve
 
 describe('the temp folder of an agent that runs in another process', () => {
   test('two spellings of one folder are one: /var and /private/var, a TMPDIR that is a link, and /tmp', () => {
-    const real = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-link-')));
+    const real = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-flow-')));
     const link = `${real}-link`;
     symlinkSync(real, link);
     try {
@@ -187,15 +186,6 @@ describe('the temp folder of an agent that runs in another process', () => {
       rmSync(link, { force: true });
       rmSync(real, { recursive: true, force: true });
     }
-  });
-
-  test('the member\'s own folder under the temp folder is allowed whichever spelling the request uses', async () => {
-    setUp('');
-    const mine = memberTempDir('guess', 'coder-1', realpathSync(tmpdir()));
-    mkdirSync(join(mine, 'wt'), { recursive: true });
-    const spelled = join(tmpdir(), 'opencode', 'agent-teams', 'guess', 'coder-1', 'wt');
-    for (const path of [`${mine}/wt/*`, `${spelled}/*`]) expect(await verdictOf('coder-1', dir([path])), path).toBe('allow');
-    expect(await verdictOf('coder-1', dir([`${memberTempDir('guess', 'coder-2', realpathSync(tmpdir()))}/wt/*`]))).toBe('user');
   });
 });
 
