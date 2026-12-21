@@ -364,9 +364,46 @@ describe('team_permission', () => {
     expect((await run({ member: 'comm', answer: 'allow', ref: next.ref })).isError).toBe(true);
   });
 
+  test('T-914: the user talks first and the orchestrator answers without asking anything: a plain yes after that exchange still allows; a reply before a new question of the orchestrator\'s does too, one after it does not', async () => {
+    waiting('comm', pending());
+    const asked = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, put(asked), said('what is this for?', 'm-1'), { type: 'assistant_message', text: 'It lets comm read the channel.' }, said('ok yes', 'm-2'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBeUndefined();
+    waiting('comm', pending('req_2'));
+    const next = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, put(next), said('yes', 'm-3'), { type: 'assistant_message', text: 'Anything else?' }, said('no', 'm-4'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: next.ref })).isError).toBeUndefined();
+  });
+
+  test('T-914: a no that comes first stays a no, however many yeses follow; a remark first and a yes later is a yes', async () => {
+    waiting('comm', pending());
+    const asked = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, put(asked), said('no', 'm-1'), { type: 'assistant_message', text: 'Understood, I will not allow it.' }, said('yes', 'm-2'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBe(true);
+    expect(h.paseo.permissionResponses).toEqual([]);
+  });
+
+  test.each(['yes approve all of them', 'approve all', 'Yes, approve comm', 'yes approve comm please', 'approve everything', 'y', 'ok go ahead with it'])('T-914: a wordy yes allows: %s', async reply => {
+    waiting('comm', pending());
+    const asked = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, put(asked), said(reply, 'm-wordy'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError, reply).toBeUndefined();
+  });
+
+  test('T-914: a yes that names another member is no yes for this question', async () => {
+    waiting('comm', pending());
+    const asked = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, put(asked), said('yes approve coder', 'm-other'));
+    const result = await run({ member: 'comm', answer: 'allow', ref: asked.ref });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('names coder');
+    expect(h.paseo.permissionResponses).toEqual([]);
+    expect(h.team().permissionConfirmedBy).toBeUndefined();
+  });
+
   const refused = async (asked: { ref: string }) => { expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBe(true); expect(h.paseo.permissionResponses).toHaveLength(0); };
 
-  test.each(["I'm not ready to approve this request.", "no, don't approve it", 'approve what?', 'yes but only if it reads, not posts', 'Not yet, I want to look first. Then approve.', 'wait, yes... actually no', 'do not approve', 'not sure', 'Not sure yet, let me think about it', 'maybe later', 'hmm, ok maybe', 'I guess so', 'probably', 'yes, maybe', 'idk', 'I can\'t decide', 'ask me again tomorrow', 'let me think', 'sure, if you think so', 'ok but check with Sam first', 'yes, later', 'yes after lunch', 'yes tomorrow', 'yes, but only reads', 'yes for now', 'ok, in an hour', 'yes if it is safe', 'looks good', 'absolutely', 'yes yes'])('G10 C3: a refusal, hedge or undecided reply is no yes and spends nothing: %s', async reply => {
+  test.each(["I'm not ready to approve this request.", "no, don't approve it", 'approve what?', 'yes but only if it reads, not posts', 'Not yet, I want to look first. Then approve.', 'wait, yes... actually no', 'do not approve', 'not sure', 'Not sure yet, let me think about it', 'maybe later', 'hmm, ok maybe', 'I guess so', 'probably', 'yes, maybe', 'idk', 'I can\'t decide', 'ask me again tomorrow', 'let me think', 'sure, if you think so', 'ok but check with Sam first', 'yes, later', 'yes after lunch', 'yes tomorrow', 'yes, but only reads', 'yes for now', 'ok, in an hour', 'yes if it is safe', 'looks good', 'sounds good'])('G10 C3: a refusal, hedge or undecided reply is no yes and spends nothing: %s', async reply => {
     waiting('comm', pending());
     const asked = await askOf('comm');
     conversation({ type: 'user_message', text: 'start' }, put(asked), said(reply, 'm-no'));
@@ -593,7 +630,6 @@ describe('T-789: one question for every waiting request (member "all")', () => {
     ['a refusal', 'no, do not approve all'],
     ['words around the list', 'approve all of them except the rm'],
     ['a maybe', 'maybe approve all later'],
-    ['a different list', 'approve everything'],
   ])('%s is no yes: nothing is sent and the question is not spent', async (_name, text) => {
     setup();
     const asked = await askAll();
@@ -604,12 +640,12 @@ describe('T-789: one question for every waiting request (member "all")', () => {
     expect(h.team().readGrants).toBeUndefined();
   });
 
-  test('an approve-all answers only a batch question: a single request still takes the plain yes alone', async () => {
+  test('T-914: an approve-all to a single request allows it too: the user said yes to everything that was asked', async () => {
     waiting('comm', pending('req_1'));
     const single = await askOf('comm');
     conversation({ type: 'user_message', text: 'watch the channel', messageId: 'm-0' }, put(single), said('approve all', 'm-all'));
-    expect((await run({ member: 'comm', answer: 'allow', ref: single.ref })).isError).toBe(true);
-    expect(answered()).toEqual([]);
+    expect((await run({ member: 'comm', answer: 'allow', ref: single.ref })).isError).toBeUndefined();
+    expect(answered()).toEqual(['a-comm:req_1:allow']);
   });
 
   test('the user must have been asked: a yes with no question of that ref, another team member\'s ref, or the same yes twice allows nothing', async () => {

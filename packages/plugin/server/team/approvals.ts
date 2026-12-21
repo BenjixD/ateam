@@ -9,7 +9,8 @@ import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { randomBytes } from 'node:crypto';
 import { orchestratorMember, type PermissionAsk, type PermissionBatchItem, type Team } from '../model';
-import { confirmedByUser, isApproveAll, isClearYes } from './confirm';
+import { confirmedByUser, mentioned, replyKind } from './confirm';
+import { applyFolderGrants, grantedDirs, insideGrants } from './ownPaths';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { applyGrant, serviceName, serviceOf } from './grants';
 import { describeRequest } from './permissions';
@@ -63,6 +64,11 @@ function readServiceOf(team: Team, label: string, request: AgentPermissionReques
   const found = classify(request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
   return found.kind === 'external' && found.looksRead && !found.read ? { readService: found.service } : undefined;
 }
+
+/** The folders an allow of this request would let the member reach: only a directory request the plugin can resolve (`external_directory` with plain paths); otherwise undefined and the allow is for this one request. */
+const folderOf = (request: AgentPermissionRequest): string[] | undefined => (request.name === 'external_directory' ? grantedDirs(request) : undefined);
+
+const FOLDER_SCOPE = (label: string) => `this folder and everything under it, for ${label} for the rest of its session`;
 
 /** The question put to the user, in one fixed shape: it names the member, the service, the request and the scope, and holds the ref. */
 export function permissionQuestion(q: { member: string; requestId: string; service: string | undefined; scope: string; what: string; ref: string }): string {
@@ -194,7 +200,7 @@ export class Approvals {
     const service = serviceAsked(team, chosen);
     const ref = randomBytes(4).toString('hex');
     const what = chosen.readService ? `read-only ${serviceName(chosen.readService)} access (reading and searching, never posting; ${group.length === 1 ? 'one request' : `${group.length} requests`} wait now, first: ${describeRequest(chosen.request)})` : `${describeRequest(chosen.request)}${service ? ` (${serviceName(service)})` : ''}`;
-    const scope = chosen.readService ? `read-only ${serviceName(chosen.readService)} access for ${chosen.label}, saved for it; posting always asks` : 'this one request only';
+    const scope = chosen.readService ? `read-only ${serviceName(chosen.readService)} access for ${chosen.label}, saved for it; posting always asks` : folderOf(chosen.request) ? FOLDER_SCOPE(chosen.label) : 'this one request only';
     const question = permissionQuestion({ member: chosen.label, requestId: chosen.request.id, service: service ? serviceName(service) : undefined, scope, what, ref });
     const ask: PermissionAsk = { ref, label: chosen.label, agentId: chosen.agentId, requestId: chosen.request.id, ...(service ? { service } : {}), ...(chosen.readService ? { read: true } : {}), question, askedAt: new Date().toISOString() };
     this.deps.store.update(team.id, current => {
@@ -225,7 +231,7 @@ export class Approvals {
       items.push({ label: p.label, agentId: p.agentId, requestIds: [p.request.id], ...(service ? { service } : {}), ...(p.readService ? { read: true } : {}) });
       entries.push({
         member: p.label, requestIds: [p.request.id], service: service ? serviceName(service) : undefined,
-        scope: p.readService ? `read-only ${serviceName(p.readService)} access for ${p.label}, saved for it; posting always asks` : 'this one request only',
+        scope: p.readService ? `read-only ${serviceName(p.readService)} access for ${p.label}, saved for it; posting always asks` : folderOf(p.request) ? FOLDER_SCOPE(p.label) : 'this one request only',
         what: p.readService ? `read-only ${serviceName(p.readService)} access (reading and searching, never posting; first: ${describeRequest(p.request)})` : describeRequest(p.request),
       });
     }
@@ -302,10 +308,20 @@ export class Approvals {
         const confirmation = await confirmedByUser(paseo, orchestratorAgentId, [ask.ref], boundary, undefined, team.permissionConfirmedBy, {
           tool: PERMISSION_TOOL,
           question: ask.question,
-          yes: text => isClearYes(text) || isApproveAll(text),
-          ask: `Put the question from ${PERMISSION_TOOL} (member "${ALL_MEMBERS}", no answer) to the user word for word, the ref included, as a message of its own with nothing added before or after it; then end your turn. The reply counts only as the user's very next reply to that question, and only when it is a plain yes or an approve-all.`,
+          yes: text => replyKind(text) === 'yes',
+          reads: replyKind,
+          ask: `Put the question from ${PERMISSION_TOOL} (member "${ALL_MEMBERS}", no answer) to the user word for word, the ref included, as a message of its own with nothing added before or after it; then end your turn. Any later reply of the user's that is a yes counts ("yes", "approve all", "yes approve coder-1"), while the requests still wait.`,
         });
         if (!confirmation.ok) throw new Error(`${confirmation.reason} Nothing was sent.`);
+        // A yes that names members answers for those of the question only (and is no yes for a member the question did not list).
+        const named = mentioned(confirmation.reply, team.members.map(m => m.label));
+        if (named.length) {
+          const listed = named.filter(label => targets.some(t => t.label === label));
+          if (listed.length === 0) throw new Error(`The user's yes names ${named.join(', ')}, who ${named.length === 1 ? 'is' : 'are'} not in that question (it lists ${[...new Set(targets.map(t => t.label))].join(', ')}). Nothing was sent. Ask again.`);
+          targets = targets.filter(t => listed.includes(t.label));
+          for (let i = grants.length - 1; i >= 0; i--) if (!listed.includes(grants[i]!.label)) grants.splice(i, 1);
+        }
+        const folders = targets.flatMap(t => { const p = waiting.find(w => w.label === t.label && w.request.id === t.requestId); const dirs = p && folderOf(p.request); return dirs ? [{ label: t.label, agentId: t.agentId, dirs }] : []; });
         // The yes is used up here, once, and what it allows is recorded with it: every listed request, delivered below one by one.
         let spent = false;
         const askRef = ask.ref;
@@ -316,6 +332,7 @@ export class Approvals {
           recorded.undelivered = targets.map(t => ({ ...t }));
           current.permissionConfirmedBy = confirmation.anchor;
           for (const grant of grants) applyGrant(current, grant, grant.service, confirmation.anchor);
+          for (const folder of folders) applyFolderGrants(current, folder, folder.dirs, confirmation.anchor);
         });
         if (spent) throw new Error('That question or that yes was already used. Ask the user again. Nothing was sent.');
       }
@@ -428,6 +445,7 @@ export class Approvals {
     if (input.member === ALL_MEMBERS && !team.members.some(m => m.label === ALL_MEMBERS)) return this.answerAll(paseo, team, orchestratorAgentId, input);
     let chosen: PendingRequest;
     let group: PendingRequest[];
+    let dirs: string[] | undefined;
     if (input.answer === 'allow') {
       if (!input.ref) throw new Error(`An allow needs the question the user answered: call ${PERMISSION_TOOL} with member "${input.member}" and no answer first, put its question to the user word for word, as a message of its own, and give its ref with their yes. Nothing was sent.`);
       const ask = (team.permissionAsks ?? []).find(a => a.ref === input.ref);
@@ -446,9 +464,16 @@ export class Approvals {
       const confirmation = await confirmedByUser(paseo, orchestratorAgentId, [ask.ref], boundary, undefined, team.permissionConfirmedBy, {
         tool: PERMISSION_TOOL,
         question: ask.question,
-        ask: `Put the question from ${PERMISSION_TOOL} (member "${input.member}", no answer) to the user word for word, the ref and request id included, as a message of its own with nothing added before or after it; then end your turn. The yes counts only as the user's very next reply to that question, and only when it is a plain yes.`,
+        yes: text => replyKind(text) === 'yes',
+        reads: replyKind,
+        ask: `Put the question from ${PERMISSION_TOOL} (member "${input.member}", no answer) to the user word for word, the ref and request id included, as a message of its own with nothing added before or after it; then end your turn. Any later reply of the user's that is a yes counts ("yes", "approve", "yes approve ${input.member}"), while the request still waits.`,
       });
       if (!confirmation.ok) throw new Error(`${confirmation.reason} Nothing was sent to ${input.member}.`);
+      const named = mentioned(confirmation.reply, team.members.map(m => m.label));
+      if (named.length && !named.includes(input.member)) throw new Error(`The user's yes names ${named.join(', ')}, not ${input.member}, the member this question is for. Nothing was sent to ${input.member}. Ask again.`);
+      dirs = ask.read ? undefined : folderOf(found.request);
+      const covered = dirs;
+      if (covered) group = [found, ...waiting.filter(p => p !== found && p.request.name === 'external_directory' && insideGrants(p.request, covered))];
       // The question and the yes are used up here, in one update that checks both are still unused (two calls on one yes allow once); a read grant, for the service the question named, is recorded in the same update.
       let spent = false;
       this.deps.store.update(team.id, current => {
@@ -457,6 +482,7 @@ export class Approvals {
         recorded.spentBy = confirmation.anchor;
         current.permissionConfirmedBy = confirmation.anchor;
         if (ask.read) applyGrant(current, chosen, ask.service!, confirmation.anchor);
+        if (dirs) applyFolderGrants(current, chosen, dirs, confirmation.anchor);
       });
       if (spent) throw new Error(`That question or that yes was already used. Ask the user again. Nothing was sent to ${input.member}.`);
     } else {
@@ -471,7 +497,7 @@ export class Approvals {
     this.deps.released?.(team.id, input.member);
     const signedIn = input.answer === 'allow' && chosen.readService ? await this.deps.serviceStatus?.(chosen.readService, team.directory).catch(() => undefined) : undefined;
     this.deps.log?.(`${input.member}: ${what} ${input.answer === 'allow' ? 'allowed' : 'denied'} through the orchestrator, on the user's word`);
-    return { answered: group.map(p => `${p.request.id}: ${describeRequest(p.request)}`), member: input.member, answer: input.answer, ...(input.answer === 'allow' && chosen.readService ? { granted: `read-only ${serviceName(chosen.readService)} access` } : {}), ...(signedIn && !signedIn.connected ? { signIn: `${serviceName(chosen.readService!)} is not signed in: call ${MCP_AUTH_TOOL} (service "${chosen.readService}"), give the user the link, and wait until it is connected.` } : {}) };
+    return { answered: group.map(p => `${p.request.id}: ${describeRequest(p.request)}`), member: input.member, answer: input.answer, ...(input.answer === 'allow' && chosen.readService ? { granted: `read-only ${serviceName(chosen.readService)} access` } : {}), ...(input.answer === 'allow' && dirs ? { granted: `${dirs.join(', ')} and everything under it, for ${input.member}` } : {}), ...(signedIn && !signedIn.connected ? { signIn: `${serviceName(chosen.readService!)} is not signed in: call ${MCP_AUTH_TOOL} (service "${chosen.readService}"), give the user the link, and wait until it is connected.` } : {}) };
   }
 }
 

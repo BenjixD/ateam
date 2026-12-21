@@ -40,6 +40,38 @@ export const isApproveAll = (text: string): boolean => APPROVE_ALL.has(text.toLo
 
 export const isClearYes = (text: string): boolean => BARE_YES.has(text.toLowerCase().trim().replace(/[\s.,!;:]+$/, '').replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' '));
 
+/**
+ * How a reply to a structured permission question reads (T-914). A yes is a reply that leads with an affirmative ("yes", "yes approve all of them",
+ * "approve all", "yes approve coder 1", "ok go ahead"), is short, is not a question, and carries no qualifier (but, only, except, not, unless, later, wait ...):
+ * "yes but only reads" is no yes. A no is a reply that leads with a refusal ("no", "don't", "deny", "cancel"). Anything else (a question, a remark,
+ * hesitation) is neither: it is not a yes and does not end the asking. Who the yes names is the caller's to check (`mentioned`).
+ */
+const LEADING_YES = /^(?:yes|y|yep|yeah|yup|ok|okay|sure|approved?|approves|allow(?:ed)?|proceed|lgtm|go ahead|do it|go for it|i approve|i allow|all (?:permissions |requests |permission requests )?(?:are )?(?:approved|allowed)|absolutely|definitely|certainly|of course|please do)\b/;
+const LEADING_NO = /^(?:no|nope|nah|deny|denied|reject|rejected|cancel|never|don'?t|do not|stop|refuse)\b/;
+const QUALIFIER = /\b(?:but|only|except|unless|instead|however|without|not|never|later|wait|hold|before|after|until|when|if|once|then|maybe|perhaps|probably|possibly|tomorrow|tonight|today|soon|eventually|might|unsure|think|guess|suppose|for now|in an? (?:hour|minute|day|while))\b|n't|\?/;
+const REPLY_MAX = 160;
+const squash = (text: string) => text.toLowerCase().trim().replace(/[\s]+/g, ' ');
+
+export const replyKind = (text: string): 'yes' | 'no' | 'other' => {
+  const t = squash(text);
+  if (t === '' || t.length > REPLY_MAX) return 'other';
+  if (LEADING_NO.test(t)) return 'no';
+  return LEADING_YES.test(t) && !QUALIFIER.test(t) ? 'yes' : 'other';
+};
+
+/** The labels a reply names, longest label first so that `coder-12` is not read as `coder-1`; a label may be written with a space or without its dash ("coder 1"). */
+export function mentioned(text: string, labels: readonly string[]): string[] {
+  let rest = ` ${text.toLowerCase()} `;
+  const found: string[] = [];
+  for (const label of [...labels].sort((a, b) => b.length - a.length)) {
+    const parts = label.toLowerCase().split(/[-_ ]+/).filter(Boolean).map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (parts.length === 0) continue;
+    const pattern = new RegExp(`(?<![a-z0-9])${parts.join('[-_ ]?')}(?![a-z0-9])`, 'g');
+    if (pattern.test(rest)) { found.push(label); rest = rest.replace(pattern, ' '); }
+  }
+  return found;
+}
+
 interface Entry {
   item: { type: string; text?: string; messageId?: string; clientMessageId?: string };
   seqStart?: number;
@@ -113,6 +145,11 @@ export interface ConfirmWording {
   /** Replaces the closed list of plain yeses that answers a structured `question` (a batch question also takes an approve-all). */
   yes?: (text: string) => boolean;
   /**
+   * Answers a structured `question` by how the user's replies read (`replyKind`), any reply after the question (the orchestrator may have talked in
+   * between) while the requests still wait: the first reply that is a yes allows, the first that is a no refuses, anything else is skipped.
+   */
+  reads?: (text: string) => 'yes' | 'no' | 'other';
+  /**
    * Replaces the default "an earlier message of the orchestrator's names one of `names`" with a check of the whole proposal against
    * the user's reply: the message the orchestrator wrote last before the reply, and the reply itself (what the user typed).
    */
@@ -157,6 +194,16 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     reply = -1;
     if (at >= 0) {
       for (let index = at + 1; index < entries.length; index++) {
+        if (wording.reads) {
+          // Any later reply while the requests wait: the first that reads as a yes or a no answers; a remark or a question in between does not.
+          // The orchestrator asking something else in between (a message with a question mark) is a new question: a yes after it answers that one.
+          if (spoken(entries[index]!, 'assistant_message')?.includes('?')) break;
+          const text = spoken(entries[index]!, 'user_message');
+          if (text === undefined) continue;
+          if (wording.reads(text) === 'other') { if (reply < 0) reply = index; continue; }
+          reply = index;
+          break;
+        }
         // Another message of the orchestrator's between the question and the reply: the reply answers that one, not the question.
         if (spoken(entries[index]!, 'assistant_message') !== undefined) break;
         const text = spoken(entries[index]!, 'user_message');

@@ -11,7 +11,7 @@ import type { NoticeBox } from '../tasks/NoticeBox';
 import { serviceName, readGrantsOf } from './grants';
 import { Identity, type Principal } from './identity';
 import { readTeamMeta, teamMetaValue } from './meta';
-import { insideOwnRoots, ownedOnly, ownRoots, peerRoots } from './ownPaths';
+import { folderGrantsOf, insideGrants, insideOwnRoots, ownedOnly, ownRoots, namedPaths, peerRoots, repoPathsOf, worktreeHomes, type HomeNames } from './ownPaths';
 import { commandText, decide, rulesOf, type PolicyProvider, type PolicyClass, type Verdict } from './policy';
 import { MCP_AUTH_TOOL, PERMISSION_TOOL } from './prompt';
 import { baseProvider } from './providers';
@@ -133,7 +133,8 @@ export class PermissionPolicy {
     const rules = rulesOf(team?.charter);
     const decided = decide(request, { provider: provider as PolicyProvider, policyClass, ...(policyClass === 'communicator' ? { readGrants: readGrantsOf(team, label) } : {}) }, rules);
     const verdict = this.ownDirectory(decided, request, provider, principal, policyClass, rules.approval);
-    this.deps.log?.(`${label} (${policyClass}, ${provider}): ${request.name} -> ${verdict.action} (${verdict.class.kind}: ${verdict.reason})`);
+    const where = verdict.class.kind === 'action' && verdict.class.what === 'external-directory' ? ` [${(namedPaths(request).slice(0, 4).join(', ') || 'no path')}]` : '';
+    this.deps.log?.(`${label} (${policyClass}, ${provider}): ${request.name}${where} -> ${verdict.action} (${verdict.class.kind}: ${verdict.reason})`);
 
     const ref = paseo.agents.ref(agent.id);
     if (verdict.action === 'allow') {
@@ -172,24 +173,29 @@ export class PermissionPolicy {
   }
 
   /**
-   * The directory boundary of an `external_directory` request (T-875, T-878). In an `everywhere` or `orchestrator-only` team the member's request
-   * is allowed only when every path it names is inside what the team recorded for that member: its own worktree (its roster entry), the team
-   * folder, the repo the charter assigns it, its own folder under the OpenCode temp dir (`memberTempDir`), and not inside another member's or team's
-   * directory (`peerRoots`). A request outside, one that names no path, and one from an agent the roster does not back go to the user, also where the
-   * policy would have allowed every member request (`orchestrator-only`). `approve-all` is the user's own yes and is left alone. A member on another
-   * host always asks: its paths are on a filesystem the plugin cannot resolve, so a link out of its directory cannot be ruled out. Only opencode raises this request; every other request and verdict stays.
+   * The directory boundary of an `external_directory` request (T-875, T-914). Where the team says `orchestrator-only`, the member's request is the
+   * orchestrator's to answer, and the plugin answers it on the orchestrator's behalf: it is allowed and logged (with the paths), never put to the
+   * user. `approve-all` is the user's own yes and allows too. In an `everywhere` team the user decides, except for what is the member's own: a folder the
+   * user already let that member reach (it covers the folder and everything under it), and every path inside what the team recorded for it: its own
+   * worktree, the team folder, the repositories the charter names for it with the worktree folder beside them, its own folder under the OpenCode temp
+   * dir; but not another member's folder (`peerRoots`, and a folder of a worktree home named for another member). A request outside, one that names no
+   * path, and one from an agent the roster does not back go to the user. A member on another host always asks there: its paths are on a filesystem
+   * the plugin cannot resolve. Only opencode raises this request; every other request and verdict stays.
    */
   private ownDirectory(verdict: Verdict, request: AgentPermissionRequest, provider: string, principal: Principal | undefined, policyClass: string, approval: ApprovalMode): Verdict {
     if (verdict.action === 'deny' || verdict.class.kind !== 'action' || verdict.class.what !== 'external-directory') return verdict;
     if (provider !== 'opencode' || policyClass === 'orchestrator' || approval === 'approve-all') return verdict;
+    if (approval === 'orchestrator-only') return { action: 'allow', class: verdict.class, reason: 'orchestrator-only: the plugin approves a member\'s folder request on the orchestrator\'s behalf' };
     const asks: Verdict = { action: 'user', class: verdict.class, reason: 'external_directory outside this member\'s own directories' };
     if (principal?.kind !== 'member') return asks;
     const { team, member } = principal;
     if (member.host) return asks;
+    if (insideGrants(request, folderGrantsOf(team, member.label))) return { action: 'allow', class: verdict.class, reason: 'external_directory inside a folder the user let this member reach' };
     const roots = ownRoots(team, member, this.deps.store.folder(team.id));
     const peers = peerRoots(this.deps.store.list(), team, member, id => this.deps.store.folder(id));
-    if (!insideOwnRoots(request, roots, peers, ownedOnly(team, member))) return asks;
-    return { action: 'allow', class: verdict.class, reason: 'external_directory inside this member\'s own worktree, the team folder, its repo or its own temp dir' };
+    const names: HomeNames = { homes: worktreeHomes(repoPathsOf(team, member)), labels: [...new Set([...team.members.map(m => m.label), ...(team.charter?.members ?? []).map(c => c.label)])], me: member.label };
+    if (!insideOwnRoots(request, roots, peers, ownedOnly(team, member), names)) return asks;
+    return { action: 'allow', class: verdict.class, reason: 'external_directory inside this member\'s own worktree, the team folder, its repo, the worktree folder beside it or its own temp dir' };
   }
 
   /**
