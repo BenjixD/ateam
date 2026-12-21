@@ -16,7 +16,7 @@ import type { SessionReader } from './session';
 import { adoptLabels, adoptMetadata, LABEL_NONCE, LABEL_TEAM, type AdoptedTeam, type AdoptRequest, readRequest, teamOf, writeRequest } from './state';
 import { verifyOrchestrator, type Check } from './verify';
 
-export interface AdoptInput {
+interface AdoptInput {
   sessionId: string;
   template?: string;
   task?: string;

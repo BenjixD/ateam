@@ -10,7 +10,7 @@ import { acquireLock, type Lock } from './lock';
 import type { AdoptPaseo } from './paseo';
 import { readRequest } from './state';
 
-export const MOVE_TIMEOUT_MS = 10 * 60_000;
+const MOVE_TIMEOUT_MS = 10 * 60_000;
 
 export interface ProceedOptions {
   store: TeamStore;
@@ -28,7 +28,7 @@ export interface ProceedOptions {
   lock?: (folder: string) => Lock | undefined;
 }
 
-export type ProceedResult = 'adopted' | 'already-adopted' | 'busy' | 'no-request' | 'timeout' | 'not-idle' | 'failed';
+type ProceedResult = 'adopted' | 'already-adopted' | 'busy' | 'no-request' | 'timeout' | 'not-idle' | 'failed';
 
 /**
  * The session is in the team's folder and not in a turn: the folder flips when the adopting turn ends, but `idle` is checked too,

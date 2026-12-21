@@ -35,7 +35,7 @@ export interface InstallOptions {
   dryRun?: boolean;
 }
 
-export interface Outcome {
+interface Outcome {
   ok: boolean;
   lines: string[];
 }
@@ -90,7 +90,7 @@ export async function uninstallAutostart(e: InstallEnv, options: { dryRun?: bool
   return { ok: true, lines: [`${lines.join(' and ')}. Paseo and opencode, if running, were left as they are.`] };
 }
 
-export interface Status {
+interface Status {
   platform: string;
   installed: boolean;
   plist: string;

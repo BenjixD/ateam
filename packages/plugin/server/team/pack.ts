@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveRoleKind, type RoleKind } from '../model';
 import { PACK_RULES } from './packRules';
 
-export type PackKind = keyof typeof PACK_RULES;
+type PackKind = keyof typeof PACK_RULES;
 
 /** The most bytes of the block that goes into a prompt. */
 export const PACK_BLOCK_MAX_BYTES = 1500;

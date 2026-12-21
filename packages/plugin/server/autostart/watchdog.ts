@@ -21,7 +21,7 @@ export interface AlwaysOnTeam {
 /** What the plugin writes in the team's folder every time the orchestrator's session opens: the tools it handed to Paseo then. */
 export const TOOLS_FILE = 'orchestrator-tools.json';
 /** A tool every orchestrator is given, so a record without it is not the team's tools. */
-export const TEAM_TOOL = 'task_send';
+const TEAM_TOOL = 'task_send';
 
 export interface ToolsRecord {
   agentId: string;
@@ -61,10 +61,10 @@ export function alwaysOnTeams(env: NodeJS.ProcessEnv = process.env): AlwaysOnTea
   return out;
 }
 
-export type AgentState = 'idle' | 'running' | 'closed' | 'error' | 'archived' | 'missing' | 'unknown';
+type AgentState = 'idle' | 'running' | 'closed' | 'error' | 'archived' | 'missing' | 'unknown';
 
 /** What Paseo says about the agent. Only a clear answer counts: a timeout or an unreadable one is `unknown`, and unknown repairs nothing. */
-export async function agentState(exec: Exec, paseo: string, agentId: string, timeoutMs: number): Promise<AgentState> {
+async function agentState(exec: Exec, paseo: string, agentId: string, timeoutMs: number): Promise<AgentState> {
   const result = await exec(paseo, ['agent', 'inspect', agentId, '--json'], { timeoutMs });
   if (result.timedOut || result.code === 127 || result.code === null) return 'unknown';
   if (result.code !== 0) return /not found|no agent|unknown agent/i.test(result.stderr + result.stdout) ? 'missing' : 'unknown';

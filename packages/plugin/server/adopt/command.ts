@@ -24,7 +24,7 @@ export interface CliResult {
   json?: unknown;
 }
 
-export interface CommandContext {
+interface CommandContext {
   env: NodeJS.ProcessEnv;
   cwd: string;
   url: string;
@@ -111,7 +111,7 @@ function sessionOf(session: string | undefined, env: NodeJS.ProcessEnv): string 
   return id?.trim() || undefined;
 }
 
-export interface AdoptArgs { template?: string; task?: string; name?: string; dir?: string; allowDir?: boolean; session?: string }
+interface AdoptArgs { template?: string; task?: string; name?: string; dir?: string; allowDir?: boolean; session?: string }
 
 export async function runAdopt(args: AdoptArgs, ctx: CommandContext): Promise<CliResult> {
   const sessionId = sessionOf(args.session, ctx.env);

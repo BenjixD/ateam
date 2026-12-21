@@ -80,7 +80,7 @@ describe('the login job', () => {
     const outcome = await runAutostart(deps(exec));
     expect(outcome.opencode).toBe('unknown');
     expect(calls).not.toContain('opencode service start');
-    const missing = await runAutostart(deps(async (file, args) => (file === 'paseo' ? ok(RUNNING) : fail(127, 'ENOENT'))));
+    const missing = await runAutostart(deps(async (file) => (file === 'paseo' ? ok(RUNNING) : fail(127, 'ENOENT'))));
     expect(missing.opencode).toBe('unknown');
   });
 

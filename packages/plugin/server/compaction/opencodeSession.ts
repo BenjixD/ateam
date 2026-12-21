@@ -72,7 +72,7 @@ export class NotIdleError extends Error {
  */
 export type Compact = (sessionId: string, guard?: () => boolean | Promise<boolean>) => Promise<{ id: string }>;
 
-export interface CompactDeps {
+interface CompactDeps {
   env?: NodeJS.ProcessEnv;
   exec?: Exec;
   home?: string;

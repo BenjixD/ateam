@@ -13,13 +13,13 @@ import type { AllowedModels } from '../models';
 import { buildTeamPrompt } from './prompt';
 import type { TeamStore } from './store';
 import type { PolicyProvider } from './policy';
-import { baseProvider, ensureTeamProviders, exactProvider, isOpencode, toTeamProvider } from './providers';
+import { baseProvider, ensureTeamProviders, exactProvider, toTeamProvider } from './providers';
 import { approvalSetup, needsStrictSetup, teamToolPolicy } from './setup';
 import type { Retirer } from './retire';
 import { readToolsRecord, writeToolsRecord } from '../autostart/watchdog';
 import type { WindowManager } from './windows';
 
-export interface TeamPluginDeps {
+interface TeamPluginDeps {
   store: TeamStore;
   windows: WindowManager;
   /** The tools an orchestrator gets on top of the member tools (charter approval, launching members). */

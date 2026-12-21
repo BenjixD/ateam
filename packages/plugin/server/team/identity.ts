@@ -14,7 +14,7 @@ export type Principal =
   | { kind: 'orchestrator'; team: Team; label: typeof ORCHESTRATOR_LABEL }
   | { kind: 'member'; team: Team; label: string; member: RosterMember };
 
-export interface ResolveOptions {
+interface ResolveOptions {
   /** Also check that the agent runs the session recorded for the orchestrator (one request to Paseo, remembered once it passes): for tools that act. */
   verifySession?: boolean;
   /** The agent is followed on another host by the plugin itself: the server id of that host, which its roster entry must carry. Default: this daemon. */
@@ -24,7 +24,7 @@ export interface ResolveOptions {
 /** How long a passed session check stands: the agent can be restarted on another session, so it is read again after this. */
 const VERIFY_TTL_MS = 30_000;
 
-export type AgentRef = Pick<PluginHookAgent, 'id' | 'metadata'>;
+type AgentRef = Pick<PluginHookAgent, 'id' | 'metadata'>;
 
 export class Identity {
   private self?: Promise<string>;
@@ -95,7 +95,7 @@ export class Identity {
   }
 }
 
-export type Failure = { isError: true; text: string };
+type Failure = { isError: true; text: string };
 
 /** The team of the caller of an orchestrator-only tool, or why the caller may not use it. The session is checked as well: these tools act. */
 export async function orchestratorCaller(identity: Identity, tool: string, context: Pick<AgentToolContext, 'agent' | 'paseo'>): Promise<{ team: Team } | Failure> {

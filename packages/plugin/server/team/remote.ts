@@ -11,7 +11,7 @@ import { teamMetaValue } from './meta';
 import type { TeamStore } from './store';
 
 /** A host this daemon is connected to: found by registration id, server id or label. */
-export interface HostRef {
+interface HostRef {
   serverId: string;
   label: string;
 }
@@ -89,7 +89,7 @@ interface Followed {
   metadata: Record<string, JsonValue>;
 }
 
-export interface WatcherDeps {
+interface WatcherDeps {
   store: TeamStore;
   tasks: TaskService;
   hosts: RemoteHosts;

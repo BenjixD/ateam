@@ -9,7 +9,7 @@ import { agentName, orchestratorSummary } from './names';
 
 export type OrchestratorProvider = 'opencode' | 'claude' | 'codex';
 
-export interface StartTeamInput {
+interface StartTeamInput {
   /** The team's directory (its project folder); the workspace is made on it. */
   directory: string;
   /** The team name; also the team id (slugified) and the pane group. */
@@ -41,7 +41,7 @@ export interface StartTeamInput {
   thinking?: string;
 }
 
-export interface StartedTeam {
+interface StartedTeam {
   name: string;
   workspaceId: string;
   agentId: string;
