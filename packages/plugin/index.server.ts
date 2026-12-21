@@ -14,7 +14,7 @@ import { Retirer } from './server/team/retire';
 import { onTurnEnd } from './server/team/turnEnd';
 import { Health } from './server/team/health';
 import type { TaskOrigin } from './server/protocol';
-import { IdleCompactor, opencodeCompact, opencodeContext } from './server/compaction';
+import { IdleCompactor, opencodeAbort, opencodeCompact, opencodeContext } from './server/compaction';
 import { Metrics, opencodeCompactionUsage, opencodeTokens, ratesFromFile } from './server/metrics';
 import { TeamNotes, TeamState } from './server/team/teamState';
 import { teamStateTool } from './server/team/teamStateTool';
@@ -36,6 +36,7 @@ import { WindowManager } from './server/team/windows';
 import { Namer, nameForTask } from './server/team/names';
 import { setUpTemplates, templatesDir } from './server/teams/templates';
 
+const LATE_CHARGE_CHECKS_MS = [2 * 60_000, 10 * 60_000];
 const BUDGET_FIRST_CHECK_MS = 60_000;
 const BUDGET_CHECK_MS = 5 * 60_000;
 const GATE_FIRST_MS = 90_000;
@@ -71,7 +72,13 @@ export default function contribute(server: PluginServerContext) {
   const namer = new Namer({ log });
   const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, wake: { mode: async () => (await read()).wakeOrchestrator, notify: async ({ agentId, title, body, key }) => { await server.notifications.send({ title, body, key, open: { type: 'agent', agentId } }); } }, wakeState: new WakeState(id => store.folder(id)), cursors: new CursorStore(id => store.folder(id)), log, originOf: async (agentId): Promise<TaskOrigin | undefined> => metrics.originOf(agentId), onSent: event => { nameForTask(namer, event); health.taskSent(event.paseo, event.team.id); state.touch(event.paseo, event.team.id); }, onUnreachable: ({ paseo, team, from, to, taskId, reason }) => { void health.unreachable(paseo, team.id, to, { from, taskId, reason }); }, onCompleted: ({ team, label, message }) => { retirer.noteCompleted(team, label, message); state.touch(undefined, team.id); } });
   const metrics = new Metrics({ store, tasks, identity, tokens: opencodeTokens(), compactionUsage: opencodeCompactionUsage(), rates: ratesFromFile(), log });
-  const compactor = new IdleCompactor({ identity, openTasks: teamId => tasks.store.list(teamId), context: opencodeContext(), compact: opencodeCompact(), record: (paseo, agent, compaction) => metrics.compactionEnded(paseo, agent, compaction), team: teamId => store.get(teamId), apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), requested: (agent, id) => metrics.compactionRequested(agent.id, id), log });
+  // A compaction that did not end complete may go on using the model: its late charges are read again a little later and then once more, without a turn of that session.
+  const settleLater = (agent: { id: string; metadata?: unknown }, status: string | undefined) => {
+    const teamId = status === 'completed' ? undefined : identity.lookup(agent as never)?.team.id;
+    if (!teamId) return;
+    for (const ms of LATE_CHARGE_CHECKS_MS) setTimeout(() => void safely('late compaction charges', () => metrics.settleLate(teamId)), ms).unref();
+  };
+  const compactor = new IdleCompactor({ identity, openTasks: teamId => tasks.store.list(teamId), context: opencodeContext(), compact: opencodeCompact(), abort: opencodeAbort(), record: async (paseo, agent, compaction) => { await metrics.compactionEnded(paseo, agent, compaction); settleLater(agent, compaction.status); }, team: teamId => store.get(teamId), apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), requested: (agent, id) => metrics.compactionRequested(agent.id, id), log });
   state = new TeamState({ store, tasks, notes, metrics, notices, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
   const touched = (paseo: Parameters<TeamState['touch']>[0], agent: { id?: string; metadata?: unknown }) => { aooEnsure(); const meta = readTeamMeta(agent.metadata as never); if (meta) state.touch(paseo, store.idOf(meta.teamId)); if (agent.id) plugin.onTeamHook({ id: agent.id, metadata: agent.metadata }); };
   const permissions = new PermissionPolicy({ store, identity, notices, log });
@@ -156,7 +163,7 @@ export default function contribute(server: PluginServerContext) {
 
   // The always-on support is idle until something always-on exists (a definition installed with `agent-teams aoo install`, or a team marked
   // with `aoo enable`): then the daily budget guard and, once the PR gate is installed, the gate run on a timer; with none there is no timer.
-  const budget = new BudgetGuard({ teller, store, log });
+  const budget = new BudgetGuard({ teller, store, log, settle: teamId => metrics.settleLate(teamId) });
   const always = { store };
   const aoo = new AooRuntime({
     active: () => aooActive(always),
