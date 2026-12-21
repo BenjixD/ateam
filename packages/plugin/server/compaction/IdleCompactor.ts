@@ -43,7 +43,7 @@ export interface CompactorDeps {
   compact: Compact;
   /** Takes a compaction back (cancels it while queued, interrupts it once running) when the team stops being idle while it is watched. */
   abort: Abort;
-  record: (paseo: PaseoApi, agent: PluginHookAgent, compaction: { id: string; model?: string; activeMs?: number; status: 'completed' | 'failed' | 'timeout' }) => Promise<void>;
+  record: (paseo: PaseoApi, agent: PluginHookAgent, compaction: { id: string; model?: string; session?: string; activeMs?: number; status: 'completed' | 'failed' | 'timeout' }) => Promise<void>;
   /** The team as it is now (read fresh: it can change between the hook and the request): always-on, ended, paused, and who is on it. */
   team: (teamId: string) => Team | undefined;
   /** The API of the host an agent runs on (default: this daemon's). */
@@ -112,6 +112,8 @@ export class IdleCompactor {
     let id: string | undefined;
     let status: 'completed' | 'failed' | 'timeout' = 'failed';
     let model: string | undefined;
+    let requested: string | undefined;
+    const ran: { model?: string } = {};
     let started = 0;
     let stored = false;
     try {
@@ -134,14 +136,15 @@ export class IdleCompactor {
       // through its watch), then the records and the counted turn starts are read synchronously, and the request goes out right after.
       const idle = async () => (await this.busy(paseo, teamId, agent.id)) === undefined && this.quiet(teamId, seen, agent.id);
       id = (await this.deps.compact(session, idle)).id;
+      requested = session;
       this.deps.requested?.(agent, id);
       log(`compaction: ${found.label} ended a turn with ${before.promptTokens} tokens of context (limit ${at}): compacting session ${session}`);
       // The statuses of other hosts are a snapshot and a watcher event may be late, so no look before the request can reserve the team's idleness:
       // the compaction is watched as it runs, and a turn that begins on the team meanwhile (seen by the watcher, or in a fresh status) takes it back.
       const stop = async () => (await this.busy(paseo, teamId, agent.id)) ?? (this.quiet(teamId, seen, agent.id) ? undefined : 'a turn began on the team');
-      const done = await this.waitFor(session, id, stop);
+      const done = await this.waitFor(session, id, stop, ran);
       status = !done || 'timedOut' in done ? 'timeout' : 'stopped' in done ? 'failed' : done.status === 'failed' ? 'failed' : 'completed';
-      model = done && 'model' in done ? done.model : undefined;
+      model = (done && 'model' in done ? done.model : undefined) ?? ran.model;
       if (status !== 'completed') log(`compaction: ${found.label}: the compaction ${done && 'stopped' in done ? `was taken back (${done.stopped})` : status === 'failed' ? 'failed' : 'did not finish in time'} (its cost so far is recorded)`);
       return status === 'completed' ? 'compacted' : 'failed';
     } catch (error) {
@@ -153,7 +156,7 @@ export class IdleCompactor {
     } finally {
       this.inFlight.delete(agent.id);
       // Asked for, so the model was called (or may have been): recorded whatever became of the wait, so the budget sees what it cost.
-      if (id) await this.deps.record(paseo, agent, { id, status, activeMs: Math.max(0, (this.deps.now ?? Date.now)() - started), ...(model ? { model } : {}) }).catch(error => log(`compaction: ${found.label}: could not record it: ${(error as Error).message}`));
+      if (id) await this.deps.record(paseo, agent, { id, status, ...(requested ? { session: requested } : {}), activeMs: Math.max(0, (this.deps.now ?? Date.now)() - started), ...(model ? { model } : {}) }).catch(error => log(`compaction: ${found.label}: could not record it: ${(error as Error).message}`));
     }
   }
 
@@ -246,13 +249,15 @@ export class IdleCompactor {
   }
 
   /** Waits until the compaction `id` ends. `stop` says why the team is no longer idle; then the compaction is taken back (and the abort asked again at the next look if it failed). */
-  private async waitFor(session: string, id: string, stop: () => Promise<string | undefined>): Promise<{ status: string; model?: string } | { stopped: string } | { timedOut: true }> {
+  private async waitFor(session: string, id: string, stop: () => Promise<string | undefined>, ran: { model?: string }): Promise<{ status: string; model?: string } | { stopped: string } | { timedOut: true }> {
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
     const now = this.deps.now ?? Date.now;
     const deadline = now() + (this.deps.waitMs ?? 180_000);
     const log = this.deps.log ?? (() => {});
     for (;;) {
       const current = (await this.deps.context(session))?.compaction;
+      // The model it runs on is known as soon as it has started, so a compaction that never ends is still priced as itself.
+      if (current?.id === id && current.model) ran.model = current.model;
       if (current?.id === id && current.status !== 'running') return current;
       const why = await stop();
       if (why) {
