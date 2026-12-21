@@ -152,6 +152,13 @@ export default function contribute(server: PluginServerContext) {
     return retirer.endTeam(paseo, teamId, confirmAlwaysOn ? { confirmAlwaysOn } : {});
   });
 
+  // Requests members raised while this plugin was stopped (a reload) wait for the user: they are decided at the first hook that gives the plugin a client, once per load.
+  let sweptPending = false;
+  const sweepPending = (paseo: Parameters<PermissionPolicy['sweep']>[0]) => {
+    if (sweptPending) return;
+    sweptPending = true;
+    void safely('pending permissions', () => permissions.sweep(paseo, store.list()));
+  };
   server.addHook('agent.turn.before', async ({ agent }, { paseo }) => {
     // First, and waited for (the baseline of the agent's tokens is read once): tokens a fast turn makes are not taken for the baseline.
     plugin.onTeamHook(agent);
@@ -162,13 +169,16 @@ export default function contribute(server: PluginServerContext) {
     await safely('wakes', async () => tasks.resumeWakes(paseo));
     // Members on connected hosts are followed again after a restart of this daemon, once any hook gives the plugin a client.
     void safely('remote members', () => watcher.ensure(paseo));
+    sweepPending(paseo);
   });
   server.addHook('agent.turn.after', async ({ agent, outcome, turnId }, { paseo }) => {
+    sweepPending(paseo);
     await safely('wakes', async () => tasks.resumeWakes(paseo));
     await onTurnEnd({ tasks, metrics, retirer, health, compactor, safely }, paseo, agent, outcome.kind, turnId, outcome.kind === 'failed' ? outcome.error.message : undefined);
     touched(paseo, agent);
   });
   server.addHook('agent.permission.before', async ({ agent, request }, { paseo }) => {
+    sweepPending(paseo);
     await safely('agent.permission.before', () => permissions.onPermission(paseo, agent, request));
     touched(paseo, agent);
   });
