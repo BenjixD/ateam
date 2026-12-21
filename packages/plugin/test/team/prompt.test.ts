@@ -205,6 +205,27 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain('no independence');
   });
 
+  test('the ascertained directive: drafted with the spec, implied concepts listed, revised from answers and findings, never in the directive\'s place', () => {
+    expect(GOAL_RULES).toContain('The ascertained directive.');
+    expect(GOAL_RULES).toContain('which stays whole in the spec and in every task and is never edited, shortened or replaced');
+    expect(GOAL_RULES).toContain('Draft it with the spec in the same call, as `ascertain` {goal, text, implied, kind: climb}');
+    expect(GOAL_RULES).toContain('list the concepts the words hide');
+    expect(GOAL_RULES).toContain('an answer the user gave (kind answer, ref the closed question');
+    expect(GOAL_RULES).toContain("a research or a member's finding (kind research or finding");
+    expect(GOAL_RULES).toContain('a criterion (kind criterion, ref its id)');
+    expect(GOAL_RULES).toContain('their own words (kind user, with their quote; this is also how they undo a revision)');
+    expect(GOAL_RULES).toContain('changes the ascertained directive on its own and tells the user in one line with its source');
+    expect(GOAL_RULES).toContain('never stands in for the directive');
+  });
+
+  test('tasks carry both directives, the verbatim first; only the verbatim directive and quoted criteria block, an ascertained item once approved', () => {
+    expect(GOAL_RULES).toContain('every task of the goal (coder\'s and reviewer\'s alike) also carries it after the verbatim one, as "Directive (ascertained v<n>): <its text>"');
+    expect(GOAL_RULES).toContain('never in the verbatim directive\'s place');
+    expect(GOAL_RULES).toContain('an ascertained item blocks only once the user has approved it (a yes to it, or their own words)');
+    expect(GOAL_RULES).toContain('a reviewer reports a gap against any other ascertained item as a note');
+    expect(read('skills/team-start/SKILL.md')).toContain('Directive (ascertained v<n>)');
+  });
+
   test('grading: a Criteria table and coverage line, who may block, the round cap, the unverifiable outcome', () => {
     expect(GOAL_RULES).toContain('Criteria table');
     expect(GOAL_RULES).toContain('coverage line');

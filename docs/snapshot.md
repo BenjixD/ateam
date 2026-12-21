@@ -66,6 +66,16 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
         "review": "PRs",
         "alternatives": "(a) a dropdown; (b) a tab"
       },
+      "ascertained": {
+        "version": 3,
+        "text": "A list of goals in the sidebar, each opening to its whole spec",
+        "implied": ["the dialog is read-only"],
+        "revisions": [
+          { "version": 1, "at": "2026-12-17T08:00:00.000Z", "kind": "climb", "note": "first draft" },
+          { "version": 2, "at": "2026-12-17T09:00:00.000Z", "kind": "answer", "ref": "Q1", "note": "about ten goals, so a list" },
+          { "version": 3, "at": "2026-12-17T09:30:00.000Z", "kind": "user", "quote": "each one opens to its spec", "note": "the click opens the whole spec" }
+        ]
+      },
       "questions": [{ "id": "Q1", "key": "scale", "text": "How many goals?", "proposed": "about ten", "status": "answered", "answer": "about ten" }]
     },
     { "id": "G2", "text": "Clean up the panes", "title": "Clean up the panes", "status": "done", "doneAt": "2026-12-16T10:00:00.000Z", "criteria": [], "questions": [] }
@@ -170,6 +180,17 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 | `goals[].spec.horizon` | string, optional | `one-off` or `ongoing`, as written. |
 | `goals[].spec.review` | string, optional | How the work is reviewed. |
 | `goals[].spec.alternatives` | string, optional | The other ways that would also reach the outcome, as written. |
+| `goals[].ascertained` | object, optional | What the team has learned the user means, beside `spec.directive` (the user's words, which a revision never changes); absent until the goal has one. |
+| `goals[].ascertained.version` | number | Its version, one more on every revision. |
+| `goals[].ascertained.text` | string | The current ascertained directive. |
+| `goals[].ascertained.implied` | array of string, optional | The concepts the user's words imply; absent when none. |
+| `goals[].ascertained.revisions` | array | The versions kept (the last 20), oldest first. |
+| `goals[].ascertained.revisions[].version` | number | The version it made. |
+| `goals[].ascertained.revisions[].at` | string | When (ISO UTC). |
+| `goals[].ascertained.revisions[].kind` | string | The source: `climb` (the first draft), `answer`, `research`, `finding`, `criterion` or `user`. |
+| `goals[].ascertained.revisions[].ref` | string, optional | The question (`Q2`), criterion (`C3`), member, task or report it came from. |
+| `goals[].ascertained.revisions[].quote` | string, optional | `user`: their own words. |
+| `goals[].ascertained.revisions[].note` | string | What changed, in a few words. |
 | `goals[].questions` | array | The goal's whole question queue in order, whatever each one's status; empty when it has none. |
 | `goals[].questions[].id` | string | `Q<n>` within the goal. |
 | `goals[].questions[].key` | string | The question's key (`scale`, `other`, ...). |

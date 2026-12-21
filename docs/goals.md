@@ -15,6 +15,15 @@ How the team turns a user's directive into a goal it can check, and how it is gr
 
 The directive is binding: the user's own words, whole. The task for it carries exactly those words, verbatim however long; no size cap applies to what a member receives or to the spec section. Only the excerpt shown in the hand-over may be cut (to 300 characters, marked "excerpt"). Everything above the directive (why, outcome, signal) is a draft: shown, editable, never blocking. A claim of fact in the climb is marked "(assumed)" and becomes a criterion only if the user's words say it. Hedged words (maybe, might, perhaps, someday, could, what if, not sure, I guess) make a musing, not a requirement.
 
+## The ascertained directive
+
+The user's words may hide concepts they never said. Beside the verbatim directive (in the spec, never edited, in every task) a goal keeps an **ascertained directive**: what the team has learned the user means, and the concepts the words imply (at most 7). It is not part of the spec text (so it does not count toward the 4,000 characters): `project_update` stores it with `ascertain` ({goal, text, implied, kind, ref, quote, note}), and it is shown in `goals/G<n>.md` ("## Directive": verbatim beside ascertained, then each version) and in the goal's dialog in the sidebar.
+
+- The first draft (`kind: climb`) comes with the spec. Each later revision is a new version that names its source: `answer` (ref: the closed question), `research` or `finding` (ref: the member, task or report), `criterion` (ref: its id, which the spec must have) or `user` (their own words in `quote`; also how they undo a revision). The same text again is not a revision.
+- A revision never reads or writes the spec, so the verbatim directive is unchanged by it. It changes on its own and the orchestrator tells the user in one line with the source; their reply can undo it.
+- Both directives ride in every task of the goal, the verbatim first. The verbatim directive's plain meaning and the user's quoted criteria can block a review; an ascertained item blocks only once the user approved it, otherwise it is a note.
+- A goal with no ascertained directive (every spec written before this) loads, renders and is graded as before.
+
 ## The spec
 
 ```

@@ -7,7 +7,7 @@ export interface DetailLine {
 }
 
 type SpecKey = keyof NonNullable<Goal['spec']>;
-const BEFORE_CRITERIA: Array<[SpecKey, string]> = [['directive', 'Directive'], ['why', 'Why'], ['outcome', 'Outcome'], ['signal', 'Signal']];
+const BEFORE_CRITERIA: Array<[SpecKey, string]> = [['why', 'Why'], ['outcome', 'Outcome'], ['signal', 'Signal']];
 const AFTER_CRITERIA: Array<[SpecKey, string]> = [['not', 'Not'], ['assumed', 'Assumed'], ['horizon', 'Horizon'], ['review', 'Review'], ['alternatives', 'Alternatives']];
 
 export function goalDialogTitle(goal: Goal): string {
@@ -26,6 +26,23 @@ const criterionLines = (criterion: Goal['criteria'][number]): DetailLine[] => {
 const questionLine = (question: Goal['questions'][number]): string =>
   `${question.id} ${question.status === 'asked' ? '(asked) ' : ''}${question.text}${question.proposed ? ` Proposed: ${question.proposed}` : ''}`;
 
+const day = (at: string): string => at.slice(0, 10);
+
+/** The directive: as the spec has it, and, once the goal has an ascertained one, beside it with the source of each of its versions. */
+function directiveSections(goal: Goal, section: (heading: string, body: DetailLine[]) => DetailLine[]): DetailLine[] {
+  const verbatim = goal.spec?.directive;
+  const ascertained = goal.ascertained;
+  const words: DetailLine[] = verbatim ? [{ kind: 'text', text: verbatim }] : [];
+  if (!ascertained) return section('Directive', words);
+  const implied: DetailLine[] = ascertained.implied.map(item => ({ kind: 'muted', text: `   implies: ${item}` }));
+  const versions: DetailLine[] = ascertained.revisions.map(r => ({ kind: 'muted', text: `v${r.version} ${day(r.at)} ${r.kind}${r.ref ? ` ${r.ref}` : ''}: ${r.note}${r.quote ? ` (user: ${r.quote})` : ''}` }));
+  return [
+    ...section('Directive (verbatim)', words),
+    ...section(`Directive (ascertained v${ascertained.version})`, [{ kind: 'text', text: ascertained.text }, ...implied]),
+    ...section('Ascertained versions', versions),
+  ];
+}
+
 /** A heading and its text per part of the goal the file has; a part it does not have is left out. */
 export function goalDetail(goal: Goal): DetailLine[] {
   const section = (heading: string, body: DetailLine[]): DetailLine[] => (body.length ? [{ kind: 'heading', text: heading }, ...body] : []);
@@ -37,6 +54,7 @@ export function goalDetail(goal: Goal): DetailLine[] {
   const open = goal.questions.filter(question => question.status === 'open' || question.status === 'asked');
   const lines = [
     { kind: 'text', text: goal.title } as DetailLine,
+    ...directiveSections(goal, section),
     ...BEFORE_CRITERIA.flatMap(([key, heading]) => section(heading, field(key))),
     ...section(`Criteria (${goal.criteria.length})`, goal.criteria.flatMap(criterionLines)),
     ...AFTER_CRITERIA.flatMap(([key, heading]) => section(heading, field(key))),

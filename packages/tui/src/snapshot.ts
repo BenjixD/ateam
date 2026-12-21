@@ -67,12 +67,21 @@ export interface GoalSpecText {
   alternatives?: string;
 }
 
+/** What the team has learned the user means, with the version history and the source of each version. */
+export interface GoalAscertained {
+  version: number;
+  text: string;
+  implied: string[];
+  revisions: Array<{ version: number; at: string; kind: string; ref?: string; quote?: string; note: string }>;
+}
+
 export interface Goal {
   id: string;
   title: string;
   status: 'active' | 'done';
   /** The version of the goal's spec and whether it is approved or proposed; absent when it has no spec. */
   spec?: { version: number; state?: 'approved' | 'proposed' } & GoalSpecText;
+  ascertained?: GoalAscertained;
   criteria: GoalCriterion[];
   questions: GoalQuestion[];
 }
@@ -140,6 +149,7 @@ export function adaptGoal(goal: SnapshotGoal): Goal {
     title: goal.title || goal.text,
     status: goal.status === 'done' ? 'done' : 'active',
     spec: goal.specVersion === undefined ? undefined : { version: goal.specVersion, state: goal.specState, ...goal.spec },
+    ascertained: goal.ascertained && { version: goal.ascertained.version, text: goal.ascertained.text, implied: goal.ascertained.implied ?? [], revisions: goal.ascertained.revisions ?? [] },
     criteria: (goal.criteria ?? []).map(criterion => ({ id: criterion.id, text: criterion.text, kind: criterion.kind, by: criterion.by, status: criterion.status, how: criterion.how, quote: criterion.quote })),
     questions: (goal.questions ?? []).map(question => ({ id: question.id, key: question.key, text: question.text, proposed: question.proposed, status: question.status, answer: question.answer })),
   };

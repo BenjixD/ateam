@@ -3,7 +3,7 @@
 // The user and the orchestrator may change it, so no yes is asked for (unlike the charter, amend_team).
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
-import { AnswerKnown, applyProjectUpdate, emptyProject, goalFileOf, goalStatusLines, MEMORY_SECTIONS, QUESTION_KEYS, tickRead, touchEntry, usesFiles } from '../model';
+import { AnswerKnown, applyProjectUpdate, ASCERTAIN_KINDS, emptyProject, goalFileOf, goalStatusLines, MEMORY_SECTIONS, QUESTION_KEYS, tickRead, touchEntry, usesFiles } from '../model';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { PROJECT_TOOL } from './prompt';
 import { renderProject, renderRead } from './projectFiles';
@@ -32,6 +32,15 @@ export const projectInput = z.object({
     spec: z.string().min(1).describe('The whole spec of the goal, at most 4,000 characters and 7 criteria'),
     version: z.number().int().describe('One more than the spec has now (1 for the first)'),
   }).optional(),
+  ascertain: z.array(z.object({
+    goal: goalRef,
+    text: z.string().min(1).describe('The whole ascertained directive after this revision (what the user means, as the team has learned it), at most 1,500 characters; the verbatim directive in the spec is never changed by it'),
+    implied: z.array(z.string().min(1)).optional().describe('The concepts the user\'s words imply, one short line each (at most 7); leave it out to keep the current ones, send an empty list to clear them'),
+    kind: z.enum(ASCERTAIN_KINDS).describe('What moved it: climb (the first draft, with the spec), answer (a question the user answered), research or finding (a researcher\'s or member\'s result), criterion, user (their own words, also to undo a revision)'),
+    ref: z.string().optional().describe('answer: the question (Q2); criterion: its id (C3); research or finding: the member, task or report it came from'),
+    quote: z.string().optional().describe('user: their own words, verbatim'),
+    note: z.string().optional().describe('What changed, in a few words'),
+  })).optional(),
   ask: z.array(z.object({
     goal: goalRef,
     key: z.enum(QUESTION_KEYS).describe('One of the fixed keys; "other" for anything else'),
@@ -66,6 +75,7 @@ export const projectDescription = [
   'With no input it reads: PROJECT.md, then the preferences, the glossary, the answers still in scope and the goal files; it also counts as one turn, and a question asked and not closed after two further reads becomes assumed.',
   '`context` replaces the context (empty clears it; about 3,000 characters is advised); `add` takes [{kind: goal|outcome, text}]; `change` takes [{id, text, status}] (G1, O2): text is the new wording, `status` is active (the default) or done for a goal, to mark a finished goal done or reopen it (a done goal stays in PROJECT.md, listed apart); `remove` takes ids.',
   '`goal` takes {id, spec, version}: it replaces the goal\'s whole spec, and version must be one more than the spec has (a rejected call says the current version and the spec\'s hash).',
+  '`ascertain` takes [{goal, text, implied, kind, ref, quote, note}]: it sets or revises the goal\'s ascertained directive (the user\'s meaning as the team has learned it, beside the verbatim directive in the spec, which it never changes); the first has kind climb, a later one names its source (answer: the closed question; criterion: its id; research or finding: the member, task or report; user: their own words), and each is a new version.',
   '`ask` queues questions [{goal, key, text, proposed, cost, needAt}]: key is one of the fixed keys (loss-acceptable, who-are-users, goal-priority, merge-without-me, irreversible-fork, scale) or other; a question the memory already answers is refused with the answer. `asked` marks queued questions as put to the user now [{goal, key}] (at most 3 per call). `close` ends a question [{goal, key, status: answered|assumed|dropped, answer, quote, scope}]; an answer needs the user\'s own words in quote and goes to the memory.',
   '`note` appends to the memory [{section: answers|preferences|lessons|glossary, text, quote, goal, key, scope: goal|project}]; `forget` removes an entry [{section, id}]; `why` records the reason, in a few words. In `goal`, `ask`, `asked`, `close` and `note`, a goal is its id, or "new" for the goal added in the same call.',
 ].join(' ');
@@ -81,7 +91,7 @@ export function projectUpdateTool(store: TeamStore, identity: Identity = new Ide
       if (failed(caller)) return caller;
       const { team } = caller;
       const at = now().toISOString();
-      const reading = ['context', 'add', 'change', 'remove', 'goal', 'ask', 'asked', 'close', 'note', 'forget'].every(field => (input as Record<string, unknown>)[field] === undefined);
+      const reading = ['context', 'add', 'change', 'remove', 'goal', 'ascertain', 'ask', 'asked', 'close', 'note', 'forget'].every(field => (input as Record<string, unknown>)[field] === undefined);
       let did: string[] = [];
       let assumed: string[] = [];
       let error: string | undefined;

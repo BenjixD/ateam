@@ -71,6 +71,57 @@ describe('a project that never used specs, questions or memory', () => {
   });
 });
 
+describe('a goal with an ascertained directive', () => {
+  test('goals/G<n>.md shows the verbatim directive beside the ascertained one, then each version with its source; the sidebar snapshot is fed by the same record', async () => {
+    h = harness(['p1'], [member('p1')]);
+    await first();
+    const result = await run({ ascertain: [{ goal: 'G1', text: 'Pages that feel fast (assumed)', implied: ['perceived speed'], kind: 'climb' }] });
+    expect(result.isError).toBeUndefined();
+    expect(result.text).toContain('G1 ascertained v1 (climb)');
+    await run({ close: [{ goal: 'G1', key: 'loss-acceptable', status: 'answered', answer: 'no loss', quote: 'never lose an event' }] });
+    await run({ ascertain: [{ goal: 'G1', text: 'Pages that feel fast and never lose an event', kind: 'answer', ref: 'Q1', note: 'loss is not acceptable' }] });
+    const file = read('goals/G1.md');
+    expect(file).toContain('## Directive\n\nVerbatim (the user\'s words, never changed by a revision): "Make it fast"');
+    expect(file).toContain('Ascertained v2 (2026-12-17): Pages that feel fast and never lose an event');
+    expect(file).toContain('Implied concepts:\n- perceived speed');
+    expect(file).toContain('## Ascertained directive versions\n\n- v1 (2026-12-17) climb: first draft\n- v2 (2026-12-17) answer Q1: loss is not acceptable');
+    expect(file.indexOf('## Directive')).toBeLessThan(file.indexOf('## Spec v1'));
+    expect(file).toContain(SPEC);
+    expect(read('PROJECT.md')).toMatch(/- goals\/G1\.md - spec v1, ascertained v2, /);
+  });
+
+  test('the implied concepts are listed, and an undo by the user is a version with their words', async () => {
+    h = harness(['p1'], [member('p1')]);
+    await first();
+    await run({ ascertain: [{ goal: 'G1', text: 'Fast and cheap', implied: ['cost matters', 'cheap hosting'], kind: 'climb' }] });
+    await run({ ascertain: [{ goal: 'G1', text: 'Fast', implied: [], kind: 'user', quote: 'I never said cheap', note: 'undo' }] });
+    const file = read('goals/G1.md');
+    expect(file).toContain('Ascertained v2 (2026-12-17): Fast\n\n## Spec');
+    expect(file).toContain('- v2 (2026-12-17) user: undo - the user: "I never said cheap"');
+    await run({ ascertain: [{ goal: 'G1', text: 'Fast and cheap', implied: ['cost matters'], kind: 'user', quote: 'cheap too' }] });
+    expect(read('goals/G1.md')).toContain('Implied concepts:\n- cost matters\n');
+  });
+
+  test('a goal file without an ascertained directive is exactly what it was: no Directive section and no versions', async () => {
+    h = harness(['p1'], [member('p1')]);
+    await first();
+    const file = read('goals/G1.md');
+    expect(file).not.toContain('## Directive');
+    expect(file).not.toContain('Ascertained');
+    expect(read('PROJECT.md')).not.toContain('ascertained');
+  });
+
+  test('a rejected revision changes nothing and says why', async () => {
+    h = harness(['p1'], [member('p1')]);
+    await first();
+    const before = read('goals/G1.md');
+    const result = await run({ ascertain: [{ goal: 'G1', text: 'x', kind: 'answer', ref: 'Q1' }] });
+    expect(result).toMatchObject({ isError: true });
+    expect(result.text).toContain('there is no ascertained directive yet');
+    expect(read('goals/G1.md')).toBe(before);
+  });
+});
+
 describe('a project with specs, questions and memory', () => {
   test('the record round-trips through team.json, and the files are written beside PROJECT.md', async () => {
     h = harness(['p1'], [member('p1')]);

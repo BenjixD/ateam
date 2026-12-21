@@ -5,7 +5,8 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { goalFileOf, inScope, MEMORY_SECTIONS, renderProjectFile, usesFiles } from '../model';
-import type { GoalQuestion, MemoryEntry, MemorySection, Project, ProjectFileEntry, Team } from '../model';
+import { parseSpecs } from '../model/specParse';
+import type { AscertainedRevision, GoalQuestion, MemoryEntry, MemorySection, Project, ProjectFileEntry, Team } from '../model';
 import { writeFileAtomic } from '../shared';
 
 /** What a read of the project returns at most beyond PROJECT.md itself, in characters (about 3k tokens). */
@@ -26,6 +27,25 @@ const questionLine = (q: GoalQuestion): string => {
   ].join('\n');
 };
 
+const revisionLine = (r: AscertainedRevision): string => `- v${r.version} (${day(r.at)}) ${r.kind}${r.ref ? ` ${r.ref}` : ''}: ${r.note}${r.quote ? ` - the user: "${r.quote}"` : ''}`;
+
+/** The verbatim directive as the goal's spec holds it, beside the ascertained one. Only a goal that has an ascertained directive shows either. */
+function directiveLines(project: Project, id: string): string[] {
+  const ascertained = goalFileOf(project, id)?.ascertained;
+  if (!ascertained) return [];
+  const spec = goalFileOf(project, id)?.spec;
+  const verbatim = spec ? parseSpecs(spec.text).filter(s => s.goal === id.toUpperCase()).pop()?.directive : undefined;
+  return [
+    '## Directive',
+    '',
+    `Verbatim (the user's words, never changed by a revision): ${verbatim ?? 'not in the spec yet'}`,
+    '',
+    `Ascertained v${ascertained.version} (${day(ascertained.updatedAt)}): ${ascertained.text}`,
+    ...(ascertained.implied.length ? ['', 'Implied concepts:', ...ascertained.implied.map(item => `- ${item}`)] : []),
+    '',
+  ];
+}
+
 /** goals/G<n>.md. */
 export function renderGoalFile(project: Project, id: string): string {
   const goal = project.goals.find(g => g.id === id);
@@ -38,6 +58,7 @@ export function renderGoalFile(project: Project, id: string): string {
     '',
     NOTE,
     '',
+    ...directiveLines(project, id),
     file?.spec ? `## Spec v${file.spec.version} (${day(file.spec.updatedAt)})` : '## Spec',
     '',
     file?.spec?.text ?? 'None yet.',
@@ -46,6 +67,7 @@ export function renderGoalFile(project: Project, id: string): string {
     '',
     ...(questions.length ? [...section('Open and asked', group('open', 'asked')), ...section('Answered', group('answered')), ...section('Assumed', group('assumed')), ...section('Dropped', group('dropped'))] : ['None.', '']),
     ...(file?.spec?.log.length ? ['## Versions', '', ...file.spec.log.map(line => `- ${line}`), ''] : []),
+    ...(file?.ascertained ? ['## Ascertained directive versions', '', ...file.ascertained.revisions.map(revisionLine), ''] : []),
   ].join('\n');
 }
 
@@ -89,7 +111,7 @@ export function projectFiles(team: Team): Rendered[] {
     if (!file) continue;
     const open = file.questions.filter(q => q.status === 'open' || q.status === 'asked').length;
     const closed = file.questions.length - open;
-    const about = [file.spec ? `spec v${file.spec.version}` : 'no spec yet', ...(open ? [count(open, 'open question')] : []), ...(closed ? [`${closed} closed`] : [])].join(', ');
+    const about = [file.spec ? `spec v${file.spec.version}` : 'no spec yet', ...(file.ascertained ? [`ascertained v${file.ascertained.version}`] : []), ...(open ? [count(open, 'open question')] : []), ...(closed ? [`${closed} closed`] : [])].join(', ');
     const content = renderGoalFile(project, goal.id);
     out.push({ path: goalPath(goal.id), about, bytes: Buffer.byteLength(content), content });
   }

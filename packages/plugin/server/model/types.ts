@@ -255,9 +255,38 @@ export interface GoalSpec {
   log: string[];
 }
 
-/** What is kept per goal: the spec and the question queue. */
+/** Where a revision of the ascertained directive came from. `climb` is the first draft; `user` carries the user's own words (it is also how they undo a revision). */
+export const ASCERTAIN_KINDS = ['climb', 'answer', 'research', 'finding', 'criterion', 'user'] as const;
+export type AscertainKind = (typeof ASCERTAIN_KINDS)[number];
+
+/** One revision of the ascertained directive: what moved it, never what it said (the text is only the current one). */
+export interface AscertainedRevision {
+  version: number;
+  at: string;
+  kind: AscertainKind;
+  /** The question (`Q2`) or criterion (`C3`) it came from, or the member, task or report a research or a finding came from. */
+  ref?: string;
+  /** `user`: their own words. */
+  quote?: string;
+  note: string;
+}
+
+/**
+ * What the team has learned the user means, beside the directive (kept verbatim in the spec, which a revision never touches): the
+ * current text, the concepts the words imply, and the versions with the source of each.
+ */
+export interface Ascertained {
+  text: string;
+  implied: string[];
+  version: number;
+  updatedAt: string;
+  revisions: AscertainedRevision[];
+}
+
+/** What is kept per goal: the spec, the ascertained directive and the question queue. */
 export interface GoalFile {
   spec?: GoalSpec;
+  ascertained?: Ascertained;
   questions: GoalQuestion[];
 }
 

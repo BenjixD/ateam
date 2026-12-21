@@ -1,13 +1,23 @@
 // The goal side of the project: a spec per goal, a question queue per goal, and the project's memory (answers, preferences, lessons,
 // glossary). Pure, no file access: the records live in team.json and the files (goals/G<n>.md, project/memory.md) are rendered from
 // them (team/projectFiles.ts). Every rule here counts records, never what the orchestrator meant: the gates are numbers and keys.
-import { QUESTION_KEYS } from './types';
-import type { GoalFile, GoalQuestion, MemoryEntry, MemorySection, Project, QuestionCost, QuestionKey } from './types';
+import { ASCERTAIN_KINDS, QUESTION_KEYS } from './types';
+import type { AscertainKind, GoalFile, GoalQuestion, MemoryEntry, MemorySection, Project, QuestionCost, QuestionKey } from './types';
 
 export interface GoalOp {
   id: string;
   spec: string;
   version: number;
+}
+/** A revision of a goal's ascertained directive. `kind` says what moved it and `ref` which one (see `AscertainedRevision`). */
+export interface AscertainOp {
+  goal: string;
+  text: string;
+  implied?: string[];
+  kind: AscertainKind;
+  ref?: string;
+  quote?: string;
+  note?: string;
 }
 export interface AskOp {
   goal: string;
@@ -45,6 +55,7 @@ export interface ForgetOp {
 }
 export interface GoalOps {
   goal?: GoalOp;
+  ascertain?: AscertainOp[];
   ask?: AskOp[];
   asked?: AskedOp[];
   close?: CloseOp[];
@@ -55,6 +66,12 @@ export interface GoalOps {
 export const LIMITS = {
   spec: 4_000,
   criteria: 7,
+  ascertained: 1_500,
+  implied: 7,
+  impliedItem: 120,
+  revisions: 20,
+  ref: 120,
+  note: 200,
   queue: 12,
   openPerGoal: 5,
   askedPerCall: 3,
@@ -218,6 +235,55 @@ function setSpec(project: Project, op: GoalOp, at: string, why: string | undefin
   did.push(`${id} spec v${op.version}`);
 }
 
+/** The text of a revision's source: what a reader needs to find it again. */
+const sourceOf = (rev: { kind: AscertainKind; ref?: string }): string => `${rev.kind}${rev.ref ? ` ${rev.ref}` : ''}`;
+
+/**
+ * Revises a goal's ascertained directive. It never reads or writes the spec (the directive there stays verbatim), and each revision
+ * names its source, which is checked against the goal's own records: an answer is an answered question, a criterion is in the spec.
+ * The same text again is not a revision; `implied` left out keeps the current concepts (an empty list clears them).
+ */
+function ascertain(project: Project, ops: AscertainOp[], at: string, added: string[], did: string[]): void {
+  for (const op of ops) {
+    const goal = goalRef(project, op.goal, added, 'ascertain');
+    const what = `ascertain ${goal}`;
+    const text = cap(op.text, `${what} text`, LIMITS.ascertained);
+    const file = fileFor(project, goal);
+    const current = file.ascertained;
+    const implied = op.implied === undefined ? current?.implied ?? [] : op.implied.map(item => cap(item, `${what} implied concept`, LIMITS.impliedItem));
+    if (implied.length > LIMITS.implied) throw new Error(`${what}: at most ${LIMITS.implied} implied concepts (it has ${implied.length}).`);
+    if (!(ASCERTAIN_KINDS as readonly string[]).includes(op.kind)) throw new Error(`${what}: kind is one of ${ASCERTAIN_KINDS.join(', ')}.`);
+    if (current && current.text === text && current.implied.join('\n') === implied.join('\n')) {
+      did.push(`${goal} ascertained v${current.version} already current`);
+      continue;
+    }
+    if (op.kind === 'climb' && current) throw new Error(`${what}: the first draft is there already (v${current.version}); revise it from an answer, research, a finding, a criterion or the user.`);
+    if (op.kind !== 'climb' && !current) throw new Error(`${what}: there is no ascertained directive yet; the first one has kind climb.`);
+    let ref = op.ref?.trim() ? cap(op.ref, `${what} ref`, LIMITS.ref) : undefined;
+    let quote: string | undefined;
+    if (op.kind === 'answer') {
+      if (!ref) throw new Error(`${what}: an answer names its question (ref: Q2, or its key).`);
+      const q = questionOf(file, goal, ref, what);
+      if (q.status !== 'answered' || q.forgotten) throw new Error(`${what}: ${q.id} is ${q.forgotten ? 'forgotten' : q.status}, not answered; close it with the user's answer first.`);
+      ref = q.id;
+    } else if (op.kind === 'criterion') {
+      const id = ref?.toUpperCase();
+      if (!id || !/^C\d+$/.test(id)) throw new Error(`${what}: a criterion is named by its id (ref: C3).`);
+      if (![...(file.spec?.text ?? '').matchAll(CRITERION)].some(m => `C${m[1]}` === id)) throw new Error(`${what}: ${goal} has no criterion ${id} in its spec.`);
+      ref = id;
+    } else if (op.kind === 'research' || op.kind === 'finding') {
+      if (!ref) throw new Error(`${what}: a ${op.kind} names where it came from (ref: the member, task or report).`);
+    } else if (op.kind === 'user') {
+      quote = cap(op.quote, `${what} quote (the user's own words)`, LIMITS.quote);
+    }
+    const version = (current?.version ?? 0) + 1;
+    const note = cap(op.note, `${what} note`, LIMITS.note, false) || (op.kind === 'climb' ? 'first draft' : 'revised');
+    const revision = { version, at, kind: op.kind, ...(ref ? { ref } : {}), ...(quote ? { quote } : {}), note };
+    file.ascertained = { text, implied, version, updatedAt: at, revisions: [...(current?.revisions ?? []), revision].slice(-LIMITS.revisions) };
+    did.push(`${goal} ascertained v${version} (${sourceOf(revision)})`);
+  }
+}
+
 function queue(project: Project, ops: AskOp[], at: string, added: string[], did: string[]): void {
   for (const op of ops) {
     const goal = goalRef(project, op.goal, added, 'ask');
@@ -323,6 +389,7 @@ export function applyGoalOps(project: Project, ops: GoalOps, at: string, why: st
   if (ops.ask?.length) queue(project, ops.ask, at, added, did);
   if (ops.asked?.length) markAsked(project, ops.asked, at, added, did);
   if (ops.close?.length) closeQuestions(project, ops.close, at, added, did);
+  if (ops.ascertain?.length) ascertain(project, ops.ascertain, at, added, did);
   if (ops.note?.length) addNotes(project, ops.note, at, added, did);
   if (ops.forget?.length) forget(project, ops.forget, did);
 }
