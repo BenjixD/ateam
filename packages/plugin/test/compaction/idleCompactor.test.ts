@@ -304,6 +304,26 @@ describe('when it does not', () => {
     expect(logs.join('\n')).not.toContain('was taken back');
   });
 
+  test('the turn start taken as the compaction\'s own is work when a user message came with it: a real turn that began first takes the compaction back', async () => {
+    alwaysOn();
+    context = { ...context, userSeq: 5 };
+    build({ finishes: false });
+    afterRequest = () => { compactor.turnBegan(agent()); context = { ...context, userSeq: 6 }; };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    expect(aborts).toEqual([['ses_a', 'msg_c1']]);
+    expect(logs.join('\\n')).toContain('was taken back (a turn began on the session)');
+  });
+
+  test('the compaction\'s own turn start comes with no user message: it is not taken back', async () => {
+    alwaysOn();
+    context = { ...context, userSeq: 5 };
+    build({ finishes: false });
+    afterRequest = () => compactor.turnBegan(agent());
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    expect(aborts).toEqual([]);
+    expect(logs.join('\\n')).not.toContain('was taken back');
+  });
+
   test('a second turn start of the member while its compaction runs is work: the compaction is taken back', async () => {
     alwaysOn();
     build({ finishes: false });

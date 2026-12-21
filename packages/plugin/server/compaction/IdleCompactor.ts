@@ -15,7 +15,8 @@
 //   * a turn that begins anywhere on the team while the checks run, or after them and before the request goes out, stops it too: the plugin counts
 //     the turns that begin (`turnBegan`, also those of members on other hosts, which the watcher reports), the statuses are asked again at the
 //     last moment, and a member whose status cannot be read is taken as busy (only an agent Paseo no longer has is gone);
-//     the one turn start the compaction itself makes on the member's session (the daemon reports it as a turn of the member) is not counted;
+//     the one turn start the compaction itself makes on the member's session (the daemon reports it as a turn of the member) is not counted,
+//     unless a user message came to the session with it (then it was somebody's turn: the compaction is taken back);
 //   * never mid-turn: the compaction is queued (opencode's `delivery: queue` waits for the session to finish what it is doing; it does not know
 //     about the team, which is why the checks above are ours) and is not asked for while an earlier one of the session is running or after a
 //     compaction that is newer than the last model call. What cannot be closed by looking beforehand: a status from another host is a snapshot and
@@ -79,6 +80,8 @@ export class IdleCompactor {
   private readonly running = new Map<string, number>();
   /** The agents whose compaction is about to go out: the first turn start of such an agent is the compaction's own (Paseo sees the session turn busy), not work. */
   private readonly own = new Set<string>();
+  /** The agents whose turn start was taken as the compaction's own: it is checked in the session that no user message came with it (see `stop`). */
+  private readonly swallowed = new Set<string>();
 
   constructor(private readonly deps: CompactorDeps) {}
 
@@ -87,7 +90,7 @@ export class IdleCompactor {
     try {
       const found = this.deps.identity.lookup(agent);
       if (!found) return;
-      if (this.own.delete(agent.id)) return;
+      if (this.own.delete(agent.id)) { this.swallowed.add(agent.id); return; }
       this.began.set(found.team.id, (this.began.get(found.team.id) ?? 0) + 1);
       this.running.set(agent.id, (this.deps.now ?? Date.now)());
     } catch { /* a hook that only counts never breaks the turn */ }
@@ -124,6 +127,7 @@ export class IdleCompactor {
       await this.retryGone(found.team);
       await this.deps.ledger?.clearAgent(teamId, agent.id).catch(() => false);
       const seen = this.began.get(teamId) ?? 0;
+      this.swallowed.delete(agent.id);
       if ((await this.busy(paseo, teamId, agent.id)) !== undefined) return 'skipped';
       const at = compactionOf(this.deps.team(found.team.id)!).at;
       const session = await this.sessionOf(paseo, agent);
@@ -151,7 +155,7 @@ export class IdleCompactor {
       log(`compaction: ${found.label} ended a turn with ${before.promptTokens} tokens of context (limit ${at}): compacting session ${session}`);
       // The statuses of other hosts are a snapshot and a watcher event may be late, so no look before the request can reserve the team's idleness:
       // the compaction is watched as it runs, and a turn that begins on the team meanwhile (seen by the watcher, or in a fresh status) takes it back.
-      const stop = async () => (await this.busy(paseo, teamId, agent.id)) ?? (this.quiet(teamId, seen, agent.id) ? undefined : 'a turn began on the team');
+      const stop = async () => (await this.busy(paseo, teamId, agent.id)) ?? (this.quiet(teamId, seen, agent.id) ? await this.userTurn(agent.id, session, before.userSeq) : 'a turn began on the team');
       const done = await this.waitFor(session, id, stop, ran);
       status = !done || 'timedOut' in done ? 'timeout' : 'stopped' in done ? 'failed' : done.status === 'failed' ? 'failed' : 'completed';
       model = (done && 'model' in done ? done.model : undefined) ?? ran.model;
@@ -169,9 +173,21 @@ export class IdleCompactor {
     } finally {
       this.inFlight.delete(agent.id);
       this.own.delete(agent.id);
+      this.swallowed.delete(agent.id);
       // Asked for, so the model was called (or may have been): recorded whatever became of the wait, so the budget sees what it cost.
       if (id) await this.deps.record(paseo, agent, { id, status, ...(requested ? { session: requested } : {}), team: { id: teamId, label: found.label }, activeMs: Math.max(0, (this.deps.now ?? Date.now)() - started), ...(model ? { model } : {}) }).catch(error => log(`compaction: ${found.label}: could not record it: ${(error as Error).message}`));
     }
+  }
+
+  /**
+   * The turn start taken as the compaction's own could be somebody's: a turn started on the session between the last look and the queued compaction
+   * would be reported the same way. A turn of somebody has a user message in the session, the compaction has none, so one newer than the last
+   * known before the request means work began on the session.
+   */
+  private async userTurn(agentId: string, session: string, before: number | undefined): Promise<string | undefined> {
+    if (!this.swallowed.has(agentId)) return undefined;
+    const now = (await this.deps.context(session))?.userSeq;
+    return now !== undefined && now > (before ?? 0) ? 'a turn began on the session' : undefined;
   }
 
   /** A removal that failed once for a member that is gone since (retired, archived by hand) is tried again at the next turn end of its team. */

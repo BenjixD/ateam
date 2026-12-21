@@ -3,12 +3,12 @@ import { describe, expect, test } from 'vitest';
 import { NotIdleError, opencodeAbort, opencodeCompact, opencodeInstruction, opencodeRemoveInstruction, opencodeContext } from '../../server/compaction';
 
 describe('the context of a session', () => {
-  const row = { assistantSeq: 43, promptTokens: 19339, compactionId: 'msg_c', compactionSeq: 53, compactionStatus: 'completed', compactionModel: JSON.stringify({ id: 'deepseek/x', providerID: 'openrouter', variant: 'default' }) };
+  const row = { assistantSeq: 43, userSeq: 40, promptTokens: 19339, compactionId: 'msg_c', compactionSeq: 53, compactionStatus: 'completed', compactionModel: JSON.stringify({ id: 'deepseek/x', providerID: 'openrouter', variant: 'default' }) };
 
   test('the last prompt, and the latest compaction with its status and model', async () => {
     const queries: string[] = [];
     const read = opencodeContext({ database: () => '/db', run: async (db, query) => { queries.push(`${db}|${query}`); return JSON.stringify([row]); } });
-    expect(await read('ses_abc123')).toEqual({ promptTokens: 19339, assistantSeq: 43, compaction: { id: 'msg_c', seq: 53, status: 'completed', model: 'openrouter/deepseek/x' } });
+    expect(await read('ses_abc123')).toEqual({ promptTokens: 19339, assistantSeq: 43, userSeq: 40, compaction: { id: 'msg_c', seq: 53, status: 'completed', model: 'openrouter/deepseek/x' } });
     expect(queries[0]).toMatch(/^\/db\|select .*session_id='ses_abc123'.*type='assistant'.*type='compaction'/);
   });
 
