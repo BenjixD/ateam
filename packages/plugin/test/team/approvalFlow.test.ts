@@ -179,6 +179,8 @@ describe('C3: what counts as the later yes while the requests wait', () => {
   };
   const answer = async (asked: { ref: string }) => (await run({ member: 'all', answer: 'allow', ref: asked.ref })).isError;
 
+  test.each(['ok year-end reporting is important', 'ok yesterday was fine', 'ok allowance is low'])('a neutral remark that starts with a yes word is not a yes: %s', text => expect(replyKind(text)).toBe('other'));
+  test.each(['ok yea', 'ok yes', 'ok approve'])('ok followed by a whole yes word is a yes: %s', text => expect(replyKind(text)).toBe('yes'));
   test.each(['ok thanks', 'okay got it', 'ok, I see', 'ok so what does it do'])('an acknowledgment or a remark does not allow: %s', async reply => {
     const asked = await askedOnce();
     conversation({ type: 'user_message', text: 'go' }, ask(asked.question), said(reply, 'm-ack'));
@@ -186,11 +188,11 @@ describe('C3: what counts as the later yes while the requests wait', () => {
     expect(h.paseo.permissionResponses).toEqual([]);
   });
 
-  test('a yes after the orchestrator answered something in between, with a quoted question in it, is not the yes to this question: it is asked again', async () => {
+  test('an answer of the orchestrator\'s in between that only quotes a question does not end the question: the yes still allows', async () => {
     const asked = await askedOnce();
     conversation({ type: 'user_message', text: 'go' }, ask(asked.question), said('what does coder-1 want?', 'm-q'), ask('You asked "what does coder-1 want?": a folder outside its own.'), said('yes', 'm-late'));
-    expect(await answer(asked)).toBe(true);
-    expect(h.paseo.permissionResponses).toEqual([]);
+    expect(await answer(asked)).toBeUndefined();
+    expect(h.paseo.permissionResponses.length).toBe(1);
   });
 
   test('a new question of the orchestrator\'s (a different one, with a question mark) is not answered by a yes to the old one', async () => {

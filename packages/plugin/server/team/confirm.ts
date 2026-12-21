@@ -53,7 +53,7 @@ const QUALIFIER = /\b(?:but|only|except|unless|instead|however|without|not|never
 // "okay got it"): those answer something else. A bare "ok", "okay" or "sure" is a yes only alone or when what follows is itself an approval ("ok go ahead").
 const ASKS_AFTER = /^(?:yes|y|yep|yea|yeah|yup|ok|okay|sure|absolutely|definitely|certainly|of course)[\s,.!;:-]+(?:what|why|how|who|which|where|when|can|could|would|should|is|are|does|did|will|tell|explain|show)\b/;
 const WEAK_YES = /^(?:ok|okay|sure)\b[\s,.!]*(.*)$/;
-const APPROVAL_AFTER = /^(?:yes|yep|yea|yeah|go ahead|do it|go for it|approve|approved|allow|allowed|proceed|please|all\b|that works|with that)/;
+const APPROVAL_AFTER = /^(?:yes|yep|yea|yeah|go ahead|do it|go for it|approve|approved|allow|allowed|proceed|please|all\b|that works|with that)\b/;
 const REPLY_MAX = 160;
 const squash = (text: string) => text.toLowerCase().trim().replace(/[\s]+/g, ' ');
 
@@ -78,6 +78,9 @@ export function mentioned(text: string, labels: readonly string[]): string[] {
   }
   return found;
 }
+
+/** Whether a message of the orchestrator's asks something: a question mark outside a quotation (\"...\", `...`, a `>` line) counts, one inside a quoted question does not. */
+const asksSomething = (text: string | undefined): boolean => text !== undefined && text.replace(/^\s*>.*$/gm, ' ').replace(/"[^"\n]*"|`[^`\n]*`|\u201c[^\u201d\n]*\u201d/g, ' ').includes('?');
 
 interface Entry {
   item: { type: string; text?: string; messageId?: string; clientMessageId?: string };
@@ -204,7 +207,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
         if (wording.reads) {
           // Any later reply while the requests wait: the first that reads as a yes or a no answers; a remark or a question in between does not.
           // The orchestrator asking something else in between (a message with a question mark) is a new question: a yes after it answers that one.
-          if (spoken(entries[index]!, 'assistant_message')?.includes('?')) break;
+          if (asksSomething(spoken(entries[index]!, 'assistant_message'))) break;
           const text = spoken(entries[index]!, 'user_message');
           if (text === undefined) continue;
           if (wording.reads(text) === 'other') { if (reply < 0) reply = index; continue; }
