@@ -3,7 +3,7 @@
 // is, so the whole table is testable without Paseo. The hook (permissions.ts) applies the verdict.
 import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
 import { DEFAULT_EXTERNAL_TOOLS, grantedServices, serverServices } from '../model/destinations';
-import { readApproval } from '../model/approvalNames';
+import { readStoredApproval } from '../model/approvalNames';
 import { serviceOf } from './grants';
 import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
@@ -33,7 +33,7 @@ export const DEFAULT_RULES: PolicyRules = { approval: 'supervised', external: 'a
 
 export function rulesOf(charter: Charter | undefined): PolicyRules {
   if (!charter) return DEFAULT_RULES;
-  return { approval: readApproval(charter.approval) ?? DEFAULT_RULES.approval, external: charter.external, externalTools: charter.externalTools, externalRead: charter.externalRead, destinations: charter.destinations };
+  return { approval: readStoredApproval(charter.approval) ?? DEFAULT_RULES.approval, external: charter.external, externalTools: charter.externalTools, externalRead: charter.externalRead, destinations: charter.destinations };
 }
 
 /** What a request is, for the policy. */

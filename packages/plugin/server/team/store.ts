@@ -6,7 +6,7 @@
 // written to the new one with its next change; `agent-teams team migrate` moves the rest of its files.
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readApproval, readRetire, renderTeamFile } from '../model';
+import { readRetire, readStoredApproval, renderTeamFile } from '../model';
 import type { Team } from '../model';
 import { legacyTeamsDir, slugify, teamsDir, writeFileAtomic } from '../shared';
 import { acquireLock } from '../adopt/lock';
@@ -23,7 +23,7 @@ type OldNames = { agent?: string; provider?: string; id?: string; label?: string
 function upgrade(team: Team): Team {
   const charter = team.charter;
   if (charter) charter.retire = readRetire(charter.retire) ?? 'auto';
-  if (charter) charter.approval = readApproval(charter.approval) ?? charter.approval;
+  if (charter) charter.approval = readStoredApproval(charter.approval) ?? charter.approval;
   for (const member of charter?.members ?? []) {
     const old = member as OldNames;
     if (old.id !== undefined) {

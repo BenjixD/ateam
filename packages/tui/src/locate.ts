@@ -2,7 +2,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { readApproval, type ApprovalMode } from './approvalNames';
+import { readStoredApproval, type ApprovalMode } from './approvalNames';
 
 export interface TeamRef {
   id: string;
@@ -38,7 +38,7 @@ export function loadTeams(teamsDir: string): TeamRef[] {
       const raw = JSON.parse(fs.readFileSync(path.join(folder, 'team.json'), 'utf8'));
       const sessionId = raw?.orchestrator?.sessionId;
       if (typeof sessionId !== 'string' || !sessionId) continue;
-      teams.push({ id: String(raw.id ?? entry), name: String(raw.name ?? entry), folder, directory: String(raw.directory ?? ''), orchestratorSessionId: sessionId, ...(typeof raw.orchestrator.agentId === 'string' && raw.orchestrator.agentId ? { orchestratorAgentId: raw.orchestrator.agentId } : {}), ...(readApproval(raw.charter?.approval) ? { approval: readApproval(raw.charter.approval) } : {}), ...(typeof raw.endedAt === 'string' && raw.endedAt ? { endedAt: raw.endedAt } : {}), ...(typeof raw.orchestrator.adoptedAt === 'string' ? { adoptedAt: raw.orchestrator.adoptedAt } : {}) });
+      teams.push({ id: String(raw.id ?? entry), name: String(raw.name ?? entry), folder, directory: String(raw.directory ?? ''), orchestratorSessionId: sessionId, ...(typeof raw.orchestrator.agentId === 'string' && raw.orchestrator.agentId ? { orchestratorAgentId: raw.orchestrator.agentId } : {}), ...(readStoredApproval(raw.charter?.approval) ? { approval: readStoredApproval(raw.charter.approval) } : {}), ...(typeof raw.endedAt === 'string' && raw.endedAt ? { endedAt: raw.endedAt } : {}), ...(typeof raw.orchestrator.adoptedAt === 'string' ? { adoptedAt: raw.orchestrator.adoptedAt } : {}) });
     } catch {
       /* not a team folder, or half-written: the next rescan sees it */
     }
