@@ -10,7 +10,7 @@ import { scheduleSweepAfterLoad, sweepOverDaemon } from '../../server/team/sweep
 import { hookAgent } from '../helpers/fakes';
 import { charter, harness, member, type Harness } from '../helpers/tasks';
 
-// A member's external_directory request that the policy would put to the user (an `ask-always` team) is allowed when every path it
+// A member's external_directory request that the policy would put to the user (an `manual` team) is allowed when every path it
 // names is inside what the team recorded for that member: its own worktree, the team folder, its charter repo, the OpenCode temp dir.
 let h: Harness;
 let policy: PermissionPolicy;
@@ -22,7 +22,7 @@ let other: string;
 let tmpChild: string;
 let logs: string[] = [];
 
-const setUp = (approval: ApprovalMode = 'ask-always') => {
+const setUp = (approval: ApprovalMode = 'manual') => {
   logs = [];
   base = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-own-')));
   wt1 = join(base, 'wt', 'coder-1');
@@ -168,10 +168,10 @@ describe('external_directory inside a member\'s own roots is answered without th
     spy.mockRestore();
   });
 
-  test('T-914: ask-outside: the plugin approves a member\'s folder request on the orchestrator\'s behalf, own or not, and logs the path; the user is never asked', async () => {
+  test('T-914: supervised: the plugin approves a member\'s folder request on the orchestrator\'s behalf, own or not, and logs the path; the user is never asked', async () => {
     h.cleanup();
     rmSync(base, { recursive: true, force: true });
-    setUp('ask-outside');
+    setUp('supervised');
     for (const [n, path] of [`${wt1}/*`, `${other}/*`, `${wt2}/*`, `${wt1}/../coder-2/*`, '/etc/*', `${repo}/.git/worktrees/x/*`].entries()) {
       const { verdict, answered } = await asks('coder-1', dir([path], `r${n}`));
       expect(verdict, path).toMatchObject({ action: 'allow', reason: expect.stringContaining('on the orchestrator\'s behalf') });
@@ -182,20 +182,20 @@ describe('external_directory inside a member\'s own roots is answered without th
     expect(h.paseo.sends).toHaveLength(0);
   });
 
-  test('G10 C2: ask-outside: an agent the roster does not back and a member on another host still go to the user', async () => {
+  test('G10 C2: supervised: an agent the roster does not back and a member on another host still go to the user', async () => {
     h.cleanup();
     rmSync(base, { recursive: true, force: true });
-    setUp('ask-outside');
+    setUp('supervised');
     const stranger = await policy.onPermission(h.paseo.api, agent('coder-1', 'opencode-team', 'a-impostor'), dir([`${wt1}/*`]));
     expect(stranger?.action).toBe('user');
     h.store.update('guess', team => { Object.assign(team.members.find(m => m.label === 'coder-1')!, { host: 'mac-mini', cwd: '/srv/work/coder-1/' }); });
     expect((await asks('coder-1', dir(['/srv/work/coder-1/src/*']))).verdict?.action).toBe('user');
   });
 
-  test('G10 C2: ask-outside: a folder of another team, its members\' worktrees and temp dirs go to the user; a peer\'s of the same team and an unrelated folder do not', async () => {
+  test('G10 C2: supervised: a folder of another team, its members\' worktrees and temp dirs go to the user; a peer\'s of the same team and an unrelated folder do not', async () => {
     h.cleanup();
     rmSync(base, { recursive: true, force: true });
-    setUp('ask-outside');
+    setUp('supervised');
     const theirs = join(base, 'team-b-wt');
     mkdirSync(join(theirs, 'src'), { recursive: true });
     const spy = vi.spyOn(h.store, 'list').mockReturnValue([...h.store.list(), { id: 'team-b', members: [{ label: 'x', worktree: { path: theirs, branch: 'b', repo } }] } as never]);
@@ -205,21 +205,21 @@ describe('external_directory inside a member\'s own roots is answered without th
     spy.mockRestore();
   });
 
-  test('T-914: an ask-always team still asks for a folder outside the member\'s own, an agent the roster does not back, and a remote member', async () => {
+  test('T-914: a manual team still asks for a folder outside the member\'s own, an agent the roster does not back, and a remote member', async () => {
     expect((await asks('coder-1', dir([`${other}/*`]))).verdict?.action).toBe('user');
     const stranger = await policy.onPermission(h.paseo.api, agent('coder-1', 'opencode-team', 'a-impostor'), dir([`${wt1}/*`]));
     expect(stranger?.action).toBe('user');
   });
 
-  test('never-ask is the user\'s own yes and still allows every directory', async () => {
+  test('autopilot is the user\'s own yes and still allows every directory', async () => {
     h.cleanup();
     rmSync(base, { recursive: true, force: true });
-    setUp('never-ask');
-    expect((await asks('coder-1', dir([`${other}/*`]))).verdict).toMatchObject({ action: 'allow', reason: expect.stringContaining('never-ask') });
+    setUp('autopilot');
+    expect((await asks('coder-1', dir([`${other}/*`]))).verdict).toMatchObject({ action: 'allow', reason: expect.stringContaining('autopilot') });
   });
 
   test('this change grants nothing but external_directory: every other request gets the verdict the approval policy alone gives, shell included', async () => {
-    // The blanket allow of a member's ordinary actions in an ask-outside team is the approval policy's (policy.ts `decide`, case 'action', since phase 4), not this change's.
+    // The blanket allow of a member's ordinary actions in a supervised team is the approval policy's (policy.ts `decide`, case 'action', since phase 4), not this change's.
     const requests = [
       { id: 'b', provider: 'opencode', name: 'bash', kind: 'tool', input: { command: `rm -rf ${wt1}/x` } },
       { id: 'b2', provider: 'opencode', name: 'shell', kind: 'tool', input: { command: `ls ${wt1}` }, description: `${wt1}/*` },
@@ -228,7 +228,7 @@ describe('external_directory inside a member\'s own roots is answered without th
       { id: 's', provider: 'opencode', name: 'slack_slack_post_message', kind: 'tool', mcp: { server: 'slack', tool: 'slack_post_message' }, input: { patterns: [`${wt1}/*`] } },
       { id: 'g', provider: 'opencode', name: 'shell', kind: 'tool', input: { command: 'gh pr merge 1' } },
     ];
-    for (const mode of ['ask-outside', 'ask-always', 'never-ask'] as const) {
+    for (const mode of ['supervised', 'manual', 'autopilot'] as const) {
       h.cleanup();
       rmSync(base, { recursive: true, force: true });
       setUp(mode);
@@ -241,7 +241,7 @@ describe('external_directory inside a member\'s own roots is answered without th
     }
   });
 
-  test('in an ask-always team no shell command is allowed, not even one on the member\'s own worktree', async () => {
+  test('in a manual team no shell command is allowed, not even one on the member\'s own worktree', async () => {
     const shell = { id: 's', provider: 'opencode', name: 'shell', kind: 'tool', input: { command: `touch ${wt1}/x` }, description: `${wt1}/*` } as never;
     expect((await asks('coder-1', shell)).verdict?.action).toBe('user');
     expect(h.paseo.permissionResponses).toEqual([]);
@@ -282,10 +282,10 @@ describe('external_directory inside a member\'s own roots is answered without th
     expect(h.paseo.sends.filter(send => String(send.text ?? '').startsWith('[permission] coder-1 '))).toHaveLength(0);
   });
 
-  test('G10 C2 + C5: in an ask-outside team a checkout under the temp dir of a member of this team is automatic, another team\'s is the user\'s, whatever the spelling', async () => {
+  test('G10 C2 + C5: in a supervised team a checkout under the temp dir of a member of this team is automatic, another team\'s is the user\'s, whatever the spelling', async () => {
     h.cleanup();
     rmSync(base, { recursive: true, force: true });
-    setUp('ask-outside');
+    setUp('supervised');
     const real = realpathSync(tmpdir());
     const spy = vi.spyOn(h.store, 'list').mockReturnValue([...h.store.list(), { id: 'other-team', members: [{ label: 'coder-1' }] } as never]);
     for (const spelled of [tmpdir(), real, '/tmp']) {
@@ -337,17 +337,17 @@ describe('external_directory inside a member\'s own roots is answered without th
     expect((await asks('coder-1', dir([`${wt2}/src/*`]))).verdict?.action).toBe('user');
   });
 
-  test('a member on another host always asks in an ask-always team (a link out of its directory cannot be ruled out from here); never-ask answers it, ask-outside does not (its paths cannot be checked against another team\'s)', async () => {
+  test('a member on another host always asks in a manual team (a link out of its directory cannot be ruled out from here); autopilot answers it, supervised does not (its paths cannot be checked against another team\'s)', async () => {
     h.store.update('guess', team => { Object.assign(team.members.find(m => m.label === 'coder-1')!, { host: 'mac-mini', cwd: '/srv/work/coder-1/' }); });
     for (const path of ['/srv/work/coder-1/src/*', '/srv/work/coder-1/link/*', '/srv/work/coder-2/*', `${wt1}/*`]) {
       expect((await asks('coder-1', dir([path]))).verdict?.action, path).toBe('user');
     }
-    for (const mode of ['ask-outside', 'never-ask'] as const) {
+    for (const mode of ['supervised', 'autopilot'] as const) {
       h.cleanup();
       rmSync(base, { recursive: true, force: true });
       setUp(mode);
       h.store.update('guess', team => { Object.assign(team.members.find(m => m.label === 'coder-1')!, { host: 'mac-mini', cwd: '/srv/work/coder-1/' }); });
-      expect((await asks('coder-1', dir(['/srv/work/coder-1/link/*']))).verdict?.action, mode).toBe(mode === 'never-ask' ? 'allow' : 'user');
+      expect((await asks('coder-1', dir(['/srv/work/coder-1/link/*']))).verdict?.action, mode).toBe(mode === 'autopilot' ? 'allow' : 'user');
     }
   });
 

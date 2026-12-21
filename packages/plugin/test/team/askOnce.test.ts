@@ -26,7 +26,7 @@ beforeEach(() => {
   const members = [member('coder-1'), member('comm', { kind: 'communicator' })];
   h = harness(['coder-1', 'comm'], members);
   h.store.update('guess', team => {
-    team.charter = { ...charter(members), approval: 'ask-always', external: 'ask', externalTools: ['slack'] };
+    team.charter = { ...charter(members), approval: 'manual', external: 'ask', externalTools: ['slack'] };
     team.orchestrator = { sessionId: 'ses_1', agentId: 'a-orchestrator', serverId: 'srv_1', adoptedAt: '2026-12-14T10:00:00Z', boundarySeq: 0 };
   });
   h.paseo.addAgent('a-orchestrator', { sessionId: 'ses_1' });

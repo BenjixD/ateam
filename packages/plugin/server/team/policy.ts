@@ -29,7 +29,7 @@ export interface PolicyRules {
 }
 
 /** A team with no charter yet (the orchestrator before approval, a member added by hand): the safe defaults. */
-export const DEFAULT_RULES: PolicyRules = { approval: 'ask-outside', external: 'ask', externalTools: [...DEFAULT_EXTERNAL_TOOLS], externalRead: [] };
+export const DEFAULT_RULES: PolicyRules = { approval: 'supervised', external: 'ask', externalTools: [...DEFAULT_EXTERNAL_TOOLS], externalRead: [] };
 
 export function rulesOf(charter: Charter | undefined): PolicyRules {
   if (!charter) return DEFAULT_RULES;
@@ -240,12 +240,12 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       return { ...communicatorPosts(rules, ['github']), class: cls };
     case 'action':
       switch (rules.approval) {
-        case 'never-ask':
-          return allow('never-ask');
-        case 'ask-outside':
-          return who.policyClass === 'orchestrator' ? user('ask-outside: the orchestrator\'s own prompts go to the user') : allow('ask-outside: members\' prompts are answered');
-        case 'ask-always':
-          return user('ask-always: every prompt goes to the user');
+        case 'autopilot':
+          return allow('autopilot');
+        case 'supervised':
+          return who.policyClass === 'orchestrator' ? user('supervised: the orchestrator\'s own prompts go to the user') : allow('supervised: members\' prompts are answered');
+        case 'manual':
+          return user('manual: every prompt goes to the user');
       }
   }
 }

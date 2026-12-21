@@ -238,7 +238,7 @@ describe('aoo list and status show the state (G7 C9), each one forced through th
     env = { AGENT_TEAMS_HOME: root };
     store = new TeamStore(join(root, 'teams'), undefined);
     inbox = new Inbox({ file: join(root, 'inbox.jsonl'), now: () => NOW });
-    store.save({ id: 'pr', name: 'PR watcher', directory: '/tmp/pr', workspaceId: 'w', serverId: 's', createdAt: '2026-12-01T00:00:00.000Z', members: [], charter: { template: 'full-team', approval: 'ask-outside', retire: 'auto', external: 'auto', externalTools: [], externalRead: [], members: [] }, orchestrator: { sessionId: 'ses_pr', agentId: 'agent-pr', serverId: 's', adoptedAt: '2026-12-01T00:00:00.000Z' } });
+    store.save({ id: 'pr', name: 'PR watcher', directory: '/tmp/pr', workspaceId: 'w', serverId: 's', createdAt: '2026-12-01T00:00:00.000Z', members: [], charter: { template: 'full-team', approval: 'supervised', retire: 'auto', external: 'auto', externalTools: [], externalRead: [], members: [] }, orchestrator: { sessionId: 'ses_pr', agentId: 'agent-pr', serverId: 's', adoptedAt: '2026-12-01T00:00:00.000Z' } });
     markAlwaysOn(store, 'pr', { now });
     log('2026-12-17T09:58:00.000Z run start', '2026-12-17T09:58:20.000Z run done ok: paseo running, opencode running, nothing started, always-on: 1 healthy, 0 reopened');
   });

@@ -13,7 +13,7 @@ import { fakePaseo, hookAgent } from '../helpers/fakes';
 const NAMES = ['feature-team', 'full-team', 'research-pair', 'solo-review'];
 const builtin = (file: string) => parseTemplate(BUILTIN_TEMPLATES[file]).template!;
 
-const draftText = (members: string, header = 'approval: ask-outside\n') => `---\nformat: 1\nname: mine\n${header}---\n${members}`;
+const draftText = (members: string, header = 'approval: supervised\n') => `---\nformat: 1\nname: mine\n${header}---\n${members}`;
 const draft = (members: string, header?: string) => {
   const parsed = parseTemplate(draftText(members, header));
   if (!parsed.template) throw new Error(parsed.errors.join('; '));
@@ -77,8 +77,8 @@ describe('an explicit request, roles and models named (Tier 2)', () => {
   });
 
   test('a draft cannot widen what the team may do', () => {
-    expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\n', 'approval: never-ask\n'))).toMatchObject({ ok: false, reason: expect.stringContaining('never-ask') });
-    expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\n', 'approval: ask-outside\nexternal: auto\n'))).toMatchObject({ ok: false });
+    expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\n', 'approval: autopilot\n'))).toMatchObject({ ok: false, reason: expect.stringContaining('autopilot') });
+    expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\n', 'approval: supervised\nexternal: auto\n'))).toMatchObject({ ok: false });
     expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\nhost: elsewhere\ncwd: /x\n'))).toMatchObject({ ok: false });
   });
 });

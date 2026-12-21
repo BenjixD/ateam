@@ -2,7 +2,7 @@
 format: 1
 name: full-team
 description: Large cross-repo change: 3 coders, research with an adversary, a communicator, 2 reviewers, a watcher
-approval: ask-outside
+approval: supervised
 retire: auto
 external: ask
 external-tools: slack, atlassian

@@ -13,7 +13,7 @@ export interface TeamRef {
   orchestratorSessionId: string;
   /** The Paseo agent that is the orchestrator, when team.json names one. */
   orchestratorAgentId?: string;
-  /** The charter's approval mode; absent while the team has no charter (the plugin then decides as `ask-outside`). */
+  /** The charter's approval mode; absent while the team has no charter (the plugin then decides as `supervised`). */
   approval?: ApprovalMode;
   /** When the team ended (`team end`): its team.json still names the session, but the orchestrator is unbound. */
   endedAt?: string;

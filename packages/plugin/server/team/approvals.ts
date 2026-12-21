@@ -105,7 +105,7 @@ export function batchQuestion(entries: Array<{ member: string; requestIds: strin
 /**
  * A request that keeps its own question and its own yes whatever else is asked at once: an action on an outside service (a Slack or
  * Atlassian post, any other MCP tool of a service), a GitHub write run as a shell command, a plan, question or mode change. Outside
- * posting is never covered by an never-ask.
+ * posting is never covered by an autopilot.
  */
 function needsOwnYes(team: Team, pending: PendingRequest): boolean {
   if (pending.readService) return false;

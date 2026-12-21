@@ -6,28 +6,28 @@ import { APPROVAL_MODES, APPROVAL_TEXT, readApproval, type ApprovalMode } from '
 import type { TeamRef } from './locate';
 
 /** The mode the plugin assumes while a team has no charter. */
-const DEFAULT_MODE: ApprovalMode = 'ask-outside';
+const DEFAULT_MODE: ApprovalMode = 'supervised';
 
-/** The sidebar row: the mode's label in plain words about who is asked (the whole row, so it fits the sidebar); `(default)` while the team has no charter. */
+/** The sidebar row: `Permissions` and the mode's label; `(default)` after it while the team has no charter. */
 export const approvalRow = (approval: ApprovalMode | undefined): { glyph: string; label: string; right: string; tone: 'base' | 'warn' | 'muted' } => ({
   glyph: '◈',
-  label: approval ? APPROVAL_TEXT[approval].label : `${APPROVAL_TEXT[DEFAULT_MODE].label} (default)`,
-  right: '',
-  tone: approval === 'never-ask' ? 'warn' : approval ? 'base' : 'muted',
+  label: 'Permissions',
+  right: approval ? APPROVAL_TEXT[approval].label : `${APPROVAL_TEXT[DEFAULT_MODE].label} (default)`,
+  tone: approval === 'autopilot' ? 'warn' : approval ? 'base' : 'muted',
 });
 
 /** The modal's list: every mode with its label and one-line meaning; the current one is marked (`current` of the select is that mode's value). */
 export const approvalOptions = (current: ApprovalMode | undefined): Array<{ title: string; value: ApprovalMode; description: string; footer?: string }> =>
   APPROVAL_MODES.map(mode => ({ title: APPROVAL_TEXT[mode].label, value: mode, description: APPROVAL_TEXT[mode].meaning, ...((current ?? DEFAULT_MODE) === mode ? { footer: 'current' } : {}) }));
 
-/** What the confirmation before never-ask says. */
-export const neverAskMessage = (team: string): string =>
+/** What the confirmation before autopilot says. */
+export const autopilotMessage = (team: string): string =>
   `Team ${team} will run everything without asking you (an outside post still asks). It applies at once, to the next request, and is noted in Team notes.`;
 
 /** What the user is told after a change: the plugin's one-line result, or why nothing changed. */
 export interface ApprovalResult { team: string; from: ApprovalMode; to: ApprovalMode; changed: boolean }
 
-/** `agent-teams team approval <team> <mode> [--yes] --json`; `yes` is the user's yes to never-ask, asked for by the caller first. */
+/** `agent-teams team approval <team> <mode> [--yes] --json`; `yes` is the user's yes to autopilot, asked for by the caller first. */
 export async function setApproval(team: string, mode: ApprovalMode, yes: boolean, options: { agentTeamsCli?: string; run?: Exec } = {}): Promise<ApprovalResult> {
   const run = options.run ?? exec;
   const stdout = await run(options.agentTeamsCli ?? 'agent-teams', ['team', 'approval', team, mode, ...(yes ? ['--yes'] : []), '--json']);
@@ -49,17 +49,17 @@ export interface ChangeApprovalInput {
   team: Pick<TeamRef, 'id' | 'name' | 'approval'>;
   /** The modal: the mode the user chose, or undefined when they closed it. */
   select: (current: ApprovalMode | undefined) => Promise<ApprovalMode | undefined>;
-  /** The confirmation before never-ask. */
+  /** The confirmation before autopilot. */
   confirm: (message: string) => Promise<boolean>;
   agentTeamsCli?: string;
   run?: Exec;
 }
 
-/** The whole click: modal, the confirmation never-ask asks for, then the change. Resolves to what to tell the user, or undefined when they backed out. */
+/** The whole click: modal, the confirmation autopilot asks for, then the change. Resolves to what to tell the user, or undefined when they backed out. */
 export async function changeApproval(input: ChangeApprovalInput): Promise<ApprovalResult | undefined> {
   const chosen = await input.select(input.team.approval);
   if (!chosen) return undefined;
   if (chosen === (input.team.approval ?? DEFAULT_MODE)) return { team: input.team.name, from: chosen, to: chosen, changed: false };
-  if (chosen === 'never-ask' && !(await input.confirm(neverAskMessage(input.team.name)))) return undefined;
-  return setApproval(input.team.id, chosen, chosen === 'never-ask', { agentTeamsCli: input.agentTeamsCli, run: input.run });
+  if (chosen === 'autopilot' && !(await input.confirm(autopilotMessage(input.team.name)))) return undefined;
+  return setApproval(input.team.id, chosen, chosen === 'autopilot', { agentTeamsCli: input.agentTeamsCli, run: input.run });
 }

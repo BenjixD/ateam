@@ -14,7 +14,7 @@ describe('TeamStore', () => {
     writeFileSync(join(root, 'teams', 't1', 'team.json'), JSON.stringify(team));
   };
   const member = (extra: object) => ({ id: 'reviewer', role: 'Reviews', worktree: false, checks: [], start: 'now', state: 'planned', ...extra });
-  const team = (members: object[]) => ({ id: 't1', name: 'T', directory: '/tmp/t', members: [], charter: { template: 'solo-review', approval: 'ask-outside', retire: 'close', external: 'ask', externalTools: [], externalRead: [], destinations: {}, approvedAt: 'now', members } });
+  const team = (members: object[]) => ({ id: 't1', name: 'T', directory: '/tmp/t', members: [], charter: { template: 'solo-review', approval: 'supervised', retire: 'close', external: 'ask', externalTools: [], externalRead: [], destinations: {}, approvedAt: 'now', members } });
 
   test('a team written before the rename reads a charter member\'s agent (and its start failure\'s) as provider', () => {
     write(team([member({ agent: 'codex', startFailure: { model: 'gpt-x', agent: 'codex', reason: 'refused', at: 'now' } })]));

@@ -57,7 +57,7 @@ for (const label of ALL) {
   for (const round of [1, 2]) writeFileSync(join(label === LOCAL ? repo : there, noteFile(label, round)), `${token(label, round)}\n`);
 }
 const template = [
-  '---', 'format: 1', 'name: live6', 'description: phase 6 live check', 'approval: never-ask', 'retire: close', '---', 'Live check of members on a connected host.',
+  '---', 'format: 1', 'name: live6', 'description: phase 6 live check', 'approval: autopilot', 'retire: close', '---', 'Live check of members on a connected host.',
   `## ${LOCAL}`, 'role: developer on this machine', 'kind: developer', 'agent: opencode', 'start: on-demand',
   ...REMOTE.flatMap(label => [`## ${label}`, `role: developer on ${HOST}`, 'kind: developer', `agent: ${providerOf(label)}`, `host: ${HOST}`, `cwd: ${there}`, 'start: on-demand']),
 ].join('\n');

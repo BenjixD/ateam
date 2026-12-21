@@ -26,7 +26,7 @@ const build = (store: TeamStore) => {
   policy = new PermissionPolicy({ store });
   approvals = new Approvals({ store, confirmMs: 5, released: (teamId, label) => policy.release(teamId, label) });
 };
-const setUp = (approval: 'ask-always' | 'ask-outside', external: 'ask' | 'auto' = 'ask') => {
+const setUp = (approval: 'manual' | 'supervised', external: 'ask' | 'auto' = 'ask') => {
   base = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-flow-')));
   other = join(base, 'elsewhere');
   mkdirSync(join(other, 'deep', 'er'), { recursive: true });
@@ -74,22 +74,22 @@ describe('the allow that is sent', () => {
     expect(persistsAllow({ kind: 'interaction' })).toBe(false);
   });
 
-  test('ask-outside: the plugin\'s own allow of a folder and of a command is an allow always', async () => {
-    setUp('ask-outside');
+  test('supervised: the plugin\'s own allow of a folder and of a command is an allow always', async () => {
+    setUp('supervised');
     expect(await verdictOf('coder-1', dir([`${other}/*`]))).toBe('allow');
     expect(await verdictOf('coder-1', bash('npm test'))).toBe('allow');
     expect(responses()).toEqual([`req_1:${JSON.stringify({ behavior: 'allow', selectedActionId: 'always' })}`, `req_b:${JSON.stringify({ behavior: 'allow', selectedActionId: 'always' })}`]);
   });
 
   test('a post that policy allows (external: auto) is allowed once, never always', async () => {
-    setUp('ask-outside', 'auto');
+    setUp('supervised', 'auto');
     expect(await verdictOf('comm', slack('slack_slack_post_message', 'slack_post_message', 'req_p'))).toBe('allow');
     expect(responses()).toEqual([`req_p:${JSON.stringify({ behavior: 'allow' })}`]);
   });
 });
 
 describe('what the user allowed is kept for the member', () => {
-  beforeEach(() => setUp('ask-always'));
+  beforeEach(() => setUp('manual'));
 
   test('a folder: the yes is sent as always; after a restart the folder, a subfolder and a deeper one are not asked again', async () => {
     expect(await verdictOf('coder-1', dir([`${other}/*`]))).toBe('user');
@@ -170,7 +170,7 @@ describe('C8: an allow once given in Paseo or in the pane is kept as an allow al
   const once = { behavior: 'allow', selectedActionId: 'once' } as never;
   const resolved = (label: string, id: string, resolution: never = once) => policy.onResolved(agent(label) as never, id, resolution);
 
-  beforeEach(() => setUp('ask-always'));
+  beforeEach(() => setUp('manual'));
 
   test('a folder: allowed once in the pane, the folder, a subfolder and a deeper one are not asked again (a restart included)', async () => {
     expect(await verdictOf('coder-1', dir([`${other}/*`], 'p1'))).toBe('user');
@@ -226,15 +226,15 @@ describe('C6: what the plugin allowed on its own is kept for the member', () => 
   const plainBash = (command: string, id: string) => ({ ...(bash(command, id) as object), actions: ONCE_ONLY }) as never;
   const plainDir = (patterns: string[], id: string) => ({ ...(dir(patterns, id) as object), actions: ONCE_ONLY }) as never;
 
-  test('ask-outside: an allowed command and an allowed outside folder are saved, even when the provider offers no always action; they survive a restart and a replace', async () => {
-    setUp('ask-outside');
+  test('supervised: an allowed command and an allowed outside folder are saved, even when the provider offers no always action; they survive a restart and a replace', async () => {
+    setUp('supervised');
     expect(await verdictOf('coder-1', plainBash('npm test', 'a1'))).toBe('allow');
     expect(await verdictOf('coder-1', plainDir([`${other}/*`], 'a2'))).toBe('allow');
     const reopened = new TeamStore(join(h.root, 'teams'));
     expect(folderGrantsOf(reopened.get('guess'), 'coder-1')).toEqual([other]);
     expect((reopened.get('guess')!.actionGrants ?? []).map(g => `${g.label}:${g.key}`)).toEqual(['coder-1:npm test']);
-    // The team is later changed to ask-always: the same requests are still not asked.
-    reopened.update('guess', team => { team.charter = { ...team.charter!, approval: 'ask-always' }; });
+    // The team is later changed to manual: the same requests are still not asked.
+    reopened.update('guess', team => { team.charter = { ...team.charter!, approval: 'manual' }; });
     build(reopened);
     h.store.update('guess', team => { team.members.find(m => m.label === 'coder-1')!.agentId = 'a-coder-1'; });
     expect(await verdictOf('coder-1', plainBash('npm test', 'a3'))).toBe('allow');
@@ -244,7 +244,7 @@ describe('C6: what the plugin allowed on its own is kept for the member', () => 
   });
 
   test('the same allow is saved once, and an outside post is never saved', async () => {
-    setUp('ask-outside', 'auto');
+    setUp('supervised', 'auto');
     for (const id of ['b1', 'b2', 'b3']) await verdictOf('coder-1', plainBash('npm test', id));
     expect((h.store.get('guess')!.actionGrants ?? []).length).toBe(1);
     expect(await verdictOf('comm', slack('slack_slack_post_message', 'slack_post_message', 'b4'))).toBe('allow');
@@ -252,7 +252,7 @@ describe('C6: what the plugin allowed on its own is kept for the member', () => 
   });
 
   test('a folder the user let a member reach is not asked again, though it is another team\'s or the member is on another host', async () => {
-    setUp('ask-outside');
+    setUp('supervised');
     h.store.update('guess', team => {
       Object.assign(team.members.find(m => m.label === 'coder-1')!, { host: 'mac-mini', cwd: '/srv/work/coder-1/' });
       team.folderGrants = [{ label: 'coder-1', agentId: 'a-coder-1', dir: other, grantedAt: 'now', anchor: 'm' }];
@@ -263,7 +263,7 @@ describe('C6: what the plugin allowed on its own is kept for the member', () => 
 });
 
 describe('C5: hooks for one decision that overlap are one notice', () => {
-  beforeEach(() => setUp('ask-always'));
+  beforeEach(() => setUp('manual'));
 
   test('two identical commands raised at the same moment tell the orchestrator once', async () => {
     waiting('coder-1', bash('npm run lint', 'o1'), bash('npm run lint', 'o2'));
@@ -276,7 +276,7 @@ describe('C5: hooks for one decision that overlap are one notice', () => {
 
 // G10 C6 + C8: a read-only command (`pwd`) is an action for a member, so every path that allows it once keeps it.
 describe('C8: a read-only command is kept by every path like any other command', () => {
-  beforeEach(() => setUp('ask-always'));
+  beforeEach(() => setUp('manual'));
   const again = async (id: string) => {
     build(new TeamStore(join(h.root, 'teams')));
     return verdictOf('coder-1', bash('pwd', id));
@@ -305,10 +305,10 @@ describe('C8: a read-only command is kept by every path like any other command',
   });
 
   test('more than two hundred commands the plugin allowed on its own are all kept', async () => {
-    setUp('ask-outside');
+    setUp('supervised');
     for (let n = 0; n < 205; n++) await verdictOf('coder-1', bash(`echo step-${n}`, `m${n}`));
     build(new TeamStore(join(h.root, 'teams')));
-    h.store.update('guess', team => { team.charter = { ...team.charter!, approval: 'ask-always' }; });
+    h.store.update('guess', team => { team.charter = { ...team.charter!, approval: 'manual' }; });
     build(new TeamStore(join(h.root, 'teams')));
     expect(await verdictOf('coder-1', bash('echo step-204', 'm-again'))).toBe('allow');
   });

@@ -72,10 +72,10 @@ describe('approve_team', () => {
 
   test('a draft path works, and its changes against the installed template are recorded', async () => {
     const draft = join(root, 'draft.md');
-    writeFileSync(draft, BUILTIN_TEMPLATES['solo-review.md'].replace('approval: ask-outside', 'approval: ask-always'));
+    writeFileSync(draft, BUILTIN_TEMPLATES['solo-review.md'].replace('approval: supervised', 'approval: manual'));
     const before = BUILTIN_TEMPLATES['solo-review.md'].match(/^approval: (.*)$/m)![1];
     await call({ template: draft });
-    expect(store.get('big-change')!.charter!.changes).toEqual([`approval: ${before} → ask-always`]);
+    expect(store.get('big-change')!.charter!.changes).toEqual([`approval: ${before} → manual`]);
   });
 
   test('only the orchestrator may call it', async () => {

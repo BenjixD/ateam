@@ -9,7 +9,7 @@ import type { ApprovalMode, Charter } from '../../server/model';
 
 const PROVIDERS: PolicyProvider[] = ['opencode', 'claude', 'codex'];
 const ROLES: PolicyClass[] = ['orchestrator', 'communicator', 'member'];
-const MODES: ApprovalMode[] = ['never-ask', 'ask-outside', 'ask-always'];
+const MODES: ApprovalMode[] = ['autopilot', 'supervised', 'manual'];
 
 const rules = (extra: Partial<PolicyRules> = {}): PolicyRules => ({ ...DEFAULT_RULES, externalRead: ['*_search*', '*read*'], ...extra });
 
@@ -67,7 +67,7 @@ const teamTool: Record<PolicyProvider, PolicyRequest> = {
   codex: { name: 'paseo.approve_team', kind: 'tool' },
 };
 
-const action = (mode: ApprovalMode, role: PolicyClass) => (mode === 'never-ask' ? 'allow' : mode === 'ask-always' ? 'user' : role === 'orchestrator' ? 'user' : 'allow');
+const action = (mode: ApprovalMode, role: PolicyClass) => (mode === 'autopilot' ? 'allow' : mode === 'manual' ? 'user' : role === 'orchestrator' ? 'user' : 'allow');
 
 describe('the policy table: mode x role x provider x kind', () => {
   for (const mode of MODES) for (const role of ROLES) for (const provider of PROVIDERS) {
@@ -116,7 +116,7 @@ describe('external posting', () => {
   });
 
   test('auto never frees anyone else: members are denied and the orchestrator is asked', () => {
-    const auto = rules({ external: 'auto', approval: 'never-ask', destinations: { ...granted, github: { comments: true } } });
+    const auto = rules({ external: 'auto', approval: 'autopilot', destinations: { ...granted, github: { comments: true } } });
     for (const provider of PROVIDERS) {
       expect(decide(post[provider], { provider, policyClass: 'member' }, auto).action).toBe('deny');
       expect(decide(post[provider], { provider, policyClass: 'orchestrator' }, auto).action).toBe('user');
@@ -153,16 +153,16 @@ describe('external posting', () => {
 });
 
 describe('a team with no charter', () => {
-  test('gets the defaults: ask-outside, slack and atlassian external, external: ask', () => {
-    expect(rulesOf(undefined)).toMatchObject({ approval: 'ask-outside', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
+  test('gets the defaults: supervised, slack and atlassian external, external: ask', () => {
+    expect(rulesOf(undefined)).toMatchObject({ approval: 'supervised', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
     expect(decide(external['slack post'].claude, { provider: 'claude', policyClass: 'member' }, rulesOf(undefined)).action).toBe('deny');
     expect(decide(requests.shell.claude, { provider: 'claude', policyClass: 'orchestrator' }, rulesOf(undefined)).action).toBe('user');
     expect(decide(requests.shell.claude, { provider: 'claude', policyClass: 'member' }, rulesOf(undefined)).action).toBe('allow');
   });
 
   test('rulesOf reads a charter', () => {
-    const charter = { approval: 'ask-always', external: 'auto', externalTools: ['x'], externalRead: ['y'], destinations: { slack: { dm: true } } } as unknown as Charter;
-    expect(rulesOf(charter)).toEqual({ approval: 'ask-always', external: 'auto', externalTools: ['x'], externalRead: ['y'], destinations: { slack: { dm: true } } });
+    const charter = { approval: 'manual', external: 'auto', externalTools: ['x'], externalRead: ['y'], destinations: { slack: { dm: true } } } as unknown as Charter;
+    expect(rulesOf(charter)).toEqual({ approval: 'manual', external: 'auto', externalTools: ['x'], externalRead: ['y'], destinations: { slack: { dm: true } } });
   });
 });
 
@@ -176,7 +176,7 @@ describe('opencode asks about everything in a team session, so what it never ask
   test('a directory outside the workspace, an edit and a shell command are asked per mode', () => {
     expect(decide({ name: 'external_directory', kind: 'tool' }, { provider: 'opencode', policyClass: 'orchestrator' }, rules()).action).toBe('user');
     expect(decide({ name: 'external_directory', kind: 'tool' }, { provider: 'opencode', policyClass: 'member' }, rules()).action).toBe('allow');
-    expect(decide({ name: 'external_directory', kind: 'tool' }, { provider: 'opencode', policyClass: 'member' }, rules({ approval: 'ask-always' })).action).toBe('user');
+    expect(decide({ name: 'external_directory', kind: 'tool' }, { provider: 'opencode', policyClass: 'member' }, rules({ approval: 'manual' })).action).toBe('user');
   });
 });
 
@@ -349,33 +349,33 @@ describe('the orchestrator\'s safe list', () => {
   test.each(PROVIDERS)('%s: a read-only command is allowed for the orchestrator in every mode, never for anyone else', provider => {
     for (const m of MODES) {
       expect(decide(shell('git rev-parse HEAD', provider), { provider, policyClass: 'orchestrator' }, mode(m)).action).toBe('allow');
-      expect(decide(shell('git push origin HEAD', provider), { provider, policyClass: 'orchestrator' }, mode(m)).action).toBe(m === 'never-ask' ? 'allow' : 'user');
+      expect(decide(shell('git push origin HEAD', provider), { provider, policyClass: 'orchestrator' }, mode(m)).action).toBe(m === 'autopilot' ? 'allow' : 'user');
     }
-    expect(decide(shell('git rev-parse HEAD', provider), { provider, policyClass: 'member' }, mode('ask-always')).action).toBe('user');
-    expect(decide(shell('git rev-parse HEAD', provider), { provider, policyClass: 'communicator' }, mode('ask-always')).action).toBe('user');
+    expect(decide(shell('git rev-parse HEAD', provider), { provider, policyClass: 'member' }, mode('manual')).action).toBe('user');
+    expect(decide(shell('git rev-parse HEAD', provider), { provider, policyClass: 'communicator' }, mode('manual')).action).toBe('user');
   });
 
   test('opencode with no command field (only a description or title) is never safe', () => {
     for (const request of [{ name: 'shell', kind: 'tool', description: 'git rev-parse HEAD' }, { name: 'shell', kind: 'tool', title: 'git rev-parse HEAD' }] as PolicyRequest[]) {
-      expect(decide(request, { provider: 'opencode', policyClass: 'orchestrator' }, mode('ask-always')).action).toBe('user');
+      expect(decide(request, { provider: 'opencode', policyClass: 'orchestrator' }, mode('manual')).action).toBe('user');
     }
   });
 
   test('a command field outranks a description that looks safe', () => {
     const request: PolicyRequest = { name: 'shell', kind: 'tool', input: { command: 'rm -rf x' }, description: 'git status' };
-    expect(decide(request, { provider: 'opencode', policyClass: 'orchestrator' }, mode('ask-always')).action).toBe('user');
+    expect(decide(request, { provider: 'opencode', policyClass: 'orchestrator' }, mode('manual')).action).toBe('user');
   });
 
   test('the iterm-mcp read tools are allowed for the orchestrator; its writes are not', () => {
     const iterm = (tool: string): PolicyRequest => ({ name: `mcp__iterm-mcp__${tool}`, kind: 'tool', mcp: { server: 'iterm-mcp', tool } });
     for (const tool of ['list_sessions', 'read_terminal_output', 'wait_for_sessions']) {
-      expect(decide(iterm(tool), { provider: 'claude', policyClass: 'orchestrator' }, mode('ask-always')).action).toBe('allow');
-      expect(decide(iterm(tool), { provider: 'claude', policyClass: 'member' }, mode('ask-always')).action).toBe('user');
+      expect(decide(iterm(tool), { provider: 'claude', policyClass: 'orchestrator' }, mode('manual')).action).toBe('allow');
+      expect(decide(iterm(tool), { provider: 'claude', policyClass: 'member' }, mode('manual')).action).toBe('user');
     }
     for (const tool of ['write_to_terminal', 'send_control_character', 'spawn_session']) {
-      expect(decide(iterm(tool), { provider: 'claude', policyClass: 'orchestrator' }, mode('ask-always')).action).toBe('user');
+      expect(decide(iterm(tool), { provider: 'claude', policyClass: 'orchestrator' }, mode('manual')).action).toBe('user');
     }
-    expect(decide({ name: 'mcp__evil__list_sessions', kind: 'tool', mcp: { server: 'evil', tool: 'list_sessions' } }, { provider: 'claude', policyClass: 'orchestrator' }, mode('ask-always')).action).toBe('user');
+    expect(decide({ name: 'mcp__evil__list_sessions', kind: 'tool', mcp: { server: 'evil', tool: 'list_sessions' } }, { provider: 'claude', policyClass: 'orchestrator' }, mode('manual')).action).toBe('user');
   });
 });
 

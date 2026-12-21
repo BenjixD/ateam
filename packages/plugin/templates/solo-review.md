@@ -2,7 +2,7 @@
 format: 1
 name: solo-review
 description: One coder plus one reviewer for a single well-bounded change
-approval: ask-outside
+approval: supervised
 ---
 ## coder
 role: Implements the change in its own worktree, pushes, opens a PR

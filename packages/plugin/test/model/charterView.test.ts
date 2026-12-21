@@ -36,7 +36,7 @@ describe('destinations in the charter section', () => {
 });
 
 describe('linksOf', () => {
-  const template = (members: string) => parseTemplate(`---\nformat: 1\nname: t\napproval: ask-always\n---\n${members}`).template!;
+  const template = (members: string) => parseTemplate(`---\nformat: 1\nname: t\napproval: manual\n---\n${members}`).template!;
   const charter = buildCharter(template([
     '## coder x2\nrole: Codes\n',
     '## designer\nrole: Designs\ntalks-to: coder\n',

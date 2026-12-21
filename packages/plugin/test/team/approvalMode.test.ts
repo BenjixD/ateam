@@ -10,7 +10,7 @@ import { charter, harness, member, type Harness } from '../helpers/tasks';
 let h: Harness;
 afterEach(() => h?.cleanup());
 
-const setUp = (approval: ApprovalMode = 'ask-outside') => {
+const setUp = (approval: ApprovalMode = 'supervised') => {
   h = harness(['coder-1'], [member('coder-1')]);
   h.store.update('guess', team => { team.charter = { ...charter([member('coder-1')]), approval }; });
   const notes = new TeamNotes(id => h.store.folder(id));
@@ -24,38 +24,38 @@ const shell = () => ({ id: `req_${++n}`, provider: 'claude', name: 'Bash', kind:
 
 describe('changing the approval mode of a running team', () => {
   test('the next request a member raises is decided under the new mode, and the one before under the old', async () => {
-    const { notes, policy } = setUp('ask-outside');
+    const { notes, policy } = setUp('supervised');
     expect((await policy.onPermission(h.paseo.api, coder, shell()))?.action).toBe('allow');
 
-    setApprovalMode(h.store, notes, 'guess', 'ask-always');
-    expect(h.team().charter?.approval).toBe('ask-always');
+    setApprovalMode(h.store, notes, 'guess', 'manual');
+    expect(h.team().charter?.approval).toBe('manual');
     const asked = await policy.onPermission(h.paseo.api, coder, shell());
     expect(asked?.action).toBe('user');
-    expect(asked?.reason).toMatch(/^ask-always/);
+    expect(asked?.reason).toMatch(/^manual/);
 
-    setApprovalMode(h.store, notes, 'guess', 'never-ask', { confirmNeverAsk: true });
+    setApprovalMode(h.store, notes, 'guess', 'autopilot', { confirmAutopilot: true });
     const allowed = await policy.onPermission(h.paseo.api, coder, shell());
-    expect(allowed).toMatchObject({ action: 'allow', reason: 'never-ask' });
+    expect(allowed).toMatchObject({ action: 'allow', reason: 'autopilot' });
 
-    setApprovalMode(h.store, notes, 'guess', 'ask-outside');
-    expect((await policy.onPermission(h.paseo.api, coder, shell()))?.reason).toMatch(/^ask-outside/);
+    setApprovalMode(h.store, notes, 'guess', 'supervised');
+    expect((await policy.onPermission(h.paseo.api, coder, shell()))?.reason).toMatch(/^supervised/);
   });
 
-  test('switching to ask-always drops what the plugin kept on its own, never what the user allowed, and says so', async () => {
-    const { notes, policy } = setUp('ask-outside');
+  test('switching to manual drops what the plugin kept on its own, never what the user allowed, and says so', async () => {
+    const { notes, policy } = setUp('supervised');
     await policy.onPermission(h.paseo.api, coder, shell());
     expect(h.team().actionGrants?.map(g => g.anchor)).toEqual([PLUGIN_GRANT_ANCHOR]);
     h.store.update('guess', team => { team.actionGrants!.push({ label: 'coder-1', agentId: 'a-coder-1', tool: 'Bash', key: 'make lint', grantedAt: 'now', anchor: 'msg_user' }); });
 
-    setApprovalMode(h.store, notes, 'guess', 'ask-always');
+    setApprovalMode(h.store, notes, 'guess', 'manual');
     expect(h.team().actionGrants?.map(g => g.key)).toEqual(['make lint']);
     expect((await policy.onPermission(h.paseo.api, coder, shell()))?.action).toBe('user');
-    expect(notes.read('guess').decisions.map(d => d.text)).toEqual([approvalNote('ask-outside', 'ask-always', 1)]);
-    expect(approvalNote('ask-outside', 'ask-always', 1)).toContain('1 allow the plugin had kept on its own for members was dropped');
+    expect(notes.read('guess').decisions.map(d => d.text)).toEqual([approvalNote('supervised', 'manual', 1)]);
+    expect(approvalNote('supervised', 'manual', 1)).toContain('1 allow the plugin had kept on its own for members was dropped');
   });
 
-  test('an allow still being answered when the team switches to ask-always keeps nothing: the next request asks', async () => {
-    const { notes, policy } = setUp('ask-outside');
+  test('an allow still being answered when the team switches to manual keeps nothing: the next request asks', async () => {
+    const { notes, policy } = setUp('supervised');
     let release!: () => void;
     let entered!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -65,7 +65,7 @@ describe('changing the approval mode of a running team', () => {
 
     const inFlight = policy.onPermission(slow, coder, shell());
     await answering;
-    setApprovalMode(h.store, notes, 'guess', 'ask-always');
+    setApprovalMode(h.store, notes, 'guess', 'manual');
     release();
     expect((await inFlight)?.action).toBe('allow');
 
@@ -74,55 +74,55 @@ describe('changing the approval mode of a running team', () => {
   });
 
   test('it is written to the team record (so a restart keeps it) and logged as a team note', () => {
-    const { notes } = setUp('ask-outside');
-    expect(setApprovalMode(h.store, notes, 'guess', 'ask-always')).toEqual({ team: h.team().name, from: 'ask-outside', to: 'ask-always', changed: true });
-    expect(h.store.get('guess')?.charter?.approval).toBe('ask-always');
+    const { notes } = setUp('supervised');
+    expect(setApprovalMode(h.store, notes, 'guess', 'manual')).toEqual({ team: h.team().name, from: 'supervised', to: 'manual', changed: true });
+    expect(h.store.get('guess')?.charter?.approval).toBe('manual');
     expect(h.team().charter?.members).toHaveLength(1);
     const decisions = new TeamNotes(id => h.store.folder(id)).read('guess').decisions;
-    expect(decisions.map(d => d.text)).toEqual([approvalNote('ask-outside', 'ask-always')]);
+    expect(decisions.map(d => d.text)).toEqual([approvalNote('supervised', 'manual')]);
     expect(decisions[0].needsUser).toBeUndefined();
   });
 
-  test('never-ask is refused without the user\'s yes, and nothing changes or is noted', () => {
-    const { notes } = setUp('ask-outside');
-    expect(() => setApprovalMode(h.store, notes, 'guess', 'never-ask')).toThrow(/needs the user's yes/);
-    expect(() => setApprovalMode(h.store, notes, 'guess', 'never-ask', { confirmNeverAsk: false })).toThrow(/needs the user's yes/);
-    expect(h.team().charter?.approval).toBe('ask-outside');
+  test('autopilot is refused without the user\'s yes, and nothing changes or is noted', () => {
+    const { notes } = setUp('supervised');
+    expect(() => setApprovalMode(h.store, notes, 'guess', 'autopilot')).toThrow(/needs the user's yes/);
+    expect(() => setApprovalMode(h.store, notes, 'guess', 'autopilot', { confirmAutopilot: false })).toThrow(/needs the user's yes/);
+    expect(h.team().charter?.approval).toBe('supervised');
     expect(notes.read('guess').decisions).toEqual([]);
   });
 
   test('the mode it already has changes and records nothing', () => {
-    const { notes } = setUp('ask-always');
-    expect(setApprovalMode(h.store, notes, 'guess', 'ask-always')).toMatchObject({ changed: false, from: 'ask-always', to: 'ask-always' });
+    const { notes } = setUp('manual');
+    expect(setApprovalMode(h.store, notes, 'guess', 'manual')).toMatchObject({ changed: false, from: 'manual', to: 'manual' });
     expect(notes.read('guess').decisions).toEqual([]);
   });
 
   test('an unknown team, an ended team and a team with no charter are refused', () => {
     const { notes } = setUp();
-    expect(() => setApprovalMode(h.store, notes, 'nope', 'ask-always')).toThrow(/No team nope/);
+    expect(() => setApprovalMode(h.store, notes, 'nope', 'manual')).toThrow(/No team nope/);
     h.store.update('guess', team => { delete team.charter; });
-    expect(() => setApprovalMode(h.store, notes, 'guess', 'ask-always')).toThrow(/no approved charter/);
+    expect(() => setApprovalMode(h.store, notes, 'guess', 'manual')).toThrow(/no approved charter/);
     h.store.update('guess', team => { team.charter = charter([member('coder-1')]); team.endedAt = 'then'; });
-    expect(() => setApprovalMode(h.store, notes, 'guess', 'ask-always')).toThrow(/has ended/);
+    expect(() => setApprovalMode(h.store, notes, 'guess', 'manual')).toThrow(/has ended/);
   });
 
   test('a failing note leaves the change in place', () => {
     const { notes } = setUp();
     const logs: string[] = [];
     const broken = { apply: () => { throw new Error('disk full'); } };
-    expect(setApprovalMode(h.store, broken, 'guess', 'ask-always', { log: m => logs.push(m) }).changed).toBe(true);
-    expect(h.team().charter?.approval).toBe('ask-always');
+    expect(setApprovalMode(h.store, broken, 'guess', 'manual', { log: m => logs.push(m) }).changed).toBe(true);
+    expect(h.team().charter?.approval).toBe('manual');
     expect(logs[0]).toMatch(/disk full/);
     void notes;
   });
 
   test('the RPC takes only the three modes', () => {
-    expect(setApprovalRpc.input.safeParse({ project: 't', mode: 'ask-always' }).success).toBe(true);
+    expect(setApprovalRpc.input.safeParse({ project: 't', mode: 'manual' }).success).toBe(true);
     expect(setApprovalRpc.input.safeParse({ project: 't', mode: 'yolo' }).success).toBe(false);
   });
 
   test('the CLI says what changed and when it applies', () => {
-    expect(describeApproval({ team: 'T', from: 'ask-outside', to: 'ask-always', changed: true })).toBe('T: approval mode ask-outside -> ask-always. It applies to the next request a member raises.\n');
-    expect(describeApproval({ team: 'T', from: 'ask-always', to: 'ask-always', changed: false })).toBe('T: approval mode is already ask-always.\n');
+    expect(describeApproval({ team: 'T', from: 'supervised', to: 'manual', changed: true })).toBe('T: approval mode supervised -> manual. It applies to the next request a member raises.\n');
+    expect(describeApproval({ team: 'T', from: 'manual', to: 'manual', changed: false })).toBe('T: approval mode is already manual.\n');
   });
 });

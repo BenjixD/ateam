@@ -28,7 +28,7 @@ describe('TEAM.md of a team with a charter', () => {
     const order = ['## Charter', '## Team', '## How everyone works'].map(h => text.indexOf(h));
     expect(order.every(i => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(text).toContain('Template: full-team · Approval: ask-outside · Approved: 2026-12-11 14:02 UTC');
+    expect(text).toContain('Template: full-team · Approval: supervised · Approved: 2026-12-11 14:02 UTC');
     expect(text).toContain('Rules: coders own disjoint files');
     expect(text).toContain('Authority: the orchestrator changes the team and tells the user. The watcher only proposes');
     expect(text).toContain('the "When done" column of the Team table');

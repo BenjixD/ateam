@@ -13,7 +13,7 @@ const NOW = new Date('2026-12-17T10:00:00.000Z');
 const team = (id: string, extra: Partial<Team> = {}): Team => ({
   id, name: id, directory: `/tmp/${id}`, workspaceId: 'w', serverId: 's', createdAt: '2026-12-01T00:00:00.000Z', members: [], ...extra,
 });
-const charter = (): NonNullable<Team['charter']> => ({ template: 'full-team', approval: 'ask-outside', retire: 'auto', external: 'auto', externalTools: [], externalRead: [], members: [] });
+const charter = (): NonNullable<Team['charter']> => ({ template: 'full-team', approval: 'supervised', retire: 'auto', external: 'auto', externalTools: [], externalRead: [], members: [] });
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'agent-teams-aoo-'));

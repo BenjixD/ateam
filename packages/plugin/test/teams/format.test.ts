@@ -8,7 +8,7 @@ import { parseTemplate } from '../../server/teams/format';
 
 const SHIPPED = fileURLToPath(new URL('../../templates', import.meta.url));
 
-const head = (extra = '') => `---\nformat: 1\nname: t\ndescription: d\n${extra.includes('approval:') ? '' : 'approval: ask-outside\n'}${extra}---\n`;
+const head = (extra = '') => `---\nformat: 1\nname: t\ndescription: d\n${extra.includes('approval:') ? '' : 'approval: supervised\n'}${extra}---\n`;
 
 describe('shipped templates', () => {
   test.each(readdirSync(SHIPPED).filter(f => f.endsWith('.md')))('%s parses with no errors and no warnings', file => {
@@ -31,7 +31,7 @@ describe('shipped templates', () => {
     expect(template!.members.filter(m => m.model || m.provider)).toEqual([]);
     expect(byId['research-adversary']).toMatchObject({ kind: 'research', checks: ['researcher'] });
     expect(byId['watcher']).toMatchObject({ kind: 'watcher' });
-    expect(template).toMatchObject({ approval: 'ask-outside', retire: 'auto', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
+    expect(template).toMatchObject({ approval: 'supervised', retire: 'auto', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
     expect(template!.rules).toContain('Only the communicator posts to Slack or Atlassian');
   });
 
@@ -45,7 +45,7 @@ describe('parseTemplate', () => {
   test('defaults: retire auto, external ask, slack and atlassian, no provider (the launch default), no worktree', () => {
     const { template, errors } = parseTemplate(`${head()}## a\nrole: does a\n`);
     expect(errors).toEqual([]);
-    expect(template).toMatchObject({ approval: 'ask-outside', retire: 'auto', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
+    expect(template).toMatchObject({ approval: 'supervised', retire: 'auto', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
     expect(template!.members[0]).toMatchObject({ label: 'a', worktree: false, start: 'now', checks: [], context: '' });
     expect(template!.members[0].provider).toBeUndefined();
   });
@@ -172,13 +172,13 @@ describe('parseTemplate', () => {
     });
 
     test('bad values', () => {
-      expect(errorsOf(`${head('approval: yolo\n')}## a\nrole: x\n`)).toEqual(['line 5: approval must be never-ask, ask-outside, ask-always (not "yolo")']);
+      expect(errorsOf(`${head('approval: yolo\n')}## a\nrole: x\n`)).toEqual(['line 5: approval must be autopilot, supervised, manual (not "yolo")']);
       expect(errorsOf(`${head()}## a\nrole: x\nworktree: maybe\nstart: later\nprovider: gemini\nkind: boss\n`)).toHaveLength(4);
     });
 
     test('a missing name, a wrong format, no members, duplicate ids', () => {
-      expect(errorsOf(`---\nformat: 1\napproval: never-ask\n---\n## a\nrole: x\n`)).toEqual(['line 1: name is required']);
-      expect(errorsOf(`---\nformat: 2\nname: t\napproval: never-ask\n---\n## a\nrole: x\n`)).toEqual(['line 2: format must be 1 (not "2")']);
+      expect(errorsOf(`---\nformat: 1\napproval: autopilot\n---\n## a\nrole: x\n`)).toEqual(['line 1: name is required']);
+      expect(errorsOf(`---\nformat: 2\nname: t\napproval: autopilot\n---\n## a\nrole: x\n`)).toEqual(['line 2: format must be 1 (not "2")']);
       expect(errorsOf(head())[0]).toMatch(/no member/);
       expect(errorsOf(`${head()}## a\nrole: x\n\n## a\nrole: y\n`)).toEqual(['line 10: duplicate member id "a"']);
     });
@@ -197,7 +197,7 @@ describe('parseTemplate', () => {
   });
 
   test('a missing format line only warns', () => {
-    const { template, warnings } = parseTemplate('---\nname: t\napproval: never-ask\n---\n## a\nrole: x\n');
+    const { template, warnings } = parseTemplate('---\nname: t\napproval: autopilot\n---\n## a\nrole: x\n');
     expect(template).toBeDefined();
     expect(warnings).toEqual(['format: 1 is missing; assuming 1']);
   });
@@ -209,8 +209,8 @@ describe('parseTemplate', () => {
 
 describe('approval is required', () => {
   test('a template without approval is an error, so a typo cannot loosen permissions', () => {
-    const errors = parseTemplate('---\nformat: 1\nname: t\naproval: never-ask\n---\n## a\nrole: x\n').errors;
-    expect(errors).toEqual(['line 5: approval is required: never-ask, ask-outside, ask-always']);
+    const errors = parseTemplate('---\nformat: 1\nname: t\naproval: autopilot\n---\n## a\nrole: x\n').errors;
+    expect(errors).toEqual(['line 5: approval is required: autopilot, supervised, manual']);
   });
 });
 

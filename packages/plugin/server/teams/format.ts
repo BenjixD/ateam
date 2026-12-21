@@ -128,7 +128,7 @@ export function parseTemplate(source: string): ParseResult {
   const name = get('name');
   if (!name?.value) fail(at + 1, 'name is required');
   else if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name.value)) fail(name.line, `name must be letters, digits, ".", "_" or "-" (not "${name.value}")`);
-  const approval = readApproval(get('approval')?.value) ?? pick('approval', APPROVALS, 'ask-always');
+  const approval = readApproval(get('approval')?.value) ?? pick('approval', APPROVALS, 'manual');
   if (!get('approval')?.value) fail(front.fields.size ? close + 1 : at + 1, `approval is required: ${APPROVALS.join(', ')}`);
   const retireField = get('retire');
   const retire: Retire = readRetire(retireField?.value || 'auto') ?? 'auto';

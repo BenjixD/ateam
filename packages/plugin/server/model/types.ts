@@ -339,7 +339,7 @@ export interface Ascertained {
 }
 
 /**
- * A revision of the ascertained directive that waits for the user's yes: the team's approval mode is not never-ask, so the user decides
+ * A revision of the ascertained directive that waits for the user's yes: the team's approval mode is not autopilot, so the user decides
  * (`project_update` `ascertainPending`). One per goal; a newer proposal replaces it. It is the revision as proposed, checked again when confirmed.
  */
 export interface PendingAscertained {

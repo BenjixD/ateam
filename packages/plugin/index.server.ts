@@ -151,7 +151,7 @@ export default function contribute(server: PluginServerContext) {
     if (!team) throw new Error(`No team ${project}: it has not been started on this machine.`);
     return panes.show(paseo, team, label);
   });
-  server.handle(setApprovalRpc, async ({ project, mode, confirmNeverAsk }) => setApprovalMode(store, notes, project, mode, { confirmNeverAsk, log }));
+  server.handle(setApprovalRpc, async ({ project, mode, confirmAutopilot }) => setApprovalMode(store, notes, project, mode, { confirmAutopilot, log }));
   server.handle(endTeamRpc, async ({ project, confirmAlwaysOn }, { paseo }) => {
     const teamId = store.idOf(project);
     if (!store.get(teamId)) throw new Error(`No team ${project}: it has not been started on this machine.`);
