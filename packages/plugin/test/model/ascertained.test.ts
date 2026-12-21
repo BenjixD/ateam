@@ -120,6 +120,23 @@ describe('ascertain', () => {
     expect(source(phantomGoal, 'C1')).toEqual(['G1 ascertained v2 (criterion C1)']);
   });
 
+  test('the criteria cap counts the spec\'s criteria, not the ids in the user\'s words (T-809): eight examples in the directive and one real criterion are valid', () => {
+    const examples = Array.from({ length: 8 }, (_, i) => `C${i + 10} [example]`).join(', ');
+    const message = `Document the criteria format with these examples: ${examples}. Keep it short.`;
+    const write = (directive: string | undefined, criteria: string, msg = message) => () => up(emptyProject(), { add: [{ kind: 'goal', text: 'Docs' }], goal: { id: 'new', spec: specWith(msg, criteria), version: 1, ...(directive === undefined ? {} : { directive }) } });
+    expect(write(message, INLINE)).not.toThrow();
+    expect(write(message, TABLE)).not.toThrow();
+    const { project } = withSpec(message, INLINE);
+    expect(goalFileOf(project, 'G1')!.spec!.directive).toBe(message);
+    expect(source(project, 'C1')).toEqual(['G1 ascertained v2 (criterion C1)']);
+    expect(() => source(project, 'C10')).toThrow('no criterion C10');
+    const eight = Array.from({ length: 8 }, (_, i) => `C${i + 1} [signal; draft] t${i + 1}`).join('\n');
+    expect(write(message, `Criteria:\n${eight}`)).toThrow('at most 7 criteria (it has 8)');
+    expect(write(undefined, INLINE)).toThrow('at most 7 criteria (it has 9)');
+    expect(write(message, `Criteria:\n${eight.split('\n').slice(0, 7).join('\n')}`)).not.toThrow();
+    expect(write('Document C1 [example] and C2 [example] too.', `Criteria:\n${eight.split('\n').slice(0, 7).join('\n')}`, 'Document C1 [example] and C2 [example] too.')).not.toThrow();
+  });
+
   test('a spec written without `directive` cannot source a criterion (its criteria cannot be told from the user\'s words); amending it with one can', () => {
     const project = goalWithSpec(false);
     up(project, { ascertain: [climb] });

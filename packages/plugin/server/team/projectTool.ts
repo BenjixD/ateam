@@ -5,6 +5,7 @@ import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { AnswerKnown, applyProjectUpdate, ASCERTAIN_KINDS, emptyProject, goalFileOf, goalStatusLines, MEMORY_SECTIONS, QUESTION_KEYS, tickRead, touchEntry, usesFiles } from '../model';
 import { confirmedByUser } from './confirm';
+import { typedOnly } from './typedTimeline';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { readTeamMeta } from './meta';
 import { PROJECT_TOOL } from './prompt';
@@ -109,21 +110,31 @@ export function projectUpdateTool(store: TeamStore, identity: Identity = new Ide
       const auto = team.charter?.approval === 'approve-all' || (team.orchestrator === undefined && readTeamMeta(context.agent.metadata as never)?.unattended === true);
       const confirming = (input.ascertainPending ?? []).filter(d => d.decision === 'confirm').map(d => d.goal.toUpperCase());
       let confirmedBy: string | undefined;
-      if (confirming.length && !auto && confirming.every(id => goalFileOf(team.project ?? emptyProject(), id)?.ascertainedPending)) {
-        const { orchestrator } = team;
-        const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
-        const confirmation = await confirmedByUser(context.paseo, context.agent.id, confirming, boundary, undefined, team.ascertainConfirmedBy, {
-          tool: `${PROJECT_TOOL} with ascertainPending confirm`,
-          ask: `Tell the user in one line what the ascertained directive of ${confirming.join(', ')} would become and from what source, and ask them to confirm; then end your turn.`,
-        });
-        if (!confirmation.ok) return { isError: true, text: `Not changed: ${confirmation.reason}` };
-        confirmedBy = confirmation.anchor;
+      let confirmedRef: { goal: string; askRef: string } | undefined;
+      if (confirming.length && !auto) {
+        if (confirming.length > 1) return { isError: true, text: 'Not changed: confirm one goal at a time: a yes answers one question, so each revision is put to the user and confirmed on its own.' };
+        const goal = confirming[0]!;
+        const pending = goalFileOf(team.project ?? emptyProject(), goal)?.ascertainedPending;
+        if (pending) {
+          const { orchestrator } = team;
+          const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
+          // The yes must be the user's typed reply to this revision's own question, put to them as the orchestrator's last message before it.
+          const confirmation = await confirmedByUser(typedOnly(context.paseo), context.agent.id, [pending.askRef], boundary, undefined, team.ascertainConfirmedBy, {
+            tool: `${PROJECT_TOOL} with ascertainPending confirm`,
+            question: pending.question,
+            ask: `Put this question to the user word for word, as a message of its own with nothing before or after it, then end your turn: ${pending.question}`,
+          });
+          if (!confirmation.ok) return { isError: true, text: `Not changed: ${confirmation.reason}` };
+          confirmedBy = confirmation.anchor;
+          confirmedRef = { goal, askRef: pending.askRef };
+        }
       }
       try {
         saved = store.update(team.id, current => {
           const copy = structuredClone(current.project ?? emptyProject());
           try {
             if (confirmedBy && current.ascertainConfirmedBy === confirmedBy) throw new Error('that yes of the user already confirmed a revision. Ask them again.');
+            if (confirmedRef && goalFileOf(copy, confirmedRef.goal)?.ascertainedPending?.askRef !== confirmedRef.askRef) throw new Error(`${confirmedRef.goal}'s proposed revision changed while the user's reply was read. Put its new question to the user.`);
             if (reading) assumed = tickRead(copy, at);
             else did = applyProjectUpdate(copy, input as Parameters<typeof applyProjectUpdate>[1], at, { holdAscertain: !auto });
           } catch (thrown) {
@@ -148,8 +159,9 @@ export function projectUpdateTool(store: TeamStore, identity: Identity = new Ide
       for (const line of goalStatusLines(did)) appendHistory(store.folder(team.id), team.name, `${line}${input.why?.trim() ? ` (${input.why.trim().replace(/\s+/g, ' ').slice(0, 120)})` : ''}`, now());
       const project = saved.project!;
       const queued = Object.keys(project.goalFiles ?? {}).flatMap(id => (goalFileOf(project, id)?.questions ?? []).filter(q => q.status === 'open' || q.status === 'asked').map(q => `${id} ${q.id} ${q.key} [${q.status === 'open' ? 'queued' : 'asked'}]`));
-      const waiting = did.some(line => line.includes("waiting for the user's yes"))
-        ? `A revision of an ascertained directive waits for the user (the team is not on approve-all): tell them in one line what it would become and from what source, naming the goal, and end your turn; after their yes call ${PROJECT_TOOL} with ascertainPending {goal, decision: confirm} (decision drop if they say no). `
+      const proposed = Object.keys(project.goalFiles ?? {}).flatMap(id => { const pending = goalFileOf(project, id)?.ascertainedPending; return pending && pending.proposedAt === at ? [`${id}: ${pending.question}`] : []; });
+      const waiting = proposed.length
+        ? `A revision of an ascertained directive waits for the user (the team is not on approve-all). Put its question to the user word for word, as a message of its own with nothing before or after it (one message per goal), and end your turn: ${proposed.join(' | ')}. After their yes call ${PROJECT_TOOL} with ascertainPending {goal, decision: confirm}, one goal per call (decision drop if they say no). `
         : '';
       const long = input.context !== undefined && input.context.trim().length > CONTEXT_ADVISED
         ? `The context is ${input.context.trim().length} characters; about ${CONTEXT_ADVISED} is advised. Keep the detail in the goal specs and the memory. `

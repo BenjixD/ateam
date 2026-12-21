@@ -68,7 +68,7 @@ beforeEach(() => {
             { version: 3, at: '2026-12-17T09:30:00.000Z', kind: 'user', quote: 'a click opens it', note: 'undo' },
           ],
         },
-        ascertainedPending: { text: 'Goals beside the team, read-only', implied: ['no editing'], kind: 'user', ref: 'Q3', quote: 'just a view', proposedAt: '2026-12-17T09:45:00.000Z' },
+        ascertainedPending: { text: 'Goals beside the team, read-only', implied: ['no editing'], kind: 'user', ref: 'Q3', quote: 'just a view', proposedAt: '2026-12-17T09:45:00.000Z', version: 4, question: 'Ascertained directive question. Goal: G1. (ref ab12cd34)', askRef: 'ab12cd34' },
         questions: [
           { id: 'Q1', key: 'other', qid: 'other:a', text: 'Can a failed run lose work?', proposed: 'No', cost: 'high', needAt: 'T-12', status: 'asked', createdAt: '2026-12-17T08:00:00.000Z' },
           { id: 'Q2', key: 'other', qid: 'other:b', text: 'Who uses it?', proposed: 'Us', cost: 'low', status: 'open', createdAt: '2026-12-17T08:00:00.000Z' },

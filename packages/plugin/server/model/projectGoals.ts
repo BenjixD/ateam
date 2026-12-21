@@ -1,6 +1,7 @@
 // The goal side of the project: a spec per goal, a question queue per goal, and the project's memory (answers, preferences, lessons,
 // glossary). Pure, no file access: the records live in team.json and the files (goals/G<n>.md, project/memory.md) are rendered from
 // them (team/projectFiles.ts). Every rule here counts records, never what the orchestrator meant: the gates are numbers and keys.
+import { createHash } from 'node:crypto';
 import { ASCERTAIN_KINDS, QUESTION_KEYS } from './types';
 import { directiveSpan, parseSpecs } from './specParse';
 import type { AscertainKind, GoalFile, GoalSpec, GoalQuestion, MemoryEntry, MemorySection, Project, QuestionCost, QuestionKey } from './types';
@@ -241,9 +242,12 @@ function checkedDirective(id: string, spec: string, directive: string): string {
 function setSpec(project: Project, op: GoalOp, at: string, why: string | undefined, added: string[], did: string[]): void {
   const id = goalRef(project, op.id, added, 'goal');
   const text = cap(op.spec, `goal ${id} spec`, LIMITS.spec);
-  const criteria = new Set([...text.matchAll(CRITERION)].map(m => m[1]));
-  if (criteria.size > LIMITS.criteria) throw new Error(`goal ${id} spec: at most ${LIMITS.criteria} criteria (it has ${criteria.size}).`);
   const directive = op.directive === undefined ? undefined : checkedDirective(id, text, op.directive);
+  // The user's own words hold whatever ids they hold (examples, a quoted spec); with the directive known, they are not the spec's criteria.
+  const span = directive === undefined ? undefined : directiveSpan(text, directive);
+  const own = span ? text.slice(0, span.open) + text.slice(span.close + 1) : text;
+  const criteria = new Set([...own.matchAll(CRITERION)].map(m => m[1]));
+  if (criteria.size > LIMITS.criteria) throw new Error(`goal ${id} spec: at most ${LIMITS.criteria} criteria (it has ${criteria.size}).`);
   const file = fileFor(project, id);
   const current = file.spec?.version ?? 0;
   if (!Number.isInteger(op.version) || op.version !== current + 1) {
@@ -307,7 +311,10 @@ function ascertain(project: Project, ops: AscertainOp[], at: string, added: stri
     const version = (current?.version ?? 0) + 1;
     const note = cap(op.note, `${what} note`, LIMITS.note, false) || (op.kind === 'climb' ? 'first draft' : 'revised');
     if (hold) {
-      file.ascertainedPending = { text, ...(op.implied === undefined ? {} : { implied }), kind: op.kind, ...(ref ? { ref } : {}), ...(quote ? { quote } : {}), ...(op.note?.trim() ? { note } : {}), proposedAt: at };
+      const source = sourceOf({ kind: op.kind, ...(ref ? { ref } : {}) });
+      const askRef = createHash('sha256').update(`${goal}\n${version}\n${text}\n${at}`).digest('hex').slice(0, 8);
+      const question = `Ascertained directive question. Goal: ${goal}. Revision: v${version}, from ${source}. It would become: ${text} Apply it, yes or no? (ref ${askRef})`;
+      file.ascertainedPending = { text, ...(op.implied === undefined ? {} : { implied }), kind: op.kind, ...(ref ? { ref } : {}), ...(quote ? { quote } : {}), ...(op.note?.trim() ? { note } : {}), proposedAt: at, version, question, askRef };
       did.push(`${goal} ascertained v${version} proposed (${sourceOf({ kind: op.kind, ...(ref ? { ref } : {}), ...(quote ? { quote } : {}) })}), waiting for the user's yes`);
       continue;
     }

@@ -218,6 +218,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain('under approve-all it applies at once');
     expect(GOAL_RULES).toContain('under any other mode (orchestrator-only is the default) `project_update` keeps it as a proposal that is not in force');
     expect(GOAL_RULES).toContain('`ascertainPending` {goal, decision: confirm}');
+    expect(GOAL_RULES).toContain('the result gives you its question: put it to the user word for word as a message of its own (one per goal)');
     expect(GOAL_RULES).toContain('never stands in for the directive');
   });
 
@@ -226,12 +227,28 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain('nothing inside it (a quote mark, an inch mark, a `Criteria:` line) is read as the spec\'s');
   });
 
-  test('tasks carry both directives, the verbatim first; only the verbatim directive and quoted criteria block, an ascertained item once approved', () => {
+  test('tasks carry both directives, the verbatim first; the verbatim directive and quoted criteria block always, an ascertained point by the approval mode and only with a source (G12 C6)', () => {
     expect(GOAL_RULES).toContain('every task of the goal (coder\'s and reviewer\'s alike) also carries it after the verbatim one, as "Directive (ascertained v<n>): <its text>"');
     expect(GOAL_RULES).toContain('never in the verbatim directive\'s place');
-    expect(GOAL_RULES).toContain('an ascertained item blocks only once the user has approved it (a yes to it, or their own words)');
-    expect(GOAL_RULES).toContain('a reviewer reports a gap against any other ascertained item as a note');
+    expect(GOAL_RULES).toContain('The verbatim directive\'s plain meaning and the user\'s quoted criteria can block always.');
     expect(read('skills/team-start/SKILL.md')).toContain('Directive (ascertained v<n>)');
+  });
+
+  test.each([
+    ['approve-all', 'under approve-all it blocks once written'],
+    ['orchestrator-only (any other mode)', 'under any other mode (orchestrator-only is the default) it is a note until the user has confirmed that ascertained version'],
+  ])('G12 C6, %s: the rule for an ascertained point that can block is in the goal rules, the orchestrator prompt and the team-status skill', (_mode, sentence) => {
+    for (const text of [GOAL_RULES, read('agents/orchestrator.md'), read('skills/team-status/SKILL.md')]) {
+      expect(text).toContain('An ascertained point can block under the same approval mode as a revision of it');
+      expect(text).toContain(sentence);
+    }
+  });
+
+  test('G12 C6: in both modes a blocking ascertained point cites its source (the user\'s words, a project rule, an earlier answer, or a failure a reviewer reproduced); one that cites neither is a note, as is a gap against an item that cannot block', () => {
+    const rule = 'In both modes a blocking ascertained point must cite its source, either the user\'s own words (a quote, a project rule or an earlier answer) or a failure a reviewer reproduced; one that cites neither is a note, and a reviewer reports a gap against an ascertained item that cannot block as a note.';
+    for (const text of [GOAL_RULES, read('agents/orchestrator.md'), read('skills/team-status/SKILL.md')]) expect(text).toContain(rule);
+    expect(GOAL_RULES).toContain('A reviewer\'s task says which mode the team is in and whether the ascertained version is in force.');
+    expect(GOAL_RULES).not.toContain('an ascertained item blocks only once the user has approved it');
   });
 
   test('grading: a Criteria table and coverage line, who may block, the round cap, the unverifiable outcome', () => {

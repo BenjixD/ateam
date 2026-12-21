@@ -309,6 +309,11 @@ export interface PendingAscertained {
   quote?: string;
   note?: string;
   proposedAt: string;
+  /** The version it would make. */
+  version: number;
+  /** The question the plugin made for it, and its ref: the user's yes counts only as the reply to a message of the orchestrator's that is this question, word for word. */
+  question: string;
+  askRef: string;
 }
 
 /** What is kept per goal: the spec, the ascertained directive (and a revision of it that waits for the user) and the question queue. */
