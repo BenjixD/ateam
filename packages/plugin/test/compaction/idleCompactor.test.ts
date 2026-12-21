@@ -546,6 +546,29 @@ describe('the resume note', () => {
       expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(false);
     });
 
+    test('a ledger that cannot be written: no note is put (it could never be taken out), and the compaction goes on', async () => {
+      alwaysOn();
+      wire();
+      compactor['deps'].ledger = Object.assign(ledgerOf(), { record: () => false });
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+      expect(stored).toEqual([]);
+      expect(logs.join('\n')).toContain('the resume note was not stored (the ledger of notes could not be written)');
+    });
+
+    test('a removal that failed for a member that is gone since is tried again at the next turn end of its team', async () => {
+      alwaysOn();
+      wired();
+      const ledger = compactor['deps'].ledger!;
+      ledger.record('guess', 'a-gone', 'tester', 'ses_gone');
+      failRemove = true;
+      await compactor.afterTurn(h.paseo.api, agent(), 'failed');
+      expect(ledger.has('guess', 'a-gone')).toBe(true);
+      failRemove = false;
+      await compactor.afterTurn(h.paseo.api, agent(), 'failed');
+      expect(removed).toEqual([['ses_gone', 'team-resume']]);
+      expect(ledger.has('guess', 'a-gone')).toBe(false);
+    });
+
     test('a note is recorded before it is put, so one that hangs is still found', async () => {
       alwaysOn();
       wired();

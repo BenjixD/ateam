@@ -58,6 +58,43 @@ describe('the note ledger', () => {
     expect(file('t1')).toEqual({});
   });
 
+  test('a removal that is pending does not erase the notes recorded meanwhile (another agent, or a newer note of the same one)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const slow = new NoteLedger({ folder: ledger['deps'].folder, remove: async (session, key) => { await gate; removed.push([session, key]); } });
+    slow.record('t1', 'a1', 'coder', 'ses_1');
+    const pending = slow.clearAgent('t1', 'a1');
+    slow.record('t1', 'a2', 'tester', 'ses_2');
+    release();
+    await pending;
+    expect(removed).toEqual([['ses_1', 'team-resume']]);
+    expect(file('t1')).toEqual({ a2: { label: 'tester', session: 'ses_2' } });
+    const again = slow.clearAgent('t1', 'a2');
+    slow.record('t1', 'a2', 'tester', 'ses_3');
+    await again;
+    expect(file('t1')).toEqual({ a2: { label: 'tester', session: 'ses_3' } });
+  });
+
+  test('record says when the ledger could not be written (then no note may be put)', () => {
+    const broken = new NoteLedger({ folder: () => join(root, 'a-file'), remove: async () => {}, log: m => logs.push(m) });
+    writeFileSync(join(root, 'a-file'), 'x');
+    expect(broken.record('t1', 'a1', 'coder', 'ses_1')).toBe(false);
+    expect(logs.join('\n')).toContain('could not write the ledger');
+    expect(ledger.record('t1', 'a1', 'coder', 'ses_1')).toBe(true);
+  });
+
+  test('clearInactive retries the notes of agents that are not active any more, and leaves the active ones and the orchestrator\'s', async () => {
+    ledger.record('t1', 'a1', 'coder', 'ses_1');
+    ledger.record('t1', 'a2', 'tester', 'ses_2');
+    ledger.record('t1', 'a3', 'orchestrator', 'ses_3');
+    failing.add('ses_1');
+    expect(await ledger.clearInactive('t1', new Set(['a2']))).toBe(false);
+    failing.clear();
+    expect(await ledger.clearInactive('t1', new Set(['a2']))).toBe(true);
+    expect(removed).toEqual([['ses_1', 'team-resume']]);
+    expect(file('t1')).toEqual({ a2: { label: 'tester', session: 'ses_2' }, a3: { label: 'orchestrator', session: 'ses_3' } });
+  });
+
   test('a damaged ledger file is an empty one', async () => {
     mkdirSync(join(root, 't1'));
     writeFileSync(join(root, 't1', 'resume-notes.json'), '{not json');

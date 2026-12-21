@@ -628,6 +628,15 @@ describe('resume notes of retired members and ended teams', () => {
     expect(cleared).toEqual(['member guess/coder', 'member guess/tester', 'team guess']);
   });
 
+  test('a member the user archived by hand in Paseo has its note taken out too; an agent that is not a member of the roster does not', async () => {
+    await retirer.onArchived(h.paseo.api, agentOf('coder'));
+    expect(charterOf('coder').state).toBe('retired');
+    expect(cleared).toEqual(['member guess/coder']);
+    await retirer.onArchived(h.paseo.api, agentOf('orchestrator'));
+    await retirer.onArchived(h.paseo.api, hookAgent({ id: 'stranger' }));
+    expect(cleared).toEqual(['member guess/coder']);
+  });
+
   test('a note that cannot be taken out never fails the retire', async () => {
     (retirer as unknown as { deps: { resumeNotes: unknown } }).deps.resumeNotes = { clearMember: async () => { throw new Error('opencode is down'); }, clearTeam: async () => false };
     commitFile(worktreeOf('coder').path, 'a.txt', true);

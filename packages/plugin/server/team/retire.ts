@@ -388,6 +388,7 @@ export class Retirer {
       this.forget(key);
       const resume: ResumeInfo = { serverId: entry.serverId, agentId: entry.agentId, ...(entry.worktree ? { branch: entry.worktree.branch } : {}), retiredAt: this.now().toISOString() };
       this.markRetired(teamId, meta.label, resume);
+      await this.deps.resumeNotes?.clearMember(teamId, meta.label).catch(() => false);
       const open = this.deps.tasks.openTasksOf(teamId, meta.label).map(task => task.id);
       const removal = entry.worktree ? await this.removeWorktreeOf(paseo, team, meta.label, entry.worktree) : undefined;
       const outcome = this.record(team, entry, resume, { removal, openTasks: open, cause: 'archived by hand' });

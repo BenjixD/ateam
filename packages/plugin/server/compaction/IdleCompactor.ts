@@ -99,6 +99,7 @@ export class IdleCompactor {
     // A turn ended after a note was put: the session has read it (it is in the instructions of every call), so it is taken out now.
     // (On the way to a compaction this is done once the agent is marked in flight, so that a second turn end cannot slip in between.)
     if (outcome !== 'completed' || baseProvider(agent.provider) !== 'opencode' || !found) {
+      if (found) await this.retryGone(found.team);
       if (found) await this.deps.ledger?.clearAgent(found.team.id, agent.id).catch(() => false);
       return 'skipped';
     }
@@ -110,6 +111,7 @@ export class IdleCompactor {
     let started = 0;
     let stored = false;
     try {
+      await this.retryGone(found.team);
       await this.deps.ledger?.clearAgent(teamId, agent.id).catch(() => false);
       const seen = this.began.get(teamId) ?? 0;
       if ((await this.busy(paseo, teamId, agent.id)) !== undefined) return 'skipped';
@@ -148,13 +150,19 @@ export class IdleCompactor {
     }
   }
 
+  /** A removal that failed once for a member that is gone since (retired, archived by hand) is tried again at the next turn end of its team. */
+  private async retryGone(team: Pick<Team, 'id' | 'members'>): Promise<void> {
+    await this.deps.ledger?.clearInactive(team.id, new Set(team.members.map(m => m.agentId))).catch(() => false);
+  }
+
   /** The resume note goes into the session's instructions, which a compaction keeps; a note that cannot be stored never stops the compaction. True when one may be there. */
   private async storeNote(teamId: string, agentId: string, label: string, session: string): Promise<boolean> {
     if (!this.deps.note || !this.deps.putInstruction) return false;
     try {
       const note = this.deps.note(teamId, label);
       if (!note) return false;
-      this.deps.ledger?.record(teamId, agentId, label, session);
+      // A note that cannot be written down could never be taken out again, so it is not put.
+      if (this.deps.ledger && !this.deps.ledger.record(teamId, agentId, label, session)) throw new Error('the ledger of notes could not be written');
       try {
         await this.deps.putInstruction(session, RESUME_NOTE_KEY, note);
       } catch (error) {
