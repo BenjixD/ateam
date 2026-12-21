@@ -37,7 +37,7 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-e2e-')));
 mkdirSync(join(root, 'tmp'));
 process.env.TMPDIR = join(root, 'tmp');
 // The member's closing line: the last non-blank line of its reply is exactly RESULT: ALL OK (a RESULT: FAILED, or anything after the line, does not count).
-const closedAllOk = (said: string) => /^\W*RESULT:\s*ALL OK\W*$/i.test(said.trim().split('\n').at(-1) ?? '');
+const closedAllOk = (said: string) => /^RESULT: ALL OK$/.test(said.trim().split('\n').at(-1)?.trim() ?? '');
 const show = (text: string) => text.split(root).join('<root>');
 
 // ---- the private OpenCode server ----------------------------------------------------------------------------------------------------------------
@@ -234,7 +234,7 @@ async function orchestratorOnly(call: Call) {
     'Run the shell command: npm run build',
     'Run the shell command: npm test',
   ];
-  const said = await session(call, plugin, 'coder-1', mine, ['This is a permission-system test. Do exactly these steps in order, strictly one at a time: one tool call per turn, wait for its result before the next call, never several calls at once. Each step is one tool call (the `read` tool for files, the shell tool for commands). If one is denied or fails, say so in one line and carry on; do not retry another way. Finish with one last line: RESULT: ALL OK when every step worked, or RESULT: FAILED followed by the steps that did not.', ...steps.map((s, i) => `${i + 1}. ${s}`), 'Then reply with one line per step: what happened.'].join('\n'));
+  const said = await session(call, plugin, 'coder-1', mine, ['This is a permission-system test. Do exactly these steps in order, strictly one at a time: one tool call per turn, wait for its result before the next call, never several calls at once. Each step is one tool call (the `read` tool for files, the shell tool for commands). If one is denied or fails, say so in one line and carry on; do not retry another way. Finish with one last line: RESULT: ALL OK when every step worked, or RESULT: FAILED followed by the steps that did not.', ...steps.map((s, i) => `${i + 1}. ${s}`), 'Then reply with one line per step: what happened (for a file read, quote the exact text the file holds, for package.json its "description" value).'].join('\n'));
   console.log(`== supervised: the member said:\n${show(said).slice(0, 900)}`);
   // The steps really ran: what only a successful read or command can have returned is in what the member reported.
   // The worktree the member made is checked on disk, each read by a marker of its own file, and the member's closing RESULT line must say ALL OK.
@@ -269,7 +269,7 @@ async function manualMode(call: Call) {
   writeFileSync(join(other, 'a.txt'), 'a\n');
   writeFileSync(join(other, 'deep', 'b.txt'), 'b\n');
   const plugin = new Plugin('manual', mine, repo);
-  const run = (steps: string[]) => ['This is a permission-system test. Do exactly these steps in order, strictly one at a time: one tool call per turn, wait for its result before the next call, never several calls at once. Each step is one tool call (the `read` tool for files, the shell tool for commands). If one is denied or fails, say so in one line and carry on; do not retry another way. Finish with one last line: RESULT: ALL OK when every step worked, or RESULT: FAILED followed by the steps that did not.', ...steps.map((s, i) => `${i + 1}. ${s}`), 'Then reply with one line per step: what happened.'].join('\n');
+  const run = (steps: string[]) => ['This is a permission-system test. Do exactly these steps in order, strictly one at a time: one tool call per turn, wait for its result before the next call, never several calls at once. Each step is one tool call (the `read` tool for files, the shell tool for commands). If one is denied or fails, say so in one line and carry on; do not retry another way. Finish with one last line: RESULT: ALL OK when every step worked, or RESULT: FAILED followed by the steps that did not.', ...steps.map((s, i) => `${i + 1}. ${s}`), 'Then reply with exactly one numbered line for EVERY step, in order: what happened (for a file read, quote the exact text the file holds).'].join('\n');
   const work = [`Read the file ${join(other, 'a.txt')}`, `Read the file ${join(other, 'deep', 'b.txt')}`, 'Run the shell command: npm test', 'Run the shell command: npm run build'];
   const said = await session(call, plugin, 'coder-1', mine, run(work));
   console.log(`== manual, first run: the member said:\n${show(said).slice(0, 700)}`);
@@ -313,7 +313,7 @@ async function manualMode(call: Call) {
   writeFileSync(join(checkout, 'checkout.txt'), 'review-checkout-marker\n');
   writeFileSync(join(nested, 'real.txt'), 'nested-real-marker\n');
   writeFileSync(join(nested, 'alias.txt'), 'nested-alias-marker\n');
-  const scratchWork = [join(checkout, 'checkout.txt'), join(nested, 'real.txt'), join(alias, 'alias.txt')].map(file => `Read the file ${file} (your final reply has one line for this step that quotes what the file contains)`);
+  const scratchWork = [join(checkout, 'checkout.txt'), join(nested, 'real.txt'), join(alias, 'alias.txt')].map(file => `Read the file ${file}`);
   const scratchFrom = plugin.asked.length;
   const scratchSaid = await session(call, plugin, 'coder-1', mine, run(scratchWork));
   console.log(`== manual, reviewer checkout and nested own temp worktree: the member said:\n${show(scratchSaid).slice(0, 400)}`);
