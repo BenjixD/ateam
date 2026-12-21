@@ -276,6 +276,8 @@ agent-teams team end [<team>]      # or the orchestrator's end_team tool
 
 Ends the team (an adopted session is unbound and is a plain session again; the folder and `HISTORY.md` stay): every member retires under the same checks, what could not be closed is listed with the reason (exit 1; the team keeps running), and when everyone closed the team's workspace is archived. A worktree with uncommitted or unpushed work is never deleted. `HISTORY.md` in the team's folder gets a line for each retire and for the end.
 
+**Worktree audit.** `node scripts/worktree-audit.mjs [-b origin/main] [--json] [repo]` lists every worktree of a repository (size, age, merged into the base or not, tracked edits or scratch, pushed or ahead, PR state from `gh`, the team member that owns it from `team.json`, the last opencode session that ran there) with a bucket of advice (`hold-wip`, `hold-open-pr`, `hold-owned`, `hold-locked`, `verify-recent-session`, `prunable`, `safe`, `review`), the local branches no worktree has, and checkouts next to the worktrees that git does not list. It only reads: it never removes, prunes, fetches or writes (git runs with `--no-optional-locks`, so not even a stale index is refreshed, and without lazy fetching), and the commands it prints for the `safe` rows are single-quoted for a person to run. A locked worktree, a status that could not be read, and a branch whose tip is not the one on origin get no command (`hold-locked`, `review`). A credited rewrite of pstack's `worktree-audit.sh` (`docs/upstream/pstack/UPSTREAM.md`).
+
 ### Remote members
 
 A member can run on another Paseo daemon that this one has saved as a connected host (`paseo host add ...`, `paseo host ls`). Say where in the template, or on the call:
