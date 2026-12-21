@@ -8,6 +8,7 @@ import { footerLines, memberRight, prRight } from './rows';
 import { ago, fit, ROW_WIDTH } from './format';
 import type { Actions } from './actions';
 import { paseoRow, type PaseoMonitor } from './paseo';
+import { approvalRow } from './approval';
 
 export interface Sections {
   needs: boolean;
@@ -33,6 +34,8 @@ interface Props {
   /** The Paseo dot: what it reads, and the reconnect a click on it starts (the plugin asks the user first). */
   paseo: PaseoMonitor;
   reconnect: (sessionID: string) => void;
+  /** A click on the permission row: the modal of approval modes (the plugin shows it and makes the change). */
+  pickApproval: (sessionID: string) => void;
   /** A click on the session id in the footer: copies it. */
   copyId: (sessionID: string) => void;
   sections: Sections;
@@ -154,6 +157,7 @@ export function SidebarContent(props: Props) {
   });
   const link = createMemo(() => (props.version(), props.paseo.get(props.sessionID)));
   const linkRow = createMemo(() => paseoRow(link().state, link().busy));
+  const permission = createMemo(() => approvalRow(team()?.team.approval));
   const rows = createMemo(() => (ok() ? memberRows(ok()!.snapshot, ok()!.team.now) : []));
   const prs = createMemo(() => (ok() ? prViews(ok()!.snapshot, ok()!.team.prs) : { open: [], done: 0 }));
   const needs = createMemo(() => (ok() ? needsYou(ok()!.snapshot, prs().open) : []));
@@ -183,6 +187,7 @@ export function SidebarContent(props: Props) {
     <Show when={team()}>
       <box flexDirection="column" gap={1}>
         <Row context={context} glyph={linkRow().glyph} glyphTone={linkRow().tone} label={linkRow().label} right={linkRow().right} rightTone={linkRow().tone} onClick={() => props.reconnect(props.sessionID)} />
+        <Row context={context} glyph={permission().glyph} glyphTone={permission().tone} label={permission().label} right={permission().right} rightTone={permission().tone} onClick={() => props.pickApproval(props.sessionID)} />
         <Show when={note()}>
           <text fg={tone(context, 'muted')} wrapMode="none" truncate>{note()}</text>
         </Show>
