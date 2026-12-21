@@ -24,7 +24,7 @@ import type { RemoteSupport } from './remote';
 import { markCharterMember, recordStartFailure } from '../teams/charter';
 import { NO_LIST, providerRefusal, type AllowedModels } from '../models';
 import { recordMember } from './roster';
-import { approvalSetup, needsStrictSetup } from './setup';
+import { approvalSetup, needsStrictSetup, teamToolPolicy } from './setup';
 import type { TeamStore } from './store';
 
 /** What a member runs on when neither its charter entry nor the team names a model: a capable, cheaper model than the orchestrator's. */
@@ -314,9 +314,9 @@ async function remoteConfig(api: PaseoApi, host: string, provider: string, team:
   }
   try {
     const strict = needsStrictSetup(false, team.charter?.approval);
-    // On another host the worktree and the team folder are not on this machine's paths: only the team's tools are pre-allowed there.
-    const setup = approvalSetup(baseProvider(teamProvider) as PolicyProvider, { modeId: undefined, providerOptions: undefined }, strict, strict ? undefined : { directories: [] });
-    return { provider: teamProvider, ...(setup.modeId ? { modeId: setup.modeId } : {}), providerOptions: setup.providerOptions };
+    const setup = approvalSetup(baseProvider(teamProvider) as PolicyProvider, { modeId: undefined, providerOptions: undefined }, strict);
+    const toolPolicy = teamToolPolicy(baseProvider(teamProvider) as PolicyProvider, strict);
+    return { provider: teamProvider, ...(setup.modeId ? { modeId: setup.modeId } : {}), providerOptions: setup.providerOptions, ...(toolPolicy ? { toolPolicy } : {}) };
   } catch (error) {
     throw new Error(`agent-teams did not start ${meta.label} on ${host}: ${(error as Error).message}`);
   }

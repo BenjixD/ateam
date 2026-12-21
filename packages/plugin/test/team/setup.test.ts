@@ -1,11 +1,14 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { z } from 'zod';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { ApprovalMode, Team } from '../../server/model';
 import { TeamPlugin } from '../../server/team/plugin';
-import { decide, TEAM_TOOLS, DEFAULT_RULES } from '../../server/team/policy';
-import { approvalSetup, needsStrictSetup, ownDirectories } from '../../server/team/setup';
+import { DEFAULT_RULES, decide } from '../../server/team/policy';
+import { approvalSetup, needsStrictSetup, teamToolPolicy } from '../../server/team/setup';
+import { TEAM_TOOLS } from '../../server/team/policy';
 import { TeamStore } from '../../server/team/store';
 import { WindowManager } from '../../server/team/windows';
 import { charter, member } from '../helpers/tasks';
@@ -15,48 +18,6 @@ describe('approvalSetup: what each provider needs so that the policy sees the re
   test('opencode asks about everything (it cannot name MCP tools), and auto_accept is switched off', () => {
     expect(approvalSetup('opencode', { modeId: 'build', providerOptions: { permission: 'allow', auto_accept: true } }, false))
       .toEqual({ modeId: 'build', providerOptions: { permission: 'ask', auto_accept: false } });
-  });
-
-  test('opencode: the team\'s own tools and its own directories are allowed at the provider, everything else still asks (T-816)', () => {
-    const own = { directories: ['/wt/coder-1', '/teams/t1', '/tmp/opencode'] };
-    const { providerOptions } = approvalSetup('opencode', { providerOptions: { permission: 'allow', auto_accept: true } }, false, own);
-    const permission = providerOptions.permission as Record<string, unknown>;
-    expect(Object.keys(permission)[0]).toBe('*');
-    expect(permission['*']).toBe('ask');
-    expect(providerOptions.auto_accept).toBe(false);
-    const allowed = Object.entries(permission).filter(([name, rule]) => rule === 'allow').map(([name]) => name);
-    expect(allowed.sort()).toEqual([...TEAM_TOOLS].map(tool => `paseo_${tool}`).sort());
-    expect(permission.external_directory).toEqual({ '/wt/coder-1': 'allow', '/wt/coder-1/*': 'allow', '/teams/t1': 'allow', '/teams/t1/*': 'allow', '/tmp/opencode': 'allow', '/tmp/opencode/*': 'allow' });
-    // not one rule for a shell command, an edit, a read, another MCP server or a post
-    expect(Object.keys(permission).filter(name => name !== '*' && name !== 'external_directory' && !name.startsWith('paseo_'))).toEqual([]);
-    for (const tool of ['slack_slack_post_message', 'atlassian_createJiraIssue', 'iterm-mcp_write_to_terminal', 'paseo_create_agent', 'paseo_spike_whoami', 'paseo_tell_user']) expect(permission[tool]).toBeUndefined();
-  });
-
-  test('opencode: the allowed tools are exactly what the policy already allows for a member, and the strict setup and a call with no surfaces are unchanged', () => {
-    const permission = approvalSetup('opencode', {}, false, { directories: [] }).providerOptions.permission as Record<string, string>;
-    expect(permission.external_directory).toBeUndefined();
-    for (const name of Object.keys(permission).filter(key => key.startsWith('paseo_'))) {
-      expect(decide({ name, kind: 'tool' } as never, { provider: 'opencode', policyClass: 'member' }, DEFAULT_RULES)).toMatchObject({ action: 'allow', class: { kind: 'team-tool' } });
-    }
-    expect(approvalSetup('opencode', {}, true, { directories: ['/x'] }).providerOptions).toEqual({ permission: 'ask', auto_accept: false });
-    expect(approvalSetup('opencode', {}, false).providerOptions).toEqual({ permission: 'ask', auto_accept: false });
-    expect(approvalSetup('claude', {}, false, { directories: ['/x'] })).toEqual(approvalSetup('claude', {}, false));
-    expect(approvalSetup('codex', {}, false, { directories: ['/x'] })).toEqual(approvalSetup('codex', {}, false));
-  });
-
-  test('ownDirectories: the worktree, the team folder and the OpenCode temp dir, with their real paths, and nothing else', () => {
-    const real = mkdtempSync(join(tmpdir(), 'agent-teams-own-'));
-    try {
-      mkdirSync(join(real, 'opencode'));
-      symlinkSync(real, `${real}-link`);
-      const dirs = ownDirectories('/teams/t1', '/wt/coder-1', `${real}-link`);
-      expect(dirs).toEqual(expect.arrayContaining(['/wt/coder-1', '/teams/t1', join(`${real}-link`, 'opencode'), join(realpathSync(real), 'opencode')]));
-      expect(dirs).toHaveLength(4);
-      expect(ownDirectories('/teams/t1', undefined, '/nonexistent')).toEqual(['/teams/t1', '/nonexistent/opencode']);
-    } finally {
-      rmSync(`${real}-link`, { force: true });
-      rmSync(real, { recursive: true, force: true });
-    }
   });
 
   test('Claude: default mode, with ask rules that win over the user\'s own allow rules for MCP tools and gh', () => {
@@ -101,6 +62,70 @@ describe('approvalSetup: what each provider needs so that the policy sees the re
   });
 });
 
+// Paseo's OpenCodeProviderOptionsSchema, as shipped in @getpaseo/server 0.21.5 (providers/opencode/options.js): strict, and its
+// `permission` object names a fixed set of keys, so a `*` or a `paseo_<tool>` key is refused and the member is not created.
+const PermissionAction = z.enum(['ask', 'allow', 'deny']);
+const PermissionRule = z.union([PermissionAction, z.record(z.string(), PermissionAction)]);
+const PaseoOpenCodeOptions = z.object({
+  auto_accept: z.boolean().optional(),
+  permission: z.union([PermissionAction, z.object({
+    read: PermissionRule.optional(), edit: PermissionRule.optional(), glob: PermissionRule.optional(), grep: PermissionRule.optional(), list: PermissionRule.optional(),
+    bash: PermissionRule.optional(), task: PermissionRule.optional(), external_directory: PermissionRule.optional(), todowrite: PermissionAction.optional(),
+    question: PermissionAction.optional(), webfetch: PermissionAction.optional(), websearch: PermissionAction.optional(), codesearch: PermissionAction.optional(),
+    repo_clone: PermissionRule.optional(), repo_overview: PermissionRule.optional(), lsp: PermissionRule.optional(), doom_loop: PermissionAction.optional(),
+    skill: PermissionRule.optional(),
+  }).strict()]).optional(),
+}).strict();
+
+const INSTALLED = process.env.PASEO_SERVER_DIST ?? '/opt/homebrew/lib/node_modules/@getpaseo/cli/node_modules/@getpaseo/server/dist/server/server/agent/providers/opencode/options.js';
+
+describe('the opencode member settings are what Paseo accepts (T-816)', () => {
+  const settings = (existing?: never) => {
+    const { providerOptions } = approvalSetup('opencode', {}, false);
+    return { providerOptions, toolPolicy: teamToolPolicy('opencode', false, existing) };
+  };
+
+  test('the provider options pass Paseo\'s strict schema, and the shape that T-816 first used does not', () => {
+    expect(PaseoOpenCodeOptions.safeParse(settings().providerOptions).success).toBe(true);
+    expect(PaseoOpenCodeOptions.safeParse({ permission: { '*': 'ask', paseo_task_update: 'allow' }, auto_accept: false }).success).toBe(false);
+  });
+
+  test.skipIf(!existsSync(INSTALLED))('against the installed Paseo: the options validate and its rules are `*` ask, then one allow per team tool and nothing else', async () => {
+    const paseo = await import(pathToFileURL(INSTALLED).href);
+    const { providerOptions, toolPolicy } = settings();
+    expect(paseo.OpenCodeProviderOptionsSchema.safeParse(providerOptions).success).toBe(true);
+    const rules = paseo.buildOpenCodePermissionRules(providerOptions, toolPolicy) as Array<{ permission: string; pattern: string; action: string }>;
+    expect(rules[0]).toEqual({ permission: '*', pattern: '*', action: 'ask' });
+    expect(rules.slice(1).every(rule => rule.action === 'allow' && rule.pattern === '*')).toBe(true);
+    expect(rules.slice(1).map(rule => rule.permission).sort()).toEqual([...TEAM_TOOLS].map(tool => `paseo_${tool}`).sort());
+  });
+
+  test('the pre-approved tools are the team tools the policy already allows for a member, and nothing else', () => {
+    const policy = teamToolPolicy('opencode', false)!;
+    expect(policy.preapproved.every(ref => ref.kind === 'mcp' && ref.server === 'paseo')).toBe(true);
+    expect(policy.preapproved.map(ref => (ref as { tool: string }).tool).sort()).toEqual([...TEAM_TOOLS].sort());
+    for (const ref of policy.preapproved) {
+      expect(decide({ name: `paseo_${(ref as { tool: string }).tool}`, kind: 'tool' } as never, { provider: 'opencode', policyClass: 'member' }, DEFAULT_RULES)).toMatchObject({ action: 'allow', class: { kind: 'team-tool' } });
+    }
+    expect((policy as { unmatched?: string }).unmatched).toBeUndefined();
+    for (const name of ['slack_slack_post_message', 'atlassian_createJiraIssue', 'iterm-mcp_write_to_terminal', 'spike_whoami']) {
+      expect(policy.preapproved.some(ref => ref.kind === 'mcp' && `${ref.server}_${ref.tool}` === name)).toBe(false);
+    }
+  });
+
+  test('strict, Claude and Codex get none, and an existing policy is kept with the team tools added once', () => {
+    expect(teamToolPolicy('opencode', true)).toBeUndefined();
+    expect(teamToolPolicy('claude', false)).toBeUndefined();
+    expect(teamToolPolicy('codex', false)).toBeUndefined();
+    const existing = { preapproved: [{ kind: 'mcp' as const, server: 'docs', tool: 'search' }, { kind: 'mcp' as const, server: 'paseo', tool: 'task_update' }], unmatched: 'deny' as const, denyMessage: 'no' };
+    const merged = teamToolPolicy('opencode', false, existing)!;
+    expect(merged).toMatchObject({ unmatched: 'deny', denyMessage: 'no' });
+    expect(merged.preapproved).toContainEqual({ kind: 'mcp', server: 'docs', tool: 'search' });
+    expect(merged.preapproved.filter(ref => ref.kind === 'mcp' && ref.tool === 'task_update')).toHaveLength(1);
+    expect(teamToolPolicy('claude', false, existing)).toBe(existing);
+  });
+});
+
 describe('agent.create.before applies the setup, and fails closed', () => {
   let root: string;
   let store: TeamStore;
@@ -128,7 +153,7 @@ describe('agent.create.before applies the setup, and fails closed', () => {
     plugin.onCreateBefore({ config, workspaceId: 'wks_1', metadata: { team: { id: 'Big change', label } } } as never, paseo.api) as Promise<{ config: any }>;
 
   test.each([
-    ['opencode', { permission: expect.objectContaining({ '*': 'ask', paseo_task_update: 'allow' }), auto_accept: false }, undefined],
+    ['opencode', { permission: 'ask', auto_accept: false }, undefined],
     ['claude', { settings: { permissions: { ask: expect.arrayContaining(['mcp__*']) } } }, 'default'],
     ['codex', {}, 'auto'],
   ])('a %s member of an orchestrator-only team gets its provider settings', async (provider, options, mode) => {
@@ -139,29 +164,22 @@ describe('agent.create.before applies the setup, and fails closed', () => {
     expect(config.modeId).toBe(mode);
   });
 
-  test('an opencode member of an orchestrator-only team is created with its team folder and temp dir allowed, and with its worktree when its workspace is its own (T-816)', async () => {
+  test('an opencode member gets the team tools pre-approved, in an orchestrator-only team only, and never a directory or a worktree (T-816)', async () => {
     withCharter('orchestrator-only');
-    const gate = async (workspaceId: string | null) => {
-      const { config } = await plugin.onCreateBefore({ config: { provider: 'opencode', title: 'coder-1' }, workspaceId, metadata: { team: { id: 'Big change', label: 'coder-1' } } } as never, paseo.api) as { config: any };
-      return config.providerOptions.permission.external_directory as Record<string, string>;
-    };
-    const folder = store.folder('big-change');
-    const team = await gate('wks_1');
-    expect(Object.keys(team)).toEqual(expect.arrayContaining([folder, `${folder}/*`]));
-    expect(Object.keys(team).some(dir => dir.startsWith('/wt'))).toBe(false);
-    paseo.workspaces.set('wks_wt', { id: 'wks_wt', name: 'coder-1', directory: '/wt/coder-1', metadata: { team: { id: 'Big change', worktree: { label: 'coder-1', branch: 'feat/x', repo: '/repo' } } } });
-    const own = await gate('wks_wt');
-    expect(own['/wt/coder-1']).toBe('allow');
-    expect(own['/wt/coder-1/*']).toBe('allow');
-    expect(Object.keys(own).every(dir => dir === '/wt/coder-1' || dir.startsWith('/wt/coder-1/') || dir.startsWith(folder) || dir.endsWith('/opencode') || dir.endsWith('/opencode/*') || realpathSync(folder) === dir || dir.startsWith(realpathSync(folder)) || dir.includes('/opencode'))).toBe(true);
-    expect(Object.keys(own)).not.toContain('/repo');
-  });
-
-  test('an everywhere team and the orchestrator keep asking for everything (T-816)', async () => {
+    const own = (await create({ provider: 'opencode' })).config;
+    expect(own.providerOptions).toEqual({ permission: 'ask', auto_accept: false });
+    expect(own.toolPolicy.preapproved.map((ref: { tool: string }) => ref.tool).sort()).toEqual([...TEAM_TOOLS].sort());
+    // a member created in another member's worktree, or another team's workspace, is granted nothing for it
+    paseo.workspaces.set('wks_other', { id: 'wks_other', name: 'coder-2', directory: '/wt/coder-2', metadata: { team: { id: 'Another team', worktree: { label: 'coder-2', branch: 'feat/y', repo: '/repo' } } } });
+    const elsewhere = (await plugin.onCreateBefore({ config: { provider: 'opencode' }, workspaceId: 'wks_other', metadata: { team: { id: 'Big change', label: 'coder-1' } } } as never, paseo.api) as { config: any }).config;
+    expect(JSON.stringify(elsewhere)).not.toContain('/wt/coder-2');
+    expect(elsewhere.providerOptions).toEqual({ permission: 'ask', auto_accept: false });
+    expect(elsewhere.toolPolicy).toEqual(own.toolPolicy);
     withCharter('everywhere');
-    expect((await create({ provider: 'opencode' })).config.providerOptions).toEqual({ permission: 'ask', auto_accept: false });
+    expect((await create({ provider: 'opencode' })).config.toolPolicy).toBeUndefined();
     withCharter('orchestrator-only');
-    expect((await create({ provider: 'opencode' }, 'orchestrator')).config.providerOptions).toEqual({ permission: 'ask', auto_accept: false });
+    expect((await create({ provider: 'opencode' }, 'orchestrator')).config.toolPolicy).toBeUndefined();
+    expect((await create({ provider: 'claude' })).config.toolPolicy).toBeUndefined();
   });
 
   test('an everywhere team puts Codex members in the read-only sandbox, and refuses Claude\'s acceptEdits', async () => {

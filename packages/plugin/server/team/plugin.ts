@@ -14,7 +14,7 @@ import { buildTeamPrompt } from './prompt';
 import type { TeamStore } from './store';
 import type { PolicyProvider } from './policy';
 import { baseProvider, ensureTeamProviders, exactProvider, isOpencode, toTeamProvider } from './providers';
-import { approvalSetup, needsStrictSetup, ownDirectories, type OwnSurfaces } from './setup';
+import { approvalSetup, needsStrictSetup, teamToolPolicy } from './setup';
 import type { Retirer } from './retire';
 import { readToolsRecord, writeToolsRecord } from '../autostart/watchdog';
 import type { WindowManager } from './windows';
@@ -76,7 +76,7 @@ export class TeamPlugin {
       metadata = { ...metadata, team: teamMetaValue({ teamId, label }) };
     }
     return {
-      config: await this.teamConfig(request.config, paseo, readTeamMeta(metadata)!, request.workspaceId),
+      config: await this.teamConfig(request.config, paseo, readTeamMeta(metadata)!),
       ...(request.env ? { env: request.env } : {}),
       metadata,
     };
@@ -94,7 +94,7 @@ export class TeamPlugin {
    * creation when the providers cannot be set up, or the policy cannot be applied to this member: a member must not start with
    * Paseo's tools, or able to act where the plugin would not see the request.
    */
-  private async teamConfig(config: CreateRequest['config'], paseo: PaseoApi, meta: TeamMeta, workspaceId: string | null): Promise<CreateRequest['config']> {
+  private async teamConfig(config: CreateRequest['config'], paseo: PaseoApi, meta: TeamMeta): Promise<CreateRequest['config']> {
     const provider = toTeamProvider(config.provider);
     if (!provider) {
       this.log(`provider ${config.provider} has no team provider: this member keeps Paseo's own agent tools`);
@@ -109,26 +109,12 @@ export class TeamPlugin {
     const charter = this.deps.store.get(this.deps.store.idOf(meta.teamId))?.charter;
     try {
       const strict = needsStrictSetup(meta.label === ORCHESTRATOR_LABEL, charter?.approval);
-      const setup = approvalSetup(baseProvider(provider) as PolicyProvider, config, strict, strict ? undefined : await this.ownSurfaces(paseo, meta, workspaceId));
-      return { ...config, provider, ...(setup.modeId ? { modeId: setup.modeId } : {}), providerOptions: setup.providerOptions } as CreateRequest['config'];
+      const setup = approvalSetup(baseProvider(provider) as PolicyProvider, config, strict);
+      const toolPolicy = teamToolPolicy(baseProvider(provider) as PolicyProvider, strict, config.toolPolicy);
+      return { ...config, provider, ...(setup.modeId ? { modeId: setup.modeId } : {}), providerOptions: setup.providerOptions, ...(toolPolicy ? { toolPolicy } : {}) } as CreateRequest['config'];
     } catch (error) {
       throw new Error(`agent-teams did not start ${meta.label}: ${(error as Error).message}`);
     }
-  }
-
-  /** What a member of this team owns on this machine: its worktree (the directory of the workspace it is created in, when that is a member's own), the team folder and the OpenCode temp dir. */
-  private async ownSurfaces(paseo: PaseoApi, meta: TeamMeta, workspaceId: string | null): Promise<OwnSurfaces> {
-    let worktree: string | undefined;
-    if (workspaceId) {
-      try {
-        const workspace = paseo.workspaces.ref(workspaceId);
-        await workspace.refresh();
-        if (readWorkspaceWorktree(workspace.metadata) && workspace.directory) worktree = workspace.directory;
-      } catch (error) {
-        this.log(`could not read the workspace of ${meta.label}: ${(error as Error).message}`);
-      }
-    }
-    return { directories: ownDirectories(this.deps.store.folder(this.deps.store.idOf(meta.teamId)), worktree) };
   }
 
   private freeLabel(teamId: string, title: string, provider: string): string {
