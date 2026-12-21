@@ -100,7 +100,7 @@ describe('F566: a routine read never reaches the user', () => {
 
   test.each([['supervised'], ['autopilot']] as const)('the communicator\'s Slack and Jira reads are allowed with no grant, no notice and no question (%s)', async approval => {
     mode(approval);
-    for (const request of [slackRead('r1'), slackRead('r2', '#other'), jiraRead()]) expect((await policy.onPermission(h.paseo.api, hook('comm'), request))?.action).toBe('allow');
+    for (const request of [slackRead('r1'), slackRead('r2', '#other'), jiraRead() as never]) expect((await policy.onPermission(h.paseo.api, hook('comm'), request))?.action).toBe('allow');
     expect(toOrchestrator()).toEqual([]);
     expect(readGrantsOf(h.team(), 'comm')).toEqual([]);
   });
