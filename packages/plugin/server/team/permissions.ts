@@ -114,13 +114,16 @@ export class PermissionPolicy {
 
   /** The user answered what `label` waited on (or it was answered elsewhere): its next read of a service, or request, is asked again, and told again. */
   release(teamId: string, label: string, requestIds?: string[]): void {
-    for (const key of [...this.readAsks.keys()]) if (key.startsWith(`${teamId}:${label}:`)) this.readAsks.delete(key);
     this.forget(teamId, label, requestIds);
+    for (const key of [...this.readAsks.keys()]) if (key.startsWith(`${teamId}:${label}:`)) this.readAsks.delete(key);
   }
 
   /** What was answered is no longer waiting: the notice kept for the user's own orchestrator session goes (the sidebar and task_wait read them), the ones of requests that still wait stay. */
   private forget(teamId: string, label: string, requestIds?: string[]): void {
-    this.deps.notices?.remove(teamId, text => text.startsWith(`[permission] ${label} is waiting`) && (!requestIds || requestIds.some(id => text.includes(`Request id: ${id}.`))));
+    // The notice of a group of reads of one service names no request id: it goes with the group, when one of the group's requests was answered.
+    const reads = [...this.readAsks].filter(([key, ids]) => key.startsWith(`${teamId}:${label}:`) && key.endsWith(':read') && (!requestIds || requestIds.some(id => ids.has(id))))
+      .map(([key]) => `[permission] ${label} is waiting for the user's yes or no: read-only ${serviceName(key.slice(`${teamId}:${label}:`.length, -':read'.length))} access `);
+    this.deps.notices?.remove(teamId, text => text.startsWith(`[permission] ${label} is waiting`) && (reads.some(r => text.startsWith(r)) || !requestIds || requestIds.some(id => text.includes(`Request id: ${id}.`))));
   }
 
   constructor(private readonly deps: PermissionDeps) {

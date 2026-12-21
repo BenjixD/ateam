@@ -196,7 +196,8 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     let at = -1;
     entries.forEach((entry, index) => {
       const text = spoken(entry, 'assistant_message');
-      if (text !== undefined && plain(text) === asked) at = index;
+      // With `reads` the first message that holds it: the question put again (same ref) does not move the start past an answer already given.
+      if (text !== undefined && plain(text) === asked && (!wording.reads || at < 0)) at = index;
     });
     reply = -1;
     if (at >= 0) {
@@ -204,6 +205,9 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
         if (wording.reads) {
           // Any later reply while the requests wait: the first that reads as a yes or a no answers; a remark in between does not, and neither does anything the
           // orchestrator said or asked in between (T-954): the question stays open until the user answers it, and the user's clear yes is that answer.
+          // A question about another ref in between is a new question: a yes after it answers that one.
+          const orchestratorSaid = spoken(entries[index]!, 'assistant_message');
+          if (orchestratorSaid !== undefined && [...orchestratorSaid.matchAll(/\(ref ([0-9a-f]+)\)/g)].some(m => !wanted.includes(m[1]!.toLowerCase()))) break;
           const text = spoken(entries[index]!, 'user_message');
           if (text === undefined) continue;
           if (wording.reads(text) === 'other') { if (reply < 0) reply = index; continue; }

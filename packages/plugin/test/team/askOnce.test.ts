@@ -110,3 +110,38 @@ describe('T-954: an answered request is off the waiting list', () => {
     expect(notices.pending('guess').filter(n => n.startsWith('[permission]')).map(n => /Request id: (\w+)/.exec(n)![1])).toEqual(['req_2']);
   });
 });
+
+describe('T-954 (review): two recorded questions, a no that is repeated, a group of reads', () => {
+  const open2 = async () => {
+    await policy.onPermission(h.paseo.api, agent('coder-1'), dir('req_1'));
+    await policy.onPermission(h.paseo.api, agent('coder-1'), { id: 'req_2', provider: 'opencode', name: 'bash', kind: 'tool', input: { command: 'rm -rf build' }, actions: ALWAYS } as never);
+    waiting(dir('req_1'), { id: 'req_2', provider: 'opencode', name: 'bash', kind: 'tool', input: { command: 'rm -rf build' }, actions: ALWAYS });
+    const first = JSON.parse((await run({ member: 'coder-1', requestId: 'req_1' })).text!).asked as { ref: string; question: string };
+    const second = JSON.parse((await run({ member: 'coder-1', requestId: 'req_2' })).text!).asked as { ref: string; question: string };
+    return { first, second };
+  };
+
+  test('a yes after the second question answers the second only, not the first', async () => {
+    const { first, second } = await open2();
+    conversation(say('go', 'm0'), ask(first.question), ask(second.question), say('yes', 'm1'));
+    expect((await run({ member: 'coder-1', answer: 'allow', ref: first.ref, requestId: 'req_1' })).isError).toBe(true);
+    expect(h.paseo.permissionResponses).toEqual([]);
+    expect((await run({ member: 'coder-1', answer: 'allow', ref: second.ref, requestId: 'req_2' })).isError).toBeUndefined();
+  });
+
+  test('a no stays a no when the same question is put again before the yes', async () => {
+    const asked = await open();
+    conversation(say('go', 'm0'), ask(asked.question), say('no', 'm1'), ask(asked.question), say('yes', 'm2'));
+    expect(await answer(asked)).toBe(true);
+    expect(h.paseo.permissionResponses).toEqual([]);
+  });
+
+  test('a group of reads: the notice, which names no request id, is gone once the host or the user answered', async () => {
+    const read = (id: string) => ({ id, provider: 'opencode', name: 'slack_slack_read_channel', kind: 'tool', mcp: { server: 'slack', tool: 'slack_read_channel' }, title: 'Read #eng' }) as never;
+    const comm = hookAgent({ id: 'a-comm', provider: 'opencode-team', metadata: { team: { id: 'Guess', label: 'comm' } } });
+    await policy.onPermission(h.paseo.api, comm, read('r1'));
+    expect(notices.pending('guess').filter(n => n.startsWith('[permission]')).length).toBe(1);
+    await policy.onResolved(comm as never, 'r1', { behavior: 'deny', message: 'no' } as never);
+    expect(notices.pending('guess').filter(n => n.startsWith('[permission]'))).toEqual([]);
+  });
+});
