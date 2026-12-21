@@ -154,7 +154,7 @@ export interface SnapshotGoal {
   criteria: SnapshotCriterion[];
   /** The spec's sections, for the goal's dialog; absent when it has no spec. */
   spec?: SnapshotGoalSpec;
-  /** A revision of the ascertained directive that waits for the user's yes (the team is not on automatic); it is not in force. */
+  /** A revision of the ascertained directive that waits for the user's yes (the team is not on autopilot); it is not in force. */
   ascertainedPending?: SnapshotGoalAscertainedPending;
   /** The ascertained directive; absent until the goal has one (a spec written before it, or by hand, has none). */
   ascertained?: SnapshotGoalAscertained;

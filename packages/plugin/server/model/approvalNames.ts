@@ -1,17 +1,17 @@
 // The approval modes and their names (design 6.3). The one place that knows the old names: a charter or a command line that says
-// `autopilot`, `approve-all`, `orchestrator-only` or `everywhere` is read as the mode it was renamed to; nothing else writes them any more.
+// `approve-all`, `orchestrator-only` or `everywhere` is read as the mode it was renamed to; nothing else writes them any more.
 
-/** Who a member's permission request goes to: nobody (`automatic`), the user only for the orchestrator and outside services (`supervised`), the user always (`manual`). */
-export type ApprovalMode = 'automatic' | 'supervised' | 'manual';
+/** Who a member's permission request goes to: nobody (`autopilot`), the user only for the orchestrator and outside services (`supervised`), the user always (`manual`). */
+export type ApprovalMode = 'autopilot' | 'supervised' | 'manual';
 
-export const APPROVAL_MODES = ['automatic', 'supervised', 'manual'] as const satisfies readonly ApprovalMode[];
+export const APPROVAL_MODES = ['autopilot', 'supervised', 'manual'] as const satisfies readonly ApprovalMode[];
 
 /** The names the modes had before the rename, and what each is now. Still accepted wherever a mode is read; never written. */
-export const APPROVAL_ALIASES = { autopilot: 'automatic', 'approve-all': 'automatic', 'orchestrator-only': 'supervised', everywhere: 'manual' } as const satisfies Record<string, ApprovalMode>;
+export const APPROVAL_ALIASES = { 'approve-all': 'autopilot', 'orchestrator-only': 'supervised', everywhere: 'manual' } as const satisfies Record<string, ApprovalMode>;
 
 /** What the user reads for each mode: the label and the one-line meaning, in plain words about who is asked. */
 export const APPROVAL_TEXT: Record<ApprovalMode, { label: string; meaning: string }> = {
-  automatic: { label: 'Automatic', meaning: '(auto approvals)' },
+  autopilot: { label: 'Autopilot', meaning: '(auto approvals)' },
   supervised: { label: 'Supervised', meaning: '(auto approvals for members only)' },
   manual: { label: 'Manual', meaning: '(manual approvals needed)' },
 };

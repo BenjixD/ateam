@@ -2,7 +2,7 @@
 format: 1
 name: research-pair
 description: A researcher and an adversary who challenges the result; read-only, for questions and design docs
-approval: automatic
+approval: autopilot
 ---
 ## researcher
 role: Investigates and writes the findings file
