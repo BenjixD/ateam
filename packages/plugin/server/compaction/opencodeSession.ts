@@ -82,8 +82,8 @@ export interface CompactDeps {
 
 const URL_IN = /https?:\/\/[^\s"']+/;
 
-/** The address of opencode's background server and the headers that reach it (the password is read for the call, never kept or logged). */
-function serverOf(deps: CompactDeps): () => Promise<{ url: string; headers: Record<string, string> }> {
+/** Where opencode's server is and how to call it: its address from `opencode service status`, its password (if any) from `service.json`. Nothing is logged or kept. */
+function serviceOf(deps: CompactDeps): () => Promise<{ url: string; headers: Record<string, string> }> {
   const env = deps.env ?? process.env;
   const exec = deps.exec ?? runCommand;
   const serviceFile = deps.serviceFile ?? (() => readFileSync(join(env.XDG_CONFIG_HOME || join(deps.home ?? homedir(), '.config'), 'opencode', 'service.json'), 'utf8'));
@@ -101,18 +101,58 @@ function serverOf(deps: CompactDeps): () => Promise<{ url: string; headers: Reco
 }
 
 export function opencodeCompact(deps: CompactDeps = {}): Compact {
-  const server = serverOf(deps);
   const doFetch = deps.fetch ?? fetch;
   const timeoutMs = deps.timeoutMs ?? 30_000;
+  const service = serviceOf(deps);
   return async (sessionId, guard) => {
     if (!SESSION_ID.test(sessionId)) throw new Error('not an opencode session id');
-    const { url, headers } = await server();
+    const { url, headers } = await service();
     if (guard && !(await guard())) throw new NotIdleError();
     const response = await doFetch(`${url}/api/session/${sessionId}/compact`, { method: 'POST', headers, body: JSON.stringify({ delivery: 'queue' }), signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) throw new Error(`opencode answered ${response.status} to the compact request`);
     const body = (await response.json()) as { data?: { id?: unknown } };
     if (typeof body.data?.id !== 'string') throw new Error('opencode gave no compaction id');
     return { id: body.data.id };
+  };
+}
+
+/** Puts a text in a session's instructions under a key (replacing the one there); resolves when opencode has it. Throws with a reason that holds no secret. */
+export type PutInstruction = (sessionId: string, key: string, value: string) => Promise<void>;
+
+const ENTRY_KEY = /^[a-z][a-z0-9-]{0,40}$/;
+
+/**
+ * opencode keeps "instruction entries" of a session: keyed texts rendered in its system instructions, which a compaction does not touch (checked on
+ * a real session: the entry is in the context after the compaction). The resume note goes there, so the session that wakes after a compaction has it
+ * whatever the summary kept. `PUT /api/experimental/session/:id/instructions/entries/:key`.
+ */
+export function opencodeInstruction(deps: CompactDeps = {}): PutInstruction {
+  const doFetch = deps.fetch ?? fetch;
+  const timeoutMs = deps.timeoutMs ?? 30_000;
+  const service = serviceOf(deps);
+  return async (sessionId, key, value) => {
+    if (!SESSION_ID.test(sessionId)) throw new Error('not an opencode session id');
+    if (!ENTRY_KEY.test(key)) throw new Error('not an instruction key');
+    const { url, headers } = await service();
+    const response = await doFetch(`${url}/api/experimental/session/${sessionId}/instructions/entries/${key}`, { method: 'PUT', headers, body: JSON.stringify({ value }), signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok) throw new Error(`opencode answered ${response.status} to the instruction entry`);
+  };
+}
+
+/** Removes the entry again; resolves when it is gone (or the session or the entry is already gone). Throws with a reason that holds no secret. */
+export type RemoveInstruction = (sessionId: string, key: string) => Promise<void>;
+
+/** `DELETE /api/experimental/session/:id/instructions/entries/:key`: only the keyed entry the plugin wrote; the session and the user's configuration are not touched. */
+export function opencodeRemoveInstruction(deps: CompactDeps = {}): RemoveInstruction {
+  const doFetch = deps.fetch ?? fetch;
+  const timeoutMs = deps.timeoutMs ?? 30_000;
+  const service = serviceOf(deps);
+  return async (sessionId, key) => {
+    if (!SESSION_ID.test(sessionId)) throw new Error('not an opencode session id');
+    if (!ENTRY_KEY.test(key)) throw new Error('not an instruction key');
+    const { url, headers } = await service();
+    const response = await doFetch(`${url}/api/experimental/session/${sessionId}/instructions/entries/${key}`, { method: 'DELETE', headers, signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok && response.status !== 404) throw new Error(`opencode answered ${response.status} to the removal of the instruction entry`);
   };
 }
 
@@ -126,12 +166,12 @@ const MESSAGE_ID = /^msg_[A-Za-z0-9]+$/;
 export type Abort = (sessionId: string, compactionId: string, running: () => Promise<boolean>) => Promise<'cancelled' | 'interrupted' | 'gone'>;
 
 export function opencodeAbort(deps: CompactDeps = {}): Abort {
-  const server = serverOf(deps);
+  const service = serviceOf(deps);
   const doFetch = deps.fetch ?? fetch;
   const timeoutMs = deps.timeoutMs ?? 30_000;
   return async (sessionId, compactionId, running) => {
     if (!SESSION_ID.test(sessionId) || !MESSAGE_ID.test(compactionId)) throw new Error('not an opencode session or compaction id');
-    const { url, headers } = await server();
+    const { url, headers } = await service();
     const call = (method: string, path: string) => doFetch(`${url}/api/session/${sessionId}${path}`, { method, headers, signal: AbortSignal.timeout(timeoutMs) });
     const inbox = await call('GET', '/inbox');
     if (inbox.ok) {

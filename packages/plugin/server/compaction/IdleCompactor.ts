@@ -21,6 +21,8 @@
 //     a watcher event may be late, so no look reserves the team's idleness. The compaction is therefore watched while it runs, and a turn that begins on
 //     the team meanwhile takes it back (cancelled while queued, interrupted once started, only while it is the session's running compaction; the cost so
 //     far is recorded). A task sent in the few milliseconds after the request is delivered after the compaction (seconds), not mid-turn;
+//   * just before the request, a resume note (resumeNote.ts: intent, progress, state, next step, key files, gotchas, from what the plugin records, no model
+//     turn) is stored as an instruction entry of the session, which the compaction keeps, and taken out again (noteLedger.ts) once read, when no request goes out, when its member retires or the team ends;
 //   * the compaction is a turn in the metrics (trigger `compaction`, counted as autonomous), with its own tokens and cost.
 // It never throws into the turn hooks: a failure is logged, and the member simply keeps its long context.
 import type { PaseoApi } from '@getpaseo/client';
@@ -29,7 +31,9 @@ import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { baseProvider } from '../team/providers';
 import { compactionOf } from '../team/alwaysOn';
 import type { Identity } from '../team/identity';
-import { type Abort, type Compact, type ContextSource, NotIdleError } from './opencodeSession';
+import { type Abort, type Compact, type ContextSource, NotIdleError, type PutInstruction } from './opencodeSession';
+import type { NoteLedger } from './noteLedger';
+import { RESUME_NOTE_KEY } from './resumeNote';
 
 export interface CompactorDeps {
   identity: Pick<Identity, 'lookup'>;
@@ -44,6 +48,11 @@ export interface CompactorDeps {
   team: (teamId: string) => Team | undefined;
   /** The API of the host an agent runs on (default: this daemon's). */
   apiOf?: (paseo: PaseoApi, serverId: string) => Promise<PaseoApi>;
+  /** The resume note of a member (or `orchestrator`) of a team, as it stands now; stored in the session's instructions before the compaction is asked for. Absent: no note. */
+  note?: (teamId: string, label: string) => string | undefined;
+  putInstruction?: PutInstruction;
+  /** Where the notes put are written down, so that each is taken out again (read by the session's next turn, a compaction that did not go ahead, a member retired, a team ended). */
+  ledger?: NoteLedger;
   /** The compaction `id` of the agent's session was asked for: its usage is the compaction's own, not the next turn's (see Metrics). */
   requested?: (agent: PluginHookAgent, id: string, pending: { teamId: string; label: string; session: string }) => void;
   log?: (message: string) => void;
@@ -89,9 +98,15 @@ export class IdleCompactor {
   async afterTurn(paseo: PaseoApi, agent: PluginHookAgent, outcome: 'completed' | 'failed' | 'canceled'): Promise<CompactOutcome> {
     const log = this.deps.log ?? (() => {});
     this.running.delete(agent.id);
-    if (outcome !== 'completed' || baseProvider(agent.provider) !== 'opencode' || this.inFlight.has(agent.id)) return 'skipped';
+    if (this.inFlight.has(agent.id)) return 'skipped';
     const found = this.deps.identity.lookup(agent);
-    if (!found) return 'skipped';
+    // A turn ended after a note was put: the session has read it (it is in the instructions of every call), so it is taken out now.
+    // (On the way to a compaction this is done once the agent is marked in flight, so that a second turn end cannot slip in between.)
+    if (outcome !== 'completed' || baseProvider(agent.provider) !== 'opencode' || !found) {
+      if (found) await this.retryGone(found.team);
+      if (found) await this.deps.ledger?.clearAgent(found.team.id, agent.id).catch(() => false);
+      return 'skipped';
+    }
     this.inFlight.add(agent.id);
     const teamId = found.team.id;
     let id: string | undefined;
@@ -100,7 +115,10 @@ export class IdleCompactor {
     let requested: string | undefined;
     const ran: { model?: string } = {};
     let started = 0;
+    let stored = false;
     try {
+      await this.retryGone(found.team);
+      await this.deps.ledger?.clearAgent(teamId, agent.id).catch(() => false);
       const seen = this.began.get(teamId) ?? 0;
       if ((await this.busy(paseo, teamId, agent.id)) !== undefined) return 'skipped';
       const at = compactionOf(this.deps.team(found.team.id)!).at;
@@ -112,6 +130,7 @@ export class IdleCompactor {
       if (before.compaction && (before.compaction.status === 'running' || before.compaction.seq > (before.assistantSeq ?? 0))) return 'skipped';
       // The reads above took time: look at the team again, and once more (without waiting) as the request is about to go out.
       if ((await this.busy(paseo, teamId, agent.id)) !== undefined) return 'skipped';
+      stored = await this.storeNote(teamId, agent.id, found.label, session);
       started = (this.deps.now ?? Date.now)();
       // The last look: the other agents' statuses are asked again (they include a member on another host, whose turn the plugin only hears of
       // through its watch), then the records and the counted turn starts are read synchronously, and the request goes out right after.
@@ -126,9 +145,14 @@ export class IdleCompactor {
       const done = await this.waitFor(session, id, stop, ran);
       status = !done || 'timedOut' in done ? 'timeout' : 'stopped' in done ? 'failed' : done.status === 'failed' ? 'failed' : 'completed';
       model = (done && 'model' in done ? done.model : undefined) ?? ran.model;
+      // A queued request that was cancelled never ran: the note put for it has nothing to carry over. Any other end (interrupted, gone, timed out) is not
+      // known to be that, so the note stays until the member's next turn end reads it, or the sweep.
+      if (done && 'cancelled' in done && done.cancelled) await this.deps.ledger?.clearAgent(teamId, agent.id).catch(() => false);
       if (status !== 'completed') log(`compaction: ${found.label}: the compaction ${done && 'stopped' in done ? `was taken back (${done.stopped})` : status === 'failed' ? 'failed' : 'did not finish in time'} (its cost so far is recorded)`);
       return status === 'completed' ? 'compacted' : 'failed';
     } catch (error) {
+      // A request that did not go out (the last look found work, or it failed) leaves no reason for the note to stay.
+      if (stored && !id) await this.deps.ledger?.clearAgent(teamId, agent.id).catch(() => false);
       if (error instanceof NotIdleError) return 'skipped';
       log(`compaction: ${found.label}: ${(error as Error).message}`);
       return 'failed';
@@ -136,6 +160,35 @@ export class IdleCompactor {
       this.inFlight.delete(agent.id);
       // Asked for, so the model was called (or may have been): recorded whatever became of the wait, so the budget sees what it cost.
       if (id) await this.deps.record(paseo, agent, { id, status, ...(requested ? { session: requested } : {}), team: { id: teamId, label: found.label }, activeMs: Math.max(0, (this.deps.now ?? Date.now)() - started), ...(model ? { model } : {}) }).catch(error => log(`compaction: ${found.label}: could not record it: ${(error as Error).message}`));
+    }
+  }
+
+  /** A removal that failed once for a member that is gone since (retired, archived by hand) is tried again at the next turn end of its team. */
+  private async retryGone(team: Pick<Team, 'id' | 'members'>): Promise<void> {
+    await this.deps.ledger?.clearInactive(team.id, new Set(team.members.map(m => m.agentId))).catch(() => false);
+  }
+
+  /** The resume note goes into the session's instructions, which a compaction keeps; a note that cannot be stored never stops the compaction. True when one may be there. */
+  private async storeNote(teamId: string, agentId: string, label: string, session: string): Promise<boolean> {
+    if (!this.deps.note || !this.deps.putInstruction) return false;
+    try {
+      const note = this.deps.note(teamId, label);
+      if (!note) return false;
+      // A note that cannot be written down could never be taken out again, so it is not put.
+      const key = this.deps.ledger ? this.deps.ledger.record(teamId, agentId, label, session) : RESUME_NOTE_KEY;
+      if (!key) throw new Error('the ledger of notes could not be written');
+      try {
+        // Behind the removals already asked for on this session, and ahead of the ones asked for after: the note is never put after its removal.
+        const put = this.deps.putInstruction;
+        await (this.deps.ledger ? this.deps.ledger.serial(session, () => put(session, key, note)) : put(session, key, note));
+      } catch (error) {
+        await this.deps.ledger?.clearAgent(teamId, agentId).catch(() => false);
+        throw error;
+      }
+      return true;
+    } catch (error) {
+      (this.deps.log ?? (() => {}))(`compaction: ${label}: the resume note was not stored (${(error as Error).message})`);
+      return false;
     }
   }
 
@@ -199,7 +252,7 @@ export class IdleCompactor {
   }
 
   /** Waits until the compaction `id` ends. `stop` says why the team is no longer idle; then the compaction is taken back (and the abort asked again at the next look if it failed). */
-  private async waitFor(session: string, id: string, stop: () => Promise<string | undefined>, ran: { model?: string }): Promise<{ status: string; model?: string } | { stopped: string } | { timedOut: true }> {
+  private async waitFor(session: string, id: string, stop: () => Promise<string | undefined>, ran: { model?: string }): Promise<{ status: string; model?: string } | { stopped: string; cancelled: boolean } | { timedOut: true }> {
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
     const now = this.deps.now ?? Date.now;
     const deadline = now() + (this.deps.waitMs ?? 180_000);
@@ -212,8 +265,8 @@ export class IdleCompactor {
       const why = await stop();
       if (why) {
         try {
-          await this.deps.abort(session, id, async () => { const latest = (await this.deps.context(session))?.compaction; return latest?.id === id && latest.status === 'running'; });
-          return { stopped: why };
+          const taken = await this.deps.abort(session, id, async () => { const latest = (await this.deps.context(session))?.compaction; return latest?.id === id && latest.status === 'running'; });
+          return { stopped: why, cancelled: taken === 'cancelled' };
         } catch (error) {
           log(`compaction: could not take back the compaction of ${session} (${(error as Error).message}); trying again`);
         }
