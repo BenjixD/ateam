@@ -201,6 +201,30 @@ describe('explicitAmendment', () => {
     expect(ok2("clean up the idle members, don't touch coder-1", 'coder-1')).toBe(false);
     expect(ok2('remove the idle ones and leave coder-1 alone', 'coder-1')).toBe(false);
     expect(ok2('remove the idle members other than coder-1', 'coder-1')).toBe(false);
+    // T-838: the long tail of ways to say "not this one"
+    for (const text of [
+      'remove the idle members, not coder-1',
+      'remove the idle members, skip coder-1',
+      'remove the idle members, spare coder-1',
+      'remove the idle members but coder-1 should stay',
+      'remove the idle members, coder-1 stays',
+      'remove all the idle members but coder-1',
+      'remove the idle members with the exception of coder-1',
+      'remove the idle members minus coder-1',
+      'remove the idle members. Do not remove coder-1',
+      'remove the idle members. Do not touch coder-1',
+      "remove the idle members. Don't remove coder-1",
+      'remove the idle members and coder-1 remains',
+      'remove the idle members, coder-1 should be kept',
+    ]) {
+      expect(ok2(text, 'coder-1'), text).toBe(false);
+      expect(ok2(text, 'coder-2'), text).toBe(true);
+    }
+    expect(ok2('remove the idle members, not the reviewers', 'reviewer-sol')).toBe(false);
+    expect(ok2('remove the idle members, not the reviewers', 'coder-2')).toBe(true);
+    expect(ok2('remove all but the reviewers, the ones that are idle', 'reviewer-sol')).toBe(false);
+    // plain "not running" is not an exclusion
+    expect(ok2('remove the coders which are not running anymore, reviewers too', 'coder-1')).toBe(true);
     // ... and by role
     for (const word of ['keep', 'except', 'but not', 'other than', 'apart from']) expect(ok2(`remove the idle members, ${word} the reviewers`, 'reviewer-sol'), word).toBe(false);
     expect(ok2('remove the idle members, but not the reviewers', 'coder-1')).toBe(true);
@@ -222,6 +246,10 @@ describe('explicitAmendment', () => {
     }
     expect(yes('Shall I remove coder-2 and reviewer-sol, but keep the reviewers?', 'reviewer-sol')).toBe(false);
     expect(yes('Shall I remove coder-2 and reviewer-sol, but keep the reviewers?', 'coder-2')).toBe(true);
+    for (const offer of ['Shall I remove coder-1 and coder-2, but do not remove coder-1?', 'Shall I remove coder-1 and coder-2, all but coder-1?', 'Shall I remove coder-1 and coder-2, skip coder-1?', 'Shall I remove coder-1 and coder-2, coder-1 stays?']) {
+      expect(yes(offer, 'coder-1'), offer).toBe(false);
+      expect(yes(offer, 'coder-2'), offer).toBe(true);
+    }
     // controls: a proposal that names the member, and one that keeps another, still carry a yes
     expect(yes('Shall I remove coder-1?', 'coder-1')).toBe(true);
     expect(yes('Shall I keep coder-1 and remove coder-2?', 'coder-2')).toBe(true);

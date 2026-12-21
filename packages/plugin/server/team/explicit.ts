@@ -184,7 +184,15 @@ const ROLE_NOUNS: ReadonlyArray<readonly [string, RegExp]> = [
 ];
 const ROLE_OF_WORD: Record<string, string> = { coder: 'developer', developer: 'developer', dev: 'developer', engineer: 'developer', reviewer: 'reviewer', communicator: 'communicator', researcher: 'research', research: 'research', watcher: 'watcher' };
 /** What the user takes out of a clean-up: "except the reviewer", "keep the communicator", "leave coder-2". */
-const EXCEPTION = /\b(?:except|but\s+not|other\s+than|apart\s+from|besides|excluding|leave|keep|don'?t\s+(?:remove|touch|drop|retire))\b((?:(?!\b(?:remove|drop|get\s+rid|take\s+out|retire|dismiss|delete|clean|tidy|prune|add|bring|replace|swap|start|launch)\b)[^.!?;\n]){0,60})/gi;
+const EXCEPTION = new RegExp(String.raw`\b(?:except(?:\s+for)?|but(?:\s+not)?|not(?!\s+(?:running|active|working|alive|in\s+use|needed|used)\b)|other\s+than|apart\s+from|besides|excluding|minus|skip|spare|with\s+the\s+exception\s+of|leave|keep|don'?t\s+(?:remove|touch|drop|retire)|do\s+not\s+(?:remove|touch|drop|retire))\b((?:(?:(?<=(?:not|n't|never)\s+)|(?!\b(?:remove|drop|retire|dismiss|delete|clean|tidy|prune|add|bring|replace|swap|start|launch)\b))[^.!?;\n]){0,60})`, 'gi');
+/** "coder-1 stays", "the reviewers should remain": the members said to stay are the words just before the verb, since the last "and", "but" or comma. */
+const STAYS = new RegExp(String.raw`([^.!?;\n]{0,50}?)\b(?:(?:should|must|will|can|to)\s+)?(?:stay|stays|remain|remains|be\s+kept|be\s+left)\b`, 'gi');
+/** What the user takes out of a clean-up or a removal, as the spans of words naming who: "except the reviewer", "but not coder-1", "all but coder-1", "coder-1 stays". */
+const exclusionsOf = (text: string): string[] => {
+  const spans = [...text.matchAll(EXCEPTION)].map(m => m[1]!);
+  for (const m of text.matchAll(STAYS)) spans.push(m[1]!.split(/\b(?:and|but|then|while)\b|,|\b(?:remove|drop|retire|dismiss|delete|clean|tidy|prune|add|replace|swap)\b/i).pop()!);
+  return spans;
+};
 
 const rolesIn = (text: string): Set<string> => new Set(ROLE_NOUNS.filter(([, pattern]) => { pattern.lastIndex = 0; return pattern.test(text); }).map(([role]) => role));
 /** The roles a member has: its charter kind, and what its id calls it (`reviewer-claude-fourth`, `coder-extra`). */
@@ -213,9 +221,9 @@ export function cleanupScope(text: string): CleanupScope | undefined {
     roles.forEach(role => scope.roles.add(role));
   }
   if (!found) return undefined;
-  for (const m of text.matchAll(EXCEPTION)) {
-    scope.except.text += ` ${m[1]}`;
-    rolesIn(m[1]!).forEach(role => scope.except.roles.add(role));
+  for (const span of exclusionsOf(text)) {
+    scope.except.text += ` ${span}`;
+    rolesIn(span).forEach(role => scope.except.roles.add(role));
   }
   return scope;
 }
@@ -223,9 +231,9 @@ export function cleanupScope(text: string): CleanupScope | undefined {
 /** Whether the user took this member out of a removal or a replacement, by its id or by its role: "except coder-2", "keep the reviewers". An id counts exactly as a role word does. */
 export function takenOut(text: string, id: string, kind: string | undefined): boolean {
   const roles = rolesOfMember(id, kind);
-  for (const m of text.matchAll(EXCEPTION)) {
-    if (idPattern(id).test(m[1]!)) return true;
-    if ([...roles].some(role => rolesIn(m[1]!).has(role))) return true;
+  for (const span of exclusionsOf(text)) {
+    if (idPattern(id).test(span)) return true;
+    if ([...roles].some(role => rolesIn(span).has(role))) return true;
   }
   return false;
 }
