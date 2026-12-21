@@ -9,7 +9,7 @@ import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
 import { AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PROJECT_TOOL } from './prompt';
 import { TEAM_STATE_TOOL } from './teamState';
-import { isGhWrite, isReadOnlyShell } from './shellCommands';
+import { isGhWrite, isProcessListing, isReadOnlyShell } from './shellCommands';
 
 export type PolicyProvider = 'opencode' | 'claude' | 'codex';
 
@@ -48,8 +48,8 @@ export type RequestClass =
   | { kind: 'gh-write' }
   /** A request the provider only raises because the plugin made it ask (opencode's reads): never the user's business. */
   | { kind: 'quiet' }
-  /** A read-only shell command (`git log --oneline --no-show-signature`, `gh pr view`) or a read tool of iterm-mcp: the orchestrator's safe list. */
-  | { kind: 'safe-read'; what: 'shell' | 'iterm' }
+  /** A read-only shell command (`git log --oneline --no-show-signature`, `gh pr view`) or a read tool of iterm-mcp: the orchestrator's safe list. `process` (`ps`, `pgrep`) is every member's, in every mode. */
+  | { kind: 'safe-read'; what: 'shell' | 'iterm' | 'process' }
   /** Everything else the provider asked about: a shell command, an edit, a directory outside the workspace, another MCP tool. */
   | { kind: 'action'; what: 'shell' | 'edit' | 'external-directory' | 'mcp' | 'other' };
 
@@ -176,7 +176,11 @@ export function classify(request: PolicyRequest, provider: PolicyProvider, rules
   if (identity && /^iterm-mcp$/i.test(identity.server) && ITERM_READ_TOOLS.has(identity.tool)) return { kind: 'safe-read', what: 'iterm' };
   if (identity) return { kind: 'action', what: 'mcp' };
   if (QUIET[provider].has(request.name)) return { kind: 'quiet' };
-  if (isShellRequest(request.name, provider) && isReadOnlyShell(shellCommand(request))) return { kind: 'safe-read', what: 'shell' };
+  if (isShellRequest(request.name, provider)) {
+    const command = shellCommand(request);
+    if (isProcessListing(command)) return { kind: 'safe-read', what: 'process' };
+    if (isReadOnlyShell(command)) return { kind: 'safe-read', what: 'shell' };
+  }
   if (provider === 'opencode') {
     if (request.name === 'edit') return { kind: 'action', what: 'edit' };
     if (request.name === 'external_directory') return { kind: 'action', what: 'external-directory' };
@@ -206,15 +210,18 @@ function communicatorPosts(rules: PolicyRules, services: readonly DestinationSer
 
 /** The class a team member's request has for the policy: a read-only command is an action for a member like any other (the safe list is the orchestrator's). */
 export function classifyForMember(request: PolicyRequest, provider: PolicyProvider, rules: Pick<PolicyRules, 'externalTools' | 'externalRead'>): RequestClass {
-  const found = classify(request, provider, rules);
-  return found.kind === 'safe-read' ? { kind: 'action', what: found.what === 'iterm' ? 'mcp' : 'shell' } : found;
+  return forMember(classify(request, provider, rules));
+}
+
+function forMember(found: RequestClass): RequestClass {
+  return found.kind === 'safe-read' && found.what !== 'process' ? { kind: 'action', what: found.what === 'iterm' ? 'mcp' : 'shell' } : found;
 }
 
 /** The table of design 6.3: what happens to one request. */
 export function decide(request: PolicyRequest, who: { provider: PolicyProvider; policyClass: PolicyClass; /** The services the user let this member read (`team_permission`). */ readGrants?: readonly string[] }, rules: PolicyRules): Verdict {
   const found = classify(request, who.provider, rules);
   // The safe list is the orchestrator's: it is the user's own session, whose own permission settings decide the rest. For a member a read-only command is an action like any other.
-  const cls: RequestClass = found.kind === 'safe-read' && who.policyClass !== 'orchestrator' ? { kind: 'action', what: found.what === 'iterm' ? 'mcp' : 'shell' } : found;
+  const cls: RequestClass = who.policyClass !== 'orchestrator' ? forMember(found) : found;
   const allow = (reason: string): Verdict => ({ action: 'allow', class: cls, reason });
   const user = (reason: string): Verdict => ({ action: 'user', class: cls, reason });
   const deny = (reason: string, message: string): Verdict => ({ action: 'deny', class: cls, reason, message });
@@ -227,7 +234,7 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
     case 'quiet':
       return allow('read-only: the provider does not ask about it');
     case 'safe-read':
-      return allow('read-only: on the orchestrator\'s safe list');
+      return allow(cls.what === 'process' ? 'read-only: process listing (ps, pgrep) is never asked about' : 'read-only: on the orchestrator\'s safe list');
     case 'external':
       if (cls.read) return allow('matches external-read');
       if (who.policyClass === 'orchestrator') return user('the orchestrator\'s posts always go to the user');

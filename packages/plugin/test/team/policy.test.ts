@@ -3,8 +3,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { classify, decide, DEFAULT_RULES, isExternalRead, isKnownRead, mcpIdentity, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyClass, type PolicyRules } from '../../server/team/policy';
-import { isGhWrite, isReadOnlyShell } from '../../server/team/shellCommands';
+import { classify, classifyForMember, decide, DEFAULT_RULES, isExternalRead, isKnownRead, mcpIdentity, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyClass, type PolicyRules } from '../../server/team/policy';
+import { isGhWrite, isProcessListing, isReadOnlyShell } from '../../server/team/shellCommands';
 import type { ApprovalMode, Charter } from '../../server/model';
 
 const PROVIDERS: PolicyProvider[] = ['opencode', 'claude', 'codex'];
@@ -277,6 +277,57 @@ describe('request names', () => {
     expect(isExternalRead(['search*'], { name: 'x' }, id)).toBe(false);
     expect(isExternalRead(['slack_send*'], { name: 'x' }, id)).toBe(false);
     expect(isExternalRead([], { name: 'x' }, id)).toBe(false);
+  });
+});
+
+describe('process listing', () => {
+  const shell = (command: string, provider: PolicyProvider): PolicyRequest =>
+    provider === 'opencode' ? { name: 'shell', kind: 'tool', input: { command } } : provider === 'claude' ? { name: 'Bash', kind: 'tool', input: { command } } : { name: 'CodexBash', kind: 'tool', input: { command } };
+
+  test.each([
+    'ps', 'ps aux', 'ps -Af', 'ps -A', 'ps -ax', 'ps -Ao pid,etime,command', 'ps -o pid,etime,command -p 4401,4453,4487', 'ps -p 4401 -o pid=,command=', 'ps -ww -p 12', 'ps -axo pid,ppid,comm', 'ps 4401',
+    'pgrep vitest', 'pgrep -f vitest', 'pgrep -fl opencode', 'pgrep -u benjaminzhao node', 'pgrep -f -x node',
+  ])('%s is a process listing', command => expect(isProcessListing(command)).toBe(true));
+
+  test.each([
+    'kill 12', 'kill -9 12', 'pkill node', 'pkill -f vitest', 'killall node', 'ps; kill 12', 'ps && kill 12', 'ps aux | xargs kill', 'ps aux | grep x', 'ps aux > out.txt', 'ps aux >> out.txt', 'ps $(echo 1)', 'ps `echo 1`',
+    'ps -p $PID', 'ps -p "12"', 'ps eww', 'ps -E', 'ps -e', 'ps -ef', 'ps -eo pid,command', 'ps -Ae', 'ps -p 1 -e', 'ps -o', 'ps -o -p 12', 'ps -p', 'ps --help', 'ps -k', 'ps -D x', 'ps aux\nkill 1', 'pgrep', 'pgrep -L f', 'pgrep -f x | xargs kill', 'pgrep -f x; rm y', 'pgrep --signal TERM x', 'pgrep -f $(echo x)',
+    'sudo ps aux', 'env ps aux', 'xargs ps', 'bash -c ps', 'psql', 'pstree', 'lsof -i', 'top', 'renice 5 12', 'sleep 10 && ps',
+  ])('%s is not', command => expect(isProcessListing(command)).toBe(false));
+
+  test('a process listing is allowed for every policy class, every mode and every provider, with no question to the user', () => {
+    for (const provider of PROVIDERS) {
+      for (const policyClass of ROLES) {
+        for (const approval of MODES) {
+          for (const command of ['ps -o pid,etime,command -p 4401,4453,4487', 'ps aux', 'pgrep -f vitest']) {
+            const verdict = decide(shell(command, provider), { provider, policyClass }, rules({ approval }));
+            expect([verdict.action, verdict.class.kind], `${provider} ${policyClass} ${approval} ${command}`).toEqual(['allow', 'safe-read']);
+          }
+        }
+      }
+    }
+  });
+
+  test('a command that can change a process, or chains after a listing, is still the user\'s in manual mode and for the orchestrator in supervised', () => {
+    for (const provider of PROVIDERS) {
+      for (const command of ['kill 12', 'pkill node', 'killall node', 'ps; kill 12', 'ps aux | xargs kill', 'ps aux > out.txt', 'ps $(kill 12)']) {
+        for (const policyClass of ROLES) {
+          const verdict = decide(shell(command, provider), { provider, policyClass }, rules({ approval: 'manual' }));
+          expect([verdict.action, verdict.class.kind], `${provider} ${policyClass} ${command}`).toEqual(['user', 'action']);
+        }
+        expect(decide(shell(command, provider), { provider, policyClass: 'orchestrator' }, rules({ approval: 'supervised' })).action, command).toBe('user');
+      }
+    }
+  });
+
+  test('the orchestrator\'s other safe-list commands stay the orchestrator\'s', () => {
+    expect(decide(shell('git rev-parse HEAD', 'claude'), { provider: 'claude', policyClass: 'member' }, rules({ approval: 'manual' })).action).toBe('user');
+    expect(decide(shell('git rev-parse HEAD', 'claude'), { provider: 'claude', policyClass: 'orchestrator' }, rules({ approval: 'manual' })).action).toBe('allow');
+  });
+
+  test('classifyForMember keeps a process listing a safe read', () => {
+    expect(classifyForMember(shell('ps aux', 'claude'), 'claude', rules())).toEqual({ kind: 'safe-read', what: 'process' });
+    expect(classifyForMember(shell('git status', 'claude'), 'claude', rules()).kind).toBe('action');
   });
 });
 
