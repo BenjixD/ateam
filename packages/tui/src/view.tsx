@@ -157,7 +157,7 @@ export function SidebarContent(props: Props) {
   const rows = createMemo(() => (ok() ? memberRows(ok()!.snapshot, ok()!.team.now) : []));
   const prs = createMemo(() => (ok() ? prViews(ok()!.snapshot, ok()!.team.prs) : { open: [], done: 0 }));
   const needs = createMemo(() => (ok() ? needsYou(ok()!.snapshot, prs().open) : []));
-  const spend = createMemo(() => (ok() ? spendView(ok()!.snapshot) : undefined));
+  const spend = createMemo(() => (ok() ? spendView(ok()!.snapshot, ok()!.team.now) : undefined));
   const needLines = createMemo(() => groupLines(needsGroups(needs()), props.expanded()));
   const goalLines = createMemo(() => (ok() ? goalRows(ok()!.snapshot) : []));
   const noteLines = createMemo(() => (ok() ? groupLines(notesGroups(ok()!.snapshot), props.expanded()) : []));
@@ -261,6 +261,9 @@ export function SidebarContent(props: Props) {
             <text fg={tone(context, spend()!.level === 'over' ? 'bad' : spend()!.level === 'warn' ? 'warn' : 'base')} wrapMode="none" truncate>{spend()!.text}</text>
             <Show when={spend()!.bar}>
               <text fg={tone(context, spend()!.level === 'over' ? 'bad' : spend()!.level === 'warn' ? 'warn' : 'muted')} wrapMode="none" truncate>{spend()!.bar}</text>
+            </Show>
+            <Show when={spend()!.detail}>
+              <text fg={tone(context, 'muted')} wrapMode="none" truncate>{spend()!.detail}</text>
             </Show>
           </Section>
         </Show>

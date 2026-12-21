@@ -93,6 +93,10 @@ export const snapshotSchema = z.strictObject({
     orchestrator: usage.optional(),
     totalUsd: z.number().nonnegative().optional(),
     budget: z.strictObject({ usd: z.number().nonnegative(), goal: z.string() }).optional(),
+    today: z.strictObject({
+      day: z.string().regex(/^\d{4}-\d\d-\d\d$/), usd: z.number().nonnegative(), budgetUsd: z.number().nonnegative(),
+      counts: z.enum(['all', 'autonomous']), lowerBound: z.boolean().optional(),
+    }).optional(),
   }),
 });
 

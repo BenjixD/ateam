@@ -7,6 +7,7 @@ import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { readTextFile, sleep as defaultSleep } from '../shared';
 import { agentName, summarize } from './names';
+import { packBlock, packDir, packKindOf } from './pack';
 import { orchestratorMember, type Provider, type CharterMember, destinationsBrief, type RosterMember, type Team, WORKERS_DONT_ORCHESTRATE, type WorktreeInfo } from '../model';
 import type { TaskService } from '../tasks';
 import { createMemberWorktree, explainWorktreeError, planWorktree, type Git, runGit, worktreeSource } from '../worktrees';
@@ -114,6 +115,7 @@ function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'b
   const destinations = member.kind === 'communicator' ? destinationsBrief(team.charter!.destinations) : undefined;
   const text = [
     remoteHost ? undefined : `You are {{label}} on {{teamName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`,
+    packBlock(packKindOf(member), remoteHost ? null : packDir() ?? null),
     worktree ? `You work in your own git worktree ${worktree.path} on the branch ${worktree.branch}; stay in it. Commit your work and push the branch before you report a task done (and open a pull request when the repository is on GitHub): your worktree is only closed once everything is pushed.` : undefined,
     worktree && input.branch ? `${worktree.branch} is existing work you continue: read its recent commits (and its pull request, if it has one) before you change anything, push to the same branch, and don't open a second pull request for it.` : undefined,
     remoteHost ? undefined : `Finish every task with task_update completed: one sentence of result and, for a deliverable (review, findings, plan), the path of its file in ${dirname(teamFile)}/reports/ as an artifact. Never only in chat.${worktree ? ` Report your worktree (${worktree.path}) and branch as artifacts of your task_update as soon as you start, and the pull request url when you open it.` : ''}`,
