@@ -616,7 +616,7 @@ describe('a provider that refuses the turns (G7 C4)', () => {
       expect(told[0].text).not.toMatch(/budget|quota/i);
       const note = orchestratorNotes();
       expect(note).toContain('coder cannot run: its model provider does not accept the account or key');
-      expect(note).toContain('the user was told');
+      expect(note).toContain('the user gets an inbox notice');
     });
 
     test('the orchestrator is prompted at once (not only left a note), once, and a repeat prompts nothing', async () => {
@@ -628,6 +628,30 @@ describe('a provider that refuses the turns (G7 C4)', () => {
       expect(sent[0].text).toContain('coder cannot run: its model provider does not accept the account or key');
       await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
       expect(orchestratorSends().slice(before)).toHaveLength(1);
+    });
+
+    test('a send to the orchestrator that hangs does not hold back the inbox notice', async () => {
+      await sendTask();
+      const release: Array<() => void> = [];
+      const original = h.service.notifyOrchestrator.bind(h.service);
+      h.service.notifyOrchestrator = () => new Promise<void>(resolve => { release.push(resolve); });
+      try {
+        const turn = health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
+        await new Promise(resolve => setTimeout(resolve, 20));
+        expect(told).toHaveLength(1);
+        release.forEach(fn => fn());
+        await turn;
+      } finally {
+        h.service.notifyOrchestrator = original;
+      }
+    });
+
+    test('an orchestrator send that fails does not stop the inbox notice, and the failure is logged', async () => {
+      await sendTask();
+      h.service.notifyOrchestrator = async () => { throw new Error('daemon gone'); };
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
+      expect(told).toHaveLength(1);
+      expect(logs.join('\n')).toContain('could not tell the orchestrator about the provider fault: daemon gone');
     });
 
     test('a credential the error echoes does not reach the inbox, the orchestrator or the log', async () => {

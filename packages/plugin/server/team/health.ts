@@ -239,27 +239,32 @@ export class Health {
     const unavailable = kind === 'unavailable' || modelUnavailable(message);
     const why = unavailable ? 'its model is unavailable' : kind === 'auth' ? 'its model provider does not accept the account or key' : 'its model provider refused the turn';
     const fix = unavailable ? 'Check that the model is still offered (and signed in), or change its model with amend_team.' : kind === 'auth' ? 'The user has to sign in to the provider again or fix its API key; or change the member\'s model with amend_team.' : 'Change its model with amend_team, or wait.';
-    if (meta.label !== ORCHESTRATOR_LABEL) {
+    // The two deliveries start together and fail on their own: a send to the orchestrator that hangs must not hold back the user's notice.
+    const toOrchestrator = async () => {
+      if (meta.label === ORCHESTRATOR_LABEL) return;
       // At once when the orchestrator is idle, else in its next tool result; never only a note that nobody reads until it happens to call a task tool.
-      const note = `[team] ${meta.label} cannot run: ${why} (${message}). The plugin does not restart it while that lasts (next look in ${minutes} min); the user was told. ${fix}`;
+      const note = `[team] ${meta.label} cannot run: ${why} (${message}). The plugin does not restart it while that lasts (next look in ${minutes} min); the user gets an inbox notice. ${fix}`;
       try {
         if (this.paseo) await this.deps.tasks.notifyOrchestrator(this.paseo, team, note);
         else this.deps.tasks.noteOrchestrator(team, note);
       } catch (error) {
         this.log(`${meta.label}: could not tell the orchestrator about the provider fault: ${(error as Error).message}`);
       }
-    }
-    try {
-      await this.deps.teller?.tell({
-        team: team.id,
-        name: team.name,
-        kind: 'notice',
-        title: unavailable ? `${meta.label} cannot run: its model is unavailable` : kind === 'auth' ? `${meta.label} cannot run: provider sign-in or account error` : `${meta.label} cannot run: provider budget or quota`,
-        text: `${meta.label} of ${team.name} failed its turn: ${message}. Restarting it would fail the same way, so the plugin stops restarting it (next try in ${minutes} min). ${unavailable ? 'Check that the model is still offered and its provider signed in, or switch the member\'s model.' : kind === 'auth' ? 'Sign in to the provider again or fix its API key (or the account), or switch the member\'s model.' : 'Raise the provider\'s budget or switch the member\'s model.'}`,
-      });
-    } catch (error) {
-      this.log(`${meta.label}: could not tell the user about the provider limit: ${(error as Error).message}`);
-    }
+    };
+    const toUser = async () => {
+      try {
+        await this.deps.teller?.tell({
+          team: team.id,
+          name: team.name,
+          kind: 'notice',
+          title: unavailable ? `${meta.label} cannot run: its model is unavailable` : kind === 'auth' ? `${meta.label} cannot run: provider sign-in or account error` : `${meta.label} cannot run: provider budget or quota`,
+          text: `${meta.label} of ${team.name} failed its turn: ${message}. Restarting it would fail the same way, so the plugin stops restarting it (next try in ${minutes} min). ${unavailable ? 'Check that the model is still offered and its provider signed in, or switch the member\'s model.' : kind === 'auth' ? 'Sign in to the provider again or fix its API key (or the account), or switch the member\'s model.' : 'Raise the provider\'s budget or switch the member\'s model.'}`,
+        });
+      } catch (error) {
+        this.log(`${meta.label}: could not tell the user about the provider limit: ${(error as Error).message}`);
+      }
+    };
+    await Promise.all([toOrchestrator(), toUser()]);
   }
 
   private async sweep(teamId: string): Promise<void> {
