@@ -3,7 +3,7 @@
 // the next request a member raises is decided under the new mode. The change is recorded as a team note (the sidebar's "Team notes").
 import { z } from 'zod';
 import { defineRpc } from '@getpaseo/plugin';
-import { APPROVAL_ALIASES, APPROVAL_MODES, readApproval, type ApprovalMode, type ApprovalSpelling } from '../model';
+import { APPROVAL_ALIASES, APPROVAL_MODES, readApproval, readStoredApproval, type ApprovalMode, type ApprovalSpelling } from '../model';
 import type { TeamStore } from './store';
 import type { TeamNotes } from './teamState';
 
@@ -44,11 +44,11 @@ export function setApprovalMode(store: TeamStore, notes: Pick<TeamNotes, 'apply'
   if (team.endedAt) throw new Error(`Team ${team.name} has ended: its approval mode cannot be changed.`);
   if (!team.charter) throw new Error(`Team ${team.name} has no approved charter yet, so no mode to change: approve a team first.`);
   if (mode === 'autopilot' && !options.confirmAutopilot) throw new Error('autopilot lets every member request through without asking: it needs the user\'s yes (confirmAutopilot).');
-  let from: ApprovalMode = readApproval(team.charter.approval) ?? team.charter.approval;
+  let from: ApprovalMode = readStoredApproval(team.charter.approval) ?? team.charter.approval;
   let dropped = 0;
   store.update(id, current => {
     if (!current.charter) throw new Error(`Team ${current.name} has no approved charter yet, so no mode to change: approve a team first.`);
-    from = readApproval(current.charter.approval) ?? current.charter.approval;
+    from = readStoredApproval(current.charter.approval) ?? current.charter.approval;
     if (from === mode) return;
     current.charter.approval = mode;
     // Under `manual` the user decides every prompt: what the plugin kept on its own under a laxer mode (never what the user allowed) must not still answer for them.

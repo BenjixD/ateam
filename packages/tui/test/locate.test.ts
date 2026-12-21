@@ -12,6 +12,18 @@ describe('the locator', () => {
     expect(teamForSession(teams, 'ses_other')).toBeUndefined();
   });
 
+  it('reads a stored approval of automatic as autopilot, and a free-form one as none', () => {
+    const { teamsDir, folder } = tmpTeams('ses_orch');
+    const approvalOf = (approval: unknown) => {
+      fs.writeFileSync(path.join(folder, 'team.json'), JSON.stringify({ id: 't1', orchestrator: { sessionId: 'ses_orch' }, charter: { approval } }));
+      return loadTeams(teamsDir)[0].approval;
+    };
+    expect(approvalOf('automatic')).toBe('autopilot');
+    expect(approvalOf('approve-all')).toBe('autopilot');
+    expect(approvalOf('Automatic')).toBeUndefined();
+    expect(approvalOf('yolo')).toBeUndefined();
+  });
+
   it('skips a folder that is no team, one without an orchestrator session, and a half-written team.json', () => {
     const { teamsDir } = tmpTeams('ses_orch');
     fs.mkdirSync(path.join(teamsDir, 'empty'));

@@ -23,5 +23,10 @@ export function readApproval(value: unknown): ApprovalMode | undefined {
   return (APPROVAL_ALIASES as Record<string, ApprovalMode>)[value];
 }
 
+/** A mode as stored in a team's charter or state: `readApproval`, and also `automatic`, which a short-lived build wrote for `autopilot`. Never for text a person or a tool types. */
+export function readStoredApproval(value: unknown): ApprovalMode | undefined {
+  return value === 'automatic' ? 'autopilot' : readApproval(value);
+}
+
 /** Either spelling of a mode, for what a person or an old client types. */
 export type ApprovalSpelling = ApprovalMode | keyof typeof APPROVAL_ALIASES;
