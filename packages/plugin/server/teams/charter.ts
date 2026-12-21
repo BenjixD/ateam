@@ -1,5 +1,5 @@
 // The approved team of a project (its charter): built from a template, and the state of its members.
-import { type Charter, type CharterMemberState, describeDestinationChanges, type ResumeInfo, type RosterMember } from '../model';
+import { type Charter, type CharterMemberState, currentRules, describeDestinationChanges, type ResumeInfo, type RosterMember } from '../model';
 import type { Template, TemplateMember } from './format';
 
 /** What a draft changed against the template it was copied from, one short phrase each. */
@@ -47,7 +47,7 @@ export function buildCharter(template: Template, base?: Template, approvedAt: st
     externalRead: template.externalRead,
     ...(template.repo ? { repo: template.repo } : {}),
     ...(Object.keys(template.destinations).length ? { destinations: template.destinations } : {}),
-    ...(template.rules ? { rules: template.rules } : {}),
+    ...(template.rules ? { rules: currentRules(template.rules) } : {}),
     ...(changes.length ? { changes } : {}),
     approvedAt,
     members: template.members.map(m => ({
