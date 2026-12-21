@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { IdleCompactor, NotIdleError, type SessionContext } from '../../server/compaction';
+import { IdleCompactor, NoteLedger, NotIdleError, type SessionContext } from '../../server/compaction';
 import { countedUsd, Metrics, spendOf, type Tokens } from '../../server/metrics';
 import { toTaskState } from '../../server/protocol';
 import { Identity } from '../../server/team/identity';
@@ -21,6 +21,8 @@ let compactError: Error | undefined;
 let metrics: Metrics;
 let compactor: IdleCompactor;
 let logs: string[];
+/** Each note is put under a key of its own. */
+const KEY = expect.stringMatching(/^team-resume-[0-9a-f]{12}$/);
 let beforeRequest: (() => void) | undefined;
 /** Runs when opencode has the request, after the guard's last look (what happens in the seconds the compaction takes). */
 let afterRequest: (() => void) | undefined;
@@ -692,6 +694,205 @@ describe('when opencode does not cooperate', () => {
     metrics['deps'].compactionUsage = async () => undefined;
     await turn('t2', () => { totals = { ...totals, input: totals.input + 10 }; });
     expect(journal().find(l => l.key === 'a-coder:t2')).toMatchObject({ gap: 'unread' });
+  });
+});
+
+describe('the resume note', () => {
+  let stored: Array<{ session: string; key: string; value: string; at: number }>;
+  const wire = (put?: (session: string, key: string, value: string) => Promise<void>, note: (teamId: string, label: string) => string | undefined = (teamId, label) => `note for ${label} of ${teamId}`) => {
+    stored = [];
+    compactor['deps'].note = note;
+    compactor['deps'].putInstruction = put ?? (async (session, key, value) => { stored.push({ session, key, value, at: compacts.length }); });
+  };
+
+  test('is stored in the session\'s instructions, under its key, before the compaction is asked for, and for the member whose session it is', async () => {
+    alwaysOn();
+    wire();
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+    expect(stored).toEqual([{ session: 'ses_a', key: 'team-resume', value: 'note for coder of guess', at: 0 }]);
+    expect(compacts).toEqual(['ses_a']);
+  });
+
+  test('a note that cannot be stored is logged and the compaction goes on; so is a note that cannot be built', async () => {
+    alwaysOn();
+    wire(async () => { throw new Error('opencode answered 500 to the instruction entry'); });
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+    expect(logs.join('\n')).toContain('the resume note was not stored (opencode answered 500');
+    context = { promptTokens: 80_000, assistantSeq: 40 };
+    wire(undefined, () => { throw new Error('boom'); });
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+    expect(logs.join('\n')).toContain('(boom)');
+    expect(compacts).toHaveLength(2);
+  });
+
+  test('is not stored when nothing is compacted: a team that is not idle, a context under the threshold, a turn that failed', async () => {
+    alwaysOn();
+    wire();
+    h.service.store.create('guess', { from: 'orchestrator', to: 'other', message: 'work' });
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    h.service.store.list('guess').forEach(task => h.service.store.update('guess', task.id, { by: 'other', state: toTaskState('completed' as never), message: 'ok' }));
+    context = { promptTokens: 1000, assistantSeq: 10 };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    context = { promptTokens: 80_000, assistantSeq: 10 };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'failed')).toBe('skipped');
+    expect(stored).toEqual([]);
+  });
+
+  describe('and taken out again', () => {
+    let removed: Array<[string, string]>;
+    let failRemove: boolean;
+    const ledgerOf = () => new NoteLedger({ folder: id => h.store.folder(id), remove: async (session, key) => { if (failRemove) throw new Error('opencode is down'); removed.push([session, key]); }, log: m => logs.push(m) });
+    beforeEach(() => { removed = []; failRemove = false; });
+    const wired = () => { wire(); compactor['deps'].ledger = ledgerOf(); };
+
+    test('when the session\'s next turn ends: it has read the note', async () => {
+      alwaysOn();
+      wired();
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+      expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(true);
+      expect(removed).toEqual([]);
+      context = { promptTokens: 1000, assistantSeq: 60 };
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+      expect(removed).toEqual([['ses_a', KEY]]);
+      expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(false);
+    });
+
+    test('also after a turn that failed; and a note that could not be taken out is tried again at the next turn', async () => {
+      alwaysOn();
+      wired();
+      await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+      failRemove = true;
+      await compactor.afterTurn(h.paseo.api, agent(), 'failed');
+      expect(removed).toEqual([]);
+      expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(true);
+      failRemove = false;
+      await compactor.afterTurn(h.paseo.api, agent(), 'failed');
+      expect(removed).toEqual([['ses_a', KEY]]);
+    });
+
+    test('a queued compaction that is confirmed cancelled leaves no note behind; one whose end is not known keeps it for the next turn end', async () => {
+      alwaysOn();
+      build({ finishes: false });
+      wired();
+      afterRequest = () => compactor.turnBegan({ id: 'a-other', metadata: { team: { id: 'Guess', label: 'other' } } } as never);
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+      expect(aborts).toEqual([['ses_a', 'msg_c1']]);
+      expect(removed).toEqual([['ses_a', KEY]]);
+      expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(false);
+      // The abort could not say what became of it (not queued, not running): the note may already have been read by the compaction, so it stays.
+      removed = [];
+      aborts = [];
+      compactor.turnEnded({ id: 'a-other' });
+      context = { promptTokens: 80_000, assistantSeq: 20 };
+      compactor['deps'].abort = async (session, id) => { aborts.push([session, id]); return 'gone'; };
+      compactor['deps'].ledger = ledgerOf();
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+      expect(aborts).toHaveLength(1);
+      expect(removed).toEqual([]);
+      expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(true);
+    });
+
+    test('a cancellation whose note removal fails is tried again by the sweep, whoever the agent is', async () => {
+      alwaysOn();
+      build({ finishes: false });
+      wired();
+      afterRequest = () => compactor.turnBegan({ id: 'a-other', metadata: { team: { id: 'Guess', label: 'other' } } } as never);
+      failRemove = true;
+      await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+      expect(removed).toEqual([]);
+      failRemove = false;
+      await compactor['deps'].ledger!.sweep([{ id: 'guess', members: [{ agentId: 'a-coder' }, { agentId: 'a-other' }] }]);
+      expect(removed).toEqual([['ses_a', KEY]]);
+    });
+
+    test('when the last look finds work and no request goes out: the note put a moment before is taken out at once', async () => {
+      alwaysOn();
+      wired();
+      beforeRequest = () => { h.service.store.create('guess', { from: 'orchestrator', to: 'other', message: 'new work' }); };
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+      expect(compacts).toEqual([]);
+      expect(stored).toHaveLength(1);
+      expect(removed).toEqual([['ses_a', KEY]]);
+      expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(false);
+    });
+
+    test('when the request itself fails; and when the note could not be put (nothing is left half written)', async () => {
+      alwaysOn();
+      wired();
+      compactError = new Error('opencode answered 500 to the compact request');
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+      expect(removed).toEqual([['ses_a', KEY]]);
+      compactError = undefined;
+      removed = [];
+      compactor['deps'].putInstruction = async () => { throw new Error('opencode answered 500 to the instruction entry'); };
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+      expect(removed).toEqual([['ses_a', KEY]]);
+      expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(false);
+    });
+
+    test('a team that ends while the note is still being put: the removal waits for the put, so no note is left in the session', async () => {
+      alwaysOn();
+      wired();
+      const inSession = new Set<string>();
+      let release!: () => void;
+      let began!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const putBegan = new Promise<void>(resolve => { began = resolve; });
+      compactor['deps'].putInstruction = async (session, key) => { began(); await gate; inSession.add(`${session}/${key}`); };
+      const ledger = new NoteLedger({ folder: id => h.store.folder(id), remove: async (session, key) => { inSession.delete(`${session}/${key}`); removed.push([session, key]); }, log: m => logs.push(m) });
+      compactor['deps'].ledger = ledger;
+      const turn = compactor.afterTurn(h.paseo.api, agent(), 'completed');
+      await putBegan;
+      const ending = ledger.clearTeam('guess');
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(removed).toEqual([]);
+      release();
+      await ending;
+      await turn;
+      expect([...inSession]).toEqual([]);
+      expect(removed).toEqual([['ses_a', KEY]]);
+      expect(ledger.has('guess', 'a-coder')).toBe(false);
+    });
+
+    test('a ledger that cannot be written: no note is put (it could never be taken out), and the compaction goes on', async () => {
+      alwaysOn();
+      wire();
+      compactor['deps'].ledger = Object.assign(ledgerOf(), { record: () => undefined });
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+      expect(stored).toEqual([]);
+      expect(logs.join('\n')).toContain('the resume note was not stored (the ledger of notes could not be written)');
+    });
+
+    test('a removal that failed for a member that is gone since is tried again at the next turn end of its team', async () => {
+      alwaysOn();
+      wired();
+      const ledger = compactor['deps'].ledger!;
+      ledger.record('guess', 'a-gone', 'tester', 'ses_gone');
+      failRemove = true;
+      await compactor.afterTurn(h.paseo.api, agent(), 'failed');
+      expect(ledger.has('guess', 'a-gone')).toBe(true);
+      failRemove = false;
+      await compactor.afterTurn(h.paseo.api, agent(), 'failed');
+      expect(removed).toEqual([['ses_gone', KEY]]);
+      expect(ledger.has('guess', 'a-gone')).toBe(false);
+    });
+
+    test('a note is recorded before it is put, so one that hangs is still found', async () => {
+      alwaysOn();
+      wired();
+      let during = false;
+      compactor['deps'].putInstruction = async () => { during = compactor['deps'].ledger!.has('guess', 'a-coder'); };
+      await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+      expect(during).toBe(true);
+    });
+  });
+
+  test('without a note builder nothing is stored and the compaction is as before', async () => {
+    alwaysOn();
+    stored = [];
+    compactor['deps'].putInstruction = async (session, key, value) => { stored.push({ session, key, value, at: 0 }); };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+    expect(stored).toEqual([]);
   });
 });
 

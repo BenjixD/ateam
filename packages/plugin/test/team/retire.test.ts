@@ -635,3 +635,48 @@ describe('a member that may still get work does not retire on its own', () => {
     expect(outcome.retired).toBe(true);
   });
 });
+
+describe('resume notes of retired members and ended teams', () => {
+  let cleared: string[];
+  beforeEach(async () => {
+    await setup({ labels: ['coder', 'tester'] });
+    cleared = [];
+    (retirer as unknown as { deps: { resumeNotes: unknown } }).deps.resumeNotes = {
+      clearMember: async (team: string, label: string) => { cleared.push(`member ${team}/${label}`); return true; },
+      clearTeam: async (team: string) => { cleared.push(`team ${team}`); return true; },
+    };
+  });
+
+  test('retiring a member takes its note out; a member that stays open keeps it', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    commitFile(worktreeOf('tester').path, 'b.txt', false);
+    expect((await retirer.retire(h.paseo.api, 'guess', 'coder', { cause: 'requested' })).retired).toBe(true);
+    expect((await retirer.retire(h.paseo.api, 'guess', 'tester', { cause: 'requested' })).retired).toBe(false);
+    expect(cleared).toEqual(['member guess/coder']);
+  });
+
+  test('ending the team takes every note out, the orchestrator\'s too; a team that could not close fully keeps the orchestrator\'s', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    commitFile(worktreeOf('tester').path, 'b.txt', false);
+    await retirer.endTeam(h.paseo.api, 'guess');
+    expect(cleared).toEqual(['member guess/coder']);
+    commitFile(worktreeOf('tester').path, 'c.txt', true);
+    await retirer.endTeam(h.paseo.api, 'guess');
+    expect(cleared).toEqual(['member guess/coder', 'member guess/tester', 'team guess']);
+  });
+
+  test('a member the user archived by hand in Paseo has its note taken out too; an agent that is not a member of the roster does not', async () => {
+    await retirer.onArchived(h.paseo.api, agentOf('coder'));
+    expect(charterOf('coder').state).toBe('retired');
+    expect(cleared).toEqual(['member guess/coder']);
+    await retirer.onArchived(h.paseo.api, agentOf('orchestrator'));
+    await retirer.onArchived(h.paseo.api, hookAgent({ id: 'stranger' }));
+    expect(cleared).toEqual(['member guess/coder']);
+  });
+
+  test('a note that cannot be taken out never fails the retire', async () => {
+    (retirer as unknown as { deps: { resumeNotes: unknown } }).deps.resumeNotes = { clearMember: async () => { throw new Error('opencode is down'); }, clearTeam: async () => false };
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    expect((await retirer.retire(h.paseo.api, 'guess', 'coder', { cause: 'requested' })).retired).toBe(true);
+  });
+});
