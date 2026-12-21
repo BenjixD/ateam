@@ -4,16 +4,16 @@
 // (Paseo, and the opencode pane) and the user answers it there.
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
-import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
+import type { AgentPermissionRequest, AgentPermissionResponse } from '@getpaseo/protocol/agent-types';
 import { charterMemberOf, isAdopted, orchestratorMember, type ApprovalMode, type Team } from '../model';
 import { resolveRoleKind } from '../model/roleKind';
 import type { NoticeBox } from '../tasks/NoticeBox';
-import { serviceName, readGrantsOf } from './grants';
-import { allowResponse, equivalenceKey, grantableAction, insideActionGrants, persistsAllow } from './actionGrants';
+import { serviceName, readGrantsOf, applyGrant } from './grants';
+import { allowResponse, applyActionGrant, equivalenceKey, grantableAction, insideActionGrants, persistsAllow } from './actionGrants';
 import { Identity, type Principal } from './identity';
 import { readTeamMeta, teamMetaValue } from './meta';
-import { folderGrantsOf, insideGrants, insideOwnRoots, otherTeamRoots, ownedOnly, ownRoots, namedPaths, peerRoots, repoPathsOf, touchesRoots, worktreeHomes, type HomeNames } from './ownPaths';
-import { commandText, decide, rulesOf, type PolicyProvider, type PolicyClass, type Verdict } from './policy';
+import { applyFolderGrants, folderGrantsOf, grantedDirs, insideGrants, insideOwnRoots, otherTeamRoots, ownedOnly, ownRoots, namedPaths, peerRoots, repoPathsOf, touchesRoots, worktreeHomes, type HomeNames } from './ownPaths';
+import { classify, commandText, decide, rulesOf, type PolicyProvider, type PolicyClass, type Verdict } from './policy';
 import { MCP_AUTH_TOOL, PERMISSION_TOOL } from './prompt';
 import { baseProvider } from './providers';
 import type { TeamStore } from './store';
@@ -106,6 +106,9 @@ export class PermissionPolicy {
 
   private readonly identity: Identity;
 
+  /** The requests left to the user and not answered yet, by agent and request id: what the host's "resolved" event needs to record an allow given in Paseo or in the member's pane (C8). */
+  private readonly asked = new Map<string, { request: AgentPermissionRequest; teamId: string; label: string }>();
+
   /** The user answered what `label` waited on (or it was answered elsewhere): its next read of a service, or request, is asked again, and told again. */
   release(teamId: string, label: string): void {
     for (const key of [...this.readAsks.keys()]) if (key.startsWith(`${teamId}:${label}:`)) this.readAsks.delete(key);
@@ -143,9 +146,48 @@ export class PermissionPolicy {
     } else if (verdict.action === 'deny') {
       await ref.respondToPermission({ requestId: request.id, response: { behavior: 'deny', message: verdict.message } });
     } else if (policyClass !== 'orchestrator') {
+      if (team) {
+        this.asked.set(`${agent.id}:${request.id}`, { request, teamId: team.id, label });
+        if (this.asked.size > 500) this.asked.delete(this.asked.keys().next().value!);
+      }
       await this.tellOrchestrator(remote?.home ?? paseo, team, label, request, verdict, remote?.host, policyClass === 'communicator' && verdict.class.kind === 'external' && verdict.class.looksRead ? { service: verdict.class.service } : undefined, async () => { await ref.refresh(); return (ref.pendingPermissions ?? []).map(p => p.id); });
     }
     return verdict;
+  }
+
+  /**
+   * The user answered a request that was left to them, in Paseo or in the member's own pane (`agent.permission.after`). Every allow is an allow always (C8):
+   * "allow once" there is recorded as the same grant the orchestrator's yes records (the folder and everything under it, the service's reads, the command),
+   * unless one is already kept, and never for a post (C4). A deny records nothing. Returns whether a grant was recorded.
+   */
+  async onResolved(agent: Pick<PluginHookAgent, 'id'>, requestId: string, resolution: AgentPermissionResponse): Promise<boolean> {
+    const key = `${agent.id}:${requestId}`;
+    const asked = this.asked.get(key);
+    if (!asked) return false;
+    this.asked.delete(key);
+    if (resolution.behavior !== 'allow') return false;
+    const { request, label } = asked;
+    const team = this.deps.store.get(asked.teamId);
+    const member = team?.members.find(m => m.label === label && m.agentId === agent.id);
+    if (!team || !member) return false;
+    const found = classify(request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
+    if (!persistsAllow(found)) return false;
+    const dirs = request.name === 'external_directory' ? grantedDirs(request) : undefined;
+    const service = found.kind === 'external' && found.looksRead && !found.read ? found.service : undefined;
+    const action = grantableAction(found, request) ? request : undefined;
+    if (!dirs && !service && !action) {
+      this.deps.log?.(`${label}: ${request.name} was allowed in the host; it names nothing to keep, so it is not remembered`);
+      return false;
+    }
+    let recorded = false;
+    const anchor = `allowed in the host (${resolution.selectedActionId ?? 'once'})`;
+    this.deps.store.update(team.id, current => {
+      if (dirs && !insideGrants(request, folderGrantsOf(current, label))) { applyFolderGrants(current, member, dirs, anchor); recorded = true; }
+      if (service && !readGrantsOf(current, label).includes(service)) { applyGrant(current, member, service, anchor); recorded = true; }
+      if (action && !insideActionGrants(current, label, request)) { applyActionGrant(current, member, action, anchor); recorded = true; }
+    });
+    if (recorded) this.deps.log?.(`${label}: ${request.name} allowed in the host is kept as an allow always`);
+    return recorded;
   }
 
   /**

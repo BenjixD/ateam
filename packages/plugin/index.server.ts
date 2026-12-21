@@ -196,6 +196,11 @@ export default function contribute(server: PluginServerContext) {
     touched(paseo, agent);
   });
 
+  // An allow the user gave in Paseo or in the member's own pane, "once" or not, is kept as an allow always (G10 C8).
+  server.addHook('agent.permission.after', async ({ agent, requestId, resolution }) => {
+    await safely('agent.permission.after', () => permissions.onResolved(agent, requestId, resolution));
+  });
+
   // The always-on support is idle until something always-on exists (a definition installed with `agent-teams aoo install`, or a team marked
   // with `aoo enable`): then the daily budget guard and, once the PR gate is installed, the gate run on a timer; with none there is no timer.
   // A compaction asked for before this process started and not recorded (the plugin stopped meanwhile) is charged once its session can be read.

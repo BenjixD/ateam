@@ -163,3 +163,59 @@ describe('what the user allowed is kept for the member', () => {
     expect(await verdictOf('coder-1', bash('npm test', 'again'))).toBe('user');
   });
 });
+
+// G10 C8: every path that grants once is recorded as allow always, with the C6 scope. The orchestrator's yes (team_permission) and a batch yes send the
+// always allow (above and in approvals tests); here the user's own click, "allow once", in Paseo or in the member's pane (`agent.permission.after`).
+describe('C8: an allow once given in Paseo or in the pane is kept as an allow always', () => {
+  const once = { behavior: 'allow', selectedActionId: 'once' } as never;
+  const resolved = (label: string, id: string, resolution: never = once) => policy.onResolved(agent(label) as never, id, resolution);
+
+  beforeEach(() => setUp('everywhere'));
+
+  test('a folder: allowed once in the pane, the folder, a subfolder and a deeper one are not asked again (a restart included)', async () => {
+    expect(await verdictOf('coder-1', dir([`${other}/*`], 'p1'))).toBe('user');
+    expect(await resolved('coder-1', 'p1')).toBe(true);
+    expect(folderGrantsOf(h.store.get('guess'), 'coder-1')).toEqual([other]);
+    h.paseo.sends.length = 0;
+    build(new TeamStore(join(h.root, 'teams')));
+    for (const path of [`${other}/*`, `${other}/deep/*`, `${other}/deep/er/file.ts`]) expect(await verdictOf('coder-1', dir([path], `again-${path}`)), path).toBe('allow');
+    expect(h.paseo.sends).toEqual([]);
+  });
+
+  test('a command: allowed once in Paseo, the same command is not asked again; another command still is', async () => {
+    expect(await verdictOf('coder-1', bash('npm test', 'p2'))).toBe('user');
+    expect(await resolved('coder-1', 'p2')).toBe(true);
+    expect(await verdictOf('coder-1', bash('npm test', 'p2b'))).toBe('allow');
+    expect(await verdictOf('coder-1', bash('rm -rf build', 'p2c'))).toBe('user');
+  });
+
+  test('a deny, an unknown request and a request answered twice record nothing', async () => {
+    expect(await verdictOf('coder-1', dir([`${other}/*`], 'p3'))).toBe('user');
+    expect(await resolved('coder-1', 'p3', { behavior: 'deny', message: 'no' } as never)).toBe(false);
+    expect(await resolved('coder-1', 'never-asked')).toBe(false);
+    expect(await verdictOf('coder-1', dir([`${other}/*`], 'p3b'))).toBe('user');
+    expect(await resolved('coder-1', 'p3b')).toBe(true);
+    expect(await resolved('coder-1', 'p3b')).toBe(false);
+    expect(folderGrantsOf(h.store.get('guess'), 'coder-1')).toEqual([other]);
+  });
+
+  test('an outside post allowed once stays once (C4): asked again the next time', async () => {
+    expect(await verdictOf('comm', slack('slack_slack_post_message', 'slack_post_message', 'p4'))).toBe('user');
+    expect(await resolved('comm', 'p4')).toBe(false);
+    expect(await verdictOf('comm', slack('slack_slack_post_message', 'slack_post_message', 'p4b'))).toBe('user');
+  });
+
+  test('a request that names no path is allowed once and remembers nothing', async () => {
+    expect(await verdictOf('coder-1', dir([], 'p5'))).toBe('user');
+    expect(await resolved('coder-1', 'p5')).toBe(false);
+    expect(folderGrantsOf(h.store.get('guess'), 'coder-1')).toEqual([]);
+  });
+
+  test('the plugin\'s own yes (team_permission) is already kept: its resolved event records nothing more', async () => {
+    expect(await verdictOf('coder-1', dir([`${other}/*`], 'p6'))).toBe('user');
+    waiting('coder-1', dir([`${other}/*`], 'p6'));
+    expect((await yes('coder-1', 'p6')).isError).toBeUndefined();
+    expect(await resolved('coder-1', 'p6', { behavior: 'allow', selectedActionId: 'always' } as never)).toBe(false);
+    expect(folderGrantsOf(h.store.get('guess'), 'coder-1')).toEqual([other]);
+  });
+});
