@@ -6,7 +6,7 @@ import { BUILTIN_TEMPLATES } from '../../server/teams/builtin';
 import { buildCharter } from '../../server/teams';
 import { amendCharter, type Change } from '../../server/teams/amend';
 import { parseTemplate } from '../../server/teams/format';
-import { explicitAmendment } from '../../server/team/explicit';
+import { explicitAmendment, offerCovers } from '../../server/team/explicit';
 import { TeamStore } from '../../server/team/store';
 import { amendTeamTool } from '../../server/team/tools';
 import type { Charter, Team } from '../../server/model';
@@ -206,6 +206,27 @@ describe('explicitAmendment', () => {
     expect(ok2('remove the idle members, but not the reviewers', 'coder-1')).toBe(true);
     // a clean-up with no role or name never reaches a member that has an agent (the nameless form is for those that do not run)
     expect(explicitAmendment('please remove the members which arent running anymore', [rm('coder-2')], known, { idle: new Set() }).ok).toBe(false);
+  });
+
+  test('T-839: a yes to a clean-up proposal carries the proposal\'s own exclusions: the member it keeps is not removed', () => {
+    const known = new Map<string, string | undefined>([['coder-1', 'developer'], ['coder-2', 'developer'], ['reviewer-sol', 'reviewer']]);
+    const idle = new Set(known.keys());
+    const rm = (id: string): Change => ({ op: 'remove', id });
+    const yes = (offer: string, id: string) => offerCovers([rm(id)], [offer], 'yes', known, { idle });
+    // the reviewer's exact repro
+    expect(yes('Shall I remove the idle members but keep coder-1?', 'coder-1')).toBe(false);
+    expect(yes('Shall I remove the idle members but keep coder-1?', 'coder-2')).toBe(false);
+    for (const word of ['except', 'other than', 'but not', 'apart from', 'excluding', 'leave']) {
+      expect(yes(`Shall I remove coder-1 and coder-2, ${word} coder-1?`, 'coder-1'), word).toBe(false);
+      expect(yes(`Shall I remove coder-1 and coder-2, ${word} coder-1?`, 'coder-2'), word).toBe(true);
+    }
+    expect(yes('Shall I remove coder-2 and reviewer-sol, but keep the reviewers?', 'reviewer-sol')).toBe(false);
+    expect(yes('Shall I remove coder-2 and reviewer-sol, but keep the reviewers?', 'coder-2')).toBe(true);
+    // controls: a proposal that names the member, and one that keeps another, still carry a yes
+    expect(yes('Shall I remove coder-1?', 'coder-1')).toBe(true);
+    expect(yes('Shall I keep coder-1 and remove coder-2?', 'coder-2')).toBe(true);
+    expect(yes('Shall I keep coder-1 and remove coder-2?', 'coder-1')).toBe(false);
+    expect(yes('Shall I remove coder-2? Keep coder-1.', 'coder-2')).toBe(true);
   });
 
   test('is not explicit: a question, a negation, a model the message does not name, a member it does not mention, no verb', () => {
