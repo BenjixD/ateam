@@ -92,9 +92,9 @@ function namedTemplate(text: string, spec: ExplicitSpec): Explicit {
   return { ok: true };
 }
 
-/** `automatic` is an ordinary word, so only the mode asks for it: `autopilot`, `approve-all`, "automatic mode/approval(s)/permission(s)", "approval/permission(s) ... automatic", and not when another mode is named, not before or after a negation ("not automatic approval", "automatic approval must stay off"). */
+/** `automatic` is an ordinary word and the highest permission, so only an instruction to use the mode asks for it: "with/in/on/under/use/using/set/as" before `automatic approval|mode|permissions`, `autopilot` or `approve-all`, or "approvals/permissions (set) to automatic"; not when another mode is named, nor before or after a negation. A mere mention ("to evaluate automatic approval") goes to the user's confirmation. */
 const REFUSED_AFTER = /^[^.\n]{0,40}\b(?:off|disabled?|forbidden|prohibited|not allowed|not wanted|never|no)\b/i;
-const AUTOMATIC_MODE = /\b(?:autopilot|approve-all|automatic[ -](?:mode|approvals?|permissions?)|(?:approvals?|permissions?)(?: mode)?\s*(?:set to|to|as|:|=|is|are)?\s*automatic)\b/gi;
+const AUTOMATIC_MODE = /\b(?:(?:with|in|on|under|use|using|set|as)\s+(?:the\s+)?(?:automatic[ -](?:mode|approvals?|permissions?)|autopilot|approve-all)|(?:approvals?|permissions?)(?: mode)?\s*(?:set to|to|as|:|=)\s*automatic)\b/gi;
 function asksForAutomatic(text: string): boolean {
   if (/\b(?:manual|supervised)\b/i.test(text)) return false;
   for (const hit of text.matchAll(AUTOMATIC_MODE)) {
