@@ -113,9 +113,6 @@ const UNREACHABLE = /could not be reached/;
 /** How much of a silent member's last words the orchestrator is shown. */
 const LAST_WORDS_MAX = 300;
 
-/** Added to a wake prompt: whose it is, and that doing nothing is fine. */
-const WAKE_TRAILER = '(Sent by the plugin, not typed by the user. Act only if it needs you; do not acknowledge it. team_state has every member\'s task, branch, PR and the open decisions.)';
-
 /** The user steering a member is noted for the orchestrator at most this often per member. */
 const STEER_NOTE_EVERY_MS = 30 * 60_000;
 
@@ -357,12 +354,12 @@ export class TaskService {
   }
 
   /** Queues one prompt with everything `label` has unread, and marks it read. */
-  private async flush(paseo: PaseoApi, team: Team, label: string, member: RosterMember, suffix?: string): Promise<string | undefined> {
+  private async flush(paseo: PaseoApi, team: Team, label: string, member: RosterMember): Promise<string | undefined> {
     const unread = this.updates.unread(team.id, label);
     const tasks = unread.map(item => this.store.get(team.id, item.taskId)).filter((t): t is Task => Boolean(t));
     if (tasks.length === 0) return undefined;
     const remote = isRemote(team, member);
-    const text = [noticePrompt(label, tasks, remote), suffix].filter(Boolean).join('\n\n');
+    const text = noticePrompt(label, tasks);
     const others = new Set(tasks.map(t => (teamMeta(t).from === label ? teamMeta(t).to : teamMeta(t).from)));
     // A member on another host does not know the sender's agent, so the prompt is not attributed to it.
     const source = others.size === 1 && !remote ? this.refOf(team, [...others][0]) : undefined;
@@ -555,7 +552,7 @@ export class TaskService {
     const member = this.memberOf(team, label);
     if (!member) throw new Error(`${label} is not on the team.`);
     const open = this.openTasksOf(team.id, label).reverse();
-    const prompt = [text, ...(open.length ? [noticePrompt(label, open, isRemote(team, member))] : [])].join('\n\n');
+    const prompt = [text, ...(open.length ? [noticePrompt(label, open)] : [])].join('\n\n');
     this.presence.expectTurn(member.agentId, kind, originOfTasks(open));
     await this.deliver(paseo, member, prompt);
     if (open.length) {
@@ -824,7 +821,7 @@ export class TaskService {
       this.scheduleWake(paseo, team, wait);
       return 'later';
     }
-    const warning = await this.flush(paseo, team, ORCHESTRATOR_LABEL, member, WAKE_TRAILER);
+    const warning = await this.flush(paseo, team, ORCHESTRATOR_LABEL, member);
     if (warning) {
       const failures = (this.wakeFailures.get(team.id) ?? 0) + 1;
       this.wakeFailures.set(team.id, failures);
