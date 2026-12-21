@@ -3,6 +3,7 @@
 // follow-ups the orchestrator recorded. What the orchestrator records is in state.json (the team's folder) and survives a restart
 // and a compaction; the rest is read from the roster, the task store and Paseo when asked. STATE.md is the same text, for a person
 // or an agent that has no tool: it is rewritten (never polled) a moment after something changed.
+import { holds, readHung } from './hungFile';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import type { PaseoApi } from '@getpaseo/client';
@@ -160,6 +161,8 @@ export interface MemberView {
   /** What the member has used, from the metrics (absent: none recorded). */
   usage?: string;
   lastActivityAt?: string;
+  /** What the plugin told about it: its turn has run long with no change (census.ts). Shown only while its agent still runs. */
+  hung?: string;
   keepOpen?: boolean;
   note?: string;
   /** Its model, when it is not on the user's allowed-models list (G9): it keeps running, and is flagged. */
@@ -260,6 +263,8 @@ export class TeamState {
     for (let i = events.length - 1; i >= 0; i--) {
       if (events[i].data.by === label) { activity = Math.max(activity, Date.parse(events[i].timestamp) || 0); break; }
     }
+    const moved = roster ? Math.max(Date.parse(agent.updatedAt ?? '') || 0, this.deps.tasks.lastActivityAt(roster.agentId) ?? 0) || undefined : undefined;
+    const hung = roster ? readHung(this.deps.store.folder(team.id)).find(r => r.label === label && holds(r, { agentId: roster.agentId, running: agent.status === 'running', moved })) : undefined;
     const taskUsage = current ? this.deps.metrics?.task(team.id, current.id) : undefined;
     const usage = this.deps.metrics?.agent(team.id, label);
     return {
@@ -273,6 +278,7 @@ export class TeamState {
       ...(pr ? { pr } : {}),
       ...(usage ? { usage: describeUsage(usage) } : {}),
       ...(activity ? { lastActivityAt: new Date(activity).toISOString() } : {}),
+      ...(hung ? { hung: hung.line } : {}),
       ...(notes?.keepOpen ? { keepOpen: true } : {}),
       ...(notes?.note ? { note: notes.note } : {}),
       ...(this.offList(roster?.model ?? planned?.model, roster?.provider ?? planned?.provider) ? { offList: (roster?.model ?? planned?.model)! } : {}),
@@ -338,6 +344,7 @@ export class TeamState {
         ...(m.worktree ? [`wt ${m.worktree}`] : []),
         ...(m.pr ? [`PR ${m.pr}`] : []),
         ...(m.lastActivityAt ? [`active ${when(m.lastActivityAt)}`] : []),
+        ...(m.hung ? [`hung?: ${m.hung}`] : []),
         ...(m.keepOpen ? ['keep-open'] : []),
         ...(m.note ? [`note: ${m.note}`] : []),
         ...(m.offList ? [`model ${m.offList} is not on the allowed-models list (it keeps running; new launches use the list)`] : []),
