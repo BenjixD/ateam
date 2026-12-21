@@ -149,29 +149,33 @@ describe('external_directory inside a member\'s own roots is answered without th
     expect((await asks('coder-2', dir([`${tmpChild}/*`]))).verdict?.action).toBe('user');
   });
 
-  test('a reviewer\'s checkout under <tmp>/opencode/rc is allowed; the rest of the OpenCode temp folder still asks (in a temp folder of the test\'s own)', async () => {
+  // The OpenCode temp folder of the test's own (`TMPDIR`), so a fixture never touches the shared <tmp>/opencode of this machine.
+  const inOwnTemp = async (body: (own: string) => Promise<void>) => {
     const saved = process.env.TMPDIR;
     const own = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), 'agent-teams-rc-')));
     process.env.TMPDIR = own;
     try {
-      const checkout = join(own, 'opencode', 'rc', 'pr-120', 'packages', 'plugin');
-      const elsewhere = [join(own, 'opencode'), join(own, 'opencode', 'T-387-pr76'), join(own, 'opencode', 'agent-teams'), join(own, 'opencode', 'agent-teams', 'guess'), join(own, 'opencode', 'rcx')];
-      for (const path of [checkout, ...elsewhere]) mkdirSync(path, { recursive: true });
-      for (const path of [join(own, 'opencode', 'rc'), checkout, `${checkout}/src/x.ts`]) expect((await asks('coder-1', dir([`${path}/*`]))).verdict?.action, path).toBe('allow');
-      for (const path of elsewhere) expect((await asks('coder-1', dir([`${path}/*`]))).verdict?.action, path).toBe('user');
+      await body(own);
     } finally {
       if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved;
       rmSync(own, { recursive: true, force: true });
     }
-  });
+  };
 
-  test('T-914: a worktree of the member\'s own inside its temp dir (coder-1/af/packages/plugin) is allowed, in every spelling of the temp folder', async () => {
-    const tmp = realpathSync(tmpdir());
-    const nested = join(memberTempDir('guess', 'coder-1', tmp), 'af', 'packages', 'plugin');
+  test('a reviewer\'s checkout under <tmp>/opencode/rc is allowed; the rest of the OpenCode temp folder still asks', () => inOwnTemp(async own => {
+    const checkout = join(own, 'opencode', 'rc', 'pr-120', 'packages', 'plugin');
+    const elsewhere = [join(own, 'opencode'), join(own, 'opencode', 'T-387-pr76'), join(own, 'opencode', 'agent-teams'), join(own, 'opencode', 'agent-teams', 'guess'), join(own, 'opencode', 'rcx')];
+    for (const path of [checkout, ...elsewhere]) mkdirSync(path, { recursive: true });
+    for (const path of [join(own, 'opencode', 'rc'), checkout, `${checkout}/src/x.ts`]) expect((await asks('coder-1', dir([`${path}/*`]))).verdict?.action, path).toBe('allow');
+    for (const path of elsewhere) expect((await asks('coder-1', dir([`${path}/*`]))).verdict?.action, path).toBe('user');
+  }));
+
+  test('T-914: a worktree of the member\'s own inside its temp dir (coder-1/af/packages/plugin) is allowed, in every spelling of the temp folder', () => inOwnTemp(async own => {
+    const nested = join(memberTempDir('guess', 'coder-1', own), 'af', 'packages', 'plugin');
     mkdirSync(nested, { recursive: true });
     for (const path of [nested, nested.replace(/^\/private/, ''), `${nested}/src/x.ts`]) expect((await asks('coder-1', dir([`${path}/*`]))).verdict?.action, path).toBe('allow');
     expect((await asks('coder-2', dir([`${nested}/*`]))).verdict?.action).toBe('user');
-  });
+  }));
 
   test('a repo or team folder that holds another member\'s worktree does not make it this member\'s', async () => {
     const inner = join(repo, 'peer-wt');

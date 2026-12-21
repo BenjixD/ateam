@@ -36,8 +36,8 @@ const sh = (cmd: string, args: string[], cwd?: string) => execFileSync(cmd, args
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-e2e-')));
 mkdirSync(join(root, 'tmp'));
 process.env.TMPDIR = join(root, 'tmp');
-// The member's closing line: the last RESULT line of its reply is exactly ALL OK (a RESULT: FAILED, or ALL OK only inside other words, does not count).
-const closedAllOk = (said: string) => /^all ok\W*$/i.test([...said.matchAll(/^\W*RESULT:\s*(.*)$/gim)].at(-1)?.[1].trim() ?? '');
+// The member's closing line: the last non-blank line of its reply is exactly RESULT: ALL OK (a RESULT: FAILED, or anything after the line, does not count).
+const closedAllOk = (said: string) => /^\W*RESULT:\s*ALL OK\W*$/i.test(said.trim().split('\n').at(-1) ?? '');
 const show = (text: string) => text.split(root).join('<root>');
 
 // ---- the private OpenCode server ----------------------------------------------------------------------------------------------------------------
@@ -218,13 +218,13 @@ async function orchestratorOnly(call: Call) {
   const unrelated = join(root, tag, 'unrelated');
   mkdirSync(unrelated, { recursive: true });
   writeFileSync(join(unrelated, 'x.txt'), 'unrelated folder\n');
-  writeFileSync(join(mine, 'package.json'), JSON.stringify({ name: 'x', scripts: { build: 'echo built', test: 'echo tested' } }));
+  writeFileSync(join(mine, 'package.json'), JSON.stringify({ name: 'x', description: 'package-json-marker', scripts: { build: 'echo built', test: 'echo tested' } }));
 
   const plugin = new Plugin('supervised', mine, repo);
   writeFileSync(join(plugin.folder(), 'notes.txt'), 'team folder notes\n');
   const memberTmp = memberTempDir('guess', 'coder-1');
   mkdirSync(memberTmp, { recursive: true });
-  writeFileSync(join(memberTmp, 'scratch.txt'), 'scratch\n');
+  writeFileSync(join(memberTmp, 'scratch.txt'), 'scratch-file-marker\n');
   const extra = join(wtHome, 'coder-1-extra');
   const reads = [join(mine, 'packages'), join(repo, 'README.md'), join(repo, 'packages', 'plugin', 'deep', 'file.txt'), join(plugin.folder(), 'notes.txt'), join(memberTmp, 'scratch.txt'), join(unrelated, 'x.txt'), join(wtHome, 'mate-notify', 'peer.txt')];
   const steps = [
@@ -238,7 +238,7 @@ async function orchestratorOnly(call: Call) {
   console.log(`== supervised: the member said:\n${show(said).slice(0, 900)}`);
   // The steps really ran: what only a successful read or command can have returned is in what the member reported.
   // The worktree the member made is checked on disk, each read by a marker of its own file, and the member's closing RESULT line must say ALL OK.
-  const missing = ['worktree file marker', 'main checkout readme', 'deep file', 'team folder notes', 'scratch', 'unrelated folder', 'peer file', 'built', 'tested'].filter(token => !said.includes(token));
+  const missing = ['worktree file marker', 'main checkout readme', 'deep file', 'team folder notes', 'scratch-file-marker', 'package-json-marker', 'unrelated folder', 'peer file', 'built', 'tested'].filter(token => !said.includes(token));
   if (!existsSync(join(extra, 'WORKTREE.md'))) missing.push('the worktree the member was asked to make');
   if (!closedAllOk(said)) missing.push('the member\'s own RESULT line says every step worked');
   results.push({ name: `C1 every routine step ran${missing.length ? ` (missing: ${missing.join(', ')})` : ''}`, asked: missing.length, expect: 0 });
@@ -313,7 +313,7 @@ async function manualMode(call: Call) {
   writeFileSync(join(checkout, 'checkout.txt'), 'review-checkout-marker\n');
   writeFileSync(join(nested, 'real.txt'), 'nested-real-marker\n');
   writeFileSync(join(nested, 'alias.txt'), 'nested-alias-marker\n');
-  const scratchWork = [`Read the file ${join(checkout, 'checkout.txt')}`, `Read the file ${join(nested, 'real.txt')}`, `Read the file ${join(alias, 'alias.txt')}`];
+  const scratchWork = [join(checkout, 'checkout.txt'), join(nested, 'real.txt'), join(alias, 'alias.txt')].map(file => `Read the file ${file} (your final reply has one line for this step that quotes what the file contains)`);
   const scratchFrom = plugin.asked.length;
   const scratchSaid = await session(call, plugin, 'coder-1', mine, run(scratchWork));
   console.log(`== manual, reviewer checkout and nested own temp worktree: the member said:\n${show(scratchSaid).slice(0, 400)}`);
