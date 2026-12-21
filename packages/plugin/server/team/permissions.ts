@@ -57,6 +57,9 @@ function policyClassOf(team: Team | undefined, principal: Principal | undefined)
 /** One key for all of a member's reads of a service that wait on the user. */
 const readAskKey = (teamId: string, label: string, service: string) => `${teamId}:${label}:${service}:read`;
 
+/** What identical requests of one member have in common: they collapse into one ask (one notice, one line, one question). */
+export const sameAskKey = (teamId: string, label: string, request: AgentPermissionRequest) => `${teamId}:${label}:same:${request.name}:${describeRequest(request)}`;
+
 const clip = (text: string, length: number) => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
 
 /** What a request asks for, in a short line the orchestrator can pass on. */
@@ -100,10 +103,8 @@ export interface PermissionDeps {
 }
 
 export class PermissionPolicy {
-  /** Requests the orchestrator was already told about: Paseo can fire the hook twice for one request. */
-  private readonly told = new Set<string>();
 
-  /** For a read ask (one per member and service): the requests it was told for. It is told again when none of them waits any more (answered in Paseo or in the member's pane). */
+  /** For an ask that is one for several requests (the reads of one service, identical requests): the requests it was told for. It is told again when none of them waits any more (answered in Paseo or in the member's pane). */
   private readonly readAsks = new Map<string, Set<string>>();
 
   private readonly identity: Identity;
@@ -210,18 +211,14 @@ export class PermissionPolicy {
       this.deps.log?.(`${label}: left to the user, but the team has no orchestrator to tell`);
       return;
     }
-    const key = read ? readAskKey(team.id, label, read.service) : `${team.id}:${request.id}`;
-    if (read) {
-      const known = this.readAsks.get(key) ?? new Set<string>();
-      if (known.has(request.id)) return;
-      const stillWaiting = await live?.().then(ids => [...known].some(id => id !== request.id && ids.includes(id)), () => known.size > 0) ?? known.size > 0;
-      known.add(request.id);
-      this.readAsks.set(key, known);
-      if (stillWaiting) return;
-    } else {
-      if (this.told.has(key)) return;
-      this.told.add(key);
-    }
+    // The reads of one service, and requests that say the same thing (the same action on the same path), are one ask while one of them waits.
+    const key = read ? readAskKey(team.id, label, read.service) : sameAskKey(team.id, label, request);
+    const known = this.readAsks.get(key) ?? new Set<string>();
+    if (known.has(request.id)) return;
+    const stillWaiting = await live?.().then(ids => [...known].some(id => id !== request.id && ids.includes(id)), () => known.size > 0) ?? known.size > 0;
+    known.add(request.id);
+    this.readAsks.set(key, known);
+    if (stillWaiting) return;
     const notice = permissionNotice(label, request, verdict, host, read);
     if (isAdopted(team)) {
       if (this.deps.notices) this.deps.notices.add(team.id, notice);

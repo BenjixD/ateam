@@ -138,15 +138,31 @@ describe('external_directory inside a member\'s own roots is answered without th
     expect((await asks('coder-1', slack)).verdict).toMatchObject({ action: 'deny' });
   });
 
-  test('the shared OpenCode temp folder is not granted wholesale: another member\'s dir, another team\'s dir, the folder and an unrecorded child ask', async () => {
+  test('the OpenCode temp folder\'s scratch space is every member\'s (a reviewer\'s checkout), but the members\' folders in it are not: another member\'s dir, another team\'s dir, agent-teams and its team folder ask', async () => {
     const tmp = realpathSync(tmpdir());
-    const theirs = [memberTempDir('guess', 'coder-2', tmp), memberTempDir('other-team', 'coder-1', tmp), join(tmp, 'opencode'), join(tmp, 'opencode', 'agent-teams'), join(tmp, 'opencode', 'T-387-pr76'), join(tmp, 'opencode', 'agent-teams', 'guess')];
+    const scratch = [join(tmp, 'opencode', 'rc'), join(tmp, 'opencode', 'rc', 'pr-120', 'packages', 'plugin'), join(tmp, 'opencode', 'T-387-pr76')];
+    for (const path of scratch) {
+      mkdirSync(path, { recursive: true });
+      expect((await asks('coder-1', dir([`${path}/*`]))).verdict?.action, path).toBe('allow');
+    }
+    rmSync(join(tmp, 'opencode', 'rc'), { recursive: true, force: true });
+    rmSync(join(tmp, 'opencode', 'T-387-pr76'), { recursive: true, force: true });
+    const theirs = [memberTempDir('guess', 'coder-2', tmp), memberTempDir('other-team', 'coder-1', tmp), join(tmp, 'opencode', 'agent-teams'), join(tmp, 'opencode', 'agent-teams', 'guess')];
     for (const path of theirs) {
       mkdirSync(path, { recursive: true });
       expect((await asks('coder-1', dir([`${path}/*`]))).verdict?.action, path).toBe('user');
     }
     rmSync(memberTempDir('other-team', 'coder-1', tmp).replace(/\/coder-1$/, ''), { recursive: true, force: true });
     expect((await asks('coder-2', dir([`${tmpChild}/*`]))).verdict?.action).toBe('user');
+  });
+
+  test('T-914: a worktree of the member\'s own inside its temp dir (coder-1/af/packages/plugin) is allowed, in every spelling of the temp folder', async () => {
+    const tmp = realpathSync(tmpdir());
+    const nested = join(memberTempDir('guess', 'coder-1', tmp), 'af', 'packages', 'plugin');
+    mkdirSync(nested, { recursive: true });
+    const spellings = [nested, nested.replace(/^\/private/, '')];
+    for (const path of [...spellings, `${nested}/src/x.ts`]) expect((await asks('coder-1', dir([`${path}/*`]))).verdict?.action, path).toBe('allow');
+    expect((await asks('coder-2', dir([`${nested}/*`]))).verdict?.action).toBe('user');
   });
 
   test('a repo or team folder that holds another member\'s worktree does not make it this member\'s', async () => {
@@ -250,7 +266,7 @@ describe('external_directory inside a member\'s own roots is answered without th
       expect((await asks('coder-1', dir([`${path}/*`]))).verdict?.action, path).toBe('user');
     }
     expect((await asks('coder-1', dir([`${tmpChild}/*`]))).verdict?.action).toBe('allow');
-    expect((await asks('coder-1', dir([`${namespace}/unrecorded/*`]))).verdict?.action).toBe('allow');
+    expect((await asks('coder-1', dir([`${namespace}/unrecorded/*`]))).verdict?.action).toBe('user');
     expect((await asks('coder-2', dir([`${peerTmp}/*`]))).verdict?.action).toBe('allow');
     spy.mockRestore();
     rmSync(join(namespace, 'other-team'), { recursive: true, force: true });

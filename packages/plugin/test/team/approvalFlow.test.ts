@@ -165,6 +165,56 @@ describe('what the user allowed is remembered for the member: the folder and eve
   });
 });
 
+describe('identical requests are one request (T-914)', () => {
+  const same = (...ids: string[]) => ids.map(id => dir([`${other}/*`], id));
+  const told = () => h.paseo.sends.filter(s => s.agentId === 'a-orchestrator');
+
+  test('three identical requests raised at once tell the orchestrator once, and the list shows one row for them', async () => {
+    waiting('coder-1', ...same('r1', 'r2', 'r3'));
+    for (const id of ['r1', 'r2', 'r3']) expect(await verdictOf('coder-1', dir([`${other}/*`], id))).toBe('user');
+    expect(told()).toHaveLength(1);
+    const listed = JSON.parse((await run({})).text!).waiting as Array<{ member: string; requestId: string; requestIds?: string[] }>;
+    expect(listed).toHaveLength(1);
+    expect(listed[0]!.requestIds).toEqual(['r1', 'r2', 'r3']);
+    expect((await approvals.needsYou(h.paseo.api, h.team())).filter(l => l.member === 'coder-1')).toHaveLength(1);
+  });
+
+  test('a different path, or the same path after the first was answered, is told again', async () => {
+    waiting('coder-1', ...same('r1'), dir([`${other}/deep/*`], 'r2'));
+    await verdictOf('coder-1', dir([`${other}/*`], 'r1'));
+    await verdictOf('coder-1', dir([`${other}/deep/*`], 'r2'));
+    expect(told()).toHaveLength(2);
+    waiting('coder-1');
+    waiting('coder-1', ...same('r4'));
+    await verdictOf('coder-1', dir([`${other}/*`], 'r4'));
+    expect(told()).toHaveLength(3);
+  });
+
+  test('one question and one yes answer all of them, without naming a request id', async () => {
+    waiting('coder-1', ...same('r1', 'r2', 'r3'));
+    const asked = await askOf('coder-1');
+    expect(asked.question.split(other).length - 1).toBe(1);
+    conversation({ type: 'user_message', text: 'go' }, ask(asked.question), said('yes', 'm-same'));
+    const result = await run({ member: 'coder-1', answer: 'allow', ref: asked.ref });
+    expect(result.isError).toBeUndefined();
+    expect(h.paseo.permissionResponses.map(r => r.requestId).sort()).toEqual(['r1', 'r2', 'r3']);
+  });
+
+  test('a batch question lists them once and its yes answers all; a no answers all', async () => {
+    waiting('coder-1', ...same('r1', 'r2', 'r3'));
+    waiting('coder-2', dir([`${base}/projects/*`], 'q1'));
+    const asked = JSON.parse((await run({ member: 'all' })).text!).asked as { ref: string; question: string };
+    expect(asked.question.split(other).length - 1).toBe(1);
+    conversation({ type: 'user_message', text: 'go' }, ask(asked.question), said('approve all', 'm-b'));
+    expect((await run({ member: 'all', answer: 'allow', ref: asked.ref })).isError).toBeUndefined();
+    expect(h.paseo.permissionResponses.map(r => r.requestId).sort()).toEqual(['q1', 'r1', 'r2', 'r3']);
+    h.paseo.permissionResponses.length = 0;
+    waiting('coder-1', ...same('r4', 'r5'));
+    expect((await run({ member: 'coder-1', answer: 'deny' })).isError).toBeUndefined();
+    expect(h.paseo.permissionResponses.map(r => r.requestId).sort()).toEqual(['r4', 'r5']);
+  });
+});
+
 describe('the temp folder of an agent that runs in another process', () => {
   test('two spellings of one folder are one: /var and /private/var, a TMPDIR that is a link, and /tmp', () => {
     const real = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-flow-')));

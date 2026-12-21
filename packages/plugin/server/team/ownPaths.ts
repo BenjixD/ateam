@@ -68,6 +68,15 @@ export function memberTempRoot(teamId: string, label: string, tmp: string = tmpd
 const memberTempRoots = (teamId: string, label: string, tmp?: string): string[] =>
   tempBases(tmp).map(base => memberTempRoot(teamId, label, base)).filter((root): root is string => root !== undefined);
 
+/**
+ * The OpenCode scratch folder (`<temp>/opencode`) of each temp folder, as a real path, where it is exactly where its name says: the checkouts a reviewer
+ * makes of a pull request, a diff, a clone for a test. It is the agents' own working space, so it is every member's, except the team members' own folders
+ * under `agent-teams/` (`peerRoots` keeps those the owner's).
+ */
+export function scratchRoots(tmp?: string): string[] {
+  return tempBases(tmp).map(base => join(base, 'opencode')).filter(dir => resolveClosed(dir) === dir);
+}
+
 const ABSOLUTE_PATH = /(?:~|\/)[^\s,;:()'"`]*/g;
 
 /**
@@ -114,7 +123,7 @@ export function ownRoots(team: Team, member: RosterMember, folder: string, tmp?:
   const roots = [member.worktree?.path, folder, ...repoPathsOf(team, member)]
     .filter((root): root is string => typeof root === 'string' && root.startsWith('/'))
     .map(root => resolveClosed(root));
-  roots.push(...memberTempRoots(team.id, member.label, tmp), ...worktreeHomes(repoPathsOf(team, member)));
+  roots.push(...memberTempRoots(team.id, member.label, tmp), ...scratchRoots(tmp), ...worktreeHomes(repoPathsOf(team, member)));
   return [...new Set(roots.filter((root): root is string => root !== undefined))];
 }
 
@@ -147,6 +156,7 @@ export function peerRoots(teams: readonly Team[], team: Team, member: RosterMemb
     }
     for (const label of labels) if (!(other.id === team.id && label === member.label)) for (const base of tempBases(tmp)) roots.push(memberTempDir(other.id, label, base));
   }
+  for (const base of tempBases(tmp)) roots.push(join(base, 'opencode', 'agent-teams'));
   const named = roots.filter((root): root is string => typeof root === 'string' && root.startsWith('/'));
   return [...new Set(named.flatMap(root => [resolve(root), resolveClosed(root)]).filter((root): root is string => root !== undefined))];
 }

@@ -13,7 +13,7 @@ import { confirmedByUser, mentioned, replyKind } from './confirm';
 import { applyFolderGrants, grantedDirs, insideGrants } from './ownPaths';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { applyGrant, serviceName, serviceOf } from './grants';
-import { describeRequest } from './permissions';
+import { describeRequest, sameAskKey } from './permissions';
 import { classify, exactServer, mcpIdentity, rulesOf, type PolicyProvider } from './policy';
 import { baseProvider } from './providers';
 import { MCP_AUTH_TOOL, PERMISSION_TOOL } from './prompt';
@@ -67,6 +67,10 @@ function readServiceOf(team: Team, label: string, request: AgentPermissionReques
 
 /** The folders an allow of this request would let the member reach: only a directory request the plugin can resolve (`external_directory` with plain paths); otherwise undefined and the allow is for this one request. */
 const folderOf = (request: AgentPermissionRequest): string[] | undefined => (request.name === 'external_directory' ? grantedDirs(request) : undefined);
+
+/** The requests that say what `p` says (the same action on the same path, from the same member): to the user they are one request, and one answer answers them all. A read of a service has its own grouping. */
+const twinsOf = (p: PendingRequest, list: readonly PendingRequest[]): PendingRequest[] =>
+  p.readService ? [p] : list.filter(q => q === p || (!q.readService && q.label === p.label && q.request.name === p.request.name && describeRequest(q.request) === describeRequest(p.request)));
 
 const FOLDER_SCOPE = (label: string) => `this folder and everything under it, for ${label} for the rest of its session`;
 
@@ -166,7 +170,7 @@ export class Approvals {
   async needsYou(paseo: PaseoApi, team: Team): Promise<Array<{ member: string; text: string }>> {
     const lines: Array<{ member: string; text: string; ask: string }> = [];
     for (const p of await this.pending(paseo, team)) {
-      const ask = p.readService ? `${p.label}:read:${p.readService}` : p.request.id;
+      const ask = p.readService ? `${p.label}:read:${p.readService}` : sameAskKey(team.id, p.label, p.request);
       if (lines.some(l => l.ask === ask)) continue;
       lines.push({ member: p.label, ask, text: p.readService ? `${p.label}: read-only ${serviceName(p.readService)} access (first request: ${describeRequest(p.request)})` : `${p.label}: ${describeRequest(p.request)}` });
     }
@@ -180,14 +184,15 @@ export class Approvals {
       throw new Error(`${input.member} has nothing pending: it may have been answered in Paseo or in its own pane, or it is not waiting on a permission request. Nothing was sent.`);
     }
     const reads = new Set(waiting.map(p => p.readService));
+    const distinct = waiting.filter(p => twinsOf(p, waiting)[0] === p);
     const chosen = input.requestId ? waiting.find(p => p.request.id === input.requestId)
-      : waiting.length === 1 || (reads.size === 1 && !reads.has(undefined)) ? waiting[0] : undefined;
+      : distinct.length === 1 || (reads.size === 1 && !reads.has(undefined)) ? distinct[0] : undefined;
     if (!chosen) {
       throw new Error(input.requestId
         ? `${input.member} has no pending request ${input.requestId}. Pending: ${waiting.map(p => `${p.request.id} (${describeRequest(p.request)})`).join('; ')}.`
-        : `${input.member} waits on ${waiting.length} requests: say which with requestId, one at a time. ${waiting.map(p => `${p.request.id}: ${describeRequest(p.request)}`).join('; ')}.`);
+        : `${input.member} waits on ${distinct.length} requests: say which with requestId, one at a time. ${distinct.map(p => `${p.request.id}: ${describeRequest(p.request)}`).join('; ')}.`);
     }
-    return { chosen, group: chosen.readService ? waiting.filter(p => p.readService === chosen.readService) : [chosen] };
+    return { chosen, group: chosen.readService ? waiting.filter(p => p.readService === chosen.readService) : twinsOf(chosen, waiting) };
   }
 
   /**
@@ -225,7 +230,7 @@ export class Approvals {
     const items: PermissionBatchItem[] = [];
     const entries: Array<{ member: string; requestIds: string[]; service: string | undefined; scope: string; what: string }> = [];
     for (const p of covered) {
-      const same = p.readService ? items.find(i => i.read && i.label === p.label && i.service === p.readService) : undefined;
+      const same = p.readService ? items.find(i => i.read && i.label === p.label && i.service === p.readService) : twinsOf(p, covered)[0] !== p ? items.find(i => i.requestIds.includes(twinsOf(p, covered)[0]!.request.id)) : undefined;
       if (same) { same.requestIds.push(p.request.id); entries[items.indexOf(same)]!.requestIds.push(p.request.id); continue; }
       const service = serviceAsked(team, p);
       items.push({ label: p.label, agentId: p.agentId, requestIds: [p.request.id], ...(service ? { service } : {}), ...(p.readService ? { read: true } : {}) });
@@ -458,7 +463,7 @@ export class Approvals {
       const found = ask.read ? waiting.find(p => p.readService === ask.service) : waiting.find(p => p.request.id === ask.requestId);
       if (!found) throw new Error(`${input.member} no longer waits on ${ask.read ? `${serviceName(ask.service!)} reads` : ask.requestId}: it was answered in Paseo or in its own pane. Nothing was sent.`);
       chosen = found;
-      group = ask.read ? waiting.filter(p => p.readService === ask.service) : [found];
+      group = ask.read ? waiting.filter(p => p.readService === ask.service) : twinsOf(found, waiting);
       const { orchestrator } = team;
       const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
       const confirmation = await confirmedByUser(paseo, orchestratorAgentId, [ask.ref], boundary, undefined, team.permissionConfirmedBy, {
@@ -473,7 +478,7 @@ export class Approvals {
       if (named.length && !named.includes(input.member)) throw new Error(`The user's yes names ${named.join(', ')}, not ${input.member}, the member this question is for. Nothing was sent to ${input.member}. Ask again.`);
       dirs = ask.read ? undefined : folderOf(found.request);
       const covered = dirs;
-      if (covered) group = [found, ...waiting.filter(p => p !== found && p.request.name === 'external_directory' && insideGrants(p.request, covered))];
+      if (covered) group = [...new Set([...group, ...waiting.filter(p => p.request.name === 'external_directory' && insideGrants(p.request, covered))])];
       // The question and the yes are used up here, in one update that checks both are still unused (two calls on one yes allow once); a read grant, for the service the question named, is recorded in the same update.
       let spent = false;
       this.deps.store.update(team.id, current => {
@@ -505,8 +510,9 @@ export class Approvals {
 export function groupsOf(pending: PendingRequest[]): Array<{ member: string; requestId: string; asks: string; group?: string; requestIds?: string[] }> {
   const rows: Array<{ member: string; requestId: string; asks: string; group?: string; requestIds?: string[] }> = [];
   for (const p of pending) {
-    const same = p.readService ? rows.find(r => r.member === p.label && r.group === `read-only ${serviceName(p.readService!)} access`) : undefined;
-    if (same) { same.requestIds!.push(p.request.id); continue; }
+    const first = twinsOf(p, pending)[0]!;
+    const same = p.readService ? rows.find(r => r.member === p.label && r.group === `read-only ${serviceName(p.readService!)} access`) : first !== p ? rows.find(r => r.requestId === first.request.id) : undefined;
+    if (same) { (same.requestIds ??= [same.requestId]).push(p.request.id); continue; }
     rows.push({ member: p.label, requestId: p.request.id, asks: describeRequest(p.request), ...(p.readService ? { group: `read-only ${serviceName(p.readService)} access`, requestIds: [p.request.id] } : {}) });
   }
   return rows;
