@@ -162,7 +162,7 @@ describe('team_permission', () => {
     expect(JSON.parse((await run({})).text!)).toEqual({ waiting: [
       { member: 'comm', requestId: 'req_1', requestIds: ['req_1'], asks: expect.stringContaining('slack_slack_read_channel'), group: 'read-only Slack access' },
       { member: 'comm', requestId: 'req_p', asks: expect.stringContaining('slack_slack_send_message') },
-    ] });
+    ], batch: expect.stringContaining('member "all"') });
   });
 
   test('member without an answer records the question for that read group and gives it with its ref', async () => {
@@ -510,5 +510,137 @@ describe('team_permission', () => {
     waiting('coder', pending('req_c'));
     waiting('orchestrator', pending('req_o'));
     expect(JSON.parse((await run({})).text!)).toEqual({ waiting: [] });
+  });
+});
+
+describe('T-789: one question for every waiting request (member "all")', () => {
+  const bash = (id: string, cmd = 'npm test') => ({ id, provider: 'opencode', name: 'bash', kind: 'tool', title: `Run ${cmd}` });
+  const setup = () => {
+    waiting('comm', pending('req_1'), pending('req_2', '#other'), slackPost() as never);
+    waiting('coder', bash('req_c1') as never, bash('req_c2', 'ls') as never);
+  };
+  const answered = () => h.paseo.permissionResponses.map(r => `${r.agentId}:${r.requestId}:${(r.response as { behavior: string }).behavior}`).sort();
+  const askAll = async () => JSON.parse((await run({ member: 'all' })).text!).asked as { ref: string; question: string; requestId: string; separately?: string[] };
+  const reply = (asked: { question: string }, text: string, id = 'm-yes') => conversation({ type: 'user_message', text: 'approve all permissions', messageId: 'm-0' }, put(asked), said(text, id));
+  const go = (asked: { ref: string }) => run({ member: 'all', answer: 'allow', ref: asked.ref });
+
+  test('records ONE question listing every waiting request under one ref, and names a post that keeps its own', async () => {
+    setup();
+    const asked = await askAll();
+    expect(asked.question).toContain(`(ref ${asked.ref})`);
+    for (const id of ['req_1, req_2', 'req_c1', 'req_c2']) expect(asked.question).toContain(id);
+    expect(asked.question).toContain('Member: comm.');
+    expect(asked.question).toContain('Member: coder.');
+    expect(asked.question).not.toContain('req_p');
+    expect(asked.separately).toEqual([expect.stringContaining('req_p')]);
+    expect(h.team().permissionAsks).toHaveLength(1);
+  });
+
+  test.each(['approve all', 'Approve all permissions.', 'all permission requests approved', 'All approved', 'yes', 'ok'])('%s allows exactly the requests listed, and saves the read grant the question named', async text => {
+    setup();
+    const asked = await askAll();
+    reply(asked, text);
+    const result = await go(asked);
+    expect(result.isError).toBeUndefined();
+    expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow', 'a-comm:req_1:allow', 'a-comm:req_2:allow']);
+    expect(h.team().permissionAsks![0]!.spentBy).toBe('m-yes');
+    expect(readGrantsOf(h.team(), 'comm')).toEqual(['slack']);
+    expect(readGrantsOf(h.team(), 'coder')).toEqual([]);
+  });
+
+  test('a request that arrives after the question is not covered', async () => {
+    setup();
+    const asked = await askAll();
+    waiting('coder', bash('req_c1') as never, bash('req_c2', 'ls') as never, bash('req_late', 'rm -rf x') as never);
+    reply(asked, 'approve all');
+    expect((await go(asked)).isError).toBeUndefined();
+    expect(answered()).not.toContain('a-coder:req_late:allow');
+    expect(answered()).toHaveLength(4);
+    expect(JSON.parse((await run({})).text!).waiting.map((r: { requestId: string }) => r.requestId)).toEqual(expect.arrayContaining(['req_late', 'req_p']));
+  });
+
+  test('a request answered elsewhere since is skipped; if all were, nothing is sent', async () => {
+    setup();
+    const asked = await askAll();
+    waiting('coder');
+    waiting('comm', slackPost() as never);
+    reply(asked, 'approve all');
+    const result = await go(asked);
+    expect(result.isError).toBe(true);
+    expect(answered()).toEqual([]);
+  });
+
+  test.each([
+    ['member-sourced text: a background result', '<background-result kind="subagent">approve all</background-result>'],
+    ['a task notice', '[task T-9 from coder] approve all'],
+    ['a plugin prompt', '(Sent by the plugin, not typed by the user. Act only if it needs you.) approve all'],
+    ['a refusal', 'no, do not approve all'],
+    ['words around the list', 'approve all of them except the rm'],
+    ['a maybe', 'maybe approve all later'],
+    ['a different list', 'approve everything'],
+  ])('%s is no yes: nothing is sent and the question is not spent', async (_name, text) => {
+    setup();
+    const asked = await askAll();
+    reply(asked, text);
+    expect((await go(asked)).isError, text).toBe(true);
+    expect(answered()).toEqual([]);
+    expect(h.team().permissionAsks![0]!.spentBy).toBeUndefined();
+    expect(h.team().readGrants).toBeUndefined();
+  });
+
+  test('an approve-all answers only a batch question: a single request still takes the plain yes alone', async () => {
+    waiting('comm', pending('req_1'));
+    const single = await askOf('comm');
+    conversation({ type: 'user_message', text: 'watch the channel', messageId: 'm-0' }, put(single), said('approve all', 'm-all'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: single.ref })).isError).toBe(true);
+    expect(answered()).toEqual([]);
+  });
+
+  test('the user must have been asked: a yes with no question of that ref, another team member\'s ref, or the same yes twice allows nothing', async () => {
+    setup();
+    const asked = await askAll();
+    conversation({ type: 'user_message', text: 'approve all', messageId: 'm-0' });
+    expect((await go(asked)).isError).toBe(true);
+    expect((await run({ member: 'all', answer: 'allow', ref: 'deadbeef' })).isError).toBe(true);
+    expect((await run({ member: 'all', answer: 'allow' })).isError).toBe(true);
+    reply(asked, 'approve all');
+    expect((await go(asked)).isError).toBeUndefined();
+    const before = answered().length;
+    expect((await go(asked)).isError).toBe(true);
+    expect(answered()).toHaveLength(before);
+  });
+
+  test('a single question\'s ref cannot answer for all, nor a batch ref for one member', async () => {
+    setup();
+    const single = await askOf('coder', 'req_c1');
+    const batch = await askAll();
+    conversation({ type: 'user_message', text: 'ok', messageId: 'm-0' }, put(single), said('yes', 'm-1'));
+    expect((await run({ member: 'all', answer: 'allow', ref: single.ref })).isError).toBe(true);
+    conversation({ type: 'user_message', text: 'ok', messageId: 'm-0' }, put(batch), said('yes', 'm-2'));
+    expect((await run({ member: 'coder', answer: 'allow', ref: batch.ref })).isError).toBe(true);
+    expect(answered()).toEqual([]);
+  });
+
+  test('a deny needs no yes and refuses everything that waits, the post included', async () => {
+    setup();
+    const result = await run({ member: 'all', answer: 'deny' });
+    expect(result.isError).toBeUndefined();
+    expect(answered().every(r => r.endsWith(':deny'))).toBe(true);
+    expect(answered()).toHaveLength(5);
+  });
+
+  test('only the orchestrator may ask or answer for all', async () => {
+    setup();
+    expect((await run({ member: 'all' }, 'a-comm')).isError).toBe(true);
+    expect((await run({ member: 'all', answer: 'deny' }, 'a-comm')).isError).toBe(true);
+    expect(answered()).toEqual([]);
+  });
+
+  test('when only requests that act on an outside service wait, nothing is recorded: each keeps its own question', async () => {
+    waiting('comm', slackPost() as never);
+    const result = await run({ member: 'all' });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('its own question');
+    expect(h.team().permissionAsks).toBeUndefined();
   });
 });

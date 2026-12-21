@@ -8,7 +8,7 @@
 import { truncate } from '../shared';
 import type { PaseoApi } from '@getpaseo/client';
 import type { Explicit } from './explicit';
-import { PLUGIN_PROMPT } from './permissions';
+import { userText } from './permissions';
 import { APPROVE_TOOL } from './prompt';
 
 /**
@@ -30,6 +30,14 @@ const isYes = (text: string) => YES.test(text) && !NO.test(text);
  * team approval keeps its own, wider `isYes`.
  */
 const BARE_YES = new Set(['yes', 'y', 'yep', 'yeah', 'yup', 'ok', 'okay', 'sure', 'approve', 'approved', 'allow', 'allowed', 'proceed', 'lgtm', 'go ahead', 'do it', 'yes please', 'yes go ahead', 'yes do it', 'ok go ahead', 'okay go ahead', 'sure go ahead', 'i approve', 'approve it']);
+/**
+ * What the user may also say to a batch question (one that lists every waiting request): a closed list again, so "approve all" and
+ * "all permission requests approved" count, and nothing that only contains such words does. A single request's question takes only
+ * the plain yes above.
+ */
+const APPROVE_ALL = new Set(['approve all', 'approve all permissions', 'approve all requests', 'approve all permission requests', 'approve them all', 'all approved', 'all permissions approved', 'all requests approved', 'all permission requests approved', 'approved all', 'allow all', 'allow them all', 'allow all permissions', 'allow all requests', 'yes to all', 'yes all', 'yes approve all', 'yes approve all permissions', 'yes approve them all', 'yes all approved', 'yes allow all']);
+export const isApproveAll = (text: string): boolean => APPROVE_ALL.has(text.toLowerCase().trim().replace(/[\s.,!;:]+$/, '').replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' '));
+
 export const isClearYes = (text: string): boolean => BARE_YES.has(text.toLowerCase().trim().replace(/[\s.,!;:]+$/, '').replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' '));
 
 interface Entry {
@@ -75,7 +83,7 @@ const anchorOf = (entry: Entry): string => entry.item.messageId ?? entry.item.cl
  * nothing the user wrote after it takes it back. The plugin picks the message from the timeline; the model supplies none.
  */
 function approvedByRequest(entries: Entry[], live: Entry[], boundary: AdoptionBoundary | undefined, implied: ImpliedApproval): { ok: true; reply: string; anchor: string } | { ok: false; reason: string } {
-  const typed = (entry: Entry) => (entry.item.type === 'user_message' && typeof entry.item.text === 'string' && !PLUGIN_PROMPT.test(entry.item.text.trimStart()) ? entry.item.text : undefined);
+  const typed = (entry: Entry) => (entry.item.type === 'user_message' && typeof entry.item.text === 'string' ? userText(entry.item.text) : undefined);
   const lastLive = [...live].reverse().find(entry => typed(entry) !== undefined);
   const first = !implied.lastOnly && boundary?.anchorMessageId ? entries.find(entry => typed(entry) !== undefined && [entry.item.messageId, entry.item.clientMessageId].includes(boundary.anchorMessageId)) : undefined;
   const reasons: string[] = [];
@@ -102,6 +110,8 @@ export interface ConfirmWording {
    * yes (`isClearYes`): a refusal answers the question, so a later yes does not.
    */
   question?: string;
+  /** Replaces the closed list of plain yeses that answers a structured `question` (a batch question also takes an approve-all). */
+  yes?: (text: string) => boolean;
 }
 
 /** A question compared apart from the markup and spacing the orchestrator's chat adds (bold, quotes, line breaks). */
@@ -122,12 +132,13 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   // `spent`: a message that already approved something. It and what came before it cannot approve again, nor can a proposal made before it.
   const spentAt = spent ? all.findIndex(entry => anchorOf(entry) === spent) : -1;
   const entries = all.filter((entry, index) => afterAdoption(entry, boundary) && index > spentAt);
-  const spoken = (entry: Entry, type: string) => (entry.item.type === type && typeof entry.item.text === 'string' ? entry.item.text : undefined);
+  // What the user typed: a message that is a harness or plugin block is no one's reply, and a block inside one is cut out.
+  const spoken = (entry: Entry, type: string) => (entry.item.type === type && typeof entry.item.text === 'string' ? (type === 'user_message' ? userText(entry.item.text) : entry.item.text) : undefined);
 
   let reply = -1;
   entries.forEach((entry, index) => {
     const text = spoken(entry, 'user_message');
-    if (text !== undefined && !PLUGIN_PROMPT.test(text.trimStart())) reply = index;
+    if (text !== undefined) reply = index;
   });
   const wanted = names.map(name => name.toLowerCase()).filter(Boolean);
   const asked = wording.question !== undefined ? plain(wording.question) : undefined;
@@ -144,7 +155,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
         // Another message of the orchestrator's between the question and the reply: the reply answers that one, not the question.
         if (spoken(entries[index]!, 'assistant_message') !== undefined) break;
         const text = spoken(entries[index]!, 'user_message');
-        if (text !== undefined && !PLUGIN_PROMPT.test(text.trimStart())) { reply = index; break; }
+        if (text !== undefined) { reply = index; break; }
       }
     }
   }
@@ -154,7 +165,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     return text !== undefined && wanted.some(name => text.includes(name));
   });
 
-  const yes = asked !== undefined ? isClearYes : isYes;
+  const yes = wording.yes ?? (asked !== undefined ? isClearYes : isYes);
   const unproposed = reply < 0 || !proposed;
   const impliedByRequest = implied && (unproposed || !yes(spoken(entries[reply], 'user_message')!)) ? approvedByRequest(all, entries, boundary, implied) : undefined;
   if (impliedByRequest?.ok) return { ...impliedByRequest, byRequest: true };

@@ -8,8 +8,8 @@ import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { randomBytes } from 'node:crypto';
-import { orchestratorMember, type PermissionAsk, type Team } from '../model';
-import { confirmedByUser } from './confirm';
+import { orchestratorMember, type PermissionAsk, type PermissionBatchItem, type Team } from '../model';
+import { confirmedByUser, isApproveAll, isClearYes } from './confirm';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { applyGrant, serviceName, serviceOf } from './grants';
 import { describeRequest } from './permissions';
@@ -67,6 +67,15 @@ export function permissionQuestion(q: { member: string; requestId: string; servi
   return `Permission question. Member: ${q.member}. Service: ${q.service ?? 'none'}. Request: ${q.requestId}. Scope: ${q.scope}. ${q.member} asks to: ${q.what}. Allow it, yes or no? (ref ${q.ref})`;
 }
 
+/** `member` that asks, or answers, for every request that waits at once (a team member of that label is still its own). */
+export const ALL_MEMBERS = 'all';
+
+/** The question for a batch: every request it covers, one entry each (member, service, request ids, scope, what it asks), under one ref. */
+export function batchQuestion(entries: Array<{ member: string; requestIds: string[]; service: string | undefined; scope: string; what: string }>, ref: string): string {
+  const list = entries.map((e, i) => `(${i + 1}) Member: ${e.member}. Service: ${e.service ?? 'none'}. Request${e.requestIds.length === 1 ? '' : 's'}: ${e.requestIds.join(', ')}. Scope: ${e.scope}. ${e.member} asks to: ${e.what}.`).join(' ');
+  return `Permission question for ${entries.length} ${entries.length === 1 ? 'request' : 'requests'}, all of them and no others. ${list} Allow all of them, yes or no? Say yes or approve all. (ref ${ref})`;
+}
+
 export class Approvals {
   constructor(private readonly deps: ApprovalsDeps) {}
 
@@ -118,7 +127,8 @@ export class Approvals {
    * Records the question for what `member` waits on and gives the text to put to the user. The yes that allows it must answer a question
    * holding this `ref` (unpredictable, made here), so a yes to anything else, or to another request or service, never allows it.
    */
-  async ask(paseo: PaseoApi, team: Team, input: { member: string; requestId?: string }): Promise<{ ref: string; question: string; requestId: string }> {
+  async ask(paseo: PaseoApi, team: Team, input: { member: string; requestId?: string }): Promise<{ ref: string; question: string; requestId: string; separately?: string[] }> {
+    if (input.member === ALL_MEMBERS && !team.members.some(m => m.label === ALL_MEMBERS)) return this.askAll(paseo, team);
     const { chosen, group } = await this.choose(paseo, team, input);
     const service = serviceAsked(team, chosen);
     const ref = randomBytes(4).toString('hex');
@@ -134,12 +144,110 @@ export class Approvals {
   }
 
   /**
+   * One question for everything that waits now (member "all"): every request of every member, the reads of one service as one entry, under
+   * one ref. A request for an action on an outside service that is not a read (a post) is left out: it keeps its own question and its own
+   * yes, and is named in `separately`. What arrives after this question is not in it.
+   */
+  private async askAll(paseo: PaseoApi, team: Team): Promise<{ ref: string; question: string; requestId: string; separately?: string[] }> {
+    const waiting = await this.pending(paseo, team);
+    if (waiting.length === 0) throw new Error('Nothing is waiting on the user: the requests may have been answered in Paseo or in the members\' panes. Nothing was sent.');
+    const own = (p: PendingRequest) => !p.readService && serviceAsked(team, p) !== undefined;
+    const covered = waiting.filter(p => !own(p));
+    const separately = waiting.filter(own).map(p => `${p.label}: ${p.request.id}: ${describeRequest(p.request)} (needs its own yes: call ${PERMISSION_TOOL} with member "${p.label}", requestId "${p.request.id}", no answer)`);
+    if (covered.length === 0) throw new Error(`Everything that waits asks to act on an outside service, and each of those needs its own question: ${separately.join('; ')}. Nothing was recorded.`);
+    const items: PermissionBatchItem[] = [];
+    const entries: Array<{ member: string; requestIds: string[]; service: string | undefined; scope: string; what: string }> = [];
+    for (const p of covered) {
+      const same = p.readService ? items.find(i => i.read && i.label === p.label && i.service === p.readService) : undefined;
+      if (same) { same.requestIds.push(p.request.id); entries[items.indexOf(same)]!.requestIds.push(p.request.id); continue; }
+      const service = serviceAsked(team, p);
+      items.push({ label: p.label, agentId: p.agentId, requestIds: [p.request.id], ...(service ? { service } : {}), ...(p.readService ? { read: true } : {}) });
+      entries.push({
+        member: p.label, requestIds: [p.request.id], service: service ? serviceName(service) : undefined,
+        scope: p.readService ? `read-only ${serviceName(p.readService)} access for ${p.label}, saved for it; posting always asks` : 'this one request only',
+        what: p.readService ? `read-only ${serviceName(p.readService)} access (reading and searching, never posting; first: ${describeRequest(p.request)})` : describeRequest(p.request),
+      });
+    }
+    const ref = randomBytes(4).toString('hex');
+    const question = batchQuestion(entries, ref);
+    const ask: PermissionAsk = { ref, label: ALL_MEMBERS, agentId: ALL_MEMBERS, requestId: ALL_MEMBERS, batch: items, question, askedAt: new Date().toISOString() };
+    this.deps.store.update(team.id, current => {
+      current.permissionAsks = [...(current.permissionAsks ?? []).filter(a => a.spentBy === undefined && a.batch === undefined), ask].slice(-30);
+    });
+    return { ref, requestId: ALL_MEMBERS, question, ...(separately.length ? { separately } : {}) };
+  }
+
+  /**
+   * The user's answer to a batch question. A deny needs nothing and refuses everything that waits. An allow needs the ref of a recorded
+   * batch question and the user's own reply to it: a plain yes or an approve-all, as the very next reply, used once. It allows exactly the
+   * requests the question listed that still wait; one that arrived later, or was answered elsewhere, is not touched.
+   */
+  private async answerAll(paseo: PaseoApi, team: Team, orchestratorAgentId: string, input: { answer: 'allow' | 'deny'; ref?: string; message?: string }): Promise<{ answered: string[]; member: string; answer: string; granted?: string; signIn?: string }> {
+    const waiting = await this.pending(paseo, team);
+    let covered: PendingRequest[];
+    const grants: Array<{ label: string; agentId: string; service: string }> = [];
+    if (input.answer === 'allow') {
+      if (!input.ref) throw new Error(`An allow needs the question the user answered: call ${PERMISSION_TOOL} with member "${ALL_MEMBERS}" and no answer first, put its question to the user word for word, as a message of its own, and give its ref with their yes. Nothing was sent.`);
+      const ask = (team.permissionAsks ?? []).find(a => a.ref === input.ref);
+      if (!ask?.batch) throw new Error(`No batch question ${input.ref} was recorded. Ask again (call ${PERMISSION_TOOL} with member "${ALL_MEMBERS}" and no answer). Nothing was sent.`);
+      if (ask.spentBy !== undefined) throw new Error(`The question ${input.ref} was already answered. Ask the user again. Nothing was sent.`);
+      if (!ask.question) throw new Error(`The question ${input.ref} has no recorded text, so no reply can be matched to it. Ask again. Nothing was sent.`);
+      covered = [];
+      for (const item of ask.batch) {
+        if (team.members.find(m => m.label === item.label)?.agentId !== item.agentId) continue;
+        const now = waiting.filter(p => p.label === item.label && p.agentId === item.agentId && item.requestIds.includes(p.request.id) && (!item.read || p.readService === item.service));
+        covered.push(...now);
+        if (item.read && now.length > 0) grants.push({ label: item.label, agentId: item.agentId, service: item.service! });
+      }
+      if (covered.length === 0) throw new Error('Every request that question listed was answered in Paseo or in the members\' panes. Nothing was sent.');
+      const { orchestrator } = team;
+      const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
+      const confirmation = await confirmedByUser(paseo, orchestratorAgentId, [ask.ref], boundary, undefined, team.permissionConfirmedBy, {
+        tool: PERMISSION_TOOL,
+        question: ask.question,
+        yes: text => isClearYes(text) || isApproveAll(text),
+        ask: `Put the question from ${PERMISSION_TOOL} (member "${ALL_MEMBERS}", no answer) to the user word for word, the ref included, as a message of its own with nothing added before or after it; then end your turn. The reply counts only as the user's very next reply to that question, and only when it is a plain yes or an approve-all.`,
+      });
+      if (!confirmation.ok) throw new Error(`${confirmation.reason} Nothing was sent.`);
+      let spent = false;
+      this.deps.store.update(team.id, current => {
+        const recorded = (current.permissionAsks ?? []).find(a => a.ref === ask.ref);
+        if (!recorded || recorded.spentBy !== undefined || current.permissionConfirmedBy === confirmation.anchor) { spent = true; return; }
+        recorded.spentBy = confirmation.anchor;
+        current.permissionConfirmedBy = confirmation.anchor;
+        for (const grant of grants) applyGrant(current, grant, grant.service, confirmation.anchor);
+      });
+      if (spent) throw new Error('That question or that yes was already used. Ask the user again. Nothing was sent.');
+    } else {
+      covered = waiting;
+      if (covered.length === 0) throw new Error('Nothing is waiting on the user. Nothing was sent.');
+    }
+    const labels = new Set<string>();
+    for (const p of covered) {
+      const api = this.deps.apiOf ? await this.deps.apiOf(paseo, p.serverId) : paseo;
+      await api.agents.ref(p.agentId).respondToPermission({ requestId: p.request.id, response: input.answer === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: input.message ?? 'The user said no.' } });
+      labels.add(p.label);
+    }
+    for (const label of labels) this.deps.released?.(team.id, label);
+    const signIns: string[] = [];
+    if (input.answer === 'allow') {
+      for (const service of new Set(grants.map(g => g.service))) {
+        const state = await this.deps.serviceStatus?.(service, team.directory).catch(() => undefined);
+        if (state && !state.connected) signIns.push(`${serviceName(service)} is not signed in: call ${MCP_AUTH_TOOL} (service "${service}")`);
+      }
+    }
+    this.deps.log?.(`${[...labels].join(', ')}: ${covered.length} request(s) ${input.answer === 'allow' ? 'allowed' : 'denied'} through the orchestrator in one batch, on the user's word`);
+    return { answered: covered.map(p => `${p.label}: ${p.request.id}: ${describeRequest(p.request)}`), member: ALL_MEMBERS, answer: input.answer, ...(grants.length ? { granted: grants.map(g => `${g.label}: read-only ${serviceName(g.service)} access`).join('; ') } : {}), ...(signIns.length ? { signIn: signIns.join('; ') } : {}) };
+  }
+
+  /**
    * Gives the user's answer to what `member` waits on. A deny needs nothing. An allow needs `ref`, the recorded question for exactly that
    * request (or read group), and the user's own yes to a question that held it; the question is used up in one checked update, so a
    * second call, or a yes to anything else, allows nothing. A read group's allow answers every read of that service that waits and is
    * saved as the member's read grant for the service the question named (never for posting).
    */
   async answer(paseo: PaseoApi, team: Team, orchestratorAgentId: string, input: { member: string; answer: 'allow' | 'deny'; ref?: string; requestId?: string; message?: string }): Promise<{ answered: string[]; member: string; answer: string; granted?: string; signIn?: string }> {
+    if (input.member === ALL_MEMBERS && !team.members.some(m => m.label === ALL_MEMBERS)) return this.answerAll(paseo, team, orchestratorAgentId, input);
     let chosen: PendingRequest;
     let group: PendingRequest[];
     if (input.answer === 'allow') {
@@ -223,8 +331,11 @@ export function permissionTool(store: TeamStore, approvals: Approvals, identity:
         }
         const answered = input.answer ? await approvals.answer(context.paseo, caller.team, context.agent.id, { member: input.member!, answer: input.answer, ...(input.ref ? { ref: input.ref } : {}), ...(input.requestId ? { requestId: input.requestId } : {}), ...(input.message ? { message: input.message } : {}) }) : undefined;
         const team = store.get(caller.team.id) ?? caller.team;
-        const waiting = groupsOf(await approvals.pending(context.paseo, team));
-        return { text: JSON.stringify({ ...(answered ? { answered } : {}), waiting }) };
+        const pending = await approvals.pending(context.paseo, team);
+        const waiting = groupsOf(pending);
+        // Said here, not in the tool's description (a changed description of a bound tool needs an opencode restart).
+        const batch = waiting.length > 1 ? `${waiting.length} requests wait: member "${ALL_MEMBERS}" and no answer records one question for all of them (a post to an outside service keeps its own); a plain yes or "approve all" to it allows exactly those.` : undefined;
+        return { text: JSON.stringify({ ...(answered ? { answered } : {}), waiting, ...(batch ? { batch } : {}) }) };
       } catch (error) {
         return { isError: true, text: (error as Error).message };
       }

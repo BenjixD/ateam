@@ -134,6 +134,16 @@ export interface ReadGrant {
   anchor: string;
 }
 
+/** One request (or one read group) a batch question lists: the exact requests that waited when it was asked. */
+export interface PermissionBatchItem {
+  label: string;
+  agentId: string;
+  requestIds: string[];
+  service?: string;
+  /** A read-only grant of `service`: allowed, it is saved for the member like a single read question's. */
+  read?: boolean;
+}
+
 /** One permission question the plugin recorded for the user: which member's request it is for, and the message that used it up. */
 export interface PermissionAsk {
   /** Unpredictable; the question put to the user holds it, and the user's yes must answer a question that does. */
@@ -144,6 +154,8 @@ export interface PermissionAsk {
   service?: string;
   /** Set when the question is for a read-only grant of that service (every read of it that waits): the answer then applies to the whole group and the grant is saved. */
   read?: boolean;
+  /** A batch question (`label` "all"): every request it lists, and only those. One yes, plain or an approve-all, allows them; a request that arrives later is not in it. */
+  batch?: PermissionBatchItem[];
   /** The exact question put to the user (member, service, request id, scope, ref): the yes counts only as the first real reply after a message that holds it in full. */
   question?: string;
   askedAt: string;
