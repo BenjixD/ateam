@@ -218,6 +218,22 @@ describe('amend_team', () => {
     const swap: Change = { op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' };
     const failedStart = () => store.update('big-change', t => { t.charter!.members.find(m => m.label === 'coder')!.startFailure = { model: 'openai/bad', reason: 'ProviderModelNotFoundError', at: 'now' }; });
 
+    test('G9 C6: a replace that names no model or provider keeps what the member ran on: the replacement is not strict, so it is not started on the charter\'s model', async () => {
+      const seen: boolean[] = [];
+      const tool = amendTeamTool(store, {
+        replace: async (_p, _t, label, _why, _origin, modelChanged) => { seen.push(modelChanged); return { agentId: 'r2', message: `${label} replaced` }; },
+        verify: async () => undefined, impliedApproval: async () => true,
+      }, undefined, () => new Date('2026-12-16T10:00:00Z'));
+      const paseo = fakePaseo('srv_1');
+      paseo.addAgent('o1').timeline = [...approved, { type: 'user_message', text: 'Replace the reviewer, same model', messageId: 'm-same' }];
+      const run = (changes: Change[]) => tool.execute({ changes } as never, { agent: hookAgent({ id: 'o1', metadata: { team: { id: 'Big change', label: 'orchestrator' } } }), paseo: paseo.api, signal: new AbortController().signal } as never);
+      await run([{ op: 'replace', id: 'reviewer', role: 'Reviews harder' }]);
+      expect(seen).toEqual([false]);
+      paseo.agents.get('o1')!.timeline = [...approved, { type: 'user_message', text: 'Replace the reviewer with openai/gpt-5.6', messageId: 'm-new' }];
+      await run([{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }]);
+      expect(seen).toEqual([false, true]);
+    });
+
     test('G9 C6: an unattended team (nobody to say yes) does not move a member that has run to another model either; it can still add one', async () => {
       const refusal = await call([swap], [], { unattended: true });
       expect(refusal).toMatchObject({ isError: true, text: expect.stringContaining('only the user can move it to another model') });

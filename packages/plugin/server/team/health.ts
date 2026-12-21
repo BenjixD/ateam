@@ -18,6 +18,7 @@ import type { LaunchInput, LaunchOptions, LaunchResult } from './launch';
 import { census as takeCensus, HungWatch, type Run as CensusRun } from './census';
 import { readTeamMeta } from './meta';
 import { providerLimit } from './providerFault';
+import { exactProvider } from './providers';
 import { Panes } from './panes';
 import type { RemoteSupport } from './remote';
 import type { TeamStore } from './store';
@@ -367,7 +368,7 @@ export class Health {
   /**
    * `amend_team`: replace a member's agent with a new one on request (a new model, a dead agent that should not be reloaded as it was). The same
    * replacement as for a dead member: the worktree and the open tasks move over, and the charter's settings (already amended) apply.
-   * `strictModel`: the charter's model or nothing, never the provider's default instead. The orchestrator is not told: the caller reports.
+   * `strictModel`: the amend named a new model for this member (the user's decision): the charter's model or nothing, never the provider's default instead. Without it the member keeps exactly what it ran on. The orchestrator is not told: the caller reports.
    */
   async replaceNow(paseo: PaseoApi, team: Team, label: string, why: string, options: { strictModel?: boolean; origin?: ReplaceOrigin } = {}): Promise<Revived> {
     this.paseo = paseo;
@@ -483,17 +484,18 @@ export class Health {
    * replacement kept. Never the charter's or the provider's default model: when none of these gives a provider string with its model there
    * is no answer (`undefined`), whatever the provider, and the replacement stops. A bare provider name (`claude`) is no record of a model.
    */
+  /** A provider string that names its model (`opencode/anthropic/claude-sonnet-5-5`, `claude/claude-sonnet-4-6`): a bare `codex` lets the launcher pick one. */
   private async ranOn(paseo: PaseoApi, entry: { agentId: string; serverId: string; launchedAs?: string; provider?: string }, planned: CharterMember | undefined): Promise<{ provider: string } | undefined> {
     try {
       const ref = (await this.apiOf(paseo, entry as RosterMember)).agents.ref(entry.agentId);
       await ref.refresh();
       const provider = ref.current()?.provider;
-      if (typeof provider === 'string' && provider.includes('/')) return { provider: provider.trim() };
+      if (typeof provider === 'string' && exactProvider(provider)) return { provider: provider.trim() };
     } catch {
       // The agent is gone: the records below are what is left.
     }
-    const recorded = entry.launchedAs ?? planned?.kept?.provider;
-    return recorded ? { provider: recorded } : undefined;
+    const recorded = [entry.launchedAs, planned?.kept?.provider].find(exactProvider);
+    return recorded ? { provider: recorded.trim() } : undefined;
   }
 
   /**

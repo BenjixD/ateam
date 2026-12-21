@@ -13,7 +13,7 @@ import type { AllowedModels } from '../models';
 import { buildTeamPrompt } from './prompt';
 import type { TeamStore } from './store';
 import type { PolicyProvider } from './policy';
-import { baseProvider, ensureTeamProviders, isOpencode, toTeamProvider } from './providers';
+import { baseProvider, ensureTeamProviders, exactProvider, isOpencode, toTeamProvider } from './providers';
 import { approvalSetup, needsStrictSetup } from './setup';
 import type { Retirer } from './retire';
 import { readToolsRecord, writeToolsRecord } from '../autostart/watchdog';
@@ -143,7 +143,7 @@ export class TeamPlugin {
       serverId: team.serverId,
       agentId: agent.id,
       provider: baseProvider(agent.provider),
-      ...(agent.provider.includes('/') ? { launchedAs: agent.provider } : {}),
+      ...(exactProvider(agent.provider) ? { launchedAs: agent.provider.trim() } : {}),
       ...(worktree ? { worktree } : {}),
       addedAt: this.now(),
     };

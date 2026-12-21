@@ -79,7 +79,7 @@ export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<st
 
 export interface AmendDeps {
   /** Replaces a running member's agent with a new one with the charter's settings (Health.replaceNow). */
-  replace: (paseo: PaseoApi, team: Team, label: string, why: string, origin: ReplaceOrigin) => Promise<{ agentId: string; message: string }>;
+  replace: (paseo: PaseoApi, team: Team, label: string, why: string, origin: ReplaceOrigin, modelChanged: boolean) => Promise<{ agentId: string; message: string }>;
   /** Why a member's agent is dead or silent, from the plugin's own look at it (Health.inspect); nothing when it is healthy or unknown. */
   verify?: (paseo: PaseoApi, team: Team, label: string) => Promise<string | undefined>;
   impliedApproval?: () => Promise<boolean>;
@@ -224,7 +224,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
         const swapped: string[] = [];
         for (const label of result.replace) {
           try {
-            const outcome = await deps.replace(paseo, store.get(id)!, label, recovery ? `replaced by the orchestrator, recovery verified by the plugin (${why ?? recovery.join('; ')})` : `swapped at the user's request (${why ?? 'amend_team'})`, recovery ? 'recovery' : 'user');
+            const outcome = await deps.replace(paseo, store.get(id)!, label, recovery ? `replaced by the orchestrator, recovery verified by the plugin (${why ?? recovery.join('; ')})` : `swapped at the user's request (${why ?? 'amend_team'})`, recovery ? 'recovery' : 'user', (changes as Change[]).some(c => c.id === label && (c.model !== undefined || c.provider !== undefined)));
             swapped.push(outcome.message);
           } catch (error) {
             swapped.push(`${label} could not be replaced: ${(error as Error).message}`);

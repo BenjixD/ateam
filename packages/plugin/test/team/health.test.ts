@@ -873,13 +873,34 @@ describe('G9: a member that already exists keeps an off-list model (replace, sel
     expect(charterOf().kept).toBeUndefined();
   });
 
+  test.each(['codex', 'claude', 'opencode', 'codex/'])('C6: a recorded provider that names no model (%s) is no identity: the replacement of a deleted agent stops before anything is created or looked up', async bare => {
+    coder().status = 'closed';
+    const team = h.team();
+    team.members.find(m => m.label === 'coder')!.launchedAs = bare;
+    h.store.save(team);
+    await expect(health.replaceNow(withCoderDeleted(), h.team(), 'coder', 'the user asked')).rejects.toThrow(/cannot be established/);
+    expect(created()).toEqual([]);
+    expect(h.team().members.map(m => m.label)).toContain('coder');
+    expect(charterOf().kept).toBeUndefined();
+  });
+
+  test('C6: a kept marker with a bare provider is no identity either: a launch of that member stops before the model list is read', async () => {
+    const team = h.team();
+    team.charter!.members[0].kept = { provider: 'codex' };
+    team.charter!.members[0].state = 'planned';
+    team.members = team.members.filter(m => m.label !== 'coder');
+    h.store.save(team);
+    await expect(launchMember(h.paseo.api, deps, h.team(), { member: 'coder' }, { existing: true })).rejects.toThrow(/not recorded in full \("codex"\)/);
+    expect(created()).toEqual([]);
+  });
+
   test('C6: an old marker that has no provider in it (kept: {}) is no record: a launch of that member stops, and a replacement looks for the record again', async () => {
     const team = h.team();
     team.charter!.members[0].kept = {};
     team.charter!.members[0].state = 'planned';
     team.members = team.members.filter(m => m.label !== 'coder');
     h.store.save(team);
-    await expect(launchMember(h.paseo.api, deps, h.team(), { member: 'coder' }, { existing: true })).rejects.toThrow(/ran before, but the model it ran on was not recorded/);
+    await expect(launchMember(h.paseo.api, deps, h.team(), { member: 'coder' }, { existing: true })).rejects.toThrow(/ran before, but the model it ran on is not recorded in full/);
     expect(created()).toEqual([]);
   });
 

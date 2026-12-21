@@ -18,7 +18,7 @@ import { buildTeamPrompt, LAUNCH_TOOL, PROJECT_TOOL } from './prompt';
 import { checkBrief, teamText } from './briefCheck';
 import { confirmedByUser } from './confirm';
 import { readRequest } from '../adopt/state';
-import { baseProvider, ensureTeamProviders, toTeamProvider } from './providers';
+import { baseProvider, ensureTeamProviders, exactProvider, toTeamProvider } from './providers';
 import type { PolicyProvider } from './policy';
 import type { RemoteSupport } from './remote';
 import { markCharterMember, recordStartFailure } from '../teams/charter';
@@ -177,7 +177,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
   if (hostName) return launchRemote(paseo, deps, team, planned, input, hostName, orchestrator?.provider, options);
   // A member that has been launched before (a replacement of it failed and is tried again) keeps the model its previous agent ran on, and is not a new member.
   const kept = planned.kept;
-  if (kept && !kept.provider) throw new Error(`${planned.label} ran before, but the model it ran on was not recorded: the plugin does not pick another. Amend ${planned.label} to the model it should run on, with the user's yes.`);
+  if (kept && !exactProvider(kept.provider)) throw new Error(`${planned.label} ran before, but the model it ran on is not recorded in full ("${kept.provider ?? ''}"): the plugin does not pick another. Amend ${planned.label} to the model it should run on, with the user's yes.`);
   const wanted = kept?.provider ?? memberProvider(planned, orchestrator?.provider);
   const provider = await withModel(paseo, options.defaultModel ? baseProvider(wanted) : wanted);
   if (!options.existing && !kept) assertAllowed(deps, provider, planned.label);
@@ -250,7 +250,7 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
   const api = await remote.hosts.apiFor(paseo, host.serverId);
 
   // A member launched before (its replacement failed and is tried again) keeps what its previous agent ran on here too.
-  if (planned.kept && !planned.kept.provider) throw new Error(`${planned.label} ran before, but the model it ran on was not recorded: the plugin does not pick another. Amend ${planned.label} to the model it should run on, with the user's yes.`);
+  if (planned.kept && !exactProvider(planned.kept.provider)) throw new Error(`${planned.label} ran before, but the model it ran on is not recorded in full ("${planned.kept.provider ?? ''}"): the plugin does not pick another. Amend ${planned.label} to the model it should run on, with the user's yes.`);
   const provider = await withModel(api, planned.kept?.provider ?? memberProvider(planned, orchestratorProvider));
   if (!options.existing && !planned.kept) assertAllowed(deps, provider, planned.label);
   const meta: TeamMeta = { teamId: team.id, label: planned.label };
