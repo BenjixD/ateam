@@ -233,7 +233,7 @@ describe('the temp folder of an agent that runs in another process', () => {
 });
 
 describe('how a reply reads', () => {
-  test.each(['yes', 'Yes, approve all of them', 'approve all', 'yes approve coder-1', 'ok go ahead', 'Approved.', 'y', 'yes please'])('a yes: %s', text => expect(replyKind(text)).toBe('yes'));
+  test.each(['yes', 'yea', 'Yea.', 'yup', 'sure', 'okay', 'allowed', 'yea approve all of them', 'Yes, approve all of them', 'approve all', 'yes approve coder-1', 'ok go ahead', 'Approved.', 'y', 'yes please'])('a yes: %s', text => expect(replyKind(text)).toBe('yes'));
   test.each(['no', 'No, do not.', "don't", 'deny it', 'cancel'])('a no: %s', text => expect(replyKind(text)).toBe('no'));
   test.each(['ok go ahead', 'ok yes', 'ok', 'okay.', 'sure', 'yes thanks', 'yes please', 'yes approve coder-1'])('still a yes: %s', text => expect(replyKind(text)).toBe('yes'));
   test.each(['ok thanks', 'ok, I see', 'okay got it', 'ok cool', 'ok so what does it do', 'yes. what is coder-1 doing', 'yes how does this work', 'sure show me first', 'thanks'])('an acknowledgment or a remark is not a yes: %s', text => expect(replyKind(text)).toBe('other'));

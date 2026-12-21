@@ -384,7 +384,7 @@ describe('team_permission', () => {
     expect(h.paseo.permissionResponses).toEqual([]);
   });
 
-  test.each(['yes approve all of them', 'approve all', 'Yes, approve comm', 'yes approve comm please', 'approve everything', 'y', 'ok go ahead with it'])('T-914: a wordy yes allows: %s', async reply => {
+  test.each(['yea', 'Yea.', 'yeah', 'yep', 'yup', 'sure', 'ok', 'okay', 'approve', 'allowed', 'yes approve all of them', 'approve all', 'Yes, approve comm', 'yes approve comm please', 'approve everything', 'y', 'ok go ahead with it'])('T-914: a wordy yes allows: %s', async reply => {
     waiting('comm', pending());
     const asked = await askOf('comm');
     conversation({ type: 'user_message', text: 'start' }, put(asked), said(reply, 'm-wordy'));
