@@ -54,6 +54,25 @@ describe('changing the approval mode of a running team', () => {
     expect(approvalNote('orchestrator-only', 'everywhere', 1)).toContain('1 allow the plugin had kept on its own for members was dropped');
   });
 
+  test('an allow still being answered when the team switches to everywhere keeps nothing: the next request asks', async () => {
+    const { notes, policy } = setUp('orchestrator-only');
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const answering = new Promise<void>(resolve => { entered = resolve; });
+    const api = h.paseo.api;
+    const slow = { ...api, agents: { ...api.agents, ref: (id: string) => { const ref = api.agents.ref(id); return { ...ref, respondToPermission: async (input: never) => { entered(); await gate; return ref.respondToPermission(input); } }; } } } as typeof api;
+
+    const inFlight = policy.onPermission(slow, coder, shell());
+    await answering;
+    setApprovalMode(h.store, notes, 'guess', 'everywhere');
+    release();
+    expect((await inFlight)?.action).toBe('allow');
+
+    expect(h.team().actionGrants ?? []).toEqual([]);
+    expect((await policy.onPermission(h.paseo.api, coder, shell()))?.action).toBe('user');
+  });
+
   test('it is written to the team record (so a restart keeps it) and logged as a team note', () => {
     const { notes } = setUp('orchestrator-only');
     expect(setApprovalMode(h.store, notes, 'guess', 'everywhere')).toEqual({ team: h.team().name, from: 'orchestrator-only', to: 'everywhere', changed: true });
