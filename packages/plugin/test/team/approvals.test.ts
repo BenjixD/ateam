@@ -186,14 +186,16 @@ describe('team_permission', () => {
 
   const refused = async (asked: { ref: string }) => { expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBe(true); expect(h.paseo.permissionResponses).toHaveLength(0); };
 
-  test.each(["I'm not ready to approve this request.", "no, don't approve it", 'approve what?', 'yes but only if it reads, not posts', 'Not yet, I want to look first. Then approve.', 'wait, yes... actually no', 'do not approve'])('G10 C3: a clear refusal or hedge is no yes: %s', async reply => {
+  test.each(["I'm not ready to approve this request.", "no, don't approve it", 'approve what?', 'yes but only if it reads, not posts', 'Not yet, I want to look first. Then approve.', 'wait, yes... actually no', 'do not approve', 'not sure', 'Not sure yet, let me think about it', 'maybe later', 'hmm, ok maybe', 'I guess so', 'probably', 'yes, maybe', 'idk', 'I can\'t decide', 'ask me again tomorrow', 'let me think', 'sure, if you think so', 'ok but check with Sam first'])('G10 C3: a refusal, hedge or undecided reply is no yes and spends nothing: %s', async reply => {
     waiting('comm', pending());
     const asked = await askOf('comm');
     conversation({ type: 'user_message', text: 'start' }, put(asked), said(reply, 'm-no'));
     await refused(asked);
+    expect(h.team().permissionConfirmedBy).toBeUndefined();
+    expect(h.team().permissionAsks![0]!.spentBy).toBeUndefined();
   });
 
-  test.each(['yes', 'Yes, go ahead.', 'ok', 'approve', 'Sure, do it!'])('G10 C3: a plain yes still allows: %s', async reply => {
+  test.each(['yes', 'Yes, go ahead.', 'ok', 'approve', 'Sure, do it!', 'yes please', 'I approve', 'Looks good, go ahead', 'LGTM', 'absolutely'])('G10 C3: a plain yes still allows: %s', async reply => {
     waiting('comm', pending());
     const asked = await askOf('comm');
     conversation({ type: 'user_message', text: 'start' }, put(asked), said(reply, 'm-yes'));
