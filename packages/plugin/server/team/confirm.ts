@@ -49,6 +49,11 @@ export const isClearYes = (text: string): boolean => BARE_YES.has(text.toLowerCa
 const LEADING_YES = /^(?:yes|y|yep|yeah|yup|ok|okay|sure|approved?|approves|allow(?:ed)?|proceed|lgtm|go ahead|do it|go for it|i approve|i allow|all (?:permissions |requests |permission requests )?(?:are )?(?:approved|allowed)|absolutely|definitely|certainly|of course|please do)\b/;
 const LEADING_NO = /^(?:no|nope|nah|deny|denied|reject|rejected|cancel|never|don'?t|do not|stop|refuse)\b/;
 const QUALIFIER = /\b(?:but|only|except|unless|instead|however|without|not|never|later|wait|hold|before|after|until|when|if|once|then|maybe|perhaps|probably|possibly|tomorrow|tonight|today|soon|eventually|might|unsure|think|guess|suppose|for now|in an? (?:hour|minute|day|while))\b|n't|\?/;
+// What follows the leading word may not turn the reply into a question or a remark ("yes what is coder-1 doing", "ok so what does it do", "ok thanks",
+// "okay got it"): those answer something else. A bare "ok", "okay" or "sure" is a yes only alone or when what follows is itself an approval ("ok go ahead").
+const ASKS_AFTER = /^(?:yes|y|yep|yeah|yup|ok|okay|sure|absolutely|definitely|certainly|of course)[\s,.!;:-]+(?:what|why|how|who|which|where|when|can|could|would|should|is|are|does|did|will|tell|explain|show)\b/;
+const WEAK_YES = /^(?:ok|okay|sure)\b[\s,.!]*(.*)$/;
+const APPROVAL_AFTER = /^(?:go ahead|do it|go for it|approve|approved|allow|allowed|proceed|please|all\b|that works|with that)/;
 const REPLY_MAX = 160;
 const squash = (text: string) => text.toLowerCase().trim().replace(/[\s]+/g, ' ');
 
@@ -56,7 +61,9 @@ export const replyKind = (text: string): 'yes' | 'no' | 'other' => {
   const t = squash(text);
   if (t === '' || t.length > REPLY_MAX) return 'other';
   if (LEADING_NO.test(t)) return 'no';
-  return LEADING_YES.test(t) && !QUALIFIER.test(t) ? 'yes' : 'other';
+  if (!LEADING_YES.test(t) || QUALIFIER.test(t) || ASKS_AFTER.test(t)) return 'other';
+  const weak = WEAK_YES.exec(t);
+  return weak && weak[1] !== '' && !APPROVAL_AFTER.test(weak[1]!) ? 'other' : 'yes';
 };
 
 /** The labels a reply names, longest label first so that `coder-12` is not read as `coder-1`; a label may be written with a space or without its dash ("coder 1"). */

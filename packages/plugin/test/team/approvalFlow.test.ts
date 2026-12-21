@@ -172,6 +172,42 @@ describe('what the user allowed is remembered for the member: the folder and eve
   });
 });
 
+describe('C3: what counts as the later yes while the requests wait', () => {
+  const askedOnce = async () => {
+    waiting('coder-1', dir([`${other}/*`], 'req_1'));
+    return JSON.parse((await run({ member: 'all' })).text!).asked as { ref: string; question: string };
+  };
+  const answer = async (asked: { ref: string }) => (await run({ member: 'all', answer: 'allow', ref: asked.ref })).isError;
+
+  test.each(['ok thanks', 'okay got it', 'ok, I see', 'ok so what does it do'])('an acknowledgment or a remark does not allow: %s', async reply => {
+    const asked = await askedOnce();
+    conversation({ type: 'user_message', text: 'go' }, ask(asked.question), said(reply, 'm-ack'));
+    expect(await answer(asked)).toBe(true);
+    expect(h.paseo.permissionResponses).toEqual([]);
+  });
+
+  test('a yes after the orchestrator answered something in between, with a quoted question in it, is not the yes to this question: it is asked again', async () => {
+    const asked = await askedOnce();
+    conversation({ type: 'user_message', text: 'go' }, ask(asked.question), said('what does coder-1 want?', 'm-q'), ask('You asked "what does coder-1 want?": a folder outside its own.'), said('yes', 'm-late'));
+    expect(await answer(asked)).toBe(true);
+    expect(h.paseo.permissionResponses).toEqual([]);
+  });
+
+  test('a new question of the orchestrator\'s (a different one, with a question mark) is not answered by a yes to the old one', async () => {
+    const asked = await askedOnce();
+    conversation({ type: 'user_message', text: 'go' }, ask(asked.question), ask('Should I also remove the old worktree?'), said('yes', 'm-other'));
+    expect(await answer(asked)).toBe(true);
+    expect(h.paseo.permissionResponses).toEqual([]);
+  });
+
+  test('a remark first, then a no: it stays a no (the clear yes and "approve all" are accepted in the tests above)', async () => {
+    const asked = await askedOnce();
+    conversation({ type: 'user_message', text: 'go' }, ask(asked.question), said('what is this?', 'm-what'), said('no', 'm-no'));
+    expect((await run({ member: 'all', answer: 'deny' })).isError).toBeUndefined();
+    expect(h.paseo.permissionResponses.map(r => (r.response as { behavior: string }).behavior)).toEqual(['deny']);
+  });
+});
+
 describe('the temp folder of an agent that runs in another process', () => {
   test('two spellings of one folder are one: /var and /private/var, a TMPDIR that is a link, and /tmp', () => {
     const real = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-flow-')));
@@ -199,6 +235,8 @@ describe('the temp folder of an agent that runs in another process', () => {
 describe('how a reply reads', () => {
   test.each(['yes', 'Yes, approve all of them', 'approve all', 'yes approve coder-1', 'ok go ahead', 'Approved.', 'y', 'yes please'])('a yes: %s', text => expect(replyKind(text)).toBe('yes'));
   test.each(['no', 'No, do not.', "don't", 'deny it', 'cancel'])('a no: %s', text => expect(replyKind(text)).toBe('no'));
+  test.each(['ok go ahead', 'ok', 'okay.', 'sure', 'yes thanks', 'yes please', 'yes approve coder-1'])('still a yes: %s', text => expect(replyKind(text)).toBe('yes'));
+  test.each(['ok thanks', 'ok, I see', 'okay got it', 'ok cool', 'ok so what does it do', 'yes. what is coder-1 doing', 'yes how does this work', 'sure show me first', 'thanks'])('an acknowledgment or a remark is not a yes: %s', text => expect(replyKind(text)).toBe('other'));
   test.each(['yes but only reads', 'what is this for?', 'wait', 'maybe', 'yes tomorrow', 'approve what?', 'looks good', 'yes ' + 'x'.repeat(200)])('neither: %s', text => expect(replyKind(text)).toBe('other'));
   test('the members a reply names: longest label first, a label with a space or without its dash, never inside another word', () => {
     const labels = ['coder-1', 'coder-12', 'coder', 'comm', 'reviewer-claude'];
