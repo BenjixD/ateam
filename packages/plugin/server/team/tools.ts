@@ -188,8 +188,11 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
         if (!unattended && !operational) {
           const { orchestrator } = team;
           const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
-          const implied = (deps.impliedApproval ? await deps.impliedApproval() : true) ? { check: (text: string) => explicitAmendment(text, changes as Change[], known), lastOnly: true } : undefined;
-          const names = changes.map(change => change.id);
+          const onTeam = new Set(team.members.map(m => m.label));
+          const context = { idle: new Set(team.charter.members.map(m => m.label).filter(label => !onTeam.has(label))), ran: new Set(team.charter.members.map(m => m.label).filter(label => hasRun(team, label))) };
+          const implied = (deps.impliedApproval ? await deps.impliedApproval() : true) ? { check: (text: string) => explicitAmendment(text, changes as Change[], known, context), lastOnly: true } : undefined;
+          // The orchestrator's offer ("a coder and a pair of reviewers") rarely uses the ids it then picks: a mention of a change's id or of its role is the proposal.
+          const names = [...new Set(changes.flatMap(change => [change.id, change.id.split(/[-_]/)[0]]))];
           const confirmation = await confirmedByUser(paseo, agent.id, names, boundary, implied, team.charter.approvedBy);
           if (!confirmation.ok) return { isError: true, text: `Not amended: ${confirmation.reason}` };
           anchor = confirmation.anchor;

@@ -72,11 +72,13 @@ export interface ExplicitSpec {
 }
 
 /** The checks both tiers share: the message is the user's, says go, is not a question and is not a "no". */
-function userAsked(text: string, goAhead: RegExp = GO_AHEAD): Explicit {
+function userAsked(text: string, goAhead: RegExp = GO_AHEAD, polite?: RegExp): Explicit {
   if (text.length > MAX_LENGTH) return fail('the message is too long to be a request');
   if (NOT_THE_USER.test(text)) return fail('the message is not the user\'s own');
   if (NO_START.test(text)) return fail('the message starts with a no');
-  if (QUESTION_START.test(text) || text.includes('?')) return fail('the message is a question, not a request');
+  // "Can we add more coders?" is a request in the form of a question; "what if we add...?" and "should we...?" are not.
+  const request = polite !== undefined && polite.test(text) && (text.match(/\?/g) ?? []).length <= 1;
+  if (!request && (QUESTION_START.test(text) || text.includes('?'))) return fail('the message is a question, not a request');
   if (!goAhead.test(text)) return fail('the message does not ask for the team to be started');
   return { ok: true };
 }
@@ -121,27 +123,60 @@ export function explicitRequest(text: string, spec: ExplicitSpec): Explicit {
   return spec.byName ? namedTemplate(text, spec) : namedMembers(text, spec.template);
 }
 
-const AMEND_VERB = /\b(?:add|bring|replace|swap|switch|change|remove|drop|get\s+rid\s+of|take\s+out|retire|dismiss|use|start|launch|spin(?:\s|-)?up|restart|reload|upgrade|move|need|want|go\s+ahead|do\s+it|yes|ok|okay|please)\b/i;
-const REMOVE_VERB = /\b(?:remove|drop|get\s+rid\s+of|take\s+out|retire|dismiss|delete|no\s+longer\s+need)\b/i;
+const AMEND_VERB = /\b(?:add|bring|replace|swap|switch|change|remove|drop|get\s+rid\s+of|take\s+out|retire|dismiss|clean\s*-?\s*up|tidy|prune|use|start|launch|spin(?:\s|-)?up|restart|reload|upgrade|move|need|want|go\s+ahead|do\s+it|yes|ok|okay|please)\b/i;
+const REMOVE_VERB = /\b(?:remove|drop|get\s+rid\s+of|take\s+out|retire|dismiss|delete|clean\s*-?\s*up|tidy|prune|no\s+longer\s+need)\b/i;
+/** A request in the form of a question: "can we add more coders?", "could you drop the dead ones?". */
+const POLITE_REQUEST = /^\s*(?:(?:hey|ok|okay|yes|so|and|also|please)[,\s]+)*(?:can|could|would|will)\s+(?:we|you|i)\s+(?:please\s+|also\s+|just\s+)*(?:add|bring|remove|drop|get\s+rid\s+of|take\s+out|retire|dismiss|clean\s*-?\s*up|tidy|prune|replace|swap|switch|spin(?:\s|-)?up|start|launch|upgrade|restart)\b/i;
+/** The model families a message can name. Someone who names one of these has said which model they want. */
+const FAMILIES = ['opus', 'sonnet', 'haiku', 'gpt', 'codex', 'gemini', 'grok', 'kimi', 'qwen', 'deepseek', 'llama', 'mistral'];
 const SWAP_VERB = /\b(?:replace|swap|switch|change|use|move|upgrade|restart|reload|instead)\b/i;
-const MAX_IMPLIED_CHANGES = 4;
+const MAX_IMPLIED_CHANGES = 8;
 
 /** The first word of a member id or role kind: what the user calls it (`reviewer-gpt` is a "reviewer"). */
 const roleWord = (id: string) => id.split(/[-_]/)[0];
 
 /**
+ * A model the user did not name is the orchestrator's choice (the allowed list still holds: `membersRefusal`). One the user named is
+ * theirs: a family or version in the message that the model is not (`opus` asked, a gpt chosen) is a refusal.
+ */
+function modelContradicted(text: string, model: string): string | undefined {
+  const lower = text.toLowerCase();
+  const id = normalise(model);
+  const asked = FAMILIES.filter(family => new RegExp(`\\b${family}`, 'i').test(lower));
+  if (asked.length && !asked.some(family => id.includes(family))) return `the message asks for ${asked.join(' or ')}, but the model is "${model}"`;
+  const named = modelNamed(text, model);
+  return named?.startsWith('the message says') ? named : undefined;
+}
+
+/** What `explicitAmendment` knows about the roster, beyond the kinds. */
+export interface AmendContext {
+  /** Charter members with no agent on the team now (never started, or retired): removing one touches nothing that runs. */
+  idle?: ReadonlySet<string>;
+  /** Members that have run: moving one to another model is the user's call, so the message must name the model. */
+  ran?: ReadonlySet<string>;
+}
+
+/**
  * An explicit request for exactly these changes to the approved team: the message asks for them (add, remove, swap), names each member
- * (its id, or its role and how many) and each model it sets, and takes nothing back. `known`: the ids and kinds of the members now on
+ * (its id, or its role and how many) and takes nothing back. A model it does not name is the orchestrator's choice (the allowed list
+ * still holds), except that a member that has run is moved only to a model the message names. A member with no agent on the team
+ * (`context.idle`) is removed on "clean up" alone, with no name: nothing that runs is touched. `known`: the ids and kinds of the members now on
  * the charter. A change a request cannot carry (a new member on a host, anything with the team's approval or outside posting) is not
  * a field of an amendment at all.
  */
-export function explicitAmendment(text: string, changes: readonly Change[], known: ReadonlyMap<string, string | undefined>): Explicit {
-  const asked = userAsked(text, AMEND_VERB);
+export function explicitAmendment(text: string, changes: readonly Change[], known: ReadonlyMap<string, string | undefined>, context: AmendContext = {}): Explicit {
+  const asked = userAsked(text, AMEND_VERB, POLITE_REQUEST);
   if (!asked.ok) return asked;
   if (changes.length === 0 || changes.length > MAX_IMPLIED_CHANGES) return fail(`a request carries 1 to ${MAX_IMPLIED_CHANGES} changes`);
   const lower = text.toLowerCase();
   const adds = new Map<string, number>();
   for (const change of changes) {
+    if (change.op === 'remove' && context.idle?.has(change.id)) {
+      const verb = REMOVE_VERB.exec(text);
+      if (!verb) return fail(`the message does not ask to remove ${change.id}`);
+      if (NEGATION.test(text.slice(Math.max(0, verb.index - 40), verb.index))) return fail(`the message puts a negation before the removal of ${change.id}`);
+      continue;
+    }
     const word = roleWord(change.id);
     const idMentioned = new RegExp(`(?<![\\w-])${change.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').exec(text);
     const kindMentioned = !idMentioned && (wordPattern(word).exec(text) ?? (known.get(change.id) ? wordPattern(known.get(change.id)!).exec(text) : null));
@@ -159,7 +194,8 @@ export function explicitAmendment(text: string, changes: readonly Change[], know
       return fail(`the message does not ask to ${change.op} ${change.id}`);
     }
     for (const model of [change.model].filter(Boolean) as string[]) {
-      const problem = modelNamed(text, model);
+      const strict = change.op !== 'add' && (context.ran === undefined || context.ran.has(change.id));
+      const problem = strict ? modelNamed(text, model) : modelContradicted(text, model);
       if (problem) return fail(`${change.id}: ${problem}`);
     }
   }

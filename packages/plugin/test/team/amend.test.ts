@@ -107,11 +107,32 @@ describe('explicitAmendment', () => {
     expect(ask('Add a communicator to post the PR comment', { op: 'add', id: 'communicator', role: 'Posts', kind: 'communicator' }).ok).toBe(true);
   });
 
+  test('G13: a model the message does not name is the orchestrator\'s choice, a polite request is a request, a clean-up removes only what does not run', () => {
+    const add: Change = { op: 'add', id: 'reviewer-gpt', role: 'r', model: 'openai/gpt-5.6' };
+    expect(ask('Add a reviewer', add).ok).toBe(true);
+    expect(ask('can we add more coders / reviewers to finish merging these?', { op: 'add', id: 'coder-extra', role: 'c' }, { op: 'add', id: 'reviewer-claude-fourth', role: 'r', model: 'anthropic/claude-sonnet-5-5' }, { op: 'add', id: 'reviewer-sol-fourth', role: 'r', model: 'openai/gpt-6.2' }).ok).toBe(true);
+    expect(ask('Could you please add a reviewer?', add).ok).toBe(true);
+    const idle = { idle: new Set(['coder-2']) };
+    const clean = (text: string, ...changes: Change[]) => explicitAmendment(text, changes, known(charter), idle);
+    expect(clean('also cleanup the members which arent running anymore', { op: 'remove', id: 'coder-2' }).ok).toBe(true);
+    expect(clean('also cleanup the members which arent running anymore', { op: 'remove', id: 'reviewer' }).ok).toBe(false);
+    expect(clean('do not clean up anything', { op: 'remove', id: 'coder-2' }).ok).toBe(false);
+    expect(clean('thanks, looks fine', { op: 'remove', id: 'coder-2' }).ok).toBe(false);
+    // a member that has run is moved to another model only when the message names it
+    const swap: Change = { op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' };
+    expect(explicitAmendment('replace the reviewer', [swap], known(charter), { ran: new Set(['reviewer']) }).ok).toBe(false);
+    expect(explicitAmendment('replace the reviewer with gpt 5.6', [swap], known(charter), { ran: new Set(['reviewer']) }).ok).toBe(true);
+  });
+
   test('is not explicit: a question, a negation, a model the message does not name, a member it does not mention, no verb', () => {
     const add: Change = { op: 'add', id: 'reviewer-gpt', role: 'r', model: 'openai/gpt-5.6' };
     expect(ask('Should I add a reviewer on gpt 5.6?', add).ok).toBe(false);
     expect(ask('Do not add a reviewer on gpt 5.6', add).ok).toBe(false);
-    expect(ask('Add a reviewer', add)).toMatchObject({ ok: false, reason: expect.stringContaining('gpt') });
+    expect(ask('Add a reviewer on opus', add)).toMatchObject({ ok: false, reason: expect.stringContaining('opus') });
+    expect(ask('Add a reviewer on gpt 4', add)).toMatchObject({ ok: false, reason: expect.stringContaining('gpt 4') });
+    expect(ask('What if we add a reviewer?', add).ok).toBe(false);
+    expect(ask('Should we add more coders?', add).ok).toBe(false);
+    expect(ask('Can we add a reviewer? And what does it cost?', add).ok).toBe(false);
     expect(ask('Add a reviewer on gpt 5.6', { op: 'add', id: 'communicator', role: 'r' }).ok).toBe(false);
     expect(ask('The reviewer looks fine', { op: 'replace', id: 'reviewer', model: 'claude-opus-5-5' }).ok).toBe(false);
     expect(ask('No, replace reviewer with opus', { op: 'replace', id: 'reviewer', model: 'claude-opus-5-5' }).ok).toBe(false);
@@ -210,6 +231,98 @@ describe('amend_team', () => {
     expect(result.isError).toBeUndefined();
     expect(charter().members.find(m => m.label === 'reviewer')).toMatchObject({ model: 'claude-opus-4-5', provider: 'claude' });
     expect(charter().members.find(m => m.label === 'reviewer')).not.toHaveProperty('agent');
+  });
+
+  describe('G13: a team change the user already asked for needs no second proposal and yes', () => {
+    const OFFER = 'I can add another coder and a fourth pair of reviewers, one Claude and one GPT, to finish merging these. Shall I?';
+    const adds: Change[] = [
+      { op: 'add', id: 'coder-extra', role: 'Merges the open PRs', kind: 'developer' },
+      { op: 'add', id: 'reviewer-claude-fourth', role: 'Reviews', model: 'anthropic/claude-sonnet-5-5' },
+      { op: 'add', id: 'reviewer-sol-fourth', role: 'Reviews', model: 'openrouter/openai/gpt-6.2-sol' },
+    ];
+    const tonight = [
+      ...approved,
+      { type: 'user_message', text: 'can we add more coders / reviewers to finish merging these?', messageId: 'm-2' },
+      { type: 'assistant_message', text: OFFER },
+      { type: 'user_message', text: 'yes add them. Also cleanup the members which arent running anymore', messageId: 'm-3' },
+    ];
+    const allowed = { models: [{ id: 'anthropic/claude-sonnet-5-5' }, { id: 'openrouter/openai/gpt-6.2-sol' }] };
+    const run = async (changes: Change[], conversation: Array<{ type: string; text: string; messageId?: string }>, options: { label?: string } = {}) => {
+      const tool = amendTeamTool(store, { replace: async () => ({ agentId: 'r2', message: 'replaced' }), verify: async () => undefined, impliedApproval: async () => true, allowedModels: () => allowed }, undefined, () => new Date('2026-12-16T10:00:00Z'));
+      const paseo = fakePaseo('srv_1');
+      paseo.addAgent('o1').timeline = conversation;
+      const label = options.label ?? 'orchestrator';
+      return tool.execute({ changes } as never, { agent: hookAgent({ id: label === 'orchestrator' ? 'o1' : 'r1', metadata: { team: { id: 'Big change', label } } }), paseo: paseo.api, signal: new AbortController().signal } as never);
+    };
+
+    test('tonight: "yes add them. Also cleanup the members which arent running anymore" after an offer that named roles, not ids: amend_team succeeds, with the orchestrator\'s names and models', async () => {
+      const result = await run(adds, tonight);
+      expect(result.isError).toBeUndefined();
+      expect(ids(charter())).toEqual(['coder', 'reviewer', 'coder-extra', 'reviewer-claude-fourth', 'reviewer-sol-fourth']);
+      expect(charter().members.find(m => m.label === 'reviewer-sol-fourth')!.model).toBe('openrouter/openai/gpt-6.2-sol');
+      expect(charter().approvedBy).toBe('m-3');
+      expect(result.text).toContain('Launch coder-extra, reviewer-claude-fourth, reviewer-sol-fourth now with launch_member');
+    });
+
+    test('the user\'s own request already says it: "can we add more coders / reviewers?" is enough, no offer and no yes', async () => {
+      const result = await run(adds, [...approved, { type: 'user_message', text: 'can we add more coders / reviewers to finish merging these?', messageId: 'm-2' }]);
+      expect(result.isError).toBeUndefined();
+      expect(charter().changes!.at(-1)).toContain('on the user\'s own request (message m-2)');
+    });
+
+    test('a clean-up alone removes the member that is not running, with no name and no proposal', async () => {
+      const result = await run([{ op: 'remove', id: 'coder' }], [...approved, { type: 'user_message', text: 'please clean up the members that are not running anymore', messageId: 'm-2' }]);
+      expect(result.isError).toBeUndefined();
+      expect(ids(charter())).toEqual(['reviewer']);
+    });
+
+    test('the allowed list still holds: a model that is not on it is refused whatever the user asked', async () => {
+      const result = await run([{ op: 'add', id: 'reviewer-claude-fourth', role: 'Reviews', model: 'openai/gpt-4' }], tonight);
+      expect(result).toMatchObject({ isError: true, text: expect.stringContaining('Not amended') });
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+    });
+
+    test('C3: with no user message that expresses the intent the plugin still refuses', async () => {
+      for (const [say, why] of [
+        ['how are the reviews going?', 'no ask'],
+        ['what if we add more coders?', 'a question'],
+        ['should we add more coders?', 'a question'],
+        ['do not add more coders', 'a no'],
+        ['add a communicator', 'asks for another member'],
+        ['clean up the members that are not running anymore', 'the change adds members'],
+      ] as const) {
+        const result = await run(adds, [...approved, { type: 'user_message', text: say, messageId: 'm-2' }]);
+        expect(result.isError, why).toBe(true);
+        expect(ids(charter()), why).toEqual(['coder', 'reviewer']);
+      }
+    });
+
+    test('C3: an offer of the orchestrator\'s own, with no reply of the user\'s, is refused: it is no yes', async () => {
+      const result = await run(adds, [...approved, { type: 'assistant_message', text: OFFER }]);
+      expect(result).toMatchObject({ isError: true, text: expect.stringContaining('has not been asked yet') });
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+    });
+
+    test('C3: a "yes" to something else, before any offer of members, is refused', async () => {
+      const result = await run(adds, [...approved, { type: 'assistant_message', text: 'The build is green. Shall I merge it?' }, { type: 'user_message', text: 'yes', messageId: 'm-2' }]);
+      expect(result.isError).toBe(true);
+    });
+
+    test('C3: a member cannot amend the team at all', async () => {
+      expect((await run(adds, tonight, { label: 'reviewer' })).isError).toBe(true);
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+    });
+
+    test('a member that has run is not moved to another model on a request that names none', async () => {
+      const result = await run([{ op: 'replace', id: 'reviewer', model: 'openrouter/openai/gpt-6.2-sol' }], [...approved, { type: 'user_message', text: 'can we replace the reviewer?', messageId: 'm-2' }]);
+      expect(result.isError).toBe(true);
+      expect(charter().members.find(m => m.label === 'reviewer')!.model).not.toBe('openrouter/openai/gpt-6.2-sol');
+    });
+
+    test('one message approves once: the same request cannot approve a second change', async () => {
+      expect((await run([adds[0]], tonight)).isError).toBeUndefined();
+      expect((await run([adds[1]], tonight)).isError).toBe(true);
+    });
   });
 
   describe('without the user: only a recovery the plugin verified', () => {
