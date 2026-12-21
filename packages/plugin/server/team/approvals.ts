@@ -15,7 +15,7 @@ import { failed, Identity, orchestratorCaller } from './identity';
 import { applyGrant, serviceName, serviceOf } from './grants';
 import { describeRequest } from './permissions';
 import { allowResponse, applyActionGrant, equivalenceKey, grantableAction } from './actionGrants';
-import { classify, exactServer, mcpIdentity, rulesOf, type PolicyProvider } from './policy';
+import { classifyForMember, exactServer, mcpIdentity, rulesOf, type PolicyProvider } from './policy';
 import { baseProvider } from './providers';
 import { MCP_AUTH_TOOL, PERMISSION_TOOL } from './prompt';
 import type { TeamStore } from './store';
@@ -64,7 +64,7 @@ function serviceAsked(team: Team, pending: PendingRequest): string | undefined {
 function readServiceOf(team: Team, label: string, request: AgentPermissionRequest): { readService: string } | undefined {
   const member = team.members.find(m => m.label === label);
   if (!member) return undefined;
-  const found = classify(request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
+  const found = classifyForMember(request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
   return found.kind === 'external' && found.looksRead && !found.read ? { readService: found.service } : undefined;
 }
 
@@ -72,7 +72,7 @@ function readServiceOf(team: Team, label: string, request: AgentPermissionReques
 function pendingOf(team: Team, agent: Omit<PendingRequest, 'request' | 'readService' | 'key'>, request: AgentPermissionRequest): PendingRequest {
   const read = readServiceOf(team, agent.label, request);
   const member = team.members.find(m => m.label === agent.label);
-  const key = read ? `read:${read.readService}` : member ? equivalenceKey(request, classify(request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter))) : `id:${request.id}`;
+  const key = read ? `read:${read.readService}` : member ? equivalenceKey(request, classifyForMember(request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter))) : `id:${request.id}`;
   return { ...agent, request, ...read, key };
 }
 
@@ -112,7 +112,7 @@ function needsOwnYes(team: Team, pending: PendingRequest): boolean {
   if (serviceAsked(team, pending) !== undefined) return true;
   const member = team.members.find(m => m.label === pending.label);
   if (!member) return true;
-  const found = classify(pending.request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
+  const found = classifyForMember(pending.request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
   return found.kind === 'external' || found.kind === 'gh-write' || found.kind === 'interaction';
 }
 
@@ -123,7 +123,7 @@ const allowOf = (team: Team, p: PendingRequest) => allowResponse(p.request, !nee
 function actionOf(team: Team, p: PendingRequest): AgentPermissionRequest | undefined {
   const member = team.members.find(m => m.label === p.label);
   if (!member || needsOwnYes(team, p)) return undefined;
-  const found = classify(p.request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
+  const found = classifyForMember(p.request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
   return grantableAction(found, p.request) ? p.request : undefined;
 }
 

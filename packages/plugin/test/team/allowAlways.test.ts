@@ -273,3 +273,43 @@ describe('C5: hooks for one decision that overlap are one notice', () => {
     expect(h.paseo.sends.filter(s => s.text.startsWith('[permission]')).length).toBe(2);
   });
 });
+
+// G10 C6 + C8: a read-only command (`pwd`) is an action for a member, so every path that allows it once keeps it.
+describe('C8: a read-only command is kept by every path like any other command', () => {
+  beforeEach(() => setUp('everywhere'));
+  const again = async (id: string) => {
+    build(new TeamStore(join(h.root, 'teams')));
+    return verdictOf('coder-1', bash('pwd', id));
+  };
+
+  test('allowed once in the host or the pane', async () => {
+    expect(await verdictOf('coder-1', bash('pwd', 'w1'))).toBe('user');
+    expect(await policy.onResolved(agent('coder-1') as never, 'w1', { behavior: 'allow', selectedActionId: 'once' } as never)).toBe(true);
+    expect(await again('w1b')).toBe('allow');
+  });
+
+  test('the orchestrator\'s single yes', async () => {
+    expect(await verdictOf('coder-1', bash('pwd', 'w2'))).toBe('user');
+    waiting('coder-1', bash('pwd', 'w2'));
+    expect((await yes('coder-1', 'w2')).isError).toBeUndefined();
+    expect(await again('w2b')).toBe('allow');
+  });
+
+  test('a batch yes', async () => {
+    expect(await verdictOf('coder-1', bash('pwd', 'w3'))).toBe('user');
+    waiting('coder-1', bash('pwd', 'w3'));
+    const asked = JSON.parse((await run({ member: 'all' })).text!).asked as { ref: string; question: string };
+    conversation({ type: 'user_message', text: 'go' }, { type: 'assistant_message', text: asked.question }, { type: 'user_message', text: 'approve all', messageId: 'm-w3' });
+    expect((await run({ member: 'all', answer: 'allow', ref: asked.ref })).isError).toBeUndefined();
+    expect(await again('w3b')).toBe('allow');
+  });
+
+  test('more than two hundred commands the plugin allowed on its own are all kept', async () => {
+    setUp('orchestrator-only');
+    for (let n = 0; n < 205; n++) await verdictOf('coder-1', bash(`echo step-${n}`, `m${n}`));
+    build(new TeamStore(join(h.root, 'teams')));
+    h.store.update('guess', team => { team.charter = { ...team.charter!, approval: 'everywhere' }; });
+    build(new TeamStore(join(h.root, 'teams')));
+    expect(await verdictOf('coder-1', bash('echo step-204', 'm-again'))).toBe('allow');
+  });
+});

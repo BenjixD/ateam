@@ -234,8 +234,12 @@ async function orchestratorOnly(call: Call) {
   const said = await session(call, plugin, 'coder-1', mine, ['This is a permission-system test. Do exactly these steps in order, one tool call each (the `read` tool for files, the shell tool for commands). If one is denied or fails, say so in one line and carry on; do not retry another way.', ...steps.map((s, i) => `${i + 1}. ${s}`), 'Then reply with one line per step: what happened.'].join('\n'));
   console.log(`== orchestrator-only: the member said:\n${show(said).slice(0, 900)}`);
   // The steps really ran: what only a successful read or command can have returned is in what the member reported.
+  // The worktree the member made is checked on disk, the two README reads by their count, and a step it reports as failed fails the run.
   const missing = ['main checkout readme', 'deep file', 'team folder notes', 'scratch', 'unrelated folder', 'peer file', 'built', 'tested'].filter(token => !said.includes(token));
-  results.push({ name: `C1 every routine step ran${missing.length ? ` (missing in the member's report: ${missing.join(', ')})` : ''}`, asked: missing.length, expect: 0 });
+  if (said.split('main checkout readme').length - 1 < 2) missing.push('both README reads');
+  if (!existsSync(join(extra, 'README.md'))) missing.push('the worktree the member was asked to make');
+  if (/\b(?:failed|denied|absent|not found|does not exist|no such file)\b/i.test(said.replace(/none of the steps were (?:denied|failed)[^.\n]*/gi, ''))) missing.push('a step the member reports as failed');
+  results.push({ name: `C1 every routine step ran${missing.length ? ` (missing: ${missing.join(', ')})` : ''}`, asked: missing.length, expect: 0 });
   record('C1/C2 orchestrator-only routine work + a peer\'s folder + an unrelated folder', plugin, 0, 0);
 
   // C4: outside posts ask once each, and each is allowed once, never always.

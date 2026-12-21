@@ -203,6 +203,12 @@ function communicatorPosts(rules: PolicyRules, services: readonly DestinationSer
   return { action: 'user', reason: 'external: auto, but no approved destination covers this tool' };
 }
 
+/** The class a team member's request has for the policy: a read-only command is an action for a member like any other (the safe list is the orchestrator's). */
+export function classifyForMember(request: PolicyRequest, provider: PolicyProvider, rules: Pick<PolicyRules, 'externalTools' | 'externalRead'>): RequestClass {
+  const found = classify(request, provider, rules);
+  return found.kind === 'safe-read' ? { kind: 'action', what: found.what === 'iterm' ? 'mcp' : 'shell' } : found;
+}
+
 /** The table of design 6.3: what happens to one request. */
 export function decide(request: PolicyRequest, who: { provider: PolicyProvider; policyClass: PolicyClass; /** The services the user let this member read (`team_permission`). */ readGrants?: readonly string[] }, rules: PolicyRules): Verdict {
   const found = classify(request, who.provider, rules);

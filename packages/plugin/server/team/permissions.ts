@@ -13,7 +13,7 @@ import { allowResponse, applyActionGrant, equivalenceKey, grantableAction, insid
 import { Identity, type Principal } from './identity';
 import { readTeamMeta, teamMetaValue } from './meta';
 import { applyFolderGrants, folderGrantsOf, grantedDirs, insideGrants, insideOwnRoots, otherTeamRoots, ownedOnly, ownRoots, namedPaths, peerRoots, repoPathsOf, touchesRoots, worktreeHomes, type HomeNames } from './ownPaths';
-import { classify, commandText, decide, rulesOf, type PolicyProvider, type PolicyClass, type Verdict } from './policy';
+import { classifyForMember, commandText, decide, rulesOf, type PolicyProvider, type PolicyClass, type Verdict } from './policy';
 import { MCP_AUTH_TOOL, PERMISSION_TOOL } from './prompt';
 import { baseProvider } from './providers';
 import type { TeamStore } from './store';
@@ -100,9 +100,6 @@ export interface PermissionDeps {
   log?: (message: string) => void;
 }
 
-/** The commands the plugin keeps for one member from its own allows; the user's own grants are never refused. */
-const MAX_AUTO_ACTIONS = 200;
-
 export class PermissionPolicy {
   /** For one decision (a member's reads of a service, or its equivalent requests: C5): the requests it was told for. It is told again when none of them waits any more (answered in Paseo or in the member's pane). Paseo can fire the hook twice for one request. */
   private readonly readAsks = new Map<string, Set<string>>();
@@ -164,7 +161,7 @@ export class PermissionPolicy {
 
   /**
    * An allow the plugin gave on its own (orchestrator-only, an approve-all team) is kept for the member like the user's (C6): the folder it let the member reach, the
-   * command it let it run. What is already kept, a post, and a request that names nothing are left out; a member keeps at most MAX_AUTO_ACTIONS commands this way.
+   * command it let it run. What is already kept, a post, and a request that names nothing are left out.
    */
   private keepAuto(team: Team, member: { label: string; agentId: string }, request: AgentPermissionRequest, verdict: Verdict, folder: boolean): void {
     if (!persistsAllow(verdict.class)) return;
@@ -172,7 +169,7 @@ export class PermissionPolicy {
     const action = grantableAction(verdict.class, request) ? request : undefined;
     if (!dirs && !action) return;
     if (dirs && insideGrants(request, folderGrantsOf(team, member.label))) return;
-    if (action && (insideActionGrants(team, member.label, request) || (team.actionGrants ?? []).filter(g => g.label === member.label && g.anchor?.startsWith('allowed by the plugin')).length >= MAX_AUTO_ACTIONS)) return;
+    if (action && (insideActionGrants(team, member.label, request))) return;
     try {
       this.deps.store.update(team.id, current => {
         if (dirs && !insideGrants(request, folderGrantsOf(current, member.label))) applyFolderGrants(current, member, dirs, 'allowed by the plugin for the orchestrator');
@@ -198,7 +195,7 @@ export class PermissionPolicy {
     const team = this.deps.store.get(asked.teamId);
     const member = team?.members.find(m => m.label === label && m.agentId === agent.id);
     if (!team || !member) return false;
-    const found = classify(request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
+    const found = classifyForMember(request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
     if (!persistsAllow(found)) return false;
     const dirs = request.name === 'external_directory' ? grantedDirs(request) : undefined;
     const service = found.kind === 'external' && found.looksRead && !found.read ? found.service : undefined;
