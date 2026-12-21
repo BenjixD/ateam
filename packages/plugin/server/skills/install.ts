@@ -43,6 +43,7 @@ export interface SkillResult {
 interface InstallOptions {
   source: string;
   dirs: string[];
+  /** `link` (default) or `copy`. */
   mode?: 'link' | 'copy';
   /** Replace a skill folder or link that is already there and is not ours. */
   force?: boolean;

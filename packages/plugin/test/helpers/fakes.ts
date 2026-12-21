@@ -12,6 +12,7 @@ interface FakeAgent {
   refreshes: number;
   metadata: Record<string, JsonValue>;
   setMetadataCalls: Array<Record<string, JsonValue>>;
+  /** What `timeline.refetch` returns, oldest first. */
   timeline: Array<{ type: string; text?: string; messageId?: string }>;
   archivedAt: string | null;
   provider: string;
@@ -41,6 +42,7 @@ export interface FakePaseo {
   peers: Map<string, { label: string | null; status: string; fake: FakePaseo }>;
   /** Every `agents.create(...)` (an agent made without a workspace handle: what a launch on another host does). */
   created: Array<Record<string, any>>;
+  /** Makes `timeline.subscribe(...).ready` reject with this error. */
   subscribeError?: Error;
   createError?: Error;
   subscriptions: Map<string, number>;

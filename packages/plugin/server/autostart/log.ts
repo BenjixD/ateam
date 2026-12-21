@@ -29,6 +29,7 @@ export function fileLogger(file: string, now: () => Date = () => new Date()): (l
 
 export interface LastRun {
   at: string;
+  /** `ok` or `failed`, from the job's last "done" line. */
   result: 'ok' | 'failed' | 'unfinished';
   summary: string;
 }

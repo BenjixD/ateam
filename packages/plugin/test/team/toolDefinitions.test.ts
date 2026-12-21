@@ -61,7 +61,7 @@ describe('member tool definitions', () => {
     });
   });
 
-  // Its description was once reworded after the running server had bound it: the old text is frozen here and the
+  // Its description was reworded while the running server had not bound it: the old text is frozen here and the
   // guidance for read grants stays in the tool result and the prompt, so changing that guidance needs no opencode restart.
   test('team_permission stays what a running opencode server has bound', () => {
     expect(fingerprint(permissionTool({} as never, {} as never, {} as never))).toBe('316da04662a1c2c0');

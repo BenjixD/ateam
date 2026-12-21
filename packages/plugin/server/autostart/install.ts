@@ -8,6 +8,7 @@ import { buildPlist, jobPath, LABEL, launchAgentsDir, plistPath } from './plist'
 
 export interface InstallEnv {
   exec: Exec;
+  /** `launchctl`'s `gui/<uid>` domain target. */
   domain: string;
   /** The folder the plist goes in (default ~/Library/LaunchAgents). */
   dir?: string;

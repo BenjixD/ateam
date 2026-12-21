@@ -1,3 +1,4 @@
+// Reading files that tool arguments name.
 import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expandHome } from './paths';
