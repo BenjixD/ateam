@@ -294,6 +294,34 @@ describe('when it does not', () => {
     expect(logs.join('\n')).toContain('was taken back (other is in a turn)');
   });
 
+  test('the turn start the compaction itself makes on the session (the daemon reports it as a turn of the member) is not work: the compaction is not taken back', async () => {
+    alwaysOn();
+    build({ finishes: false });
+    afterRequest = () => compactor.turnBegan(agent());
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    expect(aborts).toEqual([]);
+    expect(logs.join('\n')).toContain('did not finish in time');
+    expect(logs.join('\n')).not.toContain('was taken back');
+  });
+
+  test('a second turn start of the member while its compaction runs is work: the compaction is taken back', async () => {
+    alwaysOn();
+    build({ finishes: false });
+    afterRequest = () => { compactor.turnBegan(agent()); compactor.turnBegan(agent()); };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    expect(aborts).toEqual([['ses_a', 'msg_c1']]);
+    expect(logs.join('\n')).toContain('was taken back (a turn began on the team)');
+  });
+
+  test('a compaction that did not go out leaves no mark: the next turn start of the member is counted', async () => {
+    alwaysOn();
+    beforeRequest = () => { h.service.store.create('guess', { from: 'orchestrator', to: 'other', message: 'new work' }); };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    expect(compactor['own'].size).toBe(0);
+    compactor.turnBegan(agent());
+    expect([...compactor['began'].values()]).toEqual([1]);
+  });
+
   test('a compaction that runs long on a team that stays idle is waited for, not taken back', async () => {
     alwaysOn();
     build({ finishes: false });
