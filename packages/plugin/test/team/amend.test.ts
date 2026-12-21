@@ -530,11 +530,16 @@ describe('amend_team', () => {
       expect((await call(remove, reply('F560 is done'), { followUps: [mention] })).isError).toBeUndefined();
     });
 
-    test.each(['Remove retired old-compact with help from coder', 'Remove retired old-compact, coder reviewed it', 'Coder reviewed it; remove old-compact', 'Once coder merges, remove old-compact', 'When coder is done remove old-compact'])('"%s" removes old-compact and not coder', async text => {
+    test.each(['Remove retired old-compact with help from coder', 'Remove retired old-compact, coder reviewed it', 'Coder reviewed it; remove old-compact', 'Once coder merges, remove old-compact', 'coder is idle, remove old-compact', 'Remove old-compact and coder is idle', 'Remove old-compact (coder)', 'When coder is done remove old-compact'])('"%s" removes old-compact and not coder', async text => {
       retire();
       const record = { id: 'F560', text };
       expect((await call([{ op: 'remove', id: 'coder' }], reply('F560 is done'), { followUps: [record] })).isError).toBe(true);
       expect(ids(charter())).toContain('coder');
+    });
+
+    test.each(['Remove the idle old-compact.', 'old-compact must retire', 'Remove retired old-compact once its PR merged'])('"%s" still removes old-compact', async text => {
+      retire();
+      expect((await call(remove, reply('F560 is done'), { followUps: [{ id: 'F560', text }] })).isError).toBeUndefined();
     });
 
     test('a follow-up that lists members after its verb removes each of them', async () => {

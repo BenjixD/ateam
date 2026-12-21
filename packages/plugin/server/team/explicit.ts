@@ -339,26 +339,30 @@ function offersObject(sentence: string, name: string): boolean {
  * so, or by the user's own words in `reply` (`explicitAmendment`: named, or a class such as "the members which aren't running"). A yes to
  * an offer to add members therefore never covers removing or replacing one.
  */
-const TARGET_FILLER = new Set(['the', 'a', 'an', 'retired', 'old', 'dead', 'idle', 'stale', 'unused', 'stuck', 'member', 'members', 'agent', 'agents', 'worker', 'workers', 'and', 'also', 'both', 'to', 'be', 'is', 'are', 'should', 'must', 'can', 'will', 'needs', 'need']);
+const TARGET_FILLER = new Set(['the', 'a', 'an', 'member', 'members', 'agent', 'agents', 'worker', 'workers', 'and', 'also', 'both', 'to', 'be', 'should', 'must', 'can', 'will', 'needs', 'need']);
+const TARGET_STATE = new Set(['retired', 'old', 'dead', 'idle', 'stale', 'unused', 'stuck']);
 const TARGET_END = new Set(['from', 'after', 'once', 'when', 'if', 'while', 'until', 'before', 'unless', 'because', 'since', 'as', 'with', 'in', 'on', 'for', 'by', 'then', 'now', 'today']);
-/** The members a recorded follow-up acts on: the ones listed right after its verb (or right before it, "old-compact should be removed"), and none that only appear later ("with help from coder", "after coder finishes"). */
+/** The members a recorded follow-up acts on: the ones listed right after its verb (or right before it, "old-compact must retire"), and none that only appear later ("with help from coder", "after coder finishes"). */
 function recordedTargets(sentence: string, verb: RegExp, known: ReadonlyMap<string, string | undefined>): Set<string> {
   const match = new RegExp(verb.source, verb.flags.replace('g', '')).exec(sentence);
   const targets = new Set<string>();
   if (!match || NEGATION.test(sentence.slice(Math.max(0, match.index - 40), match.index))) return targets;
-  const words = (text: string) => text.toLowerCase().split(/[\s,;:()"“”]+/).map(word => word.replace(/^[.'‘’]+|[.'‘’]+$/g, '')).filter(Boolean);
   const ids = new Set([...known.keys()].map(label => label.toLowerCase()));
+  const words = (text: string) => text.toLowerCase().split(/[\s,;:]+/).map(word => word.replace(/^[.'‘’"“”]+|[.'‘’"“”]+$/g, '')).filter(Boolean);
+  // A state word ("retired", "idle") describes the member that follows it; after the last member it is a statement of its own ("coder-2 is idle").
+  const plain = (list: string[]) => list.every((word, index) => ids.has(word) || TARGET_FILLER.has(word) || (TARGET_STATE.has(word) && index < list.length - 1 && (ids.has(list[index + 1]) || TARGET_FILLER.has(list[index + 1]) || TARGET_STATE.has(list[index + 1]))));
   const after = words(sentence.slice(match.index + match[0].length));
   const object: string[] = [];
   let ended = after.length === 0;
   for (const [index, word] of after.entries()) {
-    if (ids.has(word) || TARGET_FILLER.has(word)) { object.push(word); ended = index === after.length - 1; } else { ended = TARGET_END.has(word); break; }
+    if (ids.has(word) || TARGET_FILLER.has(word) || TARGET_STATE.has(word)) { object.push(word); ended = index === after.length - 1; } else { ended = TARGET_END.has(word); break; }
   }
+  if (!plain(object)) return targets;
   // Where the list stops must be plain ("... from the charter"): anything else (", coder reviewed it") leaves it unclear who is meant.
   if (!ended) return targets;
   for (const word of object) if (ids.has(word)) targets.add([...known.keys()].find(label => label.toLowerCase() === word)!);
   const before = words(sentence.slice(0, match.index));
-  if (before.length && before.every(word => ids.has(word) || TARGET_FILLER.has(word))) for (const word of before) if (ids.has(word)) targets.add([...known.keys()].find(label => label.toLowerCase() === word)!);
+  if (before.length && plain(before)) for (const word of before) if (ids.has(word)) targets.add([...known.keys()].find(label => label.toLowerCase() === word)!);
   return targets;
 }
 
