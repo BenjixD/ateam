@@ -118,7 +118,11 @@ export class PermissionPolicy {
   /** The user answered what `label` waited on (or it was answered elsewhere): its next read of a service, or request, is asked again, and told again. */
   release(teamId: string, label: string, requestIds?: string[]): void {
     this.forget(teamId, label, requestIds, true);
-    for (const key of [...this.readAsks.keys()]) if (key.startsWith(`${teamId}:${label}:`)) { this.readAsks.delete(key); this.resolvedIn.delete(key); }
+    for (const [key, ids] of [...this.readAsks]) {
+      if (!key.startsWith(`${teamId}:${label}:`) || (requestIds && !requestIds.some(id => ids.has(id)))) continue;
+      this.readAsks.delete(key);
+      this.resolvedIn.delete(key);
+    }
   }
 
   /**

@@ -156,6 +156,19 @@ describe('T-954 (review): two recorded questions, a no that is repeated, a group
     expect(held()).toBe(0);
   });
 
+  test('a post answered by team_permission leaves the notice of a read of the same member; a later host answer to the read removes it', async () => {
+    const read = { id: 'r1', provider: 'opencode', name: 'slack_slack_read_channel', kind: 'tool', mcp: { server: 'slack', tool: 'slack_read_channel' }, title: 'Read #eng' } as never;
+    const coder = hookAgent({ id: 'a-comm', provider: 'opencode-team', metadata: { team: { id: 'Guess', label: 'comm' } } });
+    await policy.onPermission(h.paseo.api, coder, { id: 'req_1', provider: 'opencode', name: 'slack_slack_post_message', kind: 'tool', mcp: { server: 'slack', tool: 'slack_post_message' }, title: 'Post to #eng' } as never);
+    await policy.onPermission(h.paseo.api, coder, read);
+    const held = () => notices.pending('guess').filter(n => n.startsWith('[permission]')).length;
+    expect(held()).toBe(2);
+    policy.release('guess', 'comm', ['req_1']);
+    expect(held()).toBe(1);
+    await policy.onResolved(coder as never, 'r1', { behavior: 'deny', message: 'no' } as never);
+    expect(held()).toBe(0);
+  });
+
   test('a group of reads: the notice, which names no request id, is gone once the host or the user answered', async () => {
     const read = (id: string) => ({ id, provider: 'opencode', name: 'slack_slack_read_channel', kind: 'tool', mcp: { server: 'slack', tool: 'slack_read_channel' }, title: 'Read #eng' }) as never;
     const comm = hookAgent({ id: 'a-comm', provider: 'opencode-team', metadata: { team: { id: 'Guess', label: 'comm' } } });
