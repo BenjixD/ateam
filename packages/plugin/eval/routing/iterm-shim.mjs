@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A stand-in for iterm-mcp 2.0 in the routing eval: iterm-mcp v1.2.6's server in dry-run mode, listing only the tools design 4 keeps
+// A stand-in for iterm-mcp 2.0 in the routing eval: iterm-mcp v1.2.6's server in dry-run mode, listing only the tools it keeps
 // (no launch_agents, no project or task tools), so the orchestrator sees the pane tools it will have after the split.
 // Usage: node iterm-shim.mjs <path to iterm-mcp's build/index.js>
 import { spawn } from 'node:child_process';

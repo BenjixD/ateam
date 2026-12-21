@@ -44,7 +44,7 @@ export const textOf = (item: TimelineItem): string => JSON.stringify(item);
 export const failed = (item: TimelineItem): boolean =>
   isToolCall(item) && (item.status === 'failed' || item.status === 'error' || (item.error !== null && item.error !== undefined && item.error !== false));
 
-/** Paseo's own orchestration tools: members must not have them (spike S3, design 3). */
+/** Paseo's own orchestration tools: members must not have them. */
 export const isPaseoOrchestrationTool = (name: string): boolean => ORCHESTRATION_TOOLS.includes(toolBase(name));
 
 /** Shell, file-reading and search tools, in every provider's name for them. */

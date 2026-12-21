@@ -29,7 +29,7 @@ const MESSAGE_STATES: readonly TaskStateName[] = ['input-required', 'auth-requir
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
 
-/** Queues `text` as a prompt for `target`, as coming from `source` (never interrupting its running turn: design 6.2). */
+/** Queues `text` as a prompt for `target`, as coming from `source` (never interrupting its running turn). */
 export type Deliver = (paseo: PaseoApi, target: RosterMember, text: string, source?: MemberRef) => Promise<void>;
 
 export const queueDelivery: Deliver = async (paseo, target, text, source) => {
@@ -84,7 +84,7 @@ export interface TaskServiceDeps {
   wakeState?: WakeState;
   /** Where each member's task_wait ended, so a wait without a cursor resumes there (default: in memory only). */
   cursors?: CursorStore;
-  /** A member's task became completed (`message` is its result): the retire policy listens (design 6.4). */
+  /** A member's task became completed (`message` is its result): the retire policy listens. */
   onCompleted?: (event: { team: Team; label: string; taskId: string; message: string }) => void;
   /** A task was created: the names listen (what the assignee is doing now, and what the sender is). `text` is the brief. */
   /** Who the turn the agent is in now is for (see `TaskOrigin`): a task it sends inherits it. Absent: tasks have no origin. */

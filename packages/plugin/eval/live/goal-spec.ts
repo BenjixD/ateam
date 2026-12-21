@@ -1,4 +1,4 @@
-// Live goal-spec eval (goals-engineering design 10.4, docs/evals.md "Goal-spec eval"): a spawned, unattended orchestrator gets a
+// Live goal-spec eval (docs/evals.md "Goal-spec eval"): a spawned, unattended orchestrator gets a
 // directive with a hidden non-functional expectation (the queue consumer must cope with duplicate delivery and failure), one coder
 // and two reviewers. It checks, from the project context, the tasks, the reports and the timeline (never the orchestrator's own
 // word): a spec with a signal, at most 3 questions, no blocked user turn, criteria with `by` in the reviewer tasks, quotes verbatim,

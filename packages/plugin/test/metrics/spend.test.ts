@@ -1,4 +1,4 @@
-// G7 C4: what the turns cost split by what started them, priced from tokens for a provider that reports none, and a provider limit.
+// What the turns cost split by what started them, priced from tokens for a provider that reports none, and a provider limit.
 import { describe, expect, test } from 'vitest';
 import { countedUsd, describeCompactions, describeSpend, spendOf } from '../../server/metrics/spend';
 import { classifyTurn } from '../../server/metrics/trigger';

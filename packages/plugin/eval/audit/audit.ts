@@ -193,7 +193,7 @@ interface Streak {
 const countsTowardCap = (row: Pick<CriteriaRow, 'by' | 'check'>) => blocksAt(row.by, row.check);
 
 /**
- * The cap streak per (goal, criterion, artifact), design 4.5: it grows on `unmet` (or `unknown`, a disagreement) of a criterion that
+ * The cap streak per (goal, criterion, artifact): it grows on `unmet` (or `unknown`, a disagreement) of a criterion that
  * can block (user, or approved signal), resets on `met`, and `not checkable` and `n/a` neither grow nor reset it. Round k is each reviewer's k-th review of the
  * artifact; when the reviewers differ, a criterion that can block takes the worse verdict, any other is neutral.
  */

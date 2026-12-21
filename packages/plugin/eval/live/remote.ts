@@ -1,4 +1,4 @@
-// Phase 6 live check: members on a connected Paseo host (design 6.5). A team on daemon A has one local opencode member and members
+// Live check: members on a connected Paseo host. A team on daemon A has one local opencode member and members
 // on a second daemon B (opencode, Claude, Codex): each gets a task and completes it, one retires and resumes, the team ends.
 //   npm run build && npm run live:remote [-- --keep]
 // Needs a second daemon linked to the first (docs/spikes.md, "A second daemon"): LIVE_HOST names the host (default remote-b). Run it

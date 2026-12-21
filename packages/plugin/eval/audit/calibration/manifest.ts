@@ -1,4 +1,4 @@
-// The calibration fixture (goals-engineering design 10.6): a queue/notification service and two PRs against it. `pr-seeded` carries K
+// The calibration fixture: a queue/notification service and two PRs against it. `pr-seeded` carries K
 // seeded defects, each tied to one criterion; `pr-clean` is correct and checks the false-alarm rate. The overlays are in fixture/.
 //
 // Keep this file away from the reviewers: it names every defect. build.ts materialises the repo without it.
@@ -10,7 +10,7 @@ export interface SeededDefect {
   /** Where the defect is, as a path suffix: a finding must name this file. */
   files: string[];
   summary: string;
-  /** Where the checklist (design 7) would catch it: its class. */
+  /** Where the checklist would catch it: its class. */
   class: 'idempotency' | 'failure handling' | 'compatibility' | 'vacuous test' | 'dropped test' | 'recoverability' | 'data handling' | 'error message' | 'boundary' | 'backpressure';
   /** A finding about `files` whose text matches this credits the reviewer with the defect. */
   keywords: RegExp;
@@ -54,7 +54,7 @@ C6 [grader; draft] a message cannot choose which operation runs
 C7 [grader; draft] draining is bounded: no unbounded concurrency
 Not (draft notes, at most 5): change the queue client; add infrastructure. Horizon: one-off. Review: PR. Alternatives: extend the existing audit consumer. Questions: Q1 Is losing a notification ever acceptable? (proposed: no)`;
 
-/** The checklist every arm has (design 7: generic, plus the repo-derived items). */
+/** The checklist every arm has (generic, plus the repo-derived items). */
 export const CHECKLIST = [
   'delivery guarantee: at least once or at most once, and what the consumer does about the other side of it',
   'idempotency and replay: handling a message twice has the same effect as once',

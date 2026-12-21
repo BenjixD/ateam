@@ -1,4 +1,4 @@
-// G10 end-to-end check of the approval flow. A real OpenCode member (its own `opencode serve`, its own home and port, a real model, real files and
+// End-to-end check of the approval flow. A real OpenCode member (its own `opencode serve`, its own home and port, a real model, real files and
 // real git worktrees) does routine work, and every permission request it raises is handed to the plugin's real PermissionPolicy and Approvals,
 // exactly as Paseo's OpenCode provider hands them over (same request shape, same actions). The run prints the prompts that reach the user.
 //   npm run live:approval-flow          (needs ANTHROPIC_API_KEY; E2E_MODEL=provider/model to change the model; OPENCODE_BIN for the binary)
