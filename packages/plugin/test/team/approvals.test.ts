@@ -29,7 +29,7 @@ const jiraRead = (id = 'req_j') => ({ id, provider: 'opencode', name: 'atlassian
 
 beforeEach(() => {
   h = harness(['comm', 'coder'], [member('comm', comm), member('coder')]);
-  h.store.update('guess', team => { team.charter = { ...charter([member('comm', comm), member('coder')]), approval: 'orchestrator-only', externalTools: ['slack', 'atlassian'], externalRead: [] }; });
+  h.store.update('guess', team => { team.charter = { ...charter([member('comm', comm), member('coder')]), approval: 'ask-outside', externalTools: ['slack', 'atlassian'], externalRead: [] }; });
   hostTakes = true;
   releases = [];
   // The host as Paseo has it: a response it received takes the request off the list it shows. (`hostTakes = false`: the call returns and the response is lost on the way, as when the transport drops after the client wrote it.)

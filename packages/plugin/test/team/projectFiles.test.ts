@@ -72,8 +72,8 @@ describe('a project that never used specs, questions or memory', () => {
 });
 
 describe('a goal with an ascertained directive', () => {
-  // On approve-all a revision applies at once; on any other mode it waits for the user (projectTool.test.ts, G12 C7).
-  const approveAll = () => { const made = harness(['p1'], [member('p1')]); made.store.update('guess', t => { t.charter!.approval = 'approve-all'; }); return made; };
+  // On never-ask a revision applies at once; on any other mode it waits for the user (projectTool.test.ts, G12 C7).
+  const approveAll = () => { const made = harness(['p1'], [member('p1')]); made.store.update('guess', t => { t.charter!.approval = 'never-ask'; }); return made; };
   test('goals/G<n>.md shows the verbatim directive beside the ascertained one, then each version with its source; the sidebar snapshot is fed by the same record', async () => {
     h = approveAll();
     await first();

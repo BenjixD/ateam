@@ -178,7 +178,7 @@ const itermServer = (options: Options) => ({
 });
 
 const LIVE_TEMPLATE = (members: string[]) => [
-  '---', 'format: 1', 'name: live-eval', 'description: A team already running when the scenario starts', 'approval: approve-all', '---',
+  '---', 'format: 1', 'name: live-eval', 'description: A team already running when the scenario starts', 'approval: never-ask', '---',
   'Two members are working on the project.', '',
   ...members.flatMap(m => [`## ${m}`, `role: ${m === 'api' ? 'Adds retries to the launcher' : 'Does dark mode'}`, 'agent: opencode', '']),
 ].join('\n');

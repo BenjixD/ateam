@@ -16,7 +16,7 @@ const pinnedFull = () => shipped('full-team')
 describe('buildCharter', () => {
   test('copies the settings and members of a template, all planned', () => {
     const charter = buildCharter(template('full-team'), undefined, '2026-12-11T14:02:00.000Z');
-    expect(charter).toMatchObject({ template: 'full-team', approval: 'orchestrator-only', retire: 'auto', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [], approvedAt: '2026-12-11T14:02:00.000Z' });
+    expect(charter).toMatchObject({ template: 'full-team', approval: 'ask-outside', retire: 'auto', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [], approvedAt: '2026-12-11T14:02:00.000Z' });
     expect(charter.rules).toContain('Nothing merges');
     expect(charter.changes).toBeUndefined();
     expect(charter.members).toHaveLength(9);
@@ -25,7 +25,7 @@ describe('buildCharter', () => {
   });
 
   test('a member keeps its explicit retire and has none otherwise', () => {
-    const t = parseTemplate('---\nformat: 1\nname: t\napproval: everywhere\n---\n## coder\nrole: Codes\nretire: keep\n\n## reviewer\nrole: Reviews\n').template!;
+    const t = parseTemplate('---\nformat: 1\nname: t\napproval: ask-always\n---\n## coder\nrole: Codes\nretire: keep\n\n## reviewer\nrole: Reviews\n').template!;
     const [coder, reviewer] = buildCharter(t).members;
     expect(coder.retire).toBe('keep');
     expect('retire' in reviewer).toBe(false);
@@ -41,8 +41,8 @@ describe('buildCharter', () => {
     const base = parseTemplate(pinnedFull()).template!;
     const draft = parseTemplate(pinnedFull()
       .replace(/\n## reviewer x2[\s\S]*?(?=\n## watcher)/, '\n## reviewer\nrole: Reviews coders\' PRs\nmodel: openai/gpt-5.6-sol\nprovider: opencode\nchecks: coder-1, coder-2, coder-3\n')
-      .replace('approval: orchestrator-only', 'approval: everywhere')).template!;
-    expect(buildCharter(draft, base).changes).toEqual(['1 reviewer removed', 'approval: orchestrator-only → everywhere']);
+      .replace('approval: ask-outside', 'approval: ask-always')).template!;
+    expect(buildCharter(draft, base).changes).toEqual(['1 reviewer removed', 'approval: ask-outside → ask-always']);
   });
 
   test('a fallback to Claude shows as a change', () => {

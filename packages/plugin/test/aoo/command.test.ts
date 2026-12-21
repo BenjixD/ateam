@@ -24,7 +24,7 @@ const team = (id: string, name: string, extra: Partial<Team> = {}): Team => ({
   id, name, directory: `/tmp/${id}`, workspaceId: 'w', serverId: 's', createdAt: '2026-12-01T00:00:00.000Z', members: [],
   orchestrator: { sessionId: `ses_${id}`, agentId: `agent-${id}`, serverId: 's', adoptedAt: '2026-12-01T00:00:00.000Z' }, ...extra,
 });
-const charter = (): NonNullable<Team['charter']> => ({ template: 'full-team', approval: 'orchestrator-only', retire: 'auto', external: 'auto', externalTools: [], externalRead: [], members: [] });
+const charter = (): NonNullable<Team['charter']> => ({ template: 'full-team', approval: 'ask-outside', retire: 'auto', external: 'auto', externalTools: [], externalRead: [], members: [] });
 const exec = (agents: object[]): Exec => async () => ({ code: 0, stdout: JSON.stringify(agents), stderr: '', timedOut: false });
 const ctx = (extra: Partial<AooContext> = {}): AooContext => ({
   env, store, now: () => NOW, exec: exec([{ id: 'agent-pr', status: 'running' }, { id: 'agent-slack', status: 'closed' }]),

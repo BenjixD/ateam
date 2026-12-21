@@ -215,8 +215,8 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain('a criterion (kind criterion, ref its id)');
     expect(GOAL_RULES).toContain('their own words (kind user, with their quote; this is also how they undo a revision)');
     expect(GOAL_RULES).toContain('Who answers a revision follows the team\'s approval mode');
-    expect(GOAL_RULES).toContain('under approve-all it applies at once');
-    expect(GOAL_RULES).toContain('under any other mode (orchestrator-only is the default) `project_update` keeps it as a proposal that is not in force');
+    expect(GOAL_RULES).toContain('under never-ask it applies at once');
+    expect(GOAL_RULES).toContain('under any other mode (ask-outside is the default) `project_update` keeps it as a proposal that is not in force');
     expect(GOAL_RULES).toContain('`ascertainPending` {goal, decision: confirm}');
     expect(GOAL_RULES).toContain('the result gives you its question: put it to the user word for word as a message of its own (one per goal)');
     expect(GOAL_RULES).toContain('never stands in for the directive');
@@ -235,8 +235,8 @@ describe('goals engineering (phase 1a, prompt only)', () => {
   });
 
   test.each([
-    ['approve-all', 'under approve-all it blocks once written'],
-    ['orchestrator-only (any other mode)', 'under any other mode (orchestrator-only is the default) it is a note until the user has confirmed that ascertained version'],
+    ['never-ask', 'under never-ask it blocks once written'],
+    ['ask-outside (any other mode)', 'under any other mode (ask-outside is the default) it is a note until the user has confirmed that ascertained version'],
   ])('G12 C6, %s: the rule for an ascertained point that can block is in the goal rules, the orchestrator prompt and the team-status skill', (_mode, sentence) => {
     for (const text of [GOAL_RULES, read('agents/orchestrator.md'), read('skills/team-status/SKILL.md')]) {
       expect(text).toContain('An ascertained point can block under the same approval mode as a revision of it');

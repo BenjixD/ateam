@@ -20,7 +20,7 @@ let repo: string;
 let home: string;
 let other: string;
 
-const setUp = (rules: string, approval: 'everywhere' | 'orchestrator-only' = 'everywhere') => {
+const setUp = (rules: string, approval: 'ask-always' | 'ask-outside' = 'ask-always') => {
   base = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-flow-')));
   repo = join(base, 'projects', 'agent-teams');
   home = `${repo}-wt`;

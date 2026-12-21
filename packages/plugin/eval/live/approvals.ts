@@ -1,7 +1,7 @@
 // Phase 4 live check: runs the providers as members of a team in one approval mode, with a worker and a communicator each,
 // and prints what the user would see (the requests left to them) and the plugin's verdicts. It makes no post anywhere:
 // the external server is a fake MCP server (fake-mcp.mjs, named atlassian) whose tools do nothing.
-//   npm run live:approvals -- <approve-all|orchestrator-only|everywhere> [opencode,claude,codex] [--keep]
+//   npm run live:approvals -- <never-ask|ask-outside|ask-always> [opencode,claude,codex] [--keep]
 // Run it from a terminal on your Mac after `paseo plugin install "$PWD"`. The "user" in it allows what is left to them.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, existsSync } from 'node:fs';

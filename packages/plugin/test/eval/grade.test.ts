@@ -58,7 +58,7 @@ function makeRun(options: Options = {}): string {
 
   const team: Team = {
     id: 'guess', name: 'guess', workspaceId: 'w', directory: dir, serverId: 's', createdAt: '',
-    charter: { template: 'guess-game', approval: 'approve-all', retire: 'never' as never, external: 'ask', externalTools: [], externalRead: [], approvedAt: '2026-12-14T10:00:00.000Z', members: [] },
+    charter: { template: 'guess-game', approval: 'never-ask', retire: 'never' as never, external: 'ask', externalTools: [], externalRead: [], approvedAt: '2026-12-14T10:00:00.000Z', members: [] },
     members: [
       { label: 'orchestrator', serverId: 's', agentId: 'a-o', provider: 'opencode-team/x', paneSessionId: 'pane-o', addedAt: '' },
       ...labels.filter(label => options.notEnded || options.stayed?.includes(label)).map(label =>

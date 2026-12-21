@@ -57,7 +57,7 @@ git(repo, 'remote', 'set-head', 'origin', 'main');
 const MEMBERS = ['g-opencode', 'g-claude', 'g-codex', 'd-opencode', 'h-claude'];
 const providerOf = (label: string) => label.split('-')[1];
 const template = [
-  '---', 'format: 1', `name: live5`, 'description: phase 5 live check', 'approval: approve-all', 'retire: close', '---', 'Live check of worktrees, retire, resume and team end.',
+  '---', 'format: 1', `name: live5`, 'description: phase 5 live check', 'approval: never-ask', 'retire: close', '---', 'Live check of worktrees, retire, resume and team end.',
   ...MEMBERS.flatMap(label => [`## ${label}`, 'role: developer in the live check', 'kind: developer', `agent: ${providerOf(label)}`, 'worktree: yes', 'start: on-demand']),
 ].join('\n');
 const parsed = parseTemplate(template);

@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { BUILTIN_TEMPLATES } from '../../server/teams/builtin';
 import { copyTemplate, findTemplate, listTemplates, loadTemplate, setUpTemplates, templateNames, templatesDir, writeIndex } from '../../server/teams/templates';
 
-const sample = (name: string, extra = '') => `---\nformat: 1\nname: ${name}\ndescription: the ${name} team\napproval: approve-all\n---\n## a\nrole: does a${extra}\n`;
+const sample = (name: string, extra = '') => `---\nformat: 1\nname: ${name}\ndescription: the ${name} team\napproval: never-ask\n---\n## a\nrole: does a${extra}\n`;
 
 let root: string;
 let dir: string;
@@ -68,7 +68,7 @@ describe('an invalid user template with a built-in name', () => {
   const builtin = { 'one.md': sample('one') };
   beforeEach(() => {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'one.md'), `---\nformat: 1\nname: one\napproval: approve-all\n---\n## a\n`);
+    writeFileSync(join(dir, 'one.md'), `---\nformat: 1\nname: one\napproval: never-ask\n---\n## a\n`);
   });
 
   test('shadows the built-in: it is not found, and asking for it reports the error', () => {
@@ -92,7 +92,7 @@ describe('an invalid user template with a built-in name', () => {
 describe('an invalid user template with CRLF line endings', () => {
   test('still shadows the built-in: the name is read without the carriage return', () => {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'one.md'), `---\nformat: 1\nname: one\napproval: approve-all\n---\n## a\n`.replace(/\n/g, '\r\n'));
+    writeFileSync(join(dir, 'one.md'), `---\nformat: 1\nname: one\napproval: never-ask\n---\n## a\n`.replace(/\n/g, '\r\n'));
     const builtin = { 'one.md': sample('one') };
     expect(templateNames(dir, builtin)).toEqual([]);
     expect(listTemplates(dir, builtin).shadowing.map(s => s.name)).toEqual(['one']);
@@ -134,7 +134,7 @@ describe('INDEX.md', () => {
   test('lists valid templates by name and flags the broken ones; ignores files without a name', () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'good.md'), sample('good'));
-    writeFileSync(join(dir, 'broken.md'), `---\nformat: 1\nname: broken\napproval: approve-all\n---\n## a\n`);
+    writeFileSync(join(dir, 'broken.md'), `---\nformat: 1\nname: broken\napproval: never-ask\n---\n## a\n`);
     writeFileSync(join(dir, 'notes.md'), '# my notes\n');
     writeIndex(dir, {});
     const index = readFileSync(join(dir, 'INDEX.md'), 'utf8');
@@ -203,7 +203,7 @@ describe('loadTemplate', () => {
 
   test('an invalid draft fails with its errors, a missing path with its path', () => {
     const draft = join(root, 'bad.md');
-    writeFileSync(draft, `---\nformat: 1\nname: bad\napproval: approve-all\n---\n## a\n`);
+    writeFileSync(draft, `---\nformat: 1\nname: bad\napproval: never-ask\n---\n## a\n`);
     expect(() => loadTemplate(draft, dir)).toThrow(/bad\.md is not a valid team template:\nline 6: member "a" has no role/);
     expect(() => loadTemplate(join(root, 'none.md'), dir)).toThrow(/no such file/);
   });
