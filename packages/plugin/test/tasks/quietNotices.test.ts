@@ -58,6 +58,8 @@ describe('the rule is in the standing instructions', () => {
     expect(NOTICE_RULES).toContain('needs no acknowledgement');
     expect(NOTICE_RULES).toContain('`team_state` has every member\'s task, branch, PR and the open decisions');
     for (const adopted of [false, true]) expect(buildTeamPrompt({ meta: { teamId: 't', label: 'orchestrator' }, teamFile: '/t/TEAM.md', templatesDir: '/templates', adopted })).toContain(NOTICE_RULES);
+    expect(NOTICE_RULES).toContain('A task assigned to you (`[task T-n from <member>]`, sent by a member with `task_send`) is work, not a status notice: `task_update` it with state "working" first, then with state "completed"');
+    expect(NOTICE_RULES).toContain('never only in the conversation');
     expect(read('agents/orchestrator.md')).toContain(NOTICE_RULES);
     expect(read('skills/team-status/SKILL.md')).toContain(NOTICE_RULES);
   });
