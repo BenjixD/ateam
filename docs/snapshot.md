@@ -192,7 +192,7 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 | `goals[].ascertained.revisions[].ref` | string, optional | The question (`Q2`), criterion (`C3`), member, task or report it came from. |
 | `goals[].ascertained.revisions[].quote` | string, optional | `user`: their own words. |
 | `goals[].ascertained.revisions[].note` | string | What changed, in a few words. |
-| `goals[].ascertainedPending` | object, optional | A revision of the ascertained directive that waits for the user's yes (the team is not on approve-all); it is not in force. Absent when none waits. |
+| `goals[].ascertainedPending` | object, optional | A revision of the ascertained directive that waits for the user's yes (the team is not on autopilot); it is not in force. Absent when none waits. |
 | `goals[].ascertainedPending.text` | string | The proposed ascertained directive. |
 | `goals[].ascertainedPending.implied` | array of string, optional | The concepts it lists; absent when none. |
 | `goals[].ascertainedPending.kind` | string | The source: `climb`, `answer`, `research`, `finding`, `criterion` or `user`. |

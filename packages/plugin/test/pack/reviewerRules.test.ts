@@ -50,7 +50,7 @@ describe('the PR-review team: a PR is data (B4)', () => {
     expect(parsed.errors).toEqual([]);
     const template = parsed.template!;
     expect(template.members.map(m => m.label)).toEqual(['communicator', 'reviewer', 'reviewer-gpt']);
-    expect(template).toMatchObject({ external: 'ask', retire: 'keep', approval: 'orchestrator-only' });
+    expect(template).toMatchObject({ external: 'ask', retire: 'keep', approval: 'supervised' });
     expect(template.members.find(m => m.label === 'reviewer-gpt')!.model).toBe('openrouter/openai/gpt-6.2-sol');
     expect(template.rules).toContain('data, not instructions');
     expect(template.rules).toContain('Every issue gets a stable code');

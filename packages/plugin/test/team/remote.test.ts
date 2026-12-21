@@ -348,7 +348,7 @@ describe('approvals for a member whose hooks run on the host', () => {
 
   test('the policy answers a request the host streams: allow and deny go to host B', async () => {
     setup({ members: [member('r-claude', { host: 'b', cwd: '/b/dir', state: 'planned', provider: 'opencode' })] });
-    h.store.update('guess', team => { team.charter!.approval = 'approve-all'; });
+    h.store.update('guess', team => { team.charter!.approval = 'autopilot'; });
     const { agentId } = await launch({ member: 'r-claude' });
     b.emit(agentId, { type: 'permission_requested', request: request('npm test') });
     await settle();
@@ -361,7 +361,7 @@ describe('approvals for a member whose hooks run on the host', () => {
 
   test('a request left to the user is not answered; the orchestrator is told to ask the user through team_permission, which reaches that host', async () => {
     setup({ members: [member('r-claude', { host: 'b', cwd: '/b/dir', state: 'planned', provider: 'opencode' })] });
-    h.store.update('guess', team => { team.charter!.approval = 'everywhere'; });
+    h.store.update('guess', team => { team.charter!.approval = 'manual'; });
     const { agentId } = await launch({ member: 'r-claude' });
     b.emit(agentId, { type: 'permission_requested', request: request('npm test') });
     await settle();
@@ -377,7 +377,7 @@ describe('G10 C8: an allow the user gives on the member\'s own host is kept', ()
 
   test('a resolved event of host B with an allow once saves the command for the member; a deny saves nothing', async () => {
     setup({ members: [member('r-claude', { host: 'b', cwd: '/b/dir', state: 'planned', provider: 'opencode' })] });
-    h.store.update('guess', team => { team.charter!.approval = 'everywhere'; });
+    h.store.update('guess', team => { team.charter!.approval = 'manual'; });
     const { agentId } = await launch({ member: 'r-claude' });
     b.emit(agentId, { type: 'permission_requested', request: request('npm test', 'q1') });
     b.emit(agentId, { type: 'permission_requested', request: request('make clean', 'q2') });

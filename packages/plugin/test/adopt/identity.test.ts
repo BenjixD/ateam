@@ -133,7 +133,7 @@ describe('spoofing', () => {
     store.update(ID, team => { team.members.push({ label: 'orchestrator', serverId: 'srv_1', agentId: 'evil', provider: 'claude', addedAt: 'now' }); });
     expect(await identity.resolve(paseo.api, forged())).toBeUndefined();
     expect(orchestratorOf(adopted())).toEqual({ agentId: AGENT, serverId: 'srv_1' });
-    store.update(ID, team => { team.charter = { ...charterOf([memberOf('coder')]), approval: 'approve-all', externalTools: ['slack', 'atlassian'] }; });
+    store.update(ID, team => { team.charter = { ...charterOf([memberOf('coder')]), approval: 'autopilot', externalTools: ['slack', 'atlassian'] }; });
     const policy = new PermissionPolicy({ store, identity, notices: new NoticeBox(id => store.folder(id)) });
     const slack = { id: 'req_slack', provider: 'claude', name: 'mcp__slack__slack_send_message', kind: 'tool', mcp: { server: 'slack', tool: 'slack_send_message' } } as never;
     const ask = (agent: ReturnType<typeof hookAgent>) => policy.onPermission(paseo.api, agent, slack);
@@ -164,7 +164,7 @@ describe('notices: nothing starts a turn in the user\'s own session', () => {
 
   test('a member\'s task for it and a permission request left to the user are kept as notices and start no turn', async () => {
     await call(member(), 'task_send', { to: 'orchestrator', message: 'which branch?' });
-    store.update(ID, team => { team.charter = { ...charterOf([memberOf('coder')]), approval: 'everywhere' }; });
+    store.update(ID, team => { team.charter = { ...charterOf([memberOf('coder')]), approval: 'manual' }; });
     const policy = new PermissionPolicy({ store, identity, notices });
     const request = { id: 'req_9', provider: 'claude', name: 'Bash', kind: 'tool', input: { command: 'npm test' } } as never;
     await policy.onPermission(paseo.api, hookAgent({ id: 'agent-coder', provider: 'claude-team', metadata: meta('coder') }), request);

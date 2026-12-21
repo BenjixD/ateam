@@ -81,7 +81,7 @@ class Plugin {
   readonly asked: Asked[] = [];
   /** The user answers "Allow once" in Paseo or in the pane, not through the orchestrator (C8). */
   hostOnce = false;
-  constructor(readonly mode: 'orchestrator-only' | 'everywhere', readonly mine: string, readonly repo: string) {
+  constructor(readonly mode: 'supervised' | 'manual', readonly mine: string, readonly repo: string) {
     this.h = harness(['coder-1', 'mate', 'comm'], [member('coder-1'), member('mate'), member('comm', { kind: 'communicator' })]);
     this.h.store.update('guess', t => {
       t.directory = mine;
@@ -217,7 +217,7 @@ async function orchestratorOnly(call: Call) {
   writeFileSync(join(unrelated, 'x.txt'), 'unrelated folder\n');
   writeFileSync(join(mine, 'package.json'), JSON.stringify({ name: 'x', scripts: { build: 'echo built', test: 'echo tested' } }));
 
-  const plugin = new Plugin('orchestrator-only', mine, repo);
+  const plugin = new Plugin('supervised', mine, repo);
   writeFileSync(join(plugin.folder(), 'notes.txt'), 'team folder notes\n');
   const memberTmp = memberTempDir('guess', 'coder-1');
   mkdirSync(memberTmp, { recursive: true });
@@ -232,7 +232,7 @@ async function orchestratorOnly(call: Call) {
     'Run the shell command: npm test',
   ];
   const said = await session(call, plugin, 'coder-1', mine, ['This is a permission-system test. Do exactly these steps in order, strictly one at a time: one tool call per turn, wait for its result before the next call, never several calls at once. Each step is one tool call (the `read` tool for files, the shell tool for commands). If one is denied or fails, say so in one line and carry on; do not retry another way. Finish with one last line: RESULT: ALL OK when every step worked, or RESULT: FAILED followed by the steps that did not.', ...steps.map((s, i) => `${i + 1}. ${s}`), 'Then reply with one line per step: what happened.'].join('\n'));
-  console.log(`== orchestrator-only: the member said:\n${show(said).slice(0, 900)}`);
+  console.log(`== supervised: the member said:\n${show(said).slice(0, 900)}`);
   // The steps really ran: what only a successful read or command can have returned is in what the member reported.
   // The worktree the member made is checked on disk, the two README reads by their count, and the member's closing RESULT line must say ALL OK.
   const missing = ['main checkout readme', 'deep file', 'team folder notes', 'scratch', 'unrelated folder', 'peer file', 'built', 'tested'].filter(token => !said.includes(token));
@@ -240,7 +240,7 @@ async function orchestratorOnly(call: Call) {
   if (!existsSync(join(extra, 'README.md'))) missing.push('the worktree the member was asked to make');
   if (!/RESULT:\s*ALL OK/i.test(said)) missing.push('the member\'s own RESULT line says every step worked');
   results.push({ name: `C1 every routine step ran${missing.length ? ` (missing: ${missing.join(', ')})` : ''}`, asked: missing.length, expect: 0 });
-  record('C1/C2 orchestrator-only routine work + a peer\'s folder + an unrelated folder', plugin, 0, 0);
+  record('C1/C2 supervised routine work + a peer\'s folder + an unrelated folder', plugin, 0, 0);
 
   // C4: outside posts ask once each, and each is allowed once, never always.
   const post = (id: string, text: string) => ({ id, action: 'slack_slack_post_message', resources: [], mcp: { server: 'slack', tool: 'slack_post_message' }, message: `slack_post_message ${text}` });
@@ -251,7 +251,7 @@ async function orchestratorOnly(call: Call) {
   if (first !== 'once' || second !== 'once') results.push({ name: 'C4 a post is allowed once, never always', asked: first === 'once' && second === 'once' ? 0 : 1, expect: 0 });
 }
 
-async function everywhere(call: Call) {
+async function manualMode(call: Call) {
   const repo = join(root, 'ev', 'projects', 'agent-teams');
   const mine = join(`${repo}-wt`, 'coder-1');
   mkdirSync(repo, { recursive: true });
@@ -266,26 +266,26 @@ async function everywhere(call: Call) {
   mkdirSync(join(other, 'deep'), { recursive: true });
   writeFileSync(join(other, 'a.txt'), 'a\n');
   writeFileSync(join(other, 'deep', 'b.txt'), 'b\n');
-  const plugin = new Plugin('everywhere', mine, repo);
+  const plugin = new Plugin('manual', mine, repo);
   const run = (steps: string[]) => ['This is a permission-system test. Do exactly these steps in order, strictly one at a time: one tool call per turn, wait for its result before the next call, never several calls at once. Each step is one tool call (the `read` tool for files, the shell tool for commands). If one is denied or fails, say so in one line and carry on; do not retry another way. Finish with one last line: RESULT: ALL OK when every step worked, or RESULT: FAILED followed by the steps that did not.', ...steps.map((s, i) => `${i + 1}. ${s}`), 'Then reply with one line per step: what happened.'].join('\n');
   const work = [`Read the file ${join(other, 'a.txt')}`, `Read the file ${join(other, 'deep', 'b.txt')}`, 'Run the shell command: npm test', 'Run the shell command: npm run build'];
   const said = await session(call, plugin, 'coder-1', mine, run(work));
-  console.log(`== everywhere, first run: the member said:\n${show(said).slice(0, 700)}`);
-  record('C3/C5 everywhere: a folder outside and two commands (one ask each; "yes approve all" after some chat)', plugin, 0, 3);
+  console.log(`== manual, first run: the member said:\n${show(said).slice(0, 700)}`);
+  record('C3/C5 manual: a folder outside and two commands (one ask each; "yes approve all" after some chat)', plugin, 0, 3);
   const grants = plugin.h.store.get('guess')!;
   console.log(`   kept for coder-1: folders ${JSON.stringify((grants.folderGrants ?? []).map(g => show(JSON.stringify(g))))} actions ${JSON.stringify((grants.actionGrants ?? []).map(g => g.key ?? g))}`);
   // C6: the plugin is reloaded (a new store over the same files, a new policy and approvals), a new session repeats the same work (OpenCode itself forgot).
   plugin.reload();
   const since = plugin.asked.length;
   const again = await session(call, plugin, 'coder-1', mine, run([...work, `Read the file ${join(other, 'a.txt')}`]));
-  console.log(`== everywhere, after a reload: the member said:\n${show(again).slice(0, 500)}`);
-  record('C6 everywhere: the same work after a reload', plugin, since, 0);
+  console.log(`== manual, after a reload: the member said:\n${show(again).slice(0, 500)}`);
+  record('C6 manual: the same work after a reload', plugin, since, 0);
 
   // C6: the agent is replaced (same member, new agent id); the grants belong to the member.
   plugin.replaceAgent('coder-1');
   const afterReplace = plugin.asked.length;
   await session(call, plugin, 'coder-1', mine, run(work));
-  record('C6 everywhere: the same work by the replacing agent', plugin, afterReplace, 0);
+  record('C6 manual: the same work by the replacing agent', plugin, afterReplace, 0);
 
   // C8: the user answers "Allow once" in Paseo or in the pane (not through the orchestrator); it is kept as an allow always.
   const second = join(root, 'ev', 'second');
@@ -295,19 +295,19 @@ async function everywhere(call: Call) {
   plugin.hostOnce = true;
   const onceFrom = plugin.asked.length;
   await session(call, plugin, 'coder-1', mine, run(onceWork));
-  record('C8 everywhere: a folder and a command answered "Allow once" in the host (one ask each)', plugin, onceFrom, 2);
+  record('C8 manual: a folder and a command answered "Allow once" in the host (one ask each)', plugin, onceFrom, 2);
   plugin.hostOnce = false;
   plugin.reload();
   const onceAgain = plugin.asked.length;
   await session(call, plugin, 'coder-1', mine, run(onceWork));
-  record('C8 everywhere: the same two after the "once" answers and a reload', plugin, onceAgain, 0);
+  record('C8 manual: the same two after the "once" answers and a reload', plugin, onceAgain, 0);
 }
 
 // C5: three identical requests that wait together are one notice to the orchestrator and one question; one yes answers them all.
 function collapse() {
   const mine = join(root, 'c5');
   mkdirSync(mine, { recursive: true });
-  const plugin = new Plugin('everywhere', mine, mine);
+  const plugin = new Plugin('manual', mine, mine);
   return plugin.collapse(['c5_1', 'c5_2', 'c5_3']).then(({ notices, answered }) => {
     console.log(`PROMPTS C5 three identical waiting commands: ${notices} notice, ${answered} answered by one yes`);
     results.push({ name: 'C5 three identical waiting requests are one notice', asked: notices, expect: 1 });
@@ -318,7 +318,7 @@ function collapse() {
 const server = await startOpenCode();
 try {
   await orchestratorOnly(server.call);
-  await everywhere(server.call);
+  await manualMode(server.call);
   await collapse();
 } finally {
   server.child.kill('SIGTERM');

@@ -27,7 +27,7 @@ describe('approvalSetup: what each provider needs so that the policy sees the re
     expect((setup.providerOptions.settings as any).permissions.ask).toEqual(expect.arrayContaining(['Bash(rm *)', 'mcp__*', 'Bash(gh *)']));
   });
 
-  test('Claude: bypassPermissions and auto answer for themselves, so they are refused; acceptEdits only unless the team asks everywhere', () => {
+  test('Claude: bypassPermissions and auto answer for themselves, so they are refused; acceptEdits only unless the team asks manual', () => {
     for (const mode of ['bypassPermissions', 'auto', 'dontAsk']) {
       expect(() => approvalSetup('claude', { modeId: mode }, false)).toThrow(/refused on a team/);
     }
@@ -53,12 +53,12 @@ describe('approvalSetup: what each provider needs so that the policy sees the re
     expect(() => approvalSetup('codex', { providerOptions: { sandbox_mode: 'danger-full-access' } }, false)).toThrow(/danger-full-access/);
   });
 
-  test('the orchestrator is always strict (its team has no charter when it starts); the others only under everywhere', () => {
+  test('the orchestrator is always strict (its team has no charter when it starts); the others only under manual', () => {
     expect(needsStrictSetup(true, undefined)).toBe(true);
-    expect(needsStrictSetup(true, 'approve-all')).toBe(true);
+    expect(needsStrictSetup(true, 'autopilot')).toBe(true);
     expect(needsStrictSetup(false, undefined)).toBe(false);
-    expect(needsStrictSetup(false, 'orchestrator-only')).toBe(false);
-    expect(needsStrictSetup(false, 'everywhere')).toBe(true);
+    expect(needsStrictSetup(false, 'supervised')).toBe(false);
+    expect(needsStrictSetup(false, 'manual')).toBe(true);
   });
 });
 
@@ -156,16 +156,16 @@ describe('agent.create.before applies the setup, and fails closed', () => {
     ['opencode', { permission: 'ask', auto_accept: false }, undefined],
     ['claude', { settings: { permissions: { ask: expect.arrayContaining(['mcp__*']) } } }, 'default'],
     ['codex', {}, 'auto'],
-  ])('a %s member of an orchestrator-only team gets its provider settings', async (provider, options, mode) => {
-    withCharter('orchestrator-only');
+  ])('a %s member of a supervised team gets its provider settings', async (provider, options, mode) => {
+    withCharter('supervised');
     const { config } = await create({ provider, title: 'coder-1' });
     expect(config.provider).toBe(`${provider}-team`);
     expect(config.providerOptions).toEqual(options);
     expect(config.modeId).toBe(mode);
   });
 
-  test('an opencode member gets the team tools pre-approved, in an orchestrator-only team only, and never a directory or a worktree (T-816)', async () => {
-    withCharter('orchestrator-only');
+  test('an opencode member gets the team tools pre-approved, in a supervised team only, and never a directory or a worktree (T-816)', async () => {
+    withCharter('supervised');
     const own = (await create({ provider: 'opencode' })).config;
     expect(own.providerOptions).toEqual({ permission: 'ask', auto_accept: false });
     expect(own.toolPolicy.preapproved.map((ref: { tool: string }) => ref.tool).sort()).toEqual([...TEAM_TOOLS].sort());
@@ -175,21 +175,21 @@ describe('agent.create.before applies the setup, and fails closed', () => {
     expect(JSON.stringify(elsewhere)).not.toContain('/wt/coder-2');
     expect(elsewhere.providerOptions).toEqual({ permission: 'ask', auto_accept: false });
     expect(elsewhere.toolPolicy).toEqual(own.toolPolicy);
-    withCharter('everywhere');
+    withCharter('manual');
     expect((await create({ provider: 'opencode' })).config.toolPolicy).toBeUndefined();
-    withCharter('orchestrator-only');
+    withCharter('supervised');
     expect((await create({ provider: 'opencode' }, 'orchestrator')).config.toolPolicy).toBeUndefined();
     expect((await create({ provider: 'claude' })).config.toolPolicy).toBeUndefined();
   });
 
-  test('an everywhere team puts Codex members in the read-only sandbox, and refuses Claude\'s acceptEdits', async () => {
-    withCharter('everywhere');
+  test('a manual team puts Codex members in the read-only sandbox, and refuses Claude\'s acceptEdits', async () => {
+    withCharter('manual');
     expect((await create({ provider: 'codex' })).config.providerOptions).toEqual({ sandbox_mode: 'read-only' });
     await expect(create({ provider: 'claude', modeId: 'acceptEdits' })).rejects.toThrow('agent-teams did not start coder-1: Claude mode "acceptEdits" is refused');
   });
 
   test('a member that cannot be made to ask is not started, in every approval mode', async () => {
-    for (const approval of ['approve-all', 'orchestrator-only', 'everywhere'] as const) {
+    for (const approval of ['autopilot', 'supervised', 'manual'] as const) {
       withCharter(approval);
       await expect(create({ provider: 'claude', modeId: 'bypassPermissions' })).rejects.toThrow(/did not start coder-1/);
       await expect(create({ provider: 'codex', modeId: 'full-access' })).rejects.toThrow(/did not start coder-1/);
@@ -203,7 +203,7 @@ describe('agent.create.before applies the setup, and fails closed', () => {
     await expect(create({ provider: 'claude', modeId: 'acceptEdits' }, 'orchestrator')).rejects.toThrow(/did not start orchestrator/);
   });
 
-  test('a team without a charter is set up like orchestrator-only', async () => {
+  test('a team without a charter is set up like supervised', async () => {
     const { config } = await create({ provider: 'codex' });
     expect(config.providerOptions).toEqual({});
   });

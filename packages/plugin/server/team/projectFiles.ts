@@ -50,7 +50,7 @@ function directiveLines(project: Project, id: string): string[] {
   ];
 }
 
-/** A revision of the ascertained directive that waits for the user's yes (the team's approval mode is not approve-all). */
+/** A revision of the ascertained directive that waits for the user's yes (the team's approval mode is not autopilot). */
 function pendingLines(project: Project, id: string): string[] {
   const pending = goalFileOf(project, id)?.ascertainedPending;
   if (!pending) return [];

@@ -95,7 +95,7 @@ function namedTemplate(text: string, spec: ExplicitSpec): Explicit {
 /** Tier 2: a draft whose roles, counts and models are all in the message, and that widens nothing the user did not ask for. */
 function namedMembers(text: string, template: Template): Explicit {
   if (template.members.length === 0 || template.members.length > 6) return fail('the draft has no members, or more than 6');
-  if (template.approval === 'approve-all' && !/approve-all/i.test(text)) return fail('the draft sets approval to approve-all, which the message does not ask for');
+  if (template.approval === 'autopilot' && !/autopilot|approve-all/i.test(text)) return fail('the draft sets approval to autopilot, which the message does not ask for');
   if (template.external === 'auto' || template.externalTools.some(tool => !DEFAULT_EXTERNAL_TOOLS.includes(tool)) || Object.keys(template.destinations).length) return fail('the draft lets members post outside the team, which a request cannot grant');
   const groups = new Map<string, TemplateMember[]>();
   // A section id's first word is its role (`reviewer-gpt` is a reviewer): that word, and how many of it, must be in the message.

@@ -209,7 +209,7 @@ describe('launch_member', () => {
 
 describe('aoo install and team start', () => {
   const ctx = (): AooContext => ({ env, store: new TeamStore(join(root, 'ah', 'teams'), undefined), home: join(root, 'home'), launchd: { present: () => false, run: async () => ({ ok: true, text: '' }) }, print: () => {} });
-  const team = (): Team => ({ id: 'pr', name: 'PR watcher', directory: '/tmp/pr', workspaceId: 'w', serverId: 's', createdAt: '2026-12-01T00:00:00.000Z', members: [], orchestrator: { sessionId: 'ses_pr', agentId: 'agent-pr', serverId: 's', adoptedAt: '2026-12-01T00:00:00.000Z' }, charter: { template: 'pr-review-team', approval: 'orchestrator-only', retire: 'auto', external: 'auto', externalTools: [], externalRead: [], members: [] } });
+  const team = (): Team => ({ id: 'pr', name: 'PR watcher', directory: '/tmp/pr', workspaceId: 'w', serverId: 's', createdAt: '2026-12-01T00:00:00.000Z', members: [], orchestrator: { sessionId: 'ses_pr', agentId: 'agent-pr', serverId: 's', adoptedAt: '2026-12-01T00:00:00.000Z' }, charter: { template: 'pr-review-team', approval: 'supervised', retire: 'auto', external: 'auto', externalTools: [], externalRead: [], members: [] } });
   const install = (list: typeof USER_LIST | undefined) => {
     if (list) writeAllowedModels({ models: list }, env);
     const c = ctx();

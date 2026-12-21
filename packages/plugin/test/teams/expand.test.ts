@@ -13,7 +13,7 @@ const source = `---
 format: 1
 name: t
 description: d
-approval: everywhere
+approval: manual
 ---
 ## coder x2
 role: Implements a package
@@ -41,7 +41,7 @@ const expand = (entry: Entry, project?: Project, orchestrator?: 'claude' | 'open
 describe('expandMember', () => {
   test('fills label, role, kind, model, agent, worktree and approval from the charter member', () => {
     const out = expand({ member: 'reviewer', teamId: 'p', workingDirectory: '/r' }, projectOf());
-    expect(out).toMatchObject({ label: 'reviewer', role: 'Reviews', roleKind: 'reviewer', model: 'openai/gpt-5.6-sol', provider: 'opencode', worktree: false, approval: 'everywhere', workingDirectory: '/r' });
+    expect(out).toMatchObject({ label: 'reviewer', role: 'Reviews', roleKind: 'reviewer', model: 'openai/gpt-5.6-sol', provider: 'opencode', worktree: false, approval: 'manual', workingDirectory: '/r' });
   });
 
   test('a member without an agent line leaves agent alone, so the orchestrator\'s provider applies', () => {
@@ -109,13 +109,13 @@ describe('expandMember', () => {
     const plain = { label: 'x', workingDirectory: '/r' };
     expect(expand(plain)).toBe(plain);
     expect(expand(plain, {})).toBe(plain);
-    expect(expand(plain, projectOf())).toEqual({ ...plain, approval: 'everywhere' });
+    expect(expand(plain, projectOf())).toEqual({ ...plain, approval: 'manual' });
   });
 });
 
 describe('the communicator\'s destinations', () => {
   const withComm = (front = '') => {
-    const parsed = parseTemplate(`---\nformat: 1\nname: t\ndescription: d\napproval: everywhere\n${front}---\n## communicator\nrole: Posts to Slack\nDraft first.\n\n## coder\nrole: Codes\nOwn files.\n`);
+    const parsed = parseTemplate(`---\nformat: 1\nname: t\ndescription: d\napproval: manual\n${front}---\n## communicator\nrole: Posts to Slack\nDraft first.\n\n## coder\nrole: Codes\nOwn files.\n`);
     expect(parsed.errors).toEqual([]);
     return { charter: buildCharter(parsed.template!) } as Project;
   };
@@ -143,8 +143,8 @@ describe('the communicator\'s destinations', () => {
   });
 
   test('what a draft changed is listed with the charter\'s changes', () => {
-    const base = parseTemplate(`---\nformat: 1\nname: t\ndescription: d\napproval: everywhere\n---\n## communicator\nrole: Posts\n`).template!;
-    const draft = parseTemplate(`---\nformat: 1\nname: t\ndescription: d\napproval: everywhere\nslack-channels: #eng\n---\n## communicator\nrole: Posts\n`).template!;
+    const base = parseTemplate(`---\nformat: 1\nname: t\ndescription: d\napproval: manual\n---\n## communicator\nrole: Posts\n`).template!;
+    const draft = parseTemplate(`---\nformat: 1\nname: t\ndescription: d\napproval: manual\nslack-channels: #eng\n---\n## communicator\nrole: Posts\n`).template!;
     expect(buildCharter(draft, base).changes).toEqual(['destinations Slack: channels #eng']);
   });
 });

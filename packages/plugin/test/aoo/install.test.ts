@@ -28,7 +28,7 @@ const team = (id: string, name: string, extra: Partial<Team> = {}): Team => ({
   id, name, directory: `/tmp/${id}`, workspaceId: 'w', serverId: 's', createdAt: '2026-12-01T00:00:00.000Z', members: [],
   orchestrator: { sessionId: `ses_${id}`, agentId: `agent-${id}`, serverId: 's', adoptedAt: '2026-12-01T00:00:00.000Z' }, ...extra,
 });
-const charter = (): NonNullable<Team['charter']> => ({ template: 'pr-review-team', approval: 'orchestrator-only', retire: 'auto', external: 'auto', externalTools: [], externalRead: [], members: [] });
+const charter = (): NonNullable<Team['charter']> => ({ template: 'pr-review-team', approval: 'supervised', retire: 'auto', external: 'auto', externalTools: [], externalRead: [], members: [] });
 const launchd = (): Launchd => ({
   present: () => plistThere,
   run: async verb => { launchdCalls.push(verb); plistThere = verb === 'install'; return { ok: true, text: '' }; },

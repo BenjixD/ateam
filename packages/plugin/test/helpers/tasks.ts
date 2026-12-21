@@ -19,7 +19,7 @@ const roster = (label: string, provider = 'opencode'): RosterMember => ({
 });
 
 export function charter(members: CharterMember[]): Charter {
-  return { template: 't', approval: 'orchestrator-only', retire: 'never' as never, external: 'ask', externalTools: [], externalRead: [], members };
+  return { template: 't', approval: 'supervised', retire: 'never' as never, external: 'ask', externalTools: [], externalRead: [], members };
 }
 
 export interface Harness {

@@ -1,7 +1,7 @@
 // The team template file: a strict markdown subset (front matter, then one `## <id>` section per member), parsed and checked here.
-import { DEFAULT_EXTERNAL_TOOLS, type Destinations, inferRoleKind, isDestinationKey, readDestinations, readRetire, type Retire, ROLE_KINDS, type RoleKind } from '../model';
+import { APPROVAL_MODES, DEFAULT_EXTERNAL_TOOLS, type Destinations, inferRoleKind, isDestinationKey, readApproval, readDestinations, readRetire, type Retire, ROLE_KINDS, type RoleKind } from '../model';
 
-const APPROVALS = ['approve-all', 'orchestrator-only', 'everywhere'] as const;
+const APPROVALS = APPROVAL_MODES;
 const PROVIDERS = ['claude', 'opencode', 'codex'] as const;
 
 /** A member of a template, after `x<N>` has been expanded. */
@@ -128,7 +128,7 @@ export function parseTemplate(source: string): ParseResult {
   const name = get('name');
   if (!name?.value) fail(at + 1, 'name is required');
   else if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name.value)) fail(name.line, `name must be letters, digits, ".", "_" or "-" (not "${name.value}")`);
-  const approval = pick('approval', APPROVALS, 'everywhere');
+  const approval = readApproval(get('approval')?.value) ?? pick('approval', APPROVALS, 'manual');
   if (!get('approval')?.value) fail(front.fields.size ? close + 1 : at + 1, `approval is required: ${APPROVALS.join(', ')}`);
   const retireField = get('retire');
   const retire: Retire = readRetire(retireField?.value || 'auto') ?? 'auto';

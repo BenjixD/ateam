@@ -1,9 +1,10 @@
 // The shapes of the team state the plugin keeps. Ported from iterm-mcp's projects/types.ts; the members are Paseo agents
 // (`serverId` + `agentId`), the pane is only a view of one (design 6.6).
 import type { Retire, RoleKind } from './roleKind';
+import type { ApprovalMode } from './approvalNames';
 
-/** How workers' permission prompts are handled; one mode per team (design 6.3). */
-export type ApprovalMode = 'approve-all' | 'orchestrator-only' | 'everywhere';
+/** How workers' permission prompts are handled; one mode per team (design 6.3, approvalNames.ts). */
+export type { ApprovalMode };
 
 /** Which Paseo provider runs a member (the glossary's provider). */
 export type Provider = 'claude' | 'opencode' | 'codex';
@@ -338,7 +339,7 @@ export interface Ascertained {
 }
 
 /**
- * A revision of the ascertained directive that waits for the user's yes: the team's approval mode is not approve-all, so the user decides
+ * A revision of the ascertained directive that waits for the user's yes: the team's approval mode is not autopilot, so the user decides
  * (`project_update` `ascertainPending`). One per goal; a newer proposal replaces it. It is the revision as proposed, checked again when confirmed.
  */
 export interface PendingAscertained {
