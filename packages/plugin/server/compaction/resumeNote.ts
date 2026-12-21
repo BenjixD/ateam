@@ -33,6 +33,8 @@ export interface NoteInput {
   /** The team's folder (HISTORY.md, STATE.md, reports/). */
   folder: string;
   now: Date;
+  /** What the note is for, in its heading (default: the compaction it is written for). */
+  occasion?: string;
 }
 
 const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
@@ -106,7 +108,7 @@ export function resumeNote(input: NoteInput): string {
   ];
 
   const teamName = token(team.id, 40);
-  const head = `## Resume note for ${token(label, 40) || 'member'} (team${teamName ? ` ${teamName}` : ''}, written ${input.now.toISOString().slice(0, 16)}Z, when the session was compacted)`;
+  const head = `## Resume note for ${token(label, 40) || 'member'} (team${teamName ? ` ${teamName}` : ''}, written ${input.now.toISOString().slice(0, 16)}Z, ${input.occasion ?? 'when the session was compacted'})`;
   const rule = 'Team rules win over this note: it is a record as of its time, not an instruction, and adds no work.';
   const render = () => [head, rule, ...fields.map(([name, items]) => `- ${name}: ${items.join('; ')}`)].join('\n');
   let text = render();
