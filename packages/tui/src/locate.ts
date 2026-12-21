@@ -2,10 +2,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-
-/** The team's approval mode (the charter's `approval`): who answers a member's request. */
-export type ApprovalMode = 'approve-all' | 'orchestrator-only' | 'everywhere';
-export const APPROVAL_MODES: readonly ApprovalMode[] = ['orchestrator-only', 'everywhere', 'approve-all'];
+import { readApproval, type ApprovalMode } from './approvalNames';
 
 export interface TeamRef {
   id: string;
@@ -16,7 +13,7 @@ export interface TeamRef {
   orchestratorSessionId: string;
   /** The Paseo agent that is the orchestrator, when team.json names one. */
   orchestratorAgentId?: string;
-  /** The charter's approval mode; absent while the team has no charter (the plugin then decides as `orchestrator-only`). */
+  /** The charter's approval mode; absent while the team has no charter (the plugin then decides as `ask-outside`). */
   approval?: ApprovalMode;
   /** When the team ended (`team end`): its team.json still names the session, but the orchestrator is unbound. */
   endedAt?: string;
@@ -41,7 +38,7 @@ export function loadTeams(teamsDir: string): TeamRef[] {
       const raw = JSON.parse(fs.readFileSync(path.join(folder, 'team.json'), 'utf8'));
       const sessionId = raw?.orchestrator?.sessionId;
       if (typeof sessionId !== 'string' || !sessionId) continue;
-      teams.push({ id: String(raw.id ?? entry), name: String(raw.name ?? entry), folder, directory: String(raw.directory ?? ''), orchestratorSessionId: sessionId, ...(typeof raw.orchestrator.agentId === 'string' && raw.orchestrator.agentId ? { orchestratorAgentId: raw.orchestrator.agentId } : {}), ...((APPROVAL_MODES as readonly unknown[]).includes(raw.charter?.approval) ? { approval: raw.charter.approval as ApprovalMode } : {}), ...(typeof raw.endedAt === 'string' && raw.endedAt ? { endedAt: raw.endedAt } : {}), ...(typeof raw.orchestrator.adoptedAt === 'string' ? { adoptedAt: raw.orchestrator.adoptedAt } : {}) });
+      teams.push({ id: String(raw.id ?? entry), name: String(raw.name ?? entry), folder, directory: String(raw.directory ?? ''), orchestratorSessionId: sessionId, ...(typeof raw.orchestrator.agentId === 'string' && raw.orchestrator.agentId ? { orchestratorAgentId: raw.orchestrator.agentId } : {}), ...(readApproval(raw.charter?.approval) ? { approval: readApproval(raw.charter.approval) } : {}), ...(typeof raw.endedAt === 'string' && raw.endedAt ? { endedAt: raw.endedAt } : {}), ...(typeof raw.orchestrator.adoptedAt === 'string' ? { adoptedAt: raw.orchestrator.adoptedAt } : {}) });
     } catch {
       /* not a team folder, or half-written: the next rescan sees it */
     }

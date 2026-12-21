@@ -100,8 +100,8 @@ export default Plugin.define({
       try {
         const result = await changeApproval({
           team,
-          select: current => context.ui.dialog.select({ title: 'Permission mode', current: current ?? 'orchestrator-only', options: approvalOptions(current) }),
-          confirm: message => context.ui.dialog.confirm({ title: 'Approve all?', message, label: { confirm: 'Approve all', cancel: 'Cancel' } }).then(answer => !!answer),
+          select: current => context.ui.dialog.select({ title: 'Permission mode', current: current ?? 'ask-outside', options: approvalOptions(current) }),
+          confirm: message => context.ui.dialog.confirm({ title: 'Never ask?', message, label: { confirm: 'Never ask me', cancel: 'Cancel' } }).then(answer => !!answer),
           agentTeamsCli: typeof options.agentTeamsCli === 'string' ? options.agentTeamsCli : undefined,
         });
         if (result) toast(approvalToast(result), result.changed ? 'success' : 'info');
