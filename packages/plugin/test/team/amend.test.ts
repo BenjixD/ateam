@@ -175,6 +175,19 @@ describe('explicitAmendment', () => {
     expect(ok('Remove the members that are not running, except the reviewers', 'reviewer-2')).toBe(false);
     expect(ok('Clean up the members that are not running. Keep reviewer-2.', 'reviewer-2')).toBe(false);
     expect(ok('Clean up the members that are not running. Keep reviewer-2.', 'reviewer-sol-fourth')).toBe(true);
+    // T-824: an id taken out counts exactly as a role word does
+    expect(ok('Remove the unused coders except coder-2', 'coder-2')).toBe(false);
+    expect(ok('Remove the unused coders except coder-2', 'coder-3')).toBe(true);
+    expect(ok('Remove all inactive reviewers except reviewer-2', 'reviewer-2')).toBe(false);
+    expect(ok('Remove all inactive reviewers except reviewer-2', 'reviewer-sol-fourth')).toBe(true);
+    expect(ok('Clean up all the members that are not running except coder-2', 'coder-2')).toBe(false);
+    expect(ok('Clean up all the members that are not running except coder-2', 'coder-3')).toBe(true);
+    expect(ok('Remove coder-2 but not coder-2', 'coder-2')).toBe(false);
+    expect(ok('Remove the unused coders other than coder-2 and coder-3', 'coder-3')).toBe(false);
+    expect(ok('Keep coder-3 and remove coder-2', 'coder-2')).toBe(true);
+    expect(ok('Keep coder-3 and remove coder-2', 'coder-3')).toBe(false);
+    expect(ok('Remove coder-2. Keep coder-3.', 'coder-2')).toBe(true);
+    expect(ok('Remove coder-2 and coder-3, leave the reviewers', 'reviewer-2')).toBe(false);
     // a clean-up with no role or name never reaches a member that has an agent (the nameless form is for those that do not run)
     expect(explicitAmendment('please remove the members which arent running anymore', [rm('coder-2')], known, { idle: new Set() }).ok).toBe(false);
   });
@@ -430,6 +443,9 @@ describe('amend_team', () => {
         ['P7: a status that says more reviews are not needed', 'The reviewer approved PR #5, more reviews are not needed. Merge it?', 'sounds good'],
         ['P1: a merge question', 'The reviewer approved PR #5. Shall I merge it?', 'ok'],
         ['an offer that is taken back', 'I will not add another coder or a reviewer. Shall I merge?', 'yes'],
+        ['T-824: an offer taken back that names the exact id', 'I will not add reviewer-claude-fourth. Shall I merge?', 'yes'],
+        ['T-824: a "don\'t" that names the exact id', 'Don\'t add reviewer-claude-fourth, or reviewer-sol-fourth. Shall I merge?', 'yes'],
+        ['T-824: an id that is only mentioned beside an offer verb', 'reviewer-claude-fourth approved PR #5, I can start the merge. Shall I?', 'yes'],
         ['a proposal that is not about the team', 'I can launch the tests for the coder branch and start the reviewer on the docs page. Shall I?', 'yes'],
       ])('T-804: a bare yes after text that is not a proposal to add a member approves nothing (%s)', async (_name, assistant, yes) => {
         const result = await run(adds, [...approved, { type: 'assistant_message', text: assistant }, { type: 'user_message', text: yes, messageId: 'm-2' }]);
@@ -446,6 +462,8 @@ describe('amend_team', () => {
         'I suggest a new reviewer and a coder, one each. Shall I?',
         'Want me to spin up two more reviewers?',
         'I can add reviewer-claude-fourth. Shall I?',
+        'I can add reviewer-claude-fourth and reviewer-sol-fourth. Shall I?',
+        'Shall I bring in a new reviewer, reviewer-claude-fourth?',
       ])('T-804: a concrete proposal to add the member still takes a bare yes: %s', async assistant => {
         const result = await run([adds[1]], [...approved, { type: 'assistant_message', text: assistant }, { type: 'user_message', text: 'yes', messageId: 'm-2' }]);
         expect(result.isError).toBeUndefined();
