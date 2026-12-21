@@ -53,7 +53,7 @@ const QUALIFIER = /\b(?:but|only|except|unless|instead|however|without|not|never
 // "okay got it"): those answer something else. A bare "ok", "okay" or "sure" is a yes only alone or when what follows is itself an approval ("ok go ahead").
 const ASKS_AFTER = /^(?:yes|y|yep|yeah|yup|ok|okay|sure|absolutely|definitely|certainly|of course)[\s,.!;:-]+(?:what|why|how|who|which|where|when|can|could|would|should|is|are|does|did|will|tell|explain|show)\b/;
 const WEAK_YES = /^(?:ok|okay|sure)\b[\s,.!]*(.*)$/;
-const APPROVAL_AFTER = /^(?:go ahead|do it|go for it|approve|approved|allow|allowed|proceed|please|all\b|that works|with that)/;
+const APPROVAL_AFTER = /^(?:yes|yep|yeah|go ahead|do it|go for it|approve|approved|allow|allowed|proceed|please|all\b|that works|with that)/;
 const REPLY_MAX = 160;
 const squash = (text: string) => text.toLowerCase().trim().replace(/[\s]+/g, ' ');
 
