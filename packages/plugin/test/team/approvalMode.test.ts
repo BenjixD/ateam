@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'vitest';
-import { approvalNote, legacyReply, PLUGIN_GRANT_ANCHOR, setApprovalMode, setApprovalRpc } from '../../server/team/approvalMode';
+import { approvalNote, replyTo, PLUGIN_GRANT_ANCHOR, setApprovalMode, setApprovalRpc } from '../../server/team/approvalMode';
 import { describeApproval } from '../../server/team/approvalClient';
 import { PermissionPolicy } from '../../server/team/permissions';
 import { TeamNotes } from '../../server/team/teamState';
@@ -92,8 +92,10 @@ describe('changing the approval mode of a running team', () => {
   });
 
   test('an older client\'s request (mode `autopilot`, field `confirmAutopilot`) still parses, and is answered in the name it knows', () => {
-    expect(legacyReply({ team: 't', from: 'manual', to: 'automatic', changed: true })).toEqual({ team: 't', from: 'manual', to: 'autopilot', changed: true });
-    expect(setApprovalRpc.output.parse(legacyReply({ team: 't', from: 'automatic', to: 'supervised', changed: true })).from).toBe('autopilot');
+    expect(replyTo({ team: 't', from: 'manual', to: 'automatic', changed: true }, undefined)).toEqual({ team: 't', from: 'manual', to: 'autopilot', changed: true });
+    expect(replyTo({ team: 't', from: 'automatic', to: 'supervised', changed: true }, undefined).from).toBe('autopilot');
+    expect(replyTo({ team: 't', from: 'automatic', to: 'supervised', changed: true }, 2).from).toBe('automatic');
+    expect(setApprovalRpc.input.parse({ project: 'g', mode: 'supervised', names: 2 })).toMatchObject({ names: 2 });
     expect(setApprovalRpc.input.parse({ project: 'guess', mode: 'autopilot', confirmAutopilot: true })).toMatchObject({ mode: 'autopilot', confirmAutopilot: true });
   });
 

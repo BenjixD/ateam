@@ -7,7 +7,7 @@ import { readApproval, type ApprovalMode } from '../model';
 export async function setApprovalViaDaemon(project: string, mode: ApprovalMode, url: string, confirmAutomatic: boolean): Promise<ApprovalChange> {
   const client = await connectDaemonClient(url);
   try {
-    const raw = await withDeadline(() => client.invokePluginRpc('agent-teams', setApprovalRpc.name, setApprovalRpc.input.parse({ project, mode, ...(confirmAutomatic ? { confirmAutomatic } : {}) })), callTimeoutMs('call'), 'the approval mode', url);
+    const raw = await withDeadline(() => client.invokePluginRpc('agent-teams', setApprovalRpc.name, setApprovalRpc.input.parse({ project, mode, names: 2, ...(confirmAutomatic ? { confirmAutomatic } : {}) })), callTimeoutMs('call'), 'the approval mode', url);
     const reply = setApprovalRpc.output.parse(raw);
     return { ...reply, from: readApproval(reply.from) ?? 'supervised', to: readApproval(reply.to) ?? 'supervised' };
   } finally {

@@ -92,10 +92,11 @@ function namedTemplate(text: string, spec: ExplicitSpec): Explicit {
   return { ok: true };
 }
 
-/** `automatic` is an ordinary word, so only the mode asks for it: `autopilot`, `approve-all`, "automatic mode/approval(s)/permission(s)", "approval/permission(s) ... automatic", and not before or after a negation ("not automatic approval", "automatic approval must stay off"). */
+/** `automatic` is an ordinary word, so only the mode asks for it: `autopilot`, `approve-all`, "automatic mode/approval(s)/permission(s)", "approval/permission(s) ... automatic", and not when another mode is named, not before or after a negation ("not automatic approval", "automatic approval must stay off"). */
 const REFUSED_AFTER = /^[^.\n]{0,40}\b(?:off|disabled?|forbidden|prohibited|not allowed|not wanted|never|no)\b/i;
 const AUTOMATIC_MODE = /\b(?:autopilot|approve-all|automatic[ -](?:mode|approvals?|permissions?)|(?:approvals?|permissions?)(?: mode)?\s*(?:set to|to|as|:|=|is|are)?\s*automatic)\b/gi;
 function asksForAutomatic(text: string): boolean {
+  if (/\b(?:manual|supervised)\b/i.test(text)) return false;
   for (const hit of text.matchAll(AUTOMATIC_MODE)) {
     if (NEGATION.test(text.slice(0, hit.index)) || REFUSED_AFTER.test(text.slice(hit.index + hit[0].length))) continue;
     return true;

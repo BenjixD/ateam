@@ -22,13 +22,15 @@ export const setApprovalRpc = defineRpc({
     confirmAutomatic: z.boolean().optional(),
     /** The field an older client sends (the mode was `autopilot`): read as `confirmAutomatic`. */
     confirmAutopilot: z.boolean().optional(),
+    /** The client sends 2 (names the mode `automatic`); a request without it comes from an older client, which is answered in the old name (`legacyReply`). */
+    names: z.literal(2).optional(),
   }),
   output: z.object({ team: z.string(), from: wireModeSchema, to: wireModeSchema, changed: z.boolean() }),
 });
 export interface ApprovalChange { team: string; from: ApprovalMode; to: ApprovalMode; changed: boolean }
 
-/** The reply an older client (one that sent `confirmAutopilot`) can parse: it knows `autopilot`, not `automatic`. */
-export const legacyReply = (change: ApprovalChange): z.output<typeof setApprovalRpc.output> => ({
+/** The reply a client can parse: one that sends `names: 2` gets `automatic`; an older one (no `names`) knows only `autopilot`. */
+export const replyTo = (change: ApprovalChange, names: 2 | undefined): z.output<typeof setApprovalRpc.output> => names === 2 ? change : ({
   ...change,
   from: change.from === 'automatic' ? 'autopilot' : change.from,
   to: change.to === 'automatic' ? 'autopilot' : change.to,
