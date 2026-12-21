@@ -570,12 +570,14 @@ describe('amend_team', () => {
       test.each([
         ['a mentioned model', 'Replace old-compact with anthropic/claude-sonnet-5-5 (currently anthropic/claude-opus-4-5)'],
         ['two versions of one family', 'Switch old-compact from anthropic/claude-sonnet-4-5 to anthropic/claude-sonnet-5-5'],
+        ['a model only excluded', 'Replace old-compact with its current model (not anthropic/claude-sonnet-5-5)'],
       ])('%s is no yes', async (_name, text) => {
         for (const model of ['anthropic/claude-sonnet-4-5', 'anthropic/claude-sonnet-5-5']) expect((await swap(model, 'F560 is done', [{ id: 'F560', text }])).isError).toBe(true);
       });
       test('no model, or a field the record does not say, is no yes', async () => {
         expect((await swap(undefined, 'F560 is done', [one])).isError).toBe(true);
         expect((await swap('anthropic/claude-sonnet-5-5', 'F560 is done', [one], { role: 'Something else' })).isError).toBe(true);
+        expect((await swap('anthropic/claude-sonnet-5-5', 'F560 is done', [one], { provider: 'claude' })).isError).toBe(true);
       });
     });
 

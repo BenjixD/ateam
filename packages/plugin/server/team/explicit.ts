@@ -370,15 +370,13 @@ export function offerCovers(changes: readonly Change[], said: readonly string[],
   for (const change of changes) {
     const word = roleWord(change.id);
     const verb = change.op === 'add' ? OFFER_ID : change.op === 'remove' ? REMOVE_VERB : change.op === 'replace' || change.model !== undefined || change.provider !== undefined ? SWAP_VERB : /./;
-    // A swap a follow-up records is bound to the sentence that records it: the model it names is the only one, and a swap that names none is no yes.
+    // A swap a follow-up records is covered in one form only, "Replace <member> with <model>": the model it names is the destination, and nothing else (no provider, role or other setting) comes with it.
     const swapRecorded = (sentence: string) => {
       if (!context.recorded || (change.op !== 'replace' && change.model === undefined)) return true;
-      if (!change.model || modelNamed(sentence, change.model) !== undefined) return false;
-      // The record says a model swap and nothing else; two versions of a family in it ("from sonnet 4.5 to sonnet 5.5") leave the destination unclear.
-      if (Object.entries(change).some(([key, value]) => value !== undefined && !['op', 'id', 'model', 'provider'].includes(key))) return false;
-      if (new Set([...sentence.toLowerCase().matchAll(new RegExp(`\\b(${FAMILIES.join('|')})[\\s-]*v?(\\d+(?:[.-]\\d+)?)`, 'g'))].map(found => `${found[1]} ${found[2].replace('-', '.')}`)).size > 1) return false;
-      const id = normalise(change.model);
-      return FAMILIES.filter(family => new RegExp(`\\b${family}`, 'i').test(sentence)).every(family => id.includes(family));
+      if (!change.model || Object.entries(change).some(([key, value]) => value !== undefined && !['op', 'id', 'model'].includes(key))) return false;
+      const form = new RegExp(`^\\s*(?:please\\s+)?(?:replace|swap|switch|change|upgrade)\\s+(?:the\\s+)?(?:(?:retired|old|dead|idle|stale|unused|stuck)\\s+)*${change.id.replace(/[^\w-]/g, '\\$&')}\\s+(?:with|to)\\s+(?:the\\s+)?(?:model\\s+)?([\\w./:-]+?)\\.?\\s*$`, 'i').exec(sentence);
+      const destination = form?.[1].toLowerCase();
+      return destination !== undefined && (change.model.toLowerCase() === destination || change.model.toLowerCase().endsWith(`/${destination}`));
     };
     const actsOn = (sentence: string) => swapRecorded(sentence) && (context.recorded ? recordedTargets(sentence, verb, known).has(change.id) : idPattern(change.id).test(sentence) && affirmed(sentence, verb));
     const byId = sentences.some(sentence => change.op === 'add' ? offersId(sentence, change.id) : actsOn(sentence));
