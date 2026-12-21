@@ -10,7 +10,7 @@ import type { AscertainedRevision, GoalQuestion, MemoryEntry, MemorySection, Pro
 import { writeFileAtomic } from '../shared';
 
 /** What a read of the project returns at most beyond PROJECT.md itself, in characters (about 3k tokens). */
-export const READ_BUDGET = 12_000;
+const READ_BUDGET = 12_000;
 
 const NOTE = 'Written by the plugin from the project record; it is changed only with `project_update`. Do not edit it by hand.';
 const MEMORY_PATH = 'project/memory.md';
@@ -68,7 +68,7 @@ function pendingLines(project: Project, id: string): string[] {
 }
 
 /** goals/G<n>.md. */
-export function renderGoalFile(project: Project, id: string): string {
+function renderGoalFile(project: Project, id: string): string {
   const goal = project.goals.find(g => g.id === id);
   const file = goalFileOf(project, id);
   const questions = file?.questions ?? [];
@@ -106,7 +106,7 @@ const memorySection = (project: Project, section: MemorySection, only?: (e: Memo
 };
 
 /** project/memory.md. */
-export function renderMemoryFile(team: Team): string {
+function renderMemoryFile(team: Team): string {
   const project = team.project!;
   return [
     `# Memory of ${team.name}`,

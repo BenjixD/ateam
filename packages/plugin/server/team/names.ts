@@ -14,7 +14,7 @@ const MAX_SUMMARY_CHARS = 56;
 const DANGLING = /^(?:a|an|the|in|on|of|to|for|and|or|with|at|by|from|into|then|so)$/i;
 
 /** The text of a task message: a string, or the text parts of A2A parts. */
-export function messageText(message: string | ReadonlyArray<{ text?: string }>): string {
+function messageText(message: string | ReadonlyArray<{ text?: string }>): string {
   return typeof message === 'string' ? message : message.map(part => part.text ?? '').filter(Boolean).join('\n');
 }
 
@@ -80,14 +80,14 @@ export function orchestratorSummary(project: string, task?: string, maxWords = M
 }
 
 /** Where an agent is, as far as naming it goes. */
-export interface NameTarget {
+interface NameTarget {
   agentId: string;
   /** Its provider session; looked up when absent. */
   sessionId?: string | null;
   provider?: string;
 }
 
-export interface NamerDeps {
+interface NamerDeps {
   /** Runs the `paseo` CLI. The SDK cannot rename an agent. */
   paseo?: (args: string[]) => Promise<void>;
   /** Runs the `opencode` CLI. */

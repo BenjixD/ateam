@@ -21,7 +21,7 @@ import { REPAIR_LOCK, repairClaim } from './claim';
 /** Long enough for the reload that loaded the plugin to finish: reopening a session while the daemon is still swapping plugins would be lost. */
 export const REPAIR_AFTER_LOAD_MS = 20_000;
 /** How long this pass waits for another one's repair of a team (the job's, or an earlier reload's) before it leaves the team to the job. */
-export const REPAIR_WAIT_MS = REPAIR_LOCK.maxAgeMs;
+const REPAIR_WAIT_MS = REPAIR_LOCK.maxAgeMs;
 
 export interface RepairDeps {
   env?: NodeJS.ProcessEnv;
@@ -45,7 +45,7 @@ export interface RepairDeps {
   readTools?: Parameters<typeof watchAlwaysOn>[0]['readTools'];
 }
 
-export interface RepairOutcome extends Partial<WatchOutcome> {
+interface RepairOutcome extends Partial<WatchOutcome> {
   /** The teams that were not repaired and whose stale tools record was removed, so the autostart job finds them without tools. */
   invalidated: string[];
   skipped?: string;

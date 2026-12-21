@@ -24,7 +24,7 @@ const MAX_CONTEXT = 20_000;
 /** The lines `project_update` leaves in HISTORY.md: a goal marked done or reopened. */
 export const goalStatusLines = (did: string[]): string[] => did.filter(line => /^G\d+ (marked done|reopened)$/.test(line)).map(line => `goal ${line}`);
 
-export const isDone = (item: ProjectItem): boolean => item.status === 'done';
+const isDone = (item: ProjectItem): boolean => item.status === 'done';
 
 export const emptyProject = (): Project => ({ goals: [], outcomes: [] });
 
@@ -115,7 +115,7 @@ function specField(spec: string, label: string, next: string[]): string | undefi
 }
 
 /** A goal's outcome and signal, as the spec says them: what a brief for it should name. */
-export function specLines(project: Project, goalId: string): string[] {
+function specLines(project: Project, goalId: string): string[] {
   const spec = project.goalFiles?.[goalId]?.spec?.text;
   if (!spec) return [];
   return [specField(spec, 'Outcome', ['Signal', 'Criteria']), specField(spec, 'Signal', ['Criteria', 'Not', 'Horizon'])].filter((x): x is string => !!x);

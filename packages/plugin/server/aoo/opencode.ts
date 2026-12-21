@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { runCommand, type Exec } from '../autostart/exec';
 
-export interface FindDeps {
+interface FindDeps {
   exec?: Exec;
   home?: string;
   /** Whether this path is a program that can be run. */
@@ -15,7 +15,7 @@ export interface FindDeps {
   nodePath?: string;
 }
 
-export type Found = { path: string; via: string } | { tried: string[] };
+type Found = { path: string; via: string } | { tried: string[] };
 
 const isRunnable = (file: string): boolean => {
   try {
@@ -76,7 +76,7 @@ export async function sessionArgs(opencode: string, sessionId: string, env: Node
   return hasAttach ? ['attach', '--session', sessionId] : ['--session', sessionId];
 }
 
-export interface OpenDeps extends FindDeps {
+interface OpenDeps extends FindDeps {
   /** The terminal's own streams are what the TUI uses; tests give their own `spawn`. */
   start?: (file: string, args: string[], options: { cwd?: string; env: NodeJS.ProcessEnv }) => Promise<number>;
   err?: (text: string) => void;

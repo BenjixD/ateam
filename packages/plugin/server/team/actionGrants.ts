@@ -8,7 +8,7 @@ import { grantedDirs } from './ownPaths';
 import { commandText, type RequestClass } from './policy';
 
 /** What a request runs, normalised: its command text with the white space folded, or its title. Empty: the request names nothing a grant could match. */
-export const actionKey = (request: Pick<AgentPermissionRequest, 'name' | 'input' | 'detail' | 'description' | 'title'>): string =>
+const actionKey = (request: Pick<AgentPermissionRequest, 'name' | 'input' | 'detail' | 'description' | 'title'>): string =>
   commandText(request as never).replace(/\s+/g, ' ').trim();
 
 /** Whether an allow of a request of this class is saved for the member: only an action that is not a folder (those have their own grants), and only one that says what it runs. */

@@ -7,7 +7,7 @@ export const OPS = ['add', 'remove', 'change', 'replace'] as const;
 export type AmendOp = (typeof OPS)[number];
 
 /** The most changes one amendment can carry: more is a new team, put to the user as one. */
-export const MAX_CHANGES = 6;
+const MAX_CHANGES = 6;
 const PROVIDERS: readonly Provider[] = ['claude', 'opencode', 'codex'];
 
 export interface Change {
@@ -29,7 +29,7 @@ export interface Change {
   context?: string;
 }
 
-export interface Amended {
+interface Amended {
   /** One short phrase per change, for the charter's record. */
   summary: string[];
   /** Members added: planned, to be started with launch_member. */

@@ -52,7 +52,7 @@ export interface Template {
   members: TemplateMember[];
 }
 
-export interface ParseResult {
+interface ParseResult {
   /** Set only when there are no errors. */
   template?: Template;
   /** `line 12: ...` */

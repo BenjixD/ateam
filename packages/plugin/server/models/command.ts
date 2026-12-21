@@ -4,7 +4,7 @@ import { allowedModelsFile, describeAllowed, readAllowedModels, writeAllowedMode
 export const MODELS_ACTIONS = ['list', 'add', 'remove'] as const;
 export type ModelsAction = (typeof MODELS_ACTIONS)[number];
 
-export interface ModelsResult {
+interface ModelsResult {
   code: number;
   out: string;
   err: string;

@@ -25,7 +25,7 @@ import { logFile } from '../autostart/log';
 export const AOO_ACTIONS = ['list', 'status', 'pause', 'resume', 'enable', 'disable', 'attach', 'available', 'install', 'uninstall', 'new'] as const;
 export type AooAction = (typeof AOO_ACTIONS)[number];
 
-export interface AooResult {
+interface AooResult {
   code: number;
   out?: string;
   err?: string;
@@ -50,7 +50,7 @@ export interface AooContext {
   confirm?: (lines: string[]) => Promise<boolean>;
 }
 
-export interface AooArgs {
+interface AooArgs {
   name?: string;
   json?: boolean;
   /** enable: the daily budget in dollars. */
@@ -77,7 +77,7 @@ function holdUntilQuit(clear: () => void): () => void {
 }
 
 /** The team named `name` (its id, its name in any case, or the start of its id); with no name, the only always-on team. */
-export function findAooTeam(store: TeamStore, name: string | undefined, always = true): { team: Team } | { error: string } {
+function findAooTeam(store: TeamStore, name: string | undefined, always = true): { team: Team } | { error: string } {
   const pool = (always ? listAlwaysOnTeams(store) : store.list().filter(team => !team.endedAt));
   if (!name) {
     if (pool.length === 1) return { team: pool[0]! };
@@ -124,7 +124,7 @@ const day = (iso: string): string => iso.replace('T', ' ').replace(/:\d\d(\.\d+)
 const healthOf = (team: Team, agents: (Map<string, string> & { moved?: Map<string, number> }) | undefined, store: TeamStore, inbox: Inbox, env: NodeJS.ProcessEnv, now: Date) =>
   aooState(readAooSignals({ team, now: now.getTime(), agents, unread: inbox.list({ team: team.id, unread: true }), teamFolder: id => store.folder(id), autostartLog: readAutostartLog(logFile(env)), dailyBudget: dailyBudgetOf(team), hung: readHung(store.folder(team.id)), ...(agents?.moved ? { agentMoved: agents.moved } : {}) }));
 
-export const entryLine = (entry: InboxEntry): string => `  ${day(entry.at)}${entry.kind ? ` [${entry.kind}]` : ''} ${entry.title}${entry.text ? `: ${entry.text}` : ''}${entry.url ? ` ${entry.url}` : ''}`;
+const entryLine = (entry: InboxEntry): string => `  ${day(entry.at)}${entry.kind ? ` [${entry.kind}]` : ''} ${entry.title}${entry.text ? `: ${entry.text}` : ''}${entry.url ? ` ${entry.url}` : ''}`;
 
 function readMetrics(store: TeamStore, team: Team): string {
   try { return readFileSync(join(store.folder(team.id), 'metrics.jsonl'), 'utf8'); } catch { return ''; }

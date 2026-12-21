@@ -19,7 +19,7 @@ export function templatesDir(env: NodeJS.ProcessEnv = process.env, override?: st
 }
 
 /** The templates the plugin has built in: file name to text. Generated from `templates/` into `builtin.ts` (`npm run gen:templates`). */
-export type BuiltinTemplates = Readonly<Record<string, string>>;
+type BuiltinTemplates = Readonly<Record<string, string>>;
 
 type TemplateSource = 'built-in' | 'yours' | 'yours, overrides built-in';
 
@@ -55,14 +55,14 @@ function removeLegacyCopies(dir: string): string[] {
   return removed;
 }
 
-export interface TemplateEntry {
+interface TemplateEntry {
   file: string;
   template: Template;
   text: string;
   source: TemplateSource;
 }
 
-export interface InvalidTemplate { name: string; file: string; error: string }
+interface InvalidTemplate { name: string; file: string; error: string }
 
 /**
  * Every valid template (the user's folder wins over the built-in of the same name), a line for each file of the folder
@@ -129,7 +129,7 @@ export function setUpTemplates(dir: string = templatesDir(), builtin: BuiltinTem
   }
 }
 
-export interface LoadedTemplate {
+interface LoadedTemplate {
   template: Template;
   /** The file's text, copied into the project. */
   text: string;

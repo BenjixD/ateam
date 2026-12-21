@@ -10,7 +10,7 @@ import { listAlwaysOnTeams } from '../team/alwaysOn';
 import { TeamStore } from '../team/store';
 import { type Installed, type Registry, readRegistry, writeRegistry, gateInstalled } from './registry';
 
-export interface LegacyDeps {
+interface LegacyDeps {
   env?: NodeJS.ProcessEnv;
   store?: TeamStore;
   /** The user's home (the launchd plist is looked for in its Library/LaunchAgents). */
