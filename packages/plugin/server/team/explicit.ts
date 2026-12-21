@@ -364,7 +364,8 @@ export function offerCovers(changes: readonly Change[], said: readonly string[],
 export interface FollowUpRecord { id: string; text: string }
 const FOLLOW_UP_REF = /(?<![\w-])f(\d+)(?![\w-])/gi;
 const FOLLOW_UP_YES = /\b(?:done|yes|yep|yeah|ok|okay|approved?|agreed?|go ahead|do it|confirm(?:ed)?|fine|sure|proceed|go for it)\b/i;
-const FOLLOW_UP_NO = /\b(?:no|not|never|nope|nah|don'?t|isn'?t|wasn'?t|hasn'?t|stop|wait|hold on|cancel)\b/i;
+// A positive reply says nothing but these: any other word ("skip", "later", "can't", "ignore") may take the yes back, so the reply is no yes.
+const FOLLOW_UP_WORDS = new Set(['done', 'yes', 'yep', 'yeah', 'ok', 'okay', 'approved', 'approve', 'agreed', 'agree', 'confirmed', 'confirm', 'fine', 'sure', 'proceed', 'go', 'ahead', 'do', 'it', 'for', 'is', 'are', 'was', 'now', 'please', 'and', 'thanks', 'thank', 'you', 'all', 'the', 'that', 'this', 'good', 'great', 'completed', 'finished', 'those', 'both', 'with']);
 
 /**
  * The follow-ups the user's reply says yes to ("F560 is done", "yes F560", "ok, F560 and F561"): the reply names each by its id, every id it
@@ -374,9 +375,11 @@ const FOLLOW_UP_NO = /\b(?:no|not|never|nope|nah|don'?t|isn'?t|wasn'?t|hasn'?t|s
 /** Whether a reply names a follow-up at all ("F560"), so that a reply that does but answers none is no yes. */
 export const namesFollowUp = (reply: string): boolean => new RegExp(FOLLOW_UP_REF.source, 'i').test(reply);
 
+const positive = (reply: string): boolean => reply.replace(FOLLOW_UP_REF, ' ').toLowerCase().split(/[^a-z']+/).filter(Boolean).every(word => FOLLOW_UP_WORDS.has(word));
+
 export function followUpsAnswered(reply: string, records: readonly FollowUpRecord[]): FollowUpRecord[] {
   const ids = [...new Set([...reply.matchAll(FOLLOW_UP_REF)].map(match => `F${match[1]}`))];
-  if (ids.length === 0 || reply.length > 200 || !FOLLOW_UP_YES.test(reply) || FOLLOW_UP_NO.test(reply)) return [];
+  if (ids.length === 0 || reply.length > 200 || !FOLLOW_UP_YES.test(reply) || !positive(reply)) return [];
   const found = ids.map(id => records.find(record => record.id.toUpperCase() === id));
   return found.every(record => record !== undefined) ? (found as FollowUpRecord[]) : [];
 }

@@ -165,7 +165,7 @@ describe('followUpsAnswered', () => {
     expect(ids(reply)).toEqual(expected);
   });
 
-  test.each(['F999 is done', 'F560 is done and F999', 'is it done?', 'F560', "F560 isn't done", 'no F560', "F560 is done, but don't", 'F560 is done. ' + 'x'.repeat(200)])('"%s" answers nothing', reply => {
+  test.each(['F999 is done', 'F560 is done and F999', 'is it done?', 'F560', "F560 isn't done", 'no F560', "F560 is done, but don't", 'F560 is done. ' + 'x'.repeat(200), 'Skip F560, ok', 'hold off on F560, ok', "I won't do F560 yet, fine", 'Leave F560 for later, ok', 'ok, ignore F560', "F560 can't be done, ok", 'F560 is undone, ok', 'ok F560 except the removal', 'F560 is done but only after the merge'])('"%s" answers nothing', reply => {
     expect(ids(reply)).toEqual([]);
   });
 
