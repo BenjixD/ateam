@@ -151,6 +151,21 @@ export function peerRoots(teams: readonly Team[], team: Team, member: RosterMemb
   return [...new Set(named.flatMap(root => [resolve(root), resolveClosed(root)]).filter((root): root is string => root !== undefined))];
 }
 
+/** The directories of every other team (its folder, its members' worktrees, checkouts and temp folders): what no member of `team` reaches without the user. */
+export function otherTeamRoots(teams: readonly Team[], team: Team, folderOf: (teamId: string) => string, tmp?: string): string[] {
+  return peerRoots(teams.filter(other => other.id !== team.id), team, { label: '' } as RosterMember, folderOf, tmp);
+}
+
+/** Whether any path the request names, glob or `..` included (read up to its first glob, normalised), is inside one of `roots`. A request that names no path is not. */
+export function touchesRoots(request: { input?: unknown; description?: unknown }, roots: readonly string[]): boolean {
+  return namedPaths(request).some(named => {
+    const plain = named.trim().split(/[*?[\]{}]/)[0]!.replace(/\/+$/, '');
+    if (!plain.startsWith('/')) return false;
+    const real = resolveClosed(plain);
+    return roots.some(root => inside(resolve(plain), root) || (real !== undefined && inside(real, root)));
+  });
+}
+
 /** The directory a permission pattern names (`/dir/*` and `/dir/**` mean `/dir`), or undefined when it is not one plain absolute path. */
 function directoryOf(pattern: string): string | undefined {
   const plain = pattern.trim().replace(/\/\*{1,2}$/, '');

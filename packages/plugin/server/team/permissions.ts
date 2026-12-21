@@ -12,7 +12,7 @@ import { serviceName, readGrantsOf } from './grants';
 import { allowResponse, grantableAction, insideActionGrants, persistsAllow } from './actionGrants';
 import { Identity, type Principal } from './identity';
 import { readTeamMeta, teamMetaValue } from './meta';
-import { folderGrantsOf, insideGrants, insideOwnRoots, ownedOnly, ownRoots, namedPaths, peerRoots, repoPathsOf, worktreeHomes, type HomeNames } from './ownPaths';
+import { folderGrantsOf, insideGrants, insideOwnRoots, otherTeamRoots, ownedOnly, ownRoots, namedPaths, peerRoots, repoPathsOf, touchesRoots, worktreeHomes, type HomeNames } from './ownPaths';
 import { commandText, decide, rulesOf, type PolicyProvider, type PolicyClass, type Verdict } from './policy';
 import { MCP_AUTH_TOOL, PERMISSION_TOOL } from './prompt';
 import { baseProvider } from './providers';
@@ -189,11 +189,14 @@ export class PermissionPolicy {
   private ownDirectory(verdict: Verdict, request: AgentPermissionRequest, provider: string, principal: Principal | undefined, policyClass: string, approval: ApprovalMode): Verdict {
     if (verdict.action === 'deny' || verdict.class.kind !== 'action' || verdict.class.what !== 'external-directory') return verdict;
     if (provider !== 'opencode' || policyClass === 'orchestrator' || approval === 'approve-all') return verdict;
-    if (approval === 'orchestrator-only') return { action: 'allow', class: verdict.class, reason: 'orchestrator-only: the plugin approves a member\'s folder request on the orchestrator\'s behalf' };
     const asks: Verdict = { action: 'user', class: verdict.class, reason: 'external_directory outside this member\'s own directories' };
     if (principal?.kind !== 'member') return asks;
     const { team, member } = principal;
     if (member.host) return asks;
+    if (approval === 'orchestrator-only') {
+      if (touchesRoots(request, otherTeamRoots(this.deps.store.list(), team, id => this.deps.store.folder(id)))) return { ...asks, reason: 'external_directory inside another team\'s directories' };
+      return { action: 'allow', class: verdict.class, reason: 'orchestrator-only: the plugin approves a member\'s folder request on the orchestrator\'s behalf' };
+    }
     if (insideGrants(request, folderGrantsOf(team, member.label))) return { action: 'allow', class: verdict.class, reason: 'external_directory inside a folder the user let this member reach' };
     const roots = ownRoots(team, member, this.deps.store.folder(team.id));
     const peers = peerRoots(this.deps.store.list(), team, member, id => this.deps.store.folder(id));
