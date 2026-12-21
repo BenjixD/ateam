@@ -77,7 +77,9 @@ describe('an explicit request, roles and models named (Tier 2)', () => {
   });
 
   test('a draft cannot widen what the team may do', () => {
-    expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\n', 'approval: autopilot\n'))).toMatchObject({ ok: false, reason: expect.stringContaining('autopilot') });
+    expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\n', 'approval: automatic\n'))).toMatchObject({ ok: false, reason: expect.stringContaining('automatic') });
+    const auto = (text: string) => byDraft(text, draft('## reviewer x2\nrole: R\n', 'approval: automatic\n'));
+    for (const text of ['Start two reviewers; the build runs automatic checks', 'Start two reviewers. Use automatic approval', 'Start two reviewers and use autopilot', 'Start two reviewers, not automatic approval', 'Start two reviewers to write a guide on automatic approval', 'Start two reviewers. Approvals set to automatic']) expect(auto(text)).toMatchObject({ ok: false });
     expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\n', 'approval: supervised\nexternal: auto\n'))).toMatchObject({ ok: false });
     expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\nhost: elsewhere\ncwd: /x\n'))).toMatchObject({ ok: false });
   });

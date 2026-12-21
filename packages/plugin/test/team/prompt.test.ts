@@ -215,7 +215,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain('a criterion (kind criterion, ref its id)');
     expect(GOAL_RULES).toContain('their own words (kind user, with their quote; this is also how they undo a revision)');
     expect(GOAL_RULES).toContain('Who answers a revision follows the team\'s approval mode');
-    expect(GOAL_RULES).toContain('under autopilot it applies at once');
+    expect(GOAL_RULES).toContain('under automatic it applies at once');
     expect(GOAL_RULES).toContain('under any other mode (supervised is the default) `project_update` keeps it as a proposal that is not in force');
     expect(GOAL_RULES).toContain('`ascertainPending` {goal, decision: confirm}');
     expect(GOAL_RULES).toContain('the result gives you its question: put it to the user word for word as a message of its own (one per goal)');
@@ -235,7 +235,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
   });
 
   test.each([
-    ['autopilot', 'under autopilot it blocks once written'],
+    ['automatic', 'under automatic it blocks once written'],
     ['supervised (any other mode)', 'under any other mode (supervised is the default) it is a note until the user has confirmed that ascertained version'],
   ])('G12 C6, %s: the rule for an ascertained point that can block is in the goal rules, the orchestrator prompt and the team-status skill', (_mode, sentence) => {
     for (const text of [GOAL_RULES, read('agents/orchestrator.md'), read('skills/team-status/SKILL.md')]) {

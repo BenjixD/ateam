@@ -55,7 +55,7 @@ describe('approvalSetup: what each provider needs so that the policy sees the re
 
   test('the orchestrator is always strict (its team has no charter when it starts); the others only under manual', () => {
     expect(needsStrictSetup(true, undefined)).toBe(true);
-    expect(needsStrictSetup(true, 'autopilot')).toBe(true);
+    expect(needsStrictSetup(true, 'automatic')).toBe(true);
     expect(needsStrictSetup(false, undefined)).toBe(false);
     expect(needsStrictSetup(false, 'supervised')).toBe(false);
     expect(needsStrictSetup(false, 'manual')).toBe(true);
@@ -189,7 +189,7 @@ describe('agent.create.before applies the setup, and fails closed', () => {
   });
 
   test('a member that cannot be made to ask is not started, in every approval mode', async () => {
-    for (const approval of ['autopilot', 'supervised', 'manual'] as const) {
+    for (const approval of ['automatic', 'supervised', 'manual'] as const) {
       withCharter(approval);
       await expect(create({ provider: 'claude', modeId: 'bypassPermissions' })).rejects.toThrow(/did not start coder-1/);
       await expect(create({ provider: 'codex', modeId: 'full-access' })).rejects.toThrow(/did not start coder-1/);

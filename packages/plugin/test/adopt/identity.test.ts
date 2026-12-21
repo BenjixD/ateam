@@ -133,7 +133,7 @@ describe('spoofing', () => {
     store.update(ID, team => { team.members.push({ label: 'orchestrator', serverId: 'srv_1', agentId: 'evil', provider: 'claude', addedAt: 'now' }); });
     expect(await identity.resolve(paseo.api, forged())).toBeUndefined();
     expect(orchestratorOf(adopted())).toEqual({ agentId: AGENT, serverId: 'srv_1' });
-    store.update(ID, team => { team.charter = { ...charterOf([memberOf('coder')]), approval: 'autopilot', externalTools: ['slack', 'atlassian'] }; });
+    store.update(ID, team => { team.charter = { ...charterOf([memberOf('coder')]), approval: 'automatic', externalTools: ['slack', 'atlassian'] }; });
     const policy = new PermissionPolicy({ store, identity, notices: new NoticeBox(id => store.folder(id)) });
     const slack = { id: 'req_slack', provider: 'claude', name: 'mcp__slack__slack_send_message', kind: 'tool', mcp: { server: 'slack', tool: 'slack_send_message' } } as never;
     const ask = (agent: ReturnType<typeof hookAgent>) => policy.onPermission(paseo.api, agent, slack);

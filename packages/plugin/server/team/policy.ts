@@ -240,8 +240,8 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       return { ...communicatorPosts(rules, ['github']), class: cls };
     case 'action':
       switch (rules.approval) {
-        case 'autopilot':
-          return allow('autopilot');
+        case 'automatic':
+          return allow('automatic');
         case 'supervised':
           return who.policyClass === 'orchestrator' ? user('supervised: the orchestrator\'s own prompts go to the user') : allow('supervised: members\' prompts are answered');
         case 'manual':

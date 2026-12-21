@@ -2,7 +2,7 @@
 format: 1
 name: goal-spec
 description: One coder and two reviewers on a small queue consumer. The goal-spec eval's team
-approval: autopilot
+approval: automatic
 retire: keep
 ---
 The team builds one small change in a git repository: a coder writes it on a branch, two

@@ -348,7 +348,7 @@ describe('approvals for a member whose hooks run on the host', () => {
 
   test('the policy answers a request the host streams: allow and deny go to host B', async () => {
     setup({ members: [member('r-claude', { host: 'b', cwd: '/b/dir', state: 'planned', provider: 'opencode' })] });
-    h.store.update('guess', team => { team.charter!.approval = 'autopilot'; });
+    h.store.update('guess', team => { team.charter!.approval = 'automatic'; });
     const { agentId } = await launch({ member: 'r-claude' });
     b.emit(agentId, { type: 'permission_requested', request: request('npm test') });
     await settle();

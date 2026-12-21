@@ -195,7 +195,7 @@ export class PermissionPolicy {
   }
 
   /**
-   * An allow the plugin gave on its own (supervised, an autopilot team) is kept for the member like the user's (C6): the folder it let the member reach, the
+   * An allow the plugin gave on its own (supervised, an automatic team) is kept for the member like the user's (C6): the folder it let the member reach, the
    * command it let it run. What is already kept, a post, and a request that names nothing are left out.
    */
   private keepAuto(team: Team, member: { label: string; agentId: string }, request: AgentPermissionRequest, verdict: Verdict, folder: boolean): void {
@@ -281,7 +281,7 @@ export class PermissionPolicy {
   /**
    * The directory boundary of an `external_directory` request (T-875, T-914). Where the team says `supervised`, the member's request is the
    * orchestrator's to answer, and the plugin answers it on the orchestrator's behalf: it is allowed and logged (with the paths), never put to the
-   * user. `autopilot` is the user's own yes and allows too. In an `manual` team the user decides, except for what is the member's own: a folder the
+   * user. `automatic` is the user's own yes and allows too. In a `manual` team the user decides, except for what is the member's own: a folder the
    * user already let that member reach (it covers the folder and everything under it), and every path inside what the team recorded for it: its own
    * worktree, the team folder, the repositories the charter names for it with the worktree folder beside them, its own folder under the OpenCode temp
    * dir; but not another member's folder (`peerRoots`, and a folder of a worktree home named for another member). A request outside, one that names no
@@ -291,7 +291,7 @@ export class PermissionPolicy {
   private ownDirectory(verdict: Verdict, request: AgentPermissionRequest, provider: string, principal: Principal | undefined, policyClass: string, approval: ApprovalMode): Verdict & { keep?: true } {
     if (verdict.action === 'deny' || verdict.class.kind !== 'action' || verdict.class.what !== 'external-directory') return verdict;
     if (provider !== 'opencode' || policyClass === 'orchestrator') return verdict;
-    if (approval === 'autopilot') return verdict.action === 'allow' ? { ...verdict, keep: true } : verdict;
+    if (approval === 'automatic') return verdict.action === 'allow' ? { ...verdict, keep: true } : verdict;
     const asks: Verdict = { action: 'user', class: verdict.class, reason: 'external_directory outside this member\'s own directories' };
     if (principal?.kind !== 'member') return asks;
     const { team, member } = principal;

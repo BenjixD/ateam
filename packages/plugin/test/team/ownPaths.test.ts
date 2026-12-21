@@ -10,7 +10,7 @@ import { scheduleSweepAfterLoad, sweepOverDaemon } from '../../server/team/sweep
 import { hookAgent } from '../helpers/fakes';
 import { charter, harness, member, type Harness } from '../helpers/tasks';
 
-// A member's external_directory request that the policy would put to the user (an `manual` team) is allowed when every path it
+// A member's external_directory request that the policy would put to the user (a `manual` team) is allowed when every path it
 // names is inside what the team recorded for that member: its own worktree, the team folder, its charter repo, the OpenCode temp dir.
 let h: Harness;
 let policy: PermissionPolicy;
@@ -211,11 +211,11 @@ describe('external_directory inside a member\'s own roots is answered without th
     expect(stranger?.action).toBe('user');
   });
 
-  test('autopilot is the user\'s own yes and still allows every directory', async () => {
+  test('automatic is the user\'s own yes and still allows every directory', async () => {
     h.cleanup();
     rmSync(base, { recursive: true, force: true });
-    setUp('autopilot');
-    expect((await asks('coder-1', dir([`${other}/*`]))).verdict).toMatchObject({ action: 'allow', reason: expect.stringContaining('autopilot') });
+    setUp('automatic');
+    expect((await asks('coder-1', dir([`${other}/*`]))).verdict).toMatchObject({ action: 'allow', reason: expect.stringContaining('automatic') });
   });
 
   test('this change grants nothing but external_directory: every other request gets the verdict the approval policy alone gives, shell included', async () => {
@@ -228,7 +228,7 @@ describe('external_directory inside a member\'s own roots is answered without th
       { id: 's', provider: 'opencode', name: 'slack_slack_post_message', kind: 'tool', mcp: { server: 'slack', tool: 'slack_post_message' }, input: { patterns: [`${wt1}/*`] } },
       { id: 'g', provider: 'opencode', name: 'shell', kind: 'tool', input: { command: 'gh pr merge 1' } },
     ];
-    for (const mode of ['supervised', 'manual', 'autopilot'] as const) {
+    for (const mode of ['supervised', 'manual', 'automatic'] as const) {
       h.cleanup();
       rmSync(base, { recursive: true, force: true });
       setUp(mode);
@@ -337,17 +337,17 @@ describe('external_directory inside a member\'s own roots is answered without th
     expect((await asks('coder-1', dir([`${wt2}/src/*`]))).verdict?.action).toBe('user');
   });
 
-  test('a member on another host always asks in a manual team (a link out of its directory cannot be ruled out from here); autopilot answers it, supervised does not (its paths cannot be checked against another team\'s)', async () => {
+  test('a member on another host always asks in a manual team (a link out of its directory cannot be ruled out from here); automatic answers it, supervised does not (its paths cannot be checked against another team\'s)', async () => {
     h.store.update('guess', team => { Object.assign(team.members.find(m => m.label === 'coder-1')!, { host: 'mac-mini', cwd: '/srv/work/coder-1/' }); });
     for (const path of ['/srv/work/coder-1/src/*', '/srv/work/coder-1/link/*', '/srv/work/coder-2/*', `${wt1}/*`]) {
       expect((await asks('coder-1', dir([path]))).verdict?.action, path).toBe('user');
     }
-    for (const mode of ['supervised', 'autopilot'] as const) {
+    for (const mode of ['supervised', 'automatic'] as const) {
       h.cleanup();
       rmSync(base, { recursive: true, force: true });
       setUp(mode);
       h.store.update('guess', team => { Object.assign(team.members.find(m => m.label === 'coder-1')!, { host: 'mac-mini', cwd: '/srv/work/coder-1/' }); });
-      expect((await asks('coder-1', dir(['/srv/work/coder-1/link/*']))).verdict?.action, mode).toBe(mode === 'autopilot' ? 'allow' : 'user');
+      expect((await asks('coder-1', dir(['/srv/work/coder-1/link/*']))).verdict?.action, mode).toBe(mode === 'automatic' ? 'allow' : 'user');
     }
   });
 
