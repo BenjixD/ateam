@@ -156,9 +156,25 @@ export function peerRoots(teams: readonly Team[], team: Team, member: RosterMemb
     }
     for (const label of labels) if (!(other.id === team.id && label === member.label)) for (const base of tempBases(tmp)) roots.push(memberTempDir(other.id, label, base));
   }
-  for (const base of tempBases(tmp)) roots.push(join(base, 'opencode', 'agent-teams'));
+  // The scratch space is every member's, but the folder the teams keep their members' folders in is not (a team this store does not list included); `otherTeamRoots` (no member) leaves it out.
+  if (member.label) for (const base of tempBases(tmp)) roots.push(join(base, 'opencode', 'agent-teams'));
   const named = roots.filter((root): root is string => typeof root === 'string' && root.startsWith('/'));
   return [...new Set(named.flatMap(root => [resolve(root), resolveClosed(root)]).filter((root): root is string => root !== undefined))];
+}
+
+/** The directories of every other team (its folder, its members' worktrees, checkouts and temp folders): what no member of `team` reaches without the user. */
+export function otherTeamRoots(teams: readonly Team[], team: Team, folderOf: (teamId: string) => string, tmp?: string): string[] {
+  return peerRoots(teams.filter(other => other.id !== team.id), team, { label: '' } as RosterMember, folderOf, tmp);
+}
+
+/** Whether any path the request names, glob or `..` included (read up to its first glob, normalised), is inside one of `roots`. A request that names no path is not. */
+export function touchesRoots(request: { input?: unknown; description?: unknown }, roots: readonly string[]): boolean {
+  return namedPaths(request).some(named => {
+    const plain = named.trim().split(/[*?[\]{}]/)[0]!.replace(/\/+$/, '');
+    if (!plain.startsWith('/')) return false;
+    const real = resolveClosed(plain);
+    return roots.some(root => inside(resolve(plain), root) || (real !== undefined && inside(real, root)));
+  });
 }
 
 /** The directory a permission pattern names (`/dir/*` and `/dir/**` mean `/dir`), or undefined when it is not one plain absolute path. */
@@ -224,10 +240,9 @@ export function insideOwnRoots(request: { input?: unknown; description?: unknown
   });
 }
 
-/** The folders the user let `label` reach (`team_permission`), as the real paths they were granted for, for the agent it has now. */
+/** The folders the user let `label` reach, as the real paths they were granted for. A grant belongs to the member, so it outlives a replaced agent. */
 export function folderGrantsOf(team: Team | undefined, label: string): string[] {
-  const agentId = team?.members.find(m => m.label === label)?.agentId;
-  return (team?.folderGrants ?? []).filter(g => g.label === label && g.agentId === agentId).map(g => g.dir);
+  return (team?.folderGrants ?? []).filter(g => g.label === label).map(g => g.dir);
 }
 
 /** Whether every path the request names is inside a folder the user granted: a grant covers the folder and everything under it, whoever else's it is. */
@@ -250,7 +265,7 @@ export function grantedDirs(request: { input?: unknown; description?: unknown })
 
 /** Records the user's folder grants for a member, inside an update of the team record (once per folder). */
 export function applyFolderGrants(team: Team, member: { label: string; agentId: string }, dirs: readonly string[], anchor: string): void {
-  const kept = (team.folderGrants ?? []).filter(g => !(g.label === member.label && g.agentId === member.agentId && dirs.includes(g.dir)));
+  const kept = (team.folderGrants ?? []).filter(g => !(g.label === member.label && dirs.includes(g.dir)));
   const grantedAt = new Date().toISOString();
   team.folderGrants = [...kept, ...dirs.map((dir): FolderGrant => ({ label: member.label, agentId: member.agentId, dir, grantedAt, anchor }))];
 }

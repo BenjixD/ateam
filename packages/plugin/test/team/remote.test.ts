@@ -372,6 +372,23 @@ describe('approvals for a member whose hooks run on the host', () => {
   });
 });
 
+describe('G10 C8: an allow the user gives on the member\'s own host is kept', () => {
+  const request = (command: string, id: string) => ({ id, provider: 'opencode', name: 'bash', kind: 'tool', input: { command } });
+
+  test('a resolved event of host B with an allow once saves the command for the member; a deny saves nothing', async () => {
+    setup({ members: [member('r-claude', { host: 'b', cwd: '/b/dir', state: 'planned', provider: 'opencode' })] });
+    h.store.update('guess', team => { team.charter!.approval = 'everywhere'; });
+    const { agentId } = await launch({ member: 'r-claude' });
+    b.emit(agentId, { type: 'permission_requested', request: request('npm test', 'q1') });
+    b.emit(agentId, { type: 'permission_requested', request: request('make clean', 'q2') });
+    await settle();
+    b.emit(agentId, { type: 'permission_resolved', requestId: 'q1', resolution: { behavior: 'allow', selectedActionId: 'once' } });
+    b.emit(agentId, { type: 'permission_resolved', requestId: 'q2', resolution: { behavior: 'deny', message: 'no' } });
+    await settle();
+    expect((h.store.get('guess')!.actionGrants ?? []).map(g => `${g.label}:${g.key}`)).toEqual(['r-claude:npm test']);
+  });
+});
+
 describe('retire, resume and the end of the team for a member on another host', () => {
   test('a finished member retires on its own: archived on host B, no pane involved, the way back recorded', async () => {
     setup();

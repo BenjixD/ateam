@@ -50,7 +50,7 @@ beforeEach(() => {
 });
 afterEach(() => h.cleanup());
 
-const hook = (label: string) => hookAgent({ id: `a-${label}`, provider: 'opencode-team', metadata: { team: { id: 'Guess', label } } });
+const hook = (label: string, id = `a-${label}`) => hookAgent({ id, provider: 'opencode-team', metadata: { team: { id: 'Guess', label } } });
 const waiting = (label: string, ...requests: Array<ReturnType<typeof pending>>) => { (h.paseo.agents.get(`a-${label}`) ?? h.paseo.addAgent(`a-${label}`)).pendingPermissions = requests; };
 const conversation = (...entries: Array<{ type: 'user_message' | 'assistant_message'; text: string; messageId?: string }>) => { (h.paseo.agents.get('a-orchestrator') ?? h.paseo.addAgent('a-orchestrator')).timeline = entries; };
 const askOf = async (member: string, requestId?: string) => JSON.parse((await run({ member, ...(requestId ? { requestId } : {}) })).text!).asked as { ref: string; question: string; requestId: string };
@@ -250,7 +250,8 @@ describe('team_permission', () => {
     expect(h.paseo.sends.filter(s => s.agentId === 'a-orchestrator')).toHaveLength(2);
 
     h.store.update('guess', team => { team.members.find(m => m.label === 'comm')!.agentId = 'a-comm-2'; });
-    expect(readGrantsOf(h.team(), 'comm')).toEqual([]);
+    expect(readGrantsOf(h.team(), 'comm')).toEqual(['slack']);
+    expect((await restarted.onPermission(h.paseo.api, hook('comm', 'a-comm-2'), slackRead('r10', '#new')))?.action).toBe('allow');
   });
 
   test('a read the charter names in externalRead needs no grant, and a request the policy denies stays denied with a grant', async () => {
@@ -383,7 +384,7 @@ describe('team_permission', () => {
     expect(h.paseo.permissionResponses).toEqual([]);
   });
 
-  test.each(['yes approve all of them', 'approve all', 'Yes, approve comm', 'yes approve comm please', 'approve everything', 'y', 'ok go ahead with it'])('T-914: a wordy yes allows: %s', async reply => {
+  test.each(['yea', 'Yea.', 'yeah', 'yep', 'yup', 'sure', 'ok', 'okay', 'approve', 'allowed', 'yes approve all of them', 'approve all', 'Yes, approve comm', 'yes approve comm please', 'approve everything', 'y', 'ok go ahead with it'])('T-914: a wordy yes allows: %s', async reply => {
     waiting('comm', pending());
     const asked = await askOf('comm');
     conversation({ type: 'user_message', text: 'start' }, put(asked), said(reply, 'm-wordy'));

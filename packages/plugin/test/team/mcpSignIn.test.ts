@@ -178,11 +178,10 @@ describe('team_mcp_auth', () => {
     expect(state.auths).toEqual([]);
   });
 
-  test('a grant of a replaced agent does not open the sign-in', async () => {
+  test('a grant of the member opens the sign-in after its agent was replaced', async () => {
     h.store.update('guess', team => { team.readGrants = [{ label: 'comm', agentId: 'a-old', service: 'slack', grantedAt: 'now', anchor: 'm-yes' }]; });
-    const { cli, state } = fakeCli();
-    expect(await run(cli, { service: 'slack' })).toMatchObject({ isError: true, text: expect.stringContaining('Nothing was started') });
-    expect(state.auths).toEqual([]);
+    const { cli } = fakeCli();
+    expect(JSON.parse((await run(cli, { service: 'slack' })).text!)).toMatchObject({ service: 'slack', state: 'waiting' });
   });
 
   test('only the orchestrator calls it', async () => {

@@ -17,7 +17,7 @@ import { APPROVE_TOOL } from './prompt';
  */
 export type Confirmation = { ok: true; reply: string; anchor: string; byRequest?: boolean } | { ok: false; reason: string };
 
-const YES = /\b(yes|yep|yeah|yup|y|ok|okay|approve[ds]?|approval|go ahead|go for it|do it|sure|lgtm|looks good|sounds good|proceed|confirm(?:ed)?|ship it|let'?s go|start it)\b/i;
+const YES = /\b(yes|yep|yea|yeah|yup|y|ok|okay|approve[ds]?|approval|go ahead|go for it|do it|sure|lgtm|looks good|sounds good|proceed|confirm(?:ed)?|ship it|let'?s go|start it)\b/i;
 const NO = /^\s*(?:no|nope|nah|don'?t|do not|stop|wait|hold on|cancel|not yet)\b/i;
 
 /** Whether a message from the user reads as a yes (a "no ..." at the start wins over a "yes" later in it). */
@@ -29,7 +29,7 @@ const isYes = (text: string) => YES.test(text) && !NO.test(text);
  * lunch", "yes but only reads", "not sure", "approve what?"), is no yes and spends nothing: the orchestrator asks again. The ordinary
  * team approval keeps its own, wider `isYes`.
  */
-const BARE_YES = new Set(['yes', 'y', 'yep', 'yeah', 'yup', 'ok', 'okay', 'sure', 'approve', 'approved', 'allow', 'allowed', 'proceed', 'lgtm', 'go ahead', 'do it', 'yes please', 'yes go ahead', 'yes do it', 'ok go ahead', 'okay go ahead', 'sure go ahead', 'i approve', 'approve it']);
+const BARE_YES = new Set(['yes', 'y', 'yep', 'yea', 'yeah', 'yup', 'ok', 'okay', 'sure', 'approve', 'approved', 'allow', 'allowed', 'proceed', 'lgtm', 'go ahead', 'do it', 'yes please', 'yes go ahead', 'yes do it', 'ok go ahead', 'okay go ahead', 'sure go ahead', 'i approve', 'approve it']);
 /**
  * What the user may also say to a batch question (one that lists every waiting request): a closed list again, so "approve all" and
  * "all permission requests approved" count, and nothing that only contains such words does. A single request's question takes only
@@ -46,9 +46,14 @@ export const isClearYes = (text: string): boolean => BARE_YES.has(text.toLowerCa
  * "yes but only reads" is no yes. A no is a reply that leads with a refusal ("no", "don't", "deny", "cancel"). Anything else (a question, a remark,
  * hesitation) is neither: it is not a yes and does not end the asking. Who the yes names is the caller's to check (`mentioned`).
  */
-const LEADING_YES = /^(?:yes|y|yep|yeah|yup|ok|okay|sure|approved?|approves|allow(?:ed)?|proceed|lgtm|go ahead|do it|go for it|i approve|i allow|all (?:permissions |requests |permission requests )?(?:are )?(?:approved|allowed)|absolutely|definitely|certainly|of course|please do)\b/;
+const LEADING_YES = /^(?:yes|y|yep|yea|yeah|yup|ok|okay|sure|approved?|approves|allow(?:ed)?|proceed|lgtm|go ahead|do it|go for it|i approve|i allow|all (?:permissions |requests |permission requests )?(?:are )?(?:approved|allowed)|absolutely|definitely|certainly|of course|please do)\b/;
 const LEADING_NO = /^(?:no|nope|nah|deny|denied|reject|rejected|cancel|never|don'?t|do not|stop|refuse)\b/;
 const QUALIFIER = /\b(?:but|only|except|unless|instead|however|without|not|never|later|wait|hold|before|after|until|when|if|once|then|maybe|perhaps|probably|possibly|tomorrow|tonight|today|soon|eventually|might|unsure|think|guess|suppose|for now|in an? (?:hour|minute|day|while))\b|n't|\?/;
+// What follows the leading word may not turn the reply into a question or a remark ("yes what is coder-1 doing", "ok so what does it do", "ok thanks",
+// "okay got it"): those answer something else. A bare "ok", "okay" or "sure" is a yes only alone or when what follows is itself an approval ("ok go ahead").
+const ASKS_AFTER = /^(?:yes|y|yep|yea|yeah|yup|ok|okay|sure|absolutely|definitely|certainly|of course)[\s,.!;:-]+(?:what|why|how|who|which|where|when|can|could|would|should|is|are|does|did|will|tell|explain|show)\b/;
+const WEAK_YES = /^(?:ok|okay|sure)\b[\s,.!]*(.*)$/;
+const APPROVAL_AFTER = /^(?:yes|yep|yea|yeah|go ahead|do it|go for it|approve|approved|allow|allowed|proceed|please|all\b|that works|with that)\b/;
 const REPLY_MAX = 160;
 const squash = (text: string) => text.toLowerCase().trim().replace(/[\s]+/g, ' ');
 
@@ -56,7 +61,9 @@ export const replyKind = (text: string): 'yes' | 'no' | 'other' => {
   const t = squash(text);
   if (t === '' || t.length > REPLY_MAX) return 'other';
   if (LEADING_NO.test(t)) return 'no';
-  return LEADING_YES.test(t) && !QUALIFIER.test(t) ? 'yes' : 'other';
+  if (!LEADING_YES.test(t) || QUALIFIER.test(t) || ASKS_AFTER.test(t)) return 'other';
+  const weak = WEAK_YES.exec(t);
+  return weak && weak[1] !== '' && !APPROVAL_AFTER.test(weak[1]!) ? 'other' : 'yes';
 };
 
 /** The labels a reply names, longest label first so that `coder-12` is not read as `coder-1`; a label may be written with a space or without its dash ("coder 1"). */
@@ -71,6 +78,9 @@ export function mentioned(text: string, labels: readonly string[]): string[] {
   }
   return found;
 }
+
+/** Whether a message of the orchestrator's asks something: a question mark outside a quotation (\"...\", `...`, a `>` line) counts, one inside a quoted question does not. */
+const asksSomething = (text: string | undefined): boolean => text !== undefined && text.replace(/^\s*>.*$/gm, ' ').replace(/"[^"\n]*"|`[^`\n]*`|\u201c[^\u201d\n]*\u201d/g, ' ').includes('?');
 
 interface Entry {
   item: { type: string; text?: string; messageId?: string; clientMessageId?: string };
@@ -197,7 +207,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
         if (wording.reads) {
           // Any later reply while the requests wait: the first that reads as a yes or a no answers; a remark or a question in between does not.
           // The orchestrator asking something else in between (a message with a question mark) is a new question: a yes after it answers that one.
-          if (spoken(entries[index]!, 'assistant_message')?.includes('?')) break;
+          if (asksSomething(spoken(entries[index]!, 'assistant_message'))) break;
           const text = spoken(entries[index]!, 'user_message');
           if (text === undefined) continue;
           if (wording.reads(text) === 'other') { if (reply < 0) reply = index; continue; }
