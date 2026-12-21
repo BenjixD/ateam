@@ -52,7 +52,7 @@ describe('member tool definitions', () => {
       launch_member: '477e577e31cc76cb',
       agent_card: '5a3469672e70a2de',
       team_state: 'd27c3edbd9967be0',
-      project_update: '2b1e8e9060d8cea3',
+      project_update: '95c9b8e0f6839fcf',
       retire_member: 'f12eceef8e59e55e',
       resume_member: 'd3f55aeb4f5f05c4',
       end_team: '9f924bc9f265c660',
