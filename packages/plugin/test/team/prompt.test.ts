@@ -257,12 +257,13 @@ describe('goals engineering (phase 1a, prompt only)', () => {
 describe('an always-on orchestrator\'s rules (G7, C3, C6)', () => {
   const team = (alwaysOn?: { dailyBudget: number; since: string; budgetCounts?: 'autonomous' | 'all' }) => ({ id: 'big-change', name: 'big-change', directory: '/d', workspaceId: 'w', serverId: 's', createdAt: 'x', members: [], ...(alwaysOn ? { alwaysOn } : {}) });
 
-  test('are in its prompt only when the team is always-on, with its budget: tell_user for what needs the user, NO_REPLY when nothing is new, nothing posted outside, nothing deleted', () => {
+  test('are in its prompt only when the team is always-on, with its budget: tell_user for what needs the user, no text at all when nothing is new, nothing posted outside, nothing deleted', () => {
     for (const adopted of [false, true]) {
       const on = buildTeamPrompt(input('orchestrator', { adopted, team: team({ dailyBudget: 3.5, since: 'x' }) }));
       expect(on).toContain('You are an always-on orchestrator');
       expect(on).toContain('call `tell_user`');
-      expect(on).toContain('end the turn with exactly NO_REPLY');
+      expect(on).toContain('end the turn with no text at all');
+      expect(on).not.toMatch(/end the turn with exactly NO_REPLY|end the turn with NO_REPLY/);
       expect(on).toMatch(/Post nothing outside the team .* without the user's yes/);
       expect(on).toContain('Delete nothing');
       expect(on).toContain('daily budget is $3.5');
@@ -274,11 +275,22 @@ describe('an always-on orchestrator\'s rules (G7, C3, C6)', () => {
     expect(ALWAYS_ON_RULES).toContain('tell_user');
   });
 
-  test('an orchestrator that told the user something ends the turn with a line stating it, never NO_REPLY; NO_REPLY is for a turn that told nobody anything (the pilot\'s "NO REPLY" after tell_user)', () => {
+  test('an orchestrator that told the user something ends the turn with a line stating it; one that told nobody anything ends with no text at all, never NO_REPLY (the pilot\'s hourly turns showed "NO_REPLY" in the session)', () => {
     expect(ALWAYS_ON_RULES).toMatch(/end that turn with one line of chat text that states the notice/);
-    expect(ALWAYS_ON_RULES).toMatch(/Never end a turn with NO_REPLY after a `tell_user` call/);
-    expect(ALWAYS_ON_RULES).toMatch(/Only when you find nothing new and called `tell_user` in no step of this turn/);
-    expect(ALWAYS_ON_RULES).not.toMatch(/do not write it as chat text/);
+    expect(ALWAYS_ON_RULES).toMatch(/Never end a turn silently after a `tell_user` call that delivered a notice/);
+    expect(ALWAYS_ON_RULES).toMatch(/When you find nothing new and no `tell_user` call of this turn delivered a notice/);
+    expect(ALWAYS_ON_RULES).toMatch(/end the turn with no text at all: write no final message/);
+    expect(ALWAYS_ON_RULES).toMatch(/never "NO_REPLY", "Noted", "all quiet"/);
+    expect(ALWAYS_ON_RULES).not.toMatch(/exactly NO_REPLY|with NO_REPLY\./);
+  });
+
+  test('an existing team whose approved charter still says to end a quiet turn with NO_REPLY: the rules override it, and they come after the charter sentence (#91 review)', () => {
+    const legacy = { ...team({ dailyBudget: 5, since: 'x' }), charter: { template: 'pr-review', members: [], rules: 'A turn with nothing new ends with exactly NO_REPLY.' } } as never;
+    const text = buildTeamPrompt(input('orchestrator', { team: legacy }));
+    expect(text).toContain('The user approved the charter "pr-review"');
+    expect(text.indexOf('Keep the team within it')).toBeLessThan(text.indexOf('These rules replace any older instruction'));
+    expect(text).toMatch(/replace any older instruction, in the team file, its charter or a template, to end a quiet turn with NO_REPLY/);
+    expect(buildTeamPrompt(input('orchestrator', { team: { ...(legacy as object), alwaysOn: undefined } as never }))).not.toContain('replace any older instruction');
   });
 
   test('a member\'s prompt does not carry them', () => {
