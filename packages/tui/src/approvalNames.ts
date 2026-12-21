@@ -7,6 +7,11 @@ export type ApprovalMode = 'autopilot' | 'supervised' | 'manual';
 /** In the order the modal lists them. */
 export const APPROVAL_MODES: readonly ApprovalMode[] = ['autopilot', 'supervised', 'manual'];
 
+/** A mode as stored in a team.json: `readApproval`, and also `automatic`, which a short-lived build wrote for `autopilot`. Never for text a person or a tool types. */
+export function readStoredApproval(value: unknown): ApprovalMode | undefined {
+  return value === 'automatic' ? 'autopilot' : readApproval(value);
+}
+
 /** The names the modes had before the rename, and what each is now. */
 export const APPROVAL_ALIASES: Record<string, ApprovalMode> = { 'approve-all': 'autopilot', 'orchestrator-only': 'supervised', everywhere: 'manual' };
 
