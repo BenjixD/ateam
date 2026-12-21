@@ -129,11 +129,31 @@ describe('T-954 (review): two recorded questions, a no that is repeated, a group
     expect((await run({ member: 'coder-1', answer: 'allow', ref: second.ref, requestId: 'req_2' })).isError).toBeUndefined();
   });
 
+  test('the first question put again after the second: a yes after it answers the first', async () => {
+    const { first, second } = await open2();
+    conversation(say('go', 'm0'), ask(first.question), ask(second.question), ask(first.question), say('yes', 'm1'));
+    expect((await run({ member: 'coder-1', answer: 'allow', ref: first.ref, requestId: 'req_1' })).isError).toBeUndefined();
+    expect((await run({ member: 'coder-1', answer: 'allow', ref: second.ref, requestId: 'req_2' })).isError).toBe(true);
+  });
+
   test('a no stays a no when the same question is put again before the yes', async () => {
     const asked = await open();
     conversation(say('go', 'm0'), ask(asked.question), say('no', 'm1'), ask(asked.question), say('yes', 'm2'));
     expect(await answer(asked)).toBe(true);
     expect(h.paseo.permissionResponses).toEqual([]);
+  });
+
+  test('a group of reads: a host answer to one of two leaves the notice, the last one removes it', async () => {
+    const read = (id: string) => ({ id, provider: 'opencode', name: 'slack_slack_read_channel', kind: 'tool', mcp: { server: 'slack', tool: 'slack_read_channel' }, title: 'Read #eng' }) as never;
+    const comm = hookAgent({ id: 'a-comm', provider: 'opencode-team', metadata: { team: { id: 'Guess', label: 'comm' } } });
+    await policy.onPermission(h.paseo.api, comm, read('r1'));
+    await policy.onPermission(h.paseo.api, comm, read('r2'));
+    const held = () => notices.pending('guess').filter(n => n.startsWith('[permission]')).length;
+    expect(held()).toBe(1);
+    await policy.onResolved(comm as never, 'r1', { behavior: 'deny', message: 'no' } as never);
+    expect(held()).toBe(1);
+    await policy.onResolved(comm as never, 'r2', { behavior: 'deny', message: 'no' } as never);
+    expect(held()).toBe(0);
   });
 
   test('a group of reads: the notice, which names no request id, is gone once the host or the user answered', async () => {

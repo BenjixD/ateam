@@ -109,21 +109,42 @@ export class PermissionPolicy {
   /** The decisions (by equivalence key) whose notice to the orchestrator is being settled right now. */
   private readonly deciding = new Set<string>();
 
+  /** The requests of a decision's group the host (or the pane) has answered already, by the decision's key: its notice goes with the last of them. */
+  private readonly resolvedIn = new Map<string, Set<string>>();
+
   /** The requests left to the user and not answered yet, by agent and request id: what the host's "resolved" event needs to record an allow given in Paseo or in the member's pane (C8). */
   private readonly asked = new Map<string, { request: AgentPermissionRequest; teamId: string; label: string }>();
 
   /** The user answered what `label` waited on (or it was answered elsewhere): its next read of a service, or request, is asked again, and told again. */
   release(teamId: string, label: string, requestIds?: string[]): void {
-    this.forget(teamId, label, requestIds);
-    for (const key of [...this.readAsks.keys()]) if (key.startsWith(`${teamId}:${label}:`)) this.readAsks.delete(key);
+    this.forget(teamId, label, requestIds, true);
+    for (const key of [...this.readAsks.keys()]) if (key.startsWith(`${teamId}:${label}:`)) { this.readAsks.delete(key); this.resolvedIn.delete(key); }
   }
 
-  /** What was answered is no longer waiting: the notice kept for the user's own orchestrator session goes (the sidebar and task_wait read them), the ones of requests that still wait stay. */
-  private forget(teamId: string, label: string, requestIds?: string[]): void {
-    // The notice of a group of reads of one service names no request id: it goes with the group, when one of the group's requests was answered.
-    const reads = [...this.readAsks].filter(([key, ids]) => key.startsWith(`${teamId}:${label}:`) && key.endsWith(':read') && (!requestIds || requestIds.some(id => ids.has(id))))
-      .map(([key]) => `[permission] ${label} is waiting for the user's yes or no: read-only ${serviceName(key.slice(`${teamId}:${label}:`.length, -':read'.length))} access `);
-    this.deps.notices?.remove(teamId, text => text.startsWith(`[permission] ${label} is waiting`) && (reads.some(r => text.startsWith(r)) || !requestIds || requestIds.some(id => text.includes(`Request id: ${id}.`))));
+  /**
+   * What was answered is no longer waiting: the notice kept for the user's own orchestrator session goes (the sidebar and task_wait read them), the ones of requests that
+   * still wait stay. A notice covers a group (the reads of one service, or equivalent requests): it goes when the whole group is answered (`whole`: the user's answer
+   * covers it all), not when the host resolved only one of them.
+   */
+  private forget(teamId: string, label: string, requestIds?: string[], whole = false): void {
+    const mine = `${teamId}:${label}:`;
+    const gone: Array<(text: string) => boolean> = [];
+    let grouped = false;
+    for (const [key, ids] of this.readAsks) {
+      if (!key.startsWith(mine) || (requestIds && !requestIds.some(id => ids.has(id)))) continue;
+      grouped = true;
+      const resolved = this.resolvedIn.get(key) ?? new Set<string>();
+      for (const id of requestIds ?? ids) resolved.add(id);
+      this.resolvedIn.set(key, resolved);
+      if (!whole && [...ids].some(id => !resolved.has(id))) continue;
+      if (key.endsWith(':read')) {
+        const prefix = `[permission] ${label} is waiting for the user's yes or no: read-only ${serviceName(key.slice(mine.length, -':read'.length))} access `;
+        gone.push(text => text.startsWith(prefix));
+      } else {
+        gone.push(text => [...ids].some(id => text.includes(`Request id: ${id}.`)));
+      }
+    }
+    this.deps.notices?.remove(teamId, text => text.startsWith(`[permission] ${label} is waiting`) && (gone.some(match => match(text)) || (!grouped && (!requestIds || requestIds.some(id => text.includes(`Request id: ${id}.`))))));
   }
 
   constructor(private readonly deps: PermissionDeps) {
