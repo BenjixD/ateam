@@ -2,6 +2,7 @@
 // reopened (`paseo agent reload`, then `team attach`) and the tools are checked afterwards. A healthy one costs one `paseo agent
 // inspect` and one file read: no turn, no reload. Normal teams never come through here.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { isBridgeError } from '../team/providerFault';
 import { join } from 'node:path';
 import { agentTeamsHome, legacyTeamsDir, teamsDir } from '../shared';
 import { TeamStore } from '../team/store';
@@ -77,13 +78,42 @@ export async function agentState(exec: Exec, paseo: string, agentId: string, tim
   }
 }
 
+/** The statuses of an agent that Paseo reports for sure: a running turn, or none. Any other (unknown, missing, starting) is not known. */
+const KNOWN = new Set(['running', 'idle', 'closed', 'error']);
+
+/**
+ * How many agents on the machine are active: running a turn, or with background work (`paseo ls --global --background --json`, every
+ * directory, background agents included: a restart of the server ends them all). undefined when Paseo cannot say: that is not zero.
+ */
+export async function runningAgents(exec: Exec, paseo: string, timeoutMs: number): Promise<number | undefined> {
+  const result = await exec(paseo, ['ls', '--global', '--background', '--json'], { timeoutMs });
+  if (result.timedOut || result.code !== 0) return undefined;
+  try {
+    const parsed = JSON.parse(result.stdout) as unknown;
+    if (!Array.isArray(parsed)) return undefined;
+    let active = 0;
+    for (const a of parsed) {
+      const agent = a as { status?: unknown; backgroundWork?: { count?: unknown } } | null;
+      const background = agent?.backgroundWork?.count;
+      // A record that cannot be classified (another status, none, a background count that is no number) makes the whole answer unknown, never zero.
+      if (typeof agent?.status !== 'string' || !KNOWN.has(agent.status) || !(background === undefined || typeof background === 'number')) return undefined;
+      if (agent!.status === 'running' || (typeof background === 'number' && background > 0)) active++;
+    }
+    return active;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface AttachResult {
   ok: boolean;
   detail: string;
 }
 
-/** What Paseo says when the opencode server cannot give the reopened session its tools (`team attach` quotes it). */
-export const BRIDGE_ERROR = /tool bridge|agent_refresh_failed/i;
+export { isBridgeError };
+
+/** Where the memory keeps when the watchdog last restarted the opencode server (it is no team's name). */
+const RESTART_KEY = '(opencode server restart)';
 
 export interface WatchLimits {
   inspectMs: number;
@@ -94,9 +124,14 @@ export interface WatchLimits {
   pollMs: number;
   /** After a repair that did not verify, the same team is not repaired again for this long (a loop of reloads helps nobody). */
   cooldownMs: number;
+  /** Before it restarts the server, the watchdog waits this long at most for the agents that are running a turn to finish, looking every `busyPollMs`. */
+  busyWaitMs: number;
+  busyPollMs: number;
+  /** The server is not restarted again by the watchdog within this long of its last restart. */
+  restartGapMs: number;
 }
 
-export const WATCH_LIMITS: WatchLimits = { inspectMs: 30_000, reloadMs: 60_000, attachMs: 150_000, toolsWaitMs: 30_000, pollMs: 1_000, cooldownMs: 10 * 60_000 };
+export const WATCH_LIMITS: WatchLimits = { inspectMs: 30_000, reloadMs: 60_000, attachMs: 150_000, toolsWaitMs: 30_000, pollMs: 1_000, cooldownMs: 10 * 60_000, busyWaitMs: 60_000, busyPollMs: 10_000, restartGapMs: 30 * 60_000 };
 
 /** When each team was last repaired without the tools being verified: the cooldown's memory, across runs. */
 export interface Memory {
@@ -138,6 +173,10 @@ export interface WatchDeps {
   attach: (team: string, options?: { recover?: boolean }) => Promise<AttachResult>;
   /** Restarts the opencode server and waits for it (true when it answers again). Called at most once per run. */
   restartServer?: () => Promise<boolean>;
+  /** Tells the user, before the restart, that it is coming and that it ends every running turn. Never throws. */
+  warn?: (team: AlwaysOnTeam, text: string) => Promise<void>;
+  /** How many agents are active now (undefined: not known, which counts as busy: the server is restarted only on a count of 0). */
+  running?: () => Promise<number | undefined>;
   readTools?: (folder: string) => ToolsRecord | undefined;
   memory?: Memory;
   limits?: Partial<WatchLimits>;
@@ -223,26 +262,54 @@ export async function watchAlwaysOn(deps: WatchDeps, teams: AlwaysOnTeam[], opti
             const text = firstLine(reload.stderr || reload.stdout);
             deps.log(`always-on ${team.team}: reload ${reload.timedOut ? 'timed out' : `failed (exit ${reload.code})`}: ${text}`);
             // A bridge error is not helped by attaching: the caller restarts the server first.
-            if (BRIDGE_ERROR.test(text)) return { ok: false, detail: text, bridge: true };
+            if (isBridgeError(text)) return { ok: false, detail: text, bridge: true };
             deps.log(`always-on ${team.team}: team attach goes on`);
           }
         }
         const attached = await deps.attach(team.team, recover ? { recover: true } : undefined);
         deps.log(`always-on ${team.team}: team attach${recover ? ' --recover' : ''} ${attached.ok ? 'ok' : 'failed'}: ${attached.detail}`);
-        return { ...attached, bridge: !attached.ok && BRIDGE_ERROR.test(attached.detail) };
+        return { ...attached, bridge: !attached.ok && isBridgeError(attached.detail) };
+      };
+      /** Waits up to `busyWaitMs` for no agent to be active; the count it ended on (undefined: it could not be told, which is not quiet). */
+      const quietServer = async (t: AlwaysOnTeam): Promise<number | undefined> => {
+        let busy = await deps.running?.();
+        const waitUntil = deps.now() + limits.busyWaitMs;
+        while (busy !== 0 && deps.now() < waitUntil) {
+          await deps.sleep(Math.min(limits.busyPollMs, Math.max(0, waitUntil - deps.now())));
+          busy = await deps.running?.();
+        }
+        if (busy !== 0) deps.log(`always-on ${t.team}: ${busy === undefined ? 'Paseo cannot say whether a turn is running' : `${busy} agent(s) still active after ${Math.round(limits.busyWaitMs / 1000)}s`}; the opencode server is not restarted now`);
+        else deps.log(`always-on ${t.team}: no turn is running`);
+        return busy;
       };
       let attached = await reopen();
       if (attached.bridge) {
-        // The opencode server may hold an old Paseo tool definition: a restart (once per run) is the cure, then one more try, then --recover.
-        if (deps.restartServer && !outcome.restarted) {
-          deps.log(`always-on ${team.team}: the Paseo tool bridge could not connect to OpenCode; restarting the opencode server once`);
-          outcome.restarted = true;
-          force = true;
-          forcedBy = 'the opencode server was restarted for another team';
-          outcome.beforeRestart = [...outcome.healthy, ...outcome.repaired, ...outcome.failed];
-          const up = await deps.restartServer();
-          deps.log(`always-on ${team.team}: opencode server ${up ? 'restarted, retrying the reopen' : 'did not come back; retrying anyway'}`);
-          attached = await reopen();
+        // The opencode server holds another definition of a Paseo tool than the one bound now: a restart (once per run, and not again
+        // within `restartGapMs` of the last) is the cure, at once and not after the team's cooldown; then one more try, then --recover.
+        const lastRestart = memory.get(RESTART_KEY);
+        const tooSoon = lastRestart !== undefined && deps.now() - lastRestart < limits.restartGapMs;
+        if (deps.restartServer && !outcome.restarted && tooSoon) {
+          deps.log(`always-on ${team.team}: the Paseo tool bridge fails, but the server was restarted ${Math.round((deps.now() - lastRestart!) / 60_000)} min ago: not restarted again`);
+        } else if (deps.restartServer && !outcome.restarted && (await quietServer(team)) !== 0) {
+          // Something is running, or Paseo cannot say: the restart would end a turn (or may). It is not done; the team is recovered below
+          // without it, and the next run, after the cooldown, looks again.
+        } else if (deps.restartServer && !outcome.restarted) {
+          await deps.warn?.(team, 'The opencode server holds an old definition of a Paseo tool and is about to be restarted once. No turn is running; the always-on teams are reopened after it.');
+          // A turn may have started while the user was being told: look once more, right before the command, and put the restart off if one did (or if Paseo cannot say).
+          const again = await deps.running?.();
+          if (again !== 0) {
+            deps.log(`always-on ${team.team}: ${again === undefined ? 'Paseo cannot say whether a turn is running' : `${again} agent(s) became active while the user was told`}; the opencode server is not restarted now`);
+          } else {
+            deps.log(`always-on ${team.team}: the Paseo tool bridge could not connect to OpenCode; restarting the opencode server once`);
+            outcome.restarted = true;
+            force = true;
+            forcedBy = 'the opencode server was restarted for another team';
+            outcome.beforeRestart = [...outcome.healthy, ...outcome.repaired, ...outcome.failed];
+            memory.set(RESTART_KEY, deps.now());
+            const up = await deps.restartServer();
+            deps.log(`always-on ${team.team}: opencode server ${up ? 'restarted, retrying the reopen' : 'did not come back; retrying anyway'}`);
+            attached = await reopen();
+          }
         }
         if (attached.bridge) {
           deps.log(`always-on ${team.team}: the bridge still fails; falling back to team attach --recover (archives the orchestrator record and imports the session again)`);

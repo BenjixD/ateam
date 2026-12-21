@@ -4,6 +4,17 @@
 
 const LIMIT = /\b(budget|quota|credits?|billing|payment required|insufficient funds|usage limit|spend(?:ing)? limit|rate.?limit(?:ed)?|too many requests)\b|\b(?:402|429)\b/i;
 
+/**
+ * The opencode server holds another definition of a Paseo tool than the one the plugin binds now ("Conflicting Paseo tool definition"),
+ * or the bind that failed for it (the "Cannot connect the Paseo tool bridge" wrapper). Only a restart of the server cures it. "Cannot
+ * reach OpenCode v2 server" (a server that is down or stalled) is not one: a restart does nothing for a server that is not answering.
+ */
+export const isBridgeError = (text: string | undefined | null): boolean =>
+  !!text && (/Conflicting Paseo tool definition/i.test(text) || (/Cannot connect the Paseo tool bridge/i.test(text) && !/Cannot reach OpenCode v2 server/i.test(text)));
+
+/** The agent's model cannot be used at all ("Model unavailable: anthropic/claude-sonnet-5-5"): a reload of the agent does not change that. */
+export const modelUnavailable = (text: string | undefined | null): boolean => !!text && /\bModel unavailable\b/i.test(text);
+
 /** The error text names a provider limit (budget, quota, credits, billing, rate limit); the text trimmed to one line, else undefined. */
 export function providerLimit(message: string | undefined | null): string | undefined {
   if (!message || !LIMIT.test(message)) return undefined;

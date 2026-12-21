@@ -8,7 +8,8 @@ import { describeStatus, installAutostart, statusAutostart, uninstallAutostart, 
 import { collectEvidence } from './evidence';
 import { fileLogger, logFile } from './log';
 import { httpAnswers, liveOrchestrators, runAutostart } from './run';
-import { alwaysOnTeams, fileMemory, WATCH_LIMITS, type AttachResult } from './watchdog';
+import { alwaysOnTeams, fileMemory, WATCH_LIMITS, type AlwaysOnTeam, type AttachResult } from './watchdog';
+import { Teller } from '../inbox/tell';
 
 export interface CommandContext {
   env: NodeJS.ProcessEnv;
@@ -22,6 +23,8 @@ export interface CommandContext {
   home?: string;
   answers?: (url: string, ms: number) => Promise<boolean>;
   sleep?: (ms: number) => Promise<void>;
+  /** Tells the user the watchdog is about to restart the opencode server (default: an inbox entry and a notification). */
+  warn?: (team: AlwaysOnTeam, text: string) => Promise<void>;
 }
 
 export interface CommandResult {
@@ -82,6 +85,7 @@ export async function runAutostartCommand(action: AutostartAction, options: { dr
         attach: attachVia(exec, which('node', env) ?? process.execPath, context.bundle, env),
         memory: fileMemory(env),
         claim: repairClaim(),
+        warn: context.warn ?? (async (team, text) => { try { await new Teller().tell({ team: team.team, kind: 'watch', title: 'opencode is about to be restarted', text }); } catch { /* a warning must never stop the repair */ } }),
         evidence: target => collectEvidence({ exec }, target),
         paseo: paseo ?? 'paseo', opencode: opencode ?? 'opencode',
       });
