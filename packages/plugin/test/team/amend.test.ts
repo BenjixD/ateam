@@ -508,6 +508,36 @@ describe('amend_team', () => {
       expect(ids(charter())).not.toContain('reviewer-a');
     });
 
+    test('a request that also names a follow-up is not an explicit request: the follow-up path is the only one', async () => {
+      retire();
+      const mixed = [...approved, { type: 'user_message', text: 'Remove retired old-compact. F999 is done.', messageId: 'm-2' }];
+      expect((await call(remove, mixed, { followUps: [F560] })).isError).toBe(true);
+      expect(ids(charter())).toContain('old-compact');
+    });
+
+    test('a follow-up reply covers what that follow-up says, not an explicit request written beside it', async () => {
+      retire();
+      const other = [...approved, { type: 'user_message', text: 'Add reviewer-a. F560 is done.', messageId: 'm-2' }];
+      expect((await call([{ op: 'add', id: 'reviewer-a', role: 'r' }], other, { followUps: [F560] })).isError).toBe(true);
+      expect(ids(charter())).not.toContain('reviewer-a');
+    });
+
+    test.each(['Is F560 done?', 'F560 is done?'])('"%s" is a question about the follow-up, not a yes', async text => {
+      retire();
+      expect((await call(remove, reply(text), { followUps: [F560] })).isError).toBe(true);
+      expect(ids(charter())).toContain('old-compact');
+    });
+
+    test('an amendment checked on an earlier message cannot overwrite the receipt of a later one', async () => {
+      const first = reply('yes', ['I propose adding reviewer-a. OK?']);
+      const second = [...approved, { type: 'assistant_message', text: 'I propose adding reviewer-b. OK?' }, { type: 'user_message', text: 'yes', messageId: 'm-9' }];
+      const both = await Promise.all([call([{ op: 'add', id: 'reviewer-a', role: 'r' }], first), call([{ op: 'add', id: 'reviewer-b', role: 'r' }], second)]);
+      expect(both.filter(result => result.isError)).toHaveLength(1);
+      const done = ids(charter()).filter(label => label.startsWith('reviewer-') && label !== 'reviewer');
+      expect(done).toHaveLength(1);
+      expect(charter().approvedOps).toEqual([`add:${done[0]}`]);
+    });
+
     test('a replacement is made once on one yes: a repeat is refused, and no second agent is swapped', async () => {
       const request = [...approved, { type: 'user_message', text: 'Replace the reviewer with anthropic/claude-sonnet-5-5', messageId: 'm-2' }];
       const swap: Change[] = [{ op: 'replace', id: 'reviewer', model: 'anthropic/claude-sonnet-5-5' }];

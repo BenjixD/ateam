@@ -375,7 +375,9 @@ const FOLLOW_UP_WORDS = new Set(['done', 'yes', 'yep', 'yeah', 'ok', 'okay', 'ap
 /** Whether a reply names a follow-up at all ("F560"), so that a reply that does but answers none is no yes. */
 export const namesFollowUp = (reply: string): boolean => new RegExp(FOLLOW_UP_REF.source, 'i').test(reply);
 
-const positive = (reply: string): boolean => reply.replace(FOLLOW_UP_REF, ' ').toLowerCase().split(/[^a-z']+/).filter(Boolean).every(word => FOLLOW_UP_WORDS.has(word));
+// A question ("Is F560 done?") asks and does not answer.
+const ASKS = /^\W*(?:is|are|was|were|did|does|has|have|can|could|will|would|should|shall|what|when|why|how|which|who)\b/i;
+const positive = (reply: string): boolean => !reply.includes('?') && !ASKS.test(reply) && reply.replace(FOLLOW_UP_REF, ' ').toLowerCase().split(/[^a-z']+/).filter(Boolean).every(word => FOLLOW_UP_WORDS.has(word));
 
 export function followUpsAnswered(reply: string, records: readonly FollowUpRecord[]): FollowUpRecord[] {
   const ids = [...new Set([...reply.matchAll(FOLLOW_UP_REF)].map(match => `F${match[1]}`))];
