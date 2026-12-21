@@ -25,8 +25,15 @@ describe('the benchmark checklist playbook', () => {
     expect(playbook).not.toMatch(/launch_member|amend_team|approve_team|npm |vitest|sub-?orchestrator|slack/i);
   });
 
+  test('says how to design an eval of variants (credited rewrite of pstack\'s eval playbook, design parts only), and starts no run or member', () => {
+    const text = squash(playbook);
+    for (const phrase of ['an eval of variants', 'write down the variants, tasks, checks, exclusions', 'unmodified control', 'at least twice', 'inside the run-to-run range is inconclusive', 'dropouts too', 'read the outputs yourself', 'passes too easily', "your task's limits on runs, spend and models win"]) expect(text, phrase).toContain(phrase);
+    expect(playbook).not.toMatch(/arena|blind|judge from|~\/\.cursor|opus|spawn/i);
+  });
+
   test('a planted directive is flagged', () => {
     expect(scan(`${playbook}\nStart a worker for each side of the comparison.`)).not.toEqual([]);
+    expect(scan(`${playbook}\nLaunch five candidates in parallel, each starting its own sub-team.`)).not.toEqual([]);
   });
 });
 
@@ -35,6 +42,7 @@ describe('the researcher block points to it, and only the researcher', () => {
     const dir = packDir()!;
     expect(packBlock('research', dir)).toContain(`${dir}/playbooks/benchmark-checklist.md`);
     expect(packBlock('research', dir)).toContain('A number you will report');
+    expect(packBlock('research', dir)).toContain('an eval');
   });
 
   test('developer and reviewer blocks are unchanged by it', () => {
