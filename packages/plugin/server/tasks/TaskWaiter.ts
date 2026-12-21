@@ -16,6 +16,7 @@ interface TaskWaiterDeps {
   readTask: (caller: Caller, taskId: string) => Task;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
+  /** How often the event log is looked at. */
   pollMs: number;
   /** Where each caller's last wait ended: a wait without a cursor resumes there. */
   cursors?: CursorStore;

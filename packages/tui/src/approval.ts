@@ -48,6 +48,7 @@ export interface ChangeApprovalInput {
   team: Pick<TeamRef, 'id' | 'name' | 'approval'>;
   /** The modal: the mode the user chose, or undefined when they closed it. */
   select: (current: ApprovalMode | undefined) => Promise<ApprovalMode | undefined>;
+  /** The confirmation before autopilot. */
   confirm: (message: string) => Promise<boolean>;
   agentTeamsCli?: string;
   run?: Exec;

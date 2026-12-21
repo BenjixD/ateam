@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import type { GhPr } from './derive';
 import type { TrackedPR } from './snapshot';
 
+/** Runs `gh` with these arguments and returns its stdout. */
 export type GhRunner = (args: string[]) => Promise<string>;
 
 export const runGh: GhRunner = args =>

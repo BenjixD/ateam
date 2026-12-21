@@ -79,6 +79,7 @@ export class EventLog {
     return this.all;
   }
 
+  /** The seq of the newest entry, or 0 if there is none. */
   lastSeq(): number {
     const all = this.entries();
     return all.length ? all[all.length - 1].seq : 0;

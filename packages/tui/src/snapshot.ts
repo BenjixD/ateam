@@ -13,6 +13,7 @@ export interface SnapshotMember {
   task?: { id: string; title?: string; open: boolean };
   /** Epoch ms of the member's last activity: the clock the time in state counts from. */
   since?: number;
+  /** The member's iTerm session id. */
   paneId?: string;
 }
 
