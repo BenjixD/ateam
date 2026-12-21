@@ -2,14 +2,20 @@ import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'vitest';
 import { z } from 'zod';
 import type { TaskService } from '../../server/tasks';
-import { taskTools } from '../../server/team/taskTools';
+import { agentCardTool, taskTools } from '../../server/team/taskTools';
+import { tellUserTool } from '../../server/inbox/tellTool';
+import { amendTeamTool, approveTeamTool } from '../../server/team/tools';
+import { launchMemberTool } from '../../server/team/launch';
+import { projectUpdateTool } from '../../server/team/projectTool';
+import { endTeamTool, resumeMemberTool, retireMemberTool } from '../../server/team/retireTools';
+import { teamStateTool } from '../../server/team/teamStateTool';
 
 // A running opencode server registers each Paseo tool once, by name, the first time a session binds it, and refuses a
 // different definition of that name while any bound session (the orchestrator, a reviewer) still uses it: "Conflicting Paseo
 // tool definition". The session then cannot be loaded, so Paseo archives the member again right after resume_member or
 // launch_member unarchives it, until opencode restarts. A change to a member tool's name, title, description or input must
 // therefore be deliberate (and shipped with an opencode restart): update the fingerprint below only then.
-const fingerprint = (tool: ReturnType<typeof taskTools>[number]) =>
+const fingerprint = (tool: { name: string; title?: string; description?: string; input: unknown }) =>
   createHash('sha256').update(JSON.stringify({ name: tool.name, title: tool.title, description: tool.description, input: z.toJSONSchema(tool.input as z.ZodType) })).digest('hex').slice(0, 16);
 
 describe('member tool definitions', () => {
@@ -23,6 +29,31 @@ describe('member tool definitions', () => {
       task_reply: '8ce6b228475a0a96',
       task_cancel: '8e13030ffac5fe96',
       task_wait: 'b6ef779d4ce035c9',
+    });
+  });
+
+  // tell_user is bound by every member of an always-on team. Its description is frozen: the guidance for one run (what to end the turn with)
+  // belongs in the tool result and the prompt, which can change without a restart. #91 edited the description, the bridge refused the new
+  // definition, and the watchdog's restart of opencode killed every running turn.
+  test('tell_user stays what a running opencode server has bound', () => {
+    const tool = tellUserTool({} as never, {} as never);
+    expect(fingerprint(tool)).toBe('4d5c9729e53c3d58');
+  });
+
+  // The orchestrator's tools are bound the same way, by name, in each orchestrator session.
+  test('the orchestrator tools stay what a running opencode server has bound', () => {
+    const none = {} as never;
+    const tools = [approveTeamTool(none, none), amendTeamTool(none, none), launchMemberTool(none), agentCardTool(none), teamStateTool(none, none, none), projectUpdateTool(none), retireMemberTool(none, none), resumeMemberTool(none, none), endTeamTool(none, none)];
+    expect(Object.fromEntries(tools.map(tool => [tool.name, fingerprint(tool)]))).toEqual({
+      approve_team: 'dd8fab84aeee2b60',
+      amend_team: 'd4185f49845de13e',
+      launch_member: '477e577e31cc76cb',
+      agent_card: '5a3469672e70a2de',
+      team_state: 'd27c3edbd9967be0',
+      project_update: '2b1e8e9060d8cea3',
+      retire_member: 'f12eceef8e59e55e',
+      resume_member: 'd3f55aeb4f5f05c4',
+      end_team: '9f924bc9f265c660',
     });
   });
 });
