@@ -110,6 +110,41 @@ export function isReadOnlyShell(text: string): boolean {
   }
 }
 
+const PS_FLAGS: readonly RegExp[] = [/^-[AaefjlMrTuwxy]+$/, /^-[AaefjlMrTuwxy]*[opU]$/];
+const PGREP_FLAGS: readonly RegExp[] = [/^-[flaxinoqv]+$/, /^-[flaxinoqv]*[uPgtUG]$/];
+
+/** `ps`: the flags above, each `-o`/`-p`/`-U` taking one value, and bare words only as pids or BSD letters without `e` (`ps eww` prints every process's environment). */
+function safePs(args: string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word.startsWith('-')) {
+      if (!PS_FLAGS.some(f => f.test(word))) return false;
+      if (PS_FLAGS[1].test(word)) {
+        i += 1;
+        if (i >= args.length || args[i].startsWith('-')) return false;
+      }
+    } else if (!/^(?:\d[\d,]*|[AaxuwjlrTf]+)$/.test(word)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Whether a command only lists processes: `ps` or `pgrep`, one simple command in plain words (no quotes, pipes, chaining,
+ * redirection or substitution), with only the flags of those lists. Nothing here signals or changes a process, so it is allowed
+ * for every member in every mode. `pgrep` stays off `-L` (it reads a pid file) and `ps` off `-k`, `-D` and the like.
+ */
+export function isProcessListing(text: string): boolean {
+  const command = text.trim();
+  if (!command || command.length > 500) return false;
+  const words = command.split(/[ \t]+/);
+  if (!words.every(word => SAFE_WORD.test(word))) return false;
+  if (words[0] === 'ps') return safePs(words.slice(1));
+  if (words[0] === 'pgrep') return words.length > 1 && matches({ flags: PGREP_FLAGS, operands: true }, words.slice(1));
+  return false;
+}
+
 const GH_FLAGS = String.raw`(?:\s+-{1,2}[\w-]+(?:[=\s]+[^\s-]\S*)?)*`;
 const GH_COMMENT = new RegExp(String.raw`\bgh${GH_FLAGS}\s+pr${GH_FLAGS}\s+(?:comment|review)\b`);
 const GH_ISSUE = new RegExp(String.raw`\bgh${GH_FLAGS}\s+issue\b`);
