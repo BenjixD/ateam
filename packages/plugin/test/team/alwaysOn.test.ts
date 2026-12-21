@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { DEFAULT_DAILY_BUDGET, dailyBudgetOf, isAlwaysOn, isPaused, listAlwaysOnTeams, markAlwaysOn, pauseAlwaysOn, resumeAlwaysOn, staleSweepCandidates, unmarkAlwaysOn } from '../../server/team/alwaysOn';
+import { compactionOf, DEFAULT_COMPACT_AT, DEFAULT_DAILY_BUDGET, dailyBudgetOf, isAlwaysOn, isPaused, listAlwaysOnTeams, markAlwaysOn, pauseAlwaysOn, resumeAlwaysOn, staleSweepCandidates, unmarkAlwaysOn } from '../../server/team/alwaysOn';
 import { TeamStore } from '../../server/team/store';
 import type { Team } from '../../server/model/types';
 
@@ -40,6 +40,16 @@ describe('always-on teams (G7, C5)', () => {
     expect(again.alwaysOn).toEqual({ dailyBudget: 2.5, since: NOW.toISOString(), budgetCounts: 'all' });
     expect(dailyBudgetOf(again)).toBe(2.5);
     expect(again.charter).toMatchObject({ retire: 'keep', external: 'ask' });
+  });
+
+  test('compaction at idle: on by default above 60000 tokens; the definition can opt out or move the threshold, and a later mark keeps it', () => {
+    store.save(team('c', { charter: charter() }));
+    expect(DEFAULT_COMPACT_AT).toBe(60_000);
+    expect(compactionOf(markAlwaysOn(store, 'c', { now: NOW }))).toEqual({ enabled: true, at: 60_000 });
+    expect(compactionOf(markAlwaysOn(store, 'c', { compact: false, compactAt: 90_000 }))).toEqual({ enabled: false, at: 90_000 });
+    expect(compactionOf(markAlwaysOn(store, 'c', { dailyBudget: 3 }))).toEqual({ enabled: false, at: 90_000 });
+    expect(() => markAlwaysOn(store, 'c', { compactAt: 0 })).toThrow('threshold');
+    expect(compactionOf(team('plain'))).toMatchObject({ enabled: false });
   });
 
   test('a team without a charter is refused and no flag is written: retire keep and external ask would not be there to enforce', () => {

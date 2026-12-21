@@ -3,9 +3,10 @@
 //
 // Trigger: what started a turn. `user` typed it; `task` is a prompt the plugin or another agent sent (a task, an update, a note);
 // `schedule` a Paseo schedule fired; `event` something nobody typed started it (a change-request subscription, a gate, a heartbeat);
-// `plugin-restart` the plugin restarted or replaced the agent and sent its work again; `unknown` the plugin could not tell.
+// `plugin-restart` the plugin restarted or replaced the agent and sent its work again; `compaction` the plugin compacted the session at idle (G7);
+// `unknown` the plugin could not tell.
 // A `task` turn carries `origin`: whether the chain of tasks behind it began with a turn nobody asked for (`autonomous`) or one the user typed (`asked`, also when absent); a task turn from an autonomous root counts as autonomous, so a schedule cannot fan out unbudgeted work through its tasks.
-// Autonomous = what runs with nobody asking: schedule, event, plugin-restart (and unknown, which is counted so that a turn the plugin
+// Autonomous = what runs with nobody asking: schedule, event, plugin-restart, compaction (and unknown, which is counted so that a turn the plugin
 // could not read is never a hole in the cap). A line written before turns were tagged has no trigger: it is `untagged`, and is not
 // counted as autonomous (it cannot be shown to be).
 //
@@ -17,19 +18,19 @@ export function localDay(ms: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-export type Trigger = 'user' | 'task' | 'schedule' | 'event' | 'plugin-restart' | 'unknown';
+export type Trigger = 'user' | 'task' | 'schedule' | 'event' | 'plugin-restart' | 'compaction' | 'unknown';
 
-export const TRIGGERS: readonly Trigger[] = ['user', 'task', 'schedule', 'event', 'plugin-restart', 'unknown'];
+export const TRIGGERS: readonly Trigger[] = ['user', 'task', 'schedule', 'event', 'plugin-restart', 'compaction', 'unknown'];
 
 /** What the daily budget counts: every turn (the default), or only the turns nobody asked for. */
 export type BudgetCounts = 'autonomous' | 'all';
 
 export const DEFAULT_BUDGET_COUNTS: BudgetCounts = 'all';
 
-export const isAutonomous = (trigger: Trigger | undefined): boolean => trigger === 'schedule' || trigger === 'event' || trigger === 'plugin-restart' || trigger === 'unknown';
+export const isAutonomous = (trigger: Trigger | undefined): boolean => trigger === 'schedule' || trigger === 'event' || trigger === 'plugin-restart' || trigger === 'compaction' || trigger === 'unknown';
 
 export interface SpendFigures {
-  /** Dollars of turns nobody asked for (schedule, event, plugin-restart, unknown). */
+  /** Dollars of turns nobody asked for (schedule, event, plugin-restart, compaction, unknown). */
   autonomousUsd: number;
   /** Dollars of turns the user (or an agent's task) asked for. */
   askedUsd: number;
@@ -37,6 +38,10 @@ export interface SpendFigures {
   untaggedUsd: number;
   /** Of the dollars above: how much is an estimate from tokens at a rate the user gave. */
   estimatedUsd: number;
+  /** Of the autonomous dollars: what the idle compactions cost (G7), and how many ran and how many of those failed or timed out (their calls are paid for all the same). */
+  compactionUsd: number;
+  compactions: number;
+  compactionsFailed: number;
   turns: number;
   /** Turns with no price at all (no cost, no rate, or no tokens): every figure is a lower bound by them. */
   unpricedTurns: number;
@@ -44,7 +49,7 @@ export interface SpendFigures {
   unpricedLabels: string[];
 }
 
-export const emptyFigures = (): SpendFigures => ({ autonomousUsd: 0, askedUsd: 0, untaggedUsd: 0, estimatedUsd: 0, turns: 0, unpricedTurns: 0, unpricedLabels: [] });
+export const emptyFigures = (): SpendFigures => ({ autonomousUsd: 0, askedUsd: 0, untaggedUsd: 0, estimatedUsd: 0, compactionUsd: 0, compactions: 0, compactionsFailed: 0, turns: 0, unpricedTurns: 0, unpricedLabels: [] });
 
 export interface SpendWindow {
   /** A local day, YYYY-MM-DD. */
@@ -64,6 +69,8 @@ interface Line {
   origin?: string;
   estCost?: unknown;
   tokens?: Record<string, unknown>;
+  compaction?: string;
+  topUp?: boolean;
 }
 
 const TOKEN_KINDS = ['input', 'output', 'reasoning', 'cacheRead', 'cacheWrite'] as const;
@@ -98,6 +105,14 @@ export function spendOf(metricsText: string, window: SpendWindow = {}): SpendFig
     if (Number.isFinite(until) && at >= until) continue;
     out.turns++;
     const price = priceOf(line);
+    if (line.trigger === 'compaction') {
+      // A top-up line adds what a compaction used after its first line was written: dollars, not another compaction.
+      if (!line.topUp) {
+        out.compactions++;
+        if (line.compaction === 'failed' || line.compaction === 'timeout') out.compactionsFailed++;
+      }
+      if (price) out.compactionUsd += price.usd;
+    }
     // A turn that measured no tokens at all cost nothing; one with tokens and no price, or that could not be measured, is a gap.
     if (!price && line.tokens && TOKEN_KINDS.every(kind => !(Number(line.tokens![kind]) > 0))) continue;
     if (!price) { out.unpricedTurns++; unpriced.set(line.label ?? '?', (unpriced.get(line.label ?? '?') ?? 0) + 1); continue; }
@@ -119,11 +134,18 @@ export const countedUsd = (figures: SpendFigures, counts: BudgetCounts): number 
 const usd = (value: number) => `$${value.toFixed(2)}`;
 
 /** One line for `aoo status` and the budget note: `autonomous $0.00, asked $8.53 (lower bound: 8 turns without a price)`. */
-export function describeSpend(figures: SpendFigures): string {
+export function describeSpend(figures: SpendFigures, options: { compactionsApart?: boolean } = {}): string {
   const parts = [`autonomous ${usd(figures.autonomousUsd)}`, `asked ${usd(figures.askedUsd)}`];
   if (figures.untaggedUsd > 0) parts.push(`untagged ${usd(figures.untaggedUsd)}`);
   const notes: string[] = [];
+  if (figures.compactions > 0 && !options.compactionsApart) notes.push(`${figures.compactions} idle compaction${figures.compactions === 1 ? '' : 's'} cost ${usd(figures.compactionUsd)}, in the autonomous figure${figures.compactionsFailed ? `; ${figures.compactionsFailed} failed or timed out` : ''}`);
   if (figures.estimatedUsd > 0) notes.push(`${usd(figures.estimatedUsd)} estimated from tokens`);
   if (figures.unpricedTurns > 0) notes.push(`lower bound: ${figures.unpricedTurns} turn${figures.unpricedTurns === 1 ? '' : 's'} without a price${figures.unpricedLabels.length ? ` (${figures.unpricedLabels.join(', ')})` : ''}`);
   return parts.join(', ') + (notes.length ? ` (${notes.join('; ')})` : '');
+}
+
+/** The compactions on a line of their own (`aoo status`): how many, what they cost (all of it, late charges included), and how many failed or timed out; undefined when there were none. */
+export function describeCompactions(figures: SpendFigures): string | undefined {
+  if (figures.compactions === 0) return undefined;
+  return `${figures.compactions} idle compaction${figures.compactions === 1 ? '' : 's'}, ${usd(figures.compactionUsd)}, in the autonomous figure${figures.compactionsFailed ? `; ${figures.compactionsFailed} failed or timed out (charges that arrive after are added)` : ''}`;
 }
