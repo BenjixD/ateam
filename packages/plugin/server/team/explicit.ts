@@ -374,6 +374,9 @@ export function offerCovers(changes: readonly Change[], said: readonly string[],
     const swapRecorded = (sentence: string) => {
       if (!context.recorded || (change.op !== 'replace' && change.model === undefined)) return true;
       if (!change.model || modelNamed(sentence, change.model) !== undefined) return false;
+      // The record says a model swap and nothing else; two versions of a family in it ("from sonnet 4.5 to sonnet 5.5") leave the destination unclear.
+      if (Object.entries(change).some(([key, value]) => value !== undefined && !['op', 'id', 'model', 'provider'].includes(key))) return false;
+      if (new Set([...sentence.toLowerCase().matchAll(new RegExp(`\\b(${FAMILIES.join('|')})[\\s-]*v?(\\d+(?:[.-]\\d+)?)`, 'g'))].map(found => `${found[1]} ${found[2].replace('-', '.')}`)).size > 1) return false;
       const id = normalise(change.model);
       return FAMILIES.filter(family => new RegExp(`\\b${family}`, 'i').test(sentence)).every(family => id.includes(family));
     };

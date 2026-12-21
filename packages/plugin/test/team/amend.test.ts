@@ -556,15 +556,27 @@ describe('amend_team', () => {
       expect((await swap('anthropic/claude-sonnet-5-5')).isError).toBeUndefined();
     });
 
-    test('a recorded swap is bound to its own sentence: another follow-up\'s model, a mentioned model or no model is no yes', async () => {
-      retire();
+    describe('a recorded swap is bound to the sentence that records it', () => {
       const one = { id: 'F560', text: 'Replace old-compact with anthropic/claude-sonnet-5-5' };
       const two = { id: 'F561', text: 'Replace coder with anthropic/claude-opus-4-5' };
-      const swap = (model: string | undefined, text: string, followUps: { id: string; text: string }[]) => call([{ op: 'replace', id: 'old-compact', ...(model ? { model } : {}) }], reply(text), { followUps });
-      expect((await swap('anthropic/claude-opus-4-5', 'F560 and F561 are done', [one, two])).isError).toBe(true);
-      expect((await swap('anthropic/claude-sonnet-5-5', 'F560 and F561 are done', [one, two])).isError).toBeUndefined();
-      expect((await swap('anthropic/claude-sonnet-5-5', 'F560 is done', [{ id: 'F560', text: 'Replace old-compact with anthropic/claude-sonnet-5-5 (currently anthropic/claude-opus-4-5)' }])).isError).toBe(true);
-      expect((await swap(undefined, 'F560 is done', [one])).isError).toBe(true);
+      const swap = async (model: string | undefined, text: string, followUps: { id: string; text: string }[], extra: object = {}) => {
+        retire();
+        return call([{ op: 'replace', id: 'old-compact', ...(model ? { model } : {}), ...extra }], reply(text), { followUps });
+      };
+      test("another follow-up's model is no yes, its own is", async () => {
+        expect((await swap('anthropic/claude-opus-4-5', 'F560 and F561 are done', [one, two])).isError).toBe(true);
+        expect((await swap('anthropic/claude-sonnet-5-5', 'F560 and F561 are done', [one, two])).isError).toBeUndefined();
+      });
+      test.each([
+        ['a mentioned model', 'Replace old-compact with anthropic/claude-sonnet-5-5 (currently anthropic/claude-opus-4-5)'],
+        ['two versions of one family', 'Switch old-compact from anthropic/claude-sonnet-4-5 to anthropic/claude-sonnet-5-5'],
+      ])('%s is no yes', async (_name, text) => {
+        for (const model of ['anthropic/claude-sonnet-4-5', 'anthropic/claude-sonnet-5-5']) expect((await swap(model, 'F560 is done', [{ id: 'F560', text }])).isError).toBe(true);
+      });
+      test('no model, or a field the record does not say, is no yes', async () => {
+        expect((await swap(undefined, 'F560 is done', [one])).isError).toBe(true);
+        expect((await swap('anthropic/claude-sonnet-5-5', 'F560 is done', [one], { role: 'Something else' })).isError).toBe(true);
+      });
     });
 
     test('a follow-up that lists members after its verb removes each of them', async () => {
