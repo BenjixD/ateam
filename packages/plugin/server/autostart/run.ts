@@ -6,7 +6,7 @@
 import { legacyTeamsDir, teamsDir } from '../shared';
 import { TeamStore } from '../team/store';
 import type { Exec, ExecResult } from './exec';
-import { type AlwaysOnTeam, type Memory, type WatchDeps, type WatchLimits, watchAlwaysOn } from './watchdog';
+import { type AlwaysOnTeam, type Memory, runningAgents, type WatchDeps, type WatchLimits, watchAlwaysOn } from './watchdog';
 
 /** How long each step may take (the job as a whole is bounded by their sum). */
 const LIMITS = { probeMs: 30_000, paseoStartMs: 150_000, opencodeStartMs: 60_000, opencodeUpWaitMs: 30_000, reloadMs: 60_000, settleMs: 3_000, pollMs: 1_000, restartRecheckMs: 5_000 };
@@ -32,6 +32,8 @@ export interface RunDeps {
   /** The per-team repair claim shared with the plugin's own pass after a reload (default none). */
   claim?: WatchDeps['claim'];
   memory?: Memory;
+  /** Tells the user that the watchdog is about to restart the opencode server (an inbox entry in the job). */
+  warn?: (team: AlwaysOnTeam, text: string) => Promise<void>;
   watchLimits?: Partial<WatchLimits>;
   paseo?: string;
   opencode?: string;
@@ -229,7 +231,8 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
         exec, sleep, now, log, paseo,
         attach: deps.attach ?? (async () => ({ ok: false, detail: 'team attach is not available to this job' })),
         restartServer: async () => { log('opencode server: restarting it for an always-on orchestrator (opencode service restart)'); return restartOpencode(); },
-        memory: deps.memory, limits: deps.watchLimits, claim: deps.claim,
+        memory: deps.memory, limits: deps.watchLimits, claim: deps.claim, warn: deps.warn,
+        running: () => runningAgents(exec, paseo, 15_000),
       };
       const first = await watchAlwaysOn(watchDeps, watched, { force: started });
       Object.assign(watch, { healthy: first.healthy, repaired: first.repaired, failed: first.failed });
