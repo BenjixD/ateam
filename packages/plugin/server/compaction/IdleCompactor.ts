@@ -54,7 +54,7 @@ export interface CompactorDeps {
   /** Where the notes put are written down, so that each is taken out again (read by the session's next turn, a compaction that did not go ahead, a member retired, a team ended). */
   ledger?: NoteLedger;
   /** The compaction `id` of the agent's session was asked for: its usage is the compaction's own, not the next turn's (see Metrics). */
-  requested?: (agent: PluginHookAgent, id: string) => void;
+  requested?: (agent: PluginHookAgent, id: string, pending: { teamId: string; label: string; session: string }) => void;
   log?: (message: string) => void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -137,7 +137,7 @@ export class IdleCompactor {
       const idle = async () => (await this.busy(paseo, teamId, agent.id)) === undefined && this.quiet(teamId, seen, agent.id);
       id = (await this.deps.compact(session, idle)).id;
       requested = session;
-      this.deps.requested?.(agent, id);
+      this.deps.requested?.(agent, id, { teamId, label: found.label, session });
       log(`compaction: ${found.label} ended a turn with ${before.promptTokens} tokens of context (limit ${at}): compacting session ${session}`);
       // The statuses of other hosts are a snapshot and a watcher event may be late, so no look before the request can reserve the team's idleness:
       // the compaction is watched as it runs, and a turn that begins on the team meanwhile (seen by the watcher, or in a fresh status) takes it back.

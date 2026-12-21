@@ -129,6 +129,14 @@ describe('automatic retire', () => {
     expect(h.store.teamFilePath('guess') && readFileSync(h.store.teamFilePath('guess'), 'utf8')).toContain('coder: retired');
   });
 
+  test('G9 C6: the resume record keeps what the member\'s agent ran on, for a replacement of a retired member whose agent is gone', async () => {
+    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.launchedAs = 'opencode/anthropic/claude-sonnet-4-6'; });
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await giveAndComplete('coder');
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+    expect(charterOf('coder').resume).toMatchObject({ launchedAs: 'opencode/anthropic/claude-sonnet-4-6' });
+  });
+
   test('a retire that had to keep its worktree is the one retire the orchestrator is told about', async () => {
     const wt = worktreeOf('coder');
     commitFile(wt.path, 'a.txt', true);
@@ -188,16 +196,16 @@ describe('automatic retire', () => {
     expect(charterOf('coder').state).toBe('active');
   });
 
-  test('a pane that cannot be closed leaves the member as it was', async () => {
+  test('F279: a pane that cannot be closed does not keep the member: it retires, the agent is archived, and the orchestrator is told the pane stayed open', async () => {
     commitFile(worktreeOf('coder').path, 'a.txt', true);
     await giveAndComplete('coder');
     panes.closeError = new Error('iterm is gone');
     await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
-    expect(h.paseo.calls.archive).toEqual([]);
-    expect(h.store.get('guess')!.members.map(m => m.label)).toContain('coder');
-    expect(charterOf('coder')).toMatchObject({ state: 'active' });
-    expect(charterOf('coder').resume).toBeUndefined();
-    expect(toOrchestrator().join('\n')).toContain('its pane could not be closed (iterm is gone)');
+    expect(h.paseo.calls.archive).toEqual(['a-coder']);
+    expect(h.store.get('guess')!.members.map(m => m.label)).not.toContain('coder');
+    expect(charterOf('coder')).toMatchObject({ state: 'retired' });
+    expect(charterOf('coder').resume).toBeDefined();
+    expect(toOrchestrator().join('\n')).toMatch(/its pane PANE-1 stayed open \(it could not be closed: iterm is gone\): close it by hand/);
   });
 
   test('an agent that cannot be archived leaves the member as it was', async () => {
@@ -264,6 +272,26 @@ describe('retire_member', () => {
     expect(result.isError).toBeUndefined();
     expect(JSON.parse(result.text!)).toMatchObject({ label: 'coder', retired: true, worktree: 'removed', branch: 'feat/coder' });
     expect(charterOf('coder').state).toBe('retired');
+  });
+
+  test('F279: when iterm\'s pane close fails it still retires the member and reports that the pane stayed open', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    panes.closeError = new Error('pane close failed: no such session\nmore detail');
+    const result = await run(retireMemberTool(h.store, retirer), 'orchestrator', { member: 'coder' });
+    expect(result.isError).toBeUndefined();
+    const outcome = JSON.parse(result.text!);
+    expect(outcome).toMatchObject({ label: 'coder', retired: true, worktree: 'removed', paneLeftOpen: 'pane close failed: no such session' });
+    expect(outcome.message).toContain('Its agent is archived, but its pane PANE-1 stayed open');
+    expect(h.paseo.calls.archive).toEqual(['a-coder']);
+    expect(charterOf('coder').state).toBe('retired');
+    expect(h.store.get('guess')!.members.map(m => m.label)).not.toContain('coder');
+  });
+
+  test('a pane that closes is reported as before, with no pane note', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    const outcome = JSON.parse((await run(retireMemberTool(h.store, retirer), 'orchestrator', { member: 'coder' })).text!);
+    expect(outcome.paneLeftOpen).toBeUndefined();
+    expect(outcome.message).toContain('Its pane is closed and its agent archived');
   });
 
   test('says why when the worktree is not clean and pushed, and closes nothing', async () => {
@@ -378,6 +406,15 @@ describe.each(['opencode', 'claude', 'codex'])('resume (%s)', provider => {
     expect(panes.opened).toEqual([]);
     expect(h.paseo.agents.get('a-coder')!.metadata.team).toMatchObject({ id: 'guess', label: 'coder' });
     expect(renamed).toEqual([{ target: { agentId: 'a-coder', provider }, name: 'coder: coder role' }]);
+  });
+
+  test('G9 C6: what the member\'s agent ran on is kept through a retire and a resume, so a replacement of it later can start on the same model', async () => {
+    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.launchedAs = `${provider}/some-model`; });
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await retirer.retire(h.paseo.api, 'guess', 'coder', { cause: 'requested' });
+    expect(charterOf('coder').resume).toMatchObject({ launchedAs: `${provider}/some-model` });
+    await retirer.resume(h.paseo.api, 'guess', 'coder');
+    expect(h.store.get('guess')!.members.find(m => m.label === 'coder')).toMatchObject({ launchedAs: `${provider}/some-model` });
   });
 
   test('a retired member can be retired and resumed again', async () => {

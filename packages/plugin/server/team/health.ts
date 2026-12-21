@@ -6,17 +6,20 @@
 import { existsSync } from 'node:fs';
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
-import { charterMemberOf, isRemote, type RosterMember, type Team, type WorktreeInfo } from '../model';
+import { type CharterMember, charterMemberOf, isRemote, type RosterMember, type Team, type WorktreeInfo } from '../model';
 import { teamMeta, type Task } from '../protocol';
 import { ORCHESTRATOR_LABEL, sleep as defaultSleep } from '../shared';
 import type { Teller } from '../inbox/tell';
 import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
 import { appendHistory, createMemberWorktree, type Git, planWorktree, runGit } from '../worktrees';
+import type { AllowedModels } from '../models/allowed';
 import type { LaunchInput, LaunchOptions, LaunchResult } from './launch';
+import { clearHung, setHung } from './hungFile';
 import { census as takeCensus, HungWatch, type Run as CensusRun } from './census';
 import { readTeamMeta } from './meta';
-import { providerLimit } from './providerFault';
+import { isBridgeError, modelUnavailable, providerLimit } from './providerFault';
+import { exactProvider } from './providers';
 import { Panes } from './panes';
 import type { RemoteSupport } from './remote';
 import type { TeamStore } from './store';
@@ -36,6 +39,9 @@ const PICKUP_WITHIN_MS = 45_000;
 const STEP_MS = 1_000;
 /** An agent whose turn failed on a provider budget or quota is left alone this long, then once more; each further failure doubles it, up to the cap. */
 const BLOCK_BACKOFF_MS = 30 * 60_000;
+const BRIDGE_RETRY_MS = 10 * 60_000;
+/** Reloads of a member whose model is unavailable before it is held back. */
+const MODEL_RELOADS = 2;
 const BLOCK_BACKOFF_MAX_MS = 4 * 3_600_000;
 
 const NOT_FOUND = /not found|unknown agent|no such/i;
@@ -57,6 +63,8 @@ export interface HealthDeps {
   remote?: RemoteSupport;
   /** Starts the member again (launchMember, with the deps of launch_member). */
   launch: (paseo: PaseoApi, team: Team, input: LaunchInput, options: LaunchOptions) => Promise<LaunchResult>;
+  /** The user's allowed-models list. With one, a member that cannot start on its own model is not started on the provider's default instead (it keeps its model until the user changes it). */
+  allowedModels?: () => AllowedModels;
   /** git for restoring a retired member's worktree (default: the real one). */
   git?: Git;
   /** Where an agent that cannot run (its provider's budget or quota is used up) is told to the user, once. */
@@ -103,6 +111,10 @@ export class Health {
   private readonly sweeps = new Map<string, { cancel: () => void; due: number }>();
   private readonly healing = new Set<string>();
   /** Members (by team and label: a replacement inherits it) whose last turns failed on a provider limit: until when they are left alone, how many failures in a row, and whether the user was told. */
+  /** How many sweeps in a row found a member in error because its model is unavailable: a reload does not help, so after two the member is left alone for a while. */
+  private readonly modelFaults = new Map<string, number>();
+  /** When a member was last reloaded for a bind conflict: an error text that stays on an agent is not a reason to reload it every sweep. */
+  private readonly bridgeSeen = new Map<string, number>();
   private readonly blocked = new Map<string, { until: number; failures: number; message: string; told: boolean }>();
   private readonly hung: HungWatch;
   private paseo: PaseoApi | undefined;
@@ -119,7 +131,8 @@ export class Health {
       ...(deps.censusRun ? { run: deps.censusRun } : {}),
       ...(deps.hungAfterMs !== undefined ? { afterMs: deps.hungAfterMs } : {}),
       log: message => this.log(message),
-      tell: (who, line) => this.tellHung(who.teamId, who.label, line),
+      tell: (who, line) => this.tellHung(who, line),
+      cleared: (teamId, label) => this.clearHungRecord(teamId, label),
     });
   }
 
@@ -186,7 +199,10 @@ export class Health {
   async turnEnded(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>, outcome: { kind: 'completed' | 'failed' | 'canceled'; message?: string }): Promise<void> {
     const meta = readTeamMeta(agent.metadata);
     if (!meta) return;
-    if (outcome.kind === 'completed') this.blocked.delete(this.blockKey(this.deps.store.idOf(meta.teamId), meta.label));
+    if (outcome.kind === 'completed') {
+      this.blocked.delete(this.blockKey(this.deps.store.idOf(meta.teamId), meta.label));
+      this.modelFaults.delete(this.blockKey(this.deps.store.idOf(meta.teamId), meta.label));
+    }
     if (outcome.kind !== 'failed') return;
     const fault = providerLimit(outcome.message);
     if (!fault) return;
@@ -219,14 +235,15 @@ export class Health {
     const meta = { label: who.label };
     const minutes = Math.round((until - this.now()) / 60_000);
     this.log(`${meta.label}: its provider refused the turn (${message}); not restarting it for ${minutes} min`);
-    if (meta.label !== ORCHESTRATOR_LABEL) this.deps.tasks.noteOrchestrator(team, `[team] ${meta.label} cannot run: its model provider refused the turn (${message}). The plugin does not restart it while that lasts (next look in ${minutes} min); the user was told. Change its model with amend_team, or wait.`);
+    const unavailable = modelUnavailable(message);
+    if (meta.label !== ORCHESTRATOR_LABEL) this.deps.tasks.noteOrchestrator(team, `[team] ${meta.label} cannot run: ${unavailable ? 'its model is unavailable' : 'its model provider refused the turn'} (${message}). The plugin does not restart it while that lasts (next look in ${minutes} min); the user was told. ${unavailable ? 'Check that the model is still offered (and signed in), or change its model with amend_team.' : 'Change its model with amend_team, or wait.'}`);
     try {
       await this.deps.teller?.tell({
         team: team.id,
         name: team.name,
         kind: 'notice',
-        title: `${meta.label} cannot run: provider budget or quota`,
-        text: `${meta.label} of ${team.name} failed its turn: ${message}. Restarting it would fail the same way, so the plugin stops restarting it (next try in ${minutes} min). Raise the provider's budget or switch the member's model.`,
+        title: unavailable ? `${meta.label} cannot run: its model is unavailable` : `${meta.label} cannot run: provider budget or quota`,
+        text: `${meta.label} of ${team.name} failed its turn: ${message}. Restarting it would fail the same way, so the plugin stops restarting it (next try in ${minutes} min). ${unavailable ? 'Check that the model is still offered and its provider signed in, or switch the member\'s model.' : 'Raise the provider\'s budget or switch the member\'s model.'}`,
       });
     } catch (error) {
       this.log(`${meta.label}: could not tell the user about the provider limit: ${(error as Error).message}`);
@@ -276,12 +293,20 @@ export class Health {
     };
     const state = await turnOf();
     if (state.agentId !== entry.agentId) return;
+    if (ref.status !== 'running') this.hung.ended(team.id, entry.label);
     await this.hung.check({ label: entry.label, teamId: team.id, agentId: entry.agentId, worktree }, state, turnOf);
   }
 
-  private async tellHung(teamId: string, label: string, line: string): Promise<void> {
-    const team = this.deps.store.get(teamId);
+  private clearHungRecord(teamId: string, label: string): void {
+    try { clearHung(this.deps.store.folder(teamId), label); } catch (error) { this.log(`${label}: could not clear its hung record: ${(error as Error).message}`); }
+  }
+
+  private async tellHung(who: { teamId: string; label: string; agentId: string; turnStartedAt: number }, line: string): Promise<void> {
+    const { label } = who;
+    const team = this.deps.store.get(who.teamId);
     if (!team) return;
+    // The record first: team_state and `aoo status` read it, and they must show the member whatever happens to the notices.
+    try { setHung(this.deps.store.folder(team.id), { label, agentId: who.agentId, turnStartedAt: who.turnStartedAt, toldAt: this.now(), line }); } catch (error) { this.log(`${label}: could not record that it may be hung: ${(error as Error).message}`); }
     this.deps.tasks.noteOrchestrator(team, `[team] hung? ${line}`);
     try {
       await this.deps.teller?.tell({ team: team.id, name: team.name, kind: 'notice', title: `${label} may be hung`, text: `${line} Tell it, wait, or reload it; the plugin does nothing on its own.` });
@@ -310,10 +335,23 @@ export class Health {
     const error = ref.lastError ? ` (${String(ref.lastError)})` : '';
     if (status === 'closed') return { kind: 'dead', reason: `its agent is closed${error}` };
     // The first sight of the limit starts the back-off; once it has run out the member is restarted once, and a turn that fails the same way extends it (turnEnded).
-    const fault = options.ignoreBlock || status !== 'error' || ref.lastError == null ? undefined : providerLimit(String(ref.lastError));
+    // A model that is unavailable stays so after a reload: the first two sightings are reloaded, the third is the same outage and is held back like a limit
+    // (BLOCK_BACKOFF_MS, the user and the orchestrator told once) instead of a rebind of its tools every sweep.
+    const failing = status === 'error' && ref.lastError != null && modelUnavailable(String(ref.lastError));
+    const faults = this.blockKey(teamId, entry.label);
+    if (!failing) this.modelFaults.delete(faults);
+    else if (!options.ignoreBlock) this.modelFaults.set(faults, (this.modelFaults.get(faults) ?? 0) + 1);
+    const fault = options.ignoreBlock || status !== 'error' || ref.lastError == null ? undefined : providerLimit(String(ref.lastError)) ?? (failing && (this.modelFaults.get(faults) ?? 0) > MODEL_RELOADS ? String(ref.lastError).replace(/\s+/g, ' ').trim().slice(0, 200) : undefined);
     if (fault && !this.blocked.has(this.blockKey(teamId, entry.label))) await this.block({ agentId: entry.agentId, teamId, label: entry.label }, fault);
     const held = options.ignoreBlock ? undefined : this.blockedNow(teamId, entry.label);
     if (held) return { kind: 'blocked', reason: `its model provider refuses the turns (${held.message}); not restarted until the back-off ends` };
+    // The tools of this agent could not be bound (the server holds another definition): it is reloaded once the server was restarted, not when its tasks have waited long enough.
+    if (isBridgeError(ref.lastError == null ? undefined : String(ref.lastError)) && status !== 'running') {
+      // An error text stays on the agent after a reload: one reload per BRIDGE_RETRY_MS, whether the agent is in error or idle, and nothing in between.
+      if (this.now() - (this.bridgeSeen.get(faults) ?? -BRIDGE_RETRY_MS) < BRIDGE_RETRY_MS) return undefined;
+      this.bridgeSeen.set(faults, this.now());
+      return { kind: 'dead', reason: `its tools could not be bound to opencode${error}` };
+    }
     if (status === 'error') return { kind: 'dead', reason: `its agent is in error${error}` };
     if (status === 'running' || (ref.pendingPermissions ?? []).length > 0) return undefined;
     const snapshot = Date.parse(ref.current()?.updatedAt ?? '');
@@ -364,7 +402,7 @@ export class Health {
   /**
    * `amend_team`: replace a member's agent with a new one on request (a new model, a dead agent that should not be reloaded as it was). The same
    * replacement as for a dead member: the worktree and the open tasks move over, and the charter's settings (already amended) apply.
-   * `strictModel`: the charter's model or nothing, never the provider's default instead. The orchestrator is not told: the caller reports.
+   * `strictModel`: the amend named a new model for this member (the user's decision): the charter's model or nothing, never the provider's default instead. Without it the member keeps exactly what it ran on. The orchestrator is not told: the caller reports.
    */
   async replaceNow(paseo: PaseoApi, team: Team, label: string, why: string, options: { strictModel?: boolean; origin?: ReplaceOrigin } = {}): Promise<Revived> {
     this.paseo = paseo;
@@ -404,13 +442,20 @@ export class Health {
         worktree = made;
       }
       const resume = planned.resume;
-      this.deps.store.update(team.id, current => { if (current.charter) markCharterMember(current.charter, label, 'planned'); });
+      const ran = !options.strictModel && resume ? await this.ranOn(paseo, resume, planned) : undefined;
+      if (!options.strictModel && resume && !ran) throw new Error(`${label} was not replaced: the model it ran on cannot be established (its agent is gone and none was recorded), and the plugin does not pick another for it: amend ${label} to the model it should run on.`);
+      this.deps.store.update(team.id, current => {
+        if (!current.charter) return;
+        markCharterMember(current.charter, label, 'planned');
+        const member = current.charter.members.find(m => m.label === label);
+        if (member) { if (ran) member.kept = { provider: ran.provider }; else delete member.kept; }
+      });
       const brief = `You take over as ${label} from an earlier ${label} ${byUser ? 'that the user had replaced' : 'that had stopped'}.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} Your open tasks follow as a prompt; answer them with task_update.`;
       let launched: LaunchResult;
       try {
-        launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false });
+        launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
       } catch (error) {
-        this.deps.store.update(team.id, current => { if (current.charter) markCharterMember(current.charter, label, 'retired', resume); });
+        this.deps.store.update(team.id, current => { if (current.charter) { markCharterMember(current.charter, label, 'retired', resume); delete charterMemberOf(current.charter, label)!.kept; } });
         throw error;
       }
       made = undefined;
@@ -468,6 +513,26 @@ export class Health {
   }
 
   /**
+   * What a member that already exists is replaced on: the provider string its agent really ran on (Paseo, while the agent is still there),
+   * else what the plugin recorded when it started (`launchedAs`, on the roster entry or its resume record), else what an earlier failed
+   * replacement kept. Never the charter's or the provider's default model: when none of these gives a provider string with its model there
+   * is no answer (`undefined`), whatever the provider, and the replacement stops. A bare provider name (`claude`) is no record of a model.
+   */
+  /** A provider string that names its model (`opencode/anthropic/claude-sonnet-5-5`, `claude/claude-sonnet-4-6`): a bare `codex` lets the launcher pick one. */
+  private async ranOn(paseo: PaseoApi, entry: { agentId: string; serverId: string; launchedAs?: string; provider?: string }, planned: CharterMember | undefined): Promise<{ provider: string } | undefined> {
+    try {
+      const ref = (await this.apiOf(paseo, entry as RosterMember)).agents.ref(entry.agentId);
+      await ref.refresh();
+      const provider = ref.current()?.provider;
+      if (typeof provider === 'string' && exactProvider(provider)) return { provider: provider.trim() };
+    } catch {
+      // The agent is gone: the records below are what is left.
+    }
+    const recorded = [entry.launchedAs, planned?.kept?.provider].find(exactProvider);
+    return recorded ? { provider: recorded.trim() } : undefined;
+  }
+
+  /**
    * A fresh member with the same label: the dead one leaves the roster (its agent is archived, its pane closed), the new one
    * starts in the same worktree with a brief saying to carry on from what is there, and the open tasks move over. If the
    * charter's model is what failed, it starts on the provider's default. When no member can be started, the tasks go to
@@ -477,11 +542,20 @@ export class Health {
     const label = entry.label;
     if (isRemote(team, entry)) return this.giveUp(paseo, team, entry, problem, `it runs on ${entry.host ?? entry.serverId}, where the plugin cannot start a new member; launch ${label} again there`);
 
+    // Read before anything is removed or archived: a list that cannot be read stops here, and what the old agent ran on is still to be asked.
+    const planned = charterMemberOf(team.charter, label);
+    const ran = options.strictModel ? undefined : await this.ranOn(paseo, entry, planned);
+    if (!options.strictModel && !ran) return this.giveUp(paseo, team, entry, problem, `the model ${label} ran on cannot be established (its agent is gone and none was recorded), and the plugin does not pick another for it: amend ${label} to the model it should run on`);
     const open = this.deps.tasks.openTasksOf(team.id, label).map(task => task.id);
     const worktree = entry.worktree && existsSync(entry.worktree.path) ? entry.worktree : undefined;
     this.deps.store.update(team.id, current => {
       current.members = current.members.filter(m => m.label !== label);
-      if (current.charter) markCharterMember(current.charter, label, 'planned');
+      if (current.charter) {
+        markCharterMember(current.charter, label, 'planned');
+        const member = current.charter.members.find(m => m.label === label);
+        // The member exists: its replacement starts on what the old agent ran on, however often it is tried again (an amend that asked for a new model has the charter's).
+        if (member) { if (ran) member.kept = { provider: ran.provider }; else delete member.kept; }
+      }
     });
     await this.deps.windows.close(entry.agentId, entry.paneSessionId).catch(() => undefined);
     await (await this.apiOf(paseo, entry)).agents.ref(entry.agentId).archive().catch(() => undefined);
@@ -489,13 +563,11 @@ export class Health {
     const brief = `You take over as ${label} from an earlier ${label} ${options.requested ? 'that the user had replaced' : 'whose agent stopped working'}.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} Your open tasks follow as a prompt; answer them with task_update.`;
     let launched: LaunchResult | undefined;
     const failures: string[] = [];
-    for (const defaultModel of options.strictModel ? [false] : [false, true]) {
-      try {
-        launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel });
-        break;
-      } catch (error) {
-        failures.push((error as Error).message);
-      }
+    // One attempt, on the model the member has: no automatic path falls back to the provider's default model (D250).
+    try {
+      launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
+    } catch (error) {
+      failures.push((error as Error).message);
     }
     if (!launched) return this.giveUp(paseo, team, entry, problem, failures[failures.length - 1] ?? 'it could not be started');
 

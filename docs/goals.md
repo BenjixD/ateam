@@ -32,6 +32,11 @@ Not (draft notes, at most 5): ... Horizon: one-off|ongoing. Review: PR | report 
 - At most 2 alternatives that would also reach the outcome sit beside the directive, never in its place.
 - The audit's parser (`eval/audit/spec.ts`) also reads the bulleted and table forms in the design.
 
+<!-- pstack:begin B3 (rewritten from pstack, cursor/plugins, MIT, Lauren Tan, at aa9d1df; see packages/plugin/pack/NOTICE) -->
+Team rules win: this yields to the user's words and every rule above.
+A criterion about speed, size or cost names the metric, the probe (the command or file that measures it), the baseline measured first on the same machine and state, and the number that fails. A criterion about what a user sees is checked on the real surface, by running it: its `how:` says what to run, in which scenario, and what counts as a pass. Tests alone do not show it works.
+<!-- pstack:end -->
+
 **Hand-over.** After the team table the orchestrator shows the spec in at most 10 lines, with its version and the questions, then "Say ok, edit anything, or answer". On the user's next message a plain yes, and only that first message, sets the spec to approved; an edit or an answer is an amend; anything else leaves it proposed. After two specs in a row get no reaction, specs shrink to one line (directive and signal) until the user reacts to one.
 
 ## Grading and what may block

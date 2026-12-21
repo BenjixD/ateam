@@ -1,3 +1,4 @@
+import { readHung } from '../../server/team/hungFile';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,8 +46,8 @@ function setup(options: Partial<HealthDeps> = {}, peers = false) {
     ? harness(['coder', 'reviewer'], [member('coder', { state: 'active' }), member('reviewer', { state: 'active', checks: ['coder'] })], { service })
     : harness(['coder'], [member('coder', { state: 'active' })], { service });
   h.paseo.addAgent('a-orchestrator');
-  h.paseo.addAgent('a-reviewer');
-  h.paseo.addAgent('a-coder');
+  h.paseo.addAgent('a-reviewer', { provider: 'opencode/anthropic/claude-sonnet-5-5' });
+  h.paseo.addAgent('a-coder', { provider: 'opencode/anthropic/claude-sonnet-5-5' });
   health = new Health({
     store: h.store, tasks: h.service, windows,
     launch: async (paseo, team, input: any, launchOptions) => {
@@ -144,12 +145,30 @@ describe('replacing a retired member', () => {
     const id = await retire(h.root);
     const result = await health.replaceNow(h.paseo.api, h.team(), 'coder', 'new model');
     expect(result).toMatchObject({ agentId: 'a-new-1', replaced: true, openTasks: [id] });
-    expect(launches).toEqual([{ input: expect.objectContaining({ member: 'coder', brief: expect.stringContaining('take over') }), options: { reuseWorktree: { path: h.root, branch: 'feat/coder', repo: '/repo' }, defaultModel: false } }]);
+    expect(launches).toEqual([{ input: expect.objectContaining({ member: 'coder', brief: expect.stringContaining('take over') }), options: { reuseWorktree: { path: h.root, branch: 'feat/coder', repo: '/repo' }, defaultModel: false, existing: true } }]);
     expect(h.paseo.calls.archive).toEqual([]);
     expect(h.team().members.find(m => m.label === 'coder')!.agentId).toBe('a-new-1');
     expect(h.team().charter!.members[0].state).toBe('active');
     expect(sendsTo('a-new-1').some(text => text.includes('You replace') && text.includes(id))).toBe(true);
     expect(history()).toContain('retired, replaced');
+  });
+
+  test('G9 C6: a retired member whose agent is gone and left no record of its model is not replaced on the charter\'s model: it stops with a reason and stays retired; with the record it starts on it', async () => {
+    await retire(h.root);
+    const api = h.paseo.api as any;
+    const ref = api.agents.ref.bind(api.agents);
+    const gone = { ...api, agents: { ...api.agents, ref: (id: string) => (id === 'a-coder' ? { refresh: async () => { throw new Error('agent not found'); }, current: () => undefined } : ref(id)) } };
+    await expect(health.replaceNow(gone, h.team(), 'coder', 'new model')).rejects.toThrow(/model it ran on cannot be established/);
+    expect(launches).toEqual([]);
+    expect(h.team().charter!.members[0]).toMatchObject({ state: 'retired' });
+    expect(h.team().charter!.members[0].kept).toBeUndefined();
+    const team = h.team();
+    team.charter!.members[0].resume!.launchedAs = 'opencode/anthropic/claude-sonnet-4-6';
+    h.store.save(team);
+    await health.replaceNow(gone, h.team(), 'coder', 'new model');
+    expect(launches).toHaveLength(1);
+    expect(launches[0].options).toMatchObject({ existing: true });
+    expect(h.team().charter!.members[0].kept).toEqual({ provider: 'opencode/anthropic/claude-sonnet-4-6' });
   });
 
   test('a retired member replaced by the orchestrator is not called the user\'s decision', async () => {
@@ -225,7 +244,7 @@ describe('healing', () => {
     h.store.save(team);
     const result = await health.revive(h.paseo.api, h.team(), 'coder');
     expect(result).toMatchObject({ agentId: 'a-new-1', replaced: true, openTasks: [id] });
-    expect(launches).toEqual([{ input: expect.objectContaining({ member: 'coder', brief: expect.stringContaining('take over') }), options: { reuseWorktree: worktree, defaultModel: false } }]);
+    expect(launches).toEqual([{ input: expect.objectContaining({ member: 'coder', brief: expect.stringContaining('take over') }), options: { reuseWorktree: worktree, defaultModel: false, existing: true } }]);
     expect(h.paseo.calls.archive).toEqual(['a-coder']);
     expect(paneCloses).toEqual(['a-coder']);
     expect(paneOpens).toEqual([]);
@@ -261,14 +280,12 @@ describe('healing', () => {
     }
   });
 
-  test('when the charter model is what failed, the second start uses the provider default', async () => {
+  test('when the first start fails, there is no second start on the provider default: the member keeps its model and the replacement gives up (D250)', async () => {
     await sendTask();
     coder().status = 'closed';
     launchFails = options => (options.defaultModel ? undefined : 'coder could not start with opencode/x: model not found');
-    const result = await health.revive(h.paseo.api, h.team(), 'coder');
-    expect(result?.replaced).toBe(true);
-    expect(launches.map(l => (l.options as any).defaultModel)).toEqual([false, true]);
-    expect(history()).toContain('the first start failed: coder could not start');
+    await expect(health.revive(h.paseo.api, h.team(), 'coder')).rejects.toThrow(/could not be replaced: coder could not start/);
+    expect(launches.map(l => (l.options as any).defaultModel)).toEqual([false]);
   });
 
   test('when no member can be started, the tasks wait as input-required and the orchestrator is told why', async () => {
@@ -373,6 +390,31 @@ describe('a member that runs and runs is flagged after 30 minutes, never touched
     expect(h.paseo.calls.reload).toEqual([]);
     expect(paneCloses).toEqual([]);
     expect(existsSync(join(h.store.folder('guess'), 'HISTORY.md'))).toBe(false);
+  });
+
+  test('the report is kept where team_state and aoo status read it, until the member goes idle (G11 N1b)', async () => {
+    await start();
+    await sweep();
+    expect(told).toHaveLength(1);
+    const records = () => readHung(h.store.folder('guess'));
+    expect(records()).toEqual([expect.objectContaining({ label: 'coder', agentId: 'a-coder', line: expect.stringContaining('coder has been in one turn') })]);
+    expect(JSON.stringify(records())).not.toMatch(/\bnpm\b.*--/);
+    coder().pendingPermissions = [{ id: 'p', name: 'x', kind: 'tool' }] as never;
+    await sweep();
+    expect(records()).toHaveLength(1);
+    coder().pendingPermissions = [] as never;
+    coder().status = 'idle';
+    await sweep();
+    expect(records()).toEqual([]);
+  });
+
+  test('a record is cleared when a new turn begins, and nothing is recorded when nothing is told', async () => {
+    await start();
+    await sweep();
+    expect(readHung(h.store.folder('guess'))).toHaveLength(1);
+    coder().updatedAt = new Date(Date.now() + offset - 5 * 60_000).toISOString();
+    await sweep();
+    expect(readHung(h.store.folder('guess'))).toEqual([]);
   });
 
   test('a permission wait in the middle of a reported turn does not rearm it: one notice for the turn', async () => {
@@ -534,6 +576,63 @@ describe('a provider that refuses the turns (G7 C4)', () => {
     expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'blocked' });
     await health.turnEnded(h.paseo.api, agent, { kind: 'completed' });
     expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead' });
+  });
+
+  test('a model that is unavailable: reloaded twice, then held back for 30 minutes with one inbox entry, not a rebind of its tools every minute', async () => {
+    await sendTask();
+    coder().onReload = () => { coder().status = 'idle'; };
+    health = new Health({ ...(health as any).deps, sleep: async () => { coder().status = 'running'; } });
+    coder().status = 'error';
+    coder().lastError = 'Model unavailable: anthropic/claude-sonnet-5-5';
+    const stays = () => { coder().status = 'error'; coder().lastError = 'Model unavailable: anthropic/claude-sonnet-5-5'; };
+    health.watch(h.paseo.api, 'guess');
+    for (let i = 0; i < 6; i++) { stays(); await sweep(); }
+    expect(h.paseo.calls.reload).toHaveLength(2);
+    expect(launches).toEqual([]);
+    expect(told).toHaveLength(1);
+    expect(told[0].text).toContain('Model unavailable');
+    expect(told[0]).toMatchObject({ title: 'coder cannot run: its model is unavailable' });
+    expect(told[0].text).not.toMatch(/budget|quota/i);
+    expect(told[0].text).toContain('switch the member');
+    expect(h.service.drainNotes({ team: h.team(), label: 'orchestrator' } as never).join('\n')).toContain('coder cannot run');
+    expect(timers.filter(t => !t.canceled).pop()!.ms).toBeGreaterThan(29 * 60_000);
+  });
+
+  test('a member whose model came back (a completed turn) starts counting again', async () => {
+    await sendTask();
+    const agent = { id: 'a-coder', metadata: { team: { id: 'Guess', label: 'coder' } } } as never;
+    for (let i = 0; i < 2; i++) { coder().status = 'error'; coder().lastError = 'Model unavailable: x'; await health.inspect(h.paseo.api, 'guess', entry()); }
+    await health.turnEnded(h.paseo.api, agent, { kind: 'completed' });
+    coder().status = 'error';
+    coder().lastError = 'Model unavailable: x';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead' });
+  });
+
+  test('a bind conflict on an agent that is not in error is reloaded once the server was restarted, and not every sweep', async () => {
+    await sendTask();
+    coder().status = 'idle';
+    coder().lastError = 'Cannot connect the Paseo tool bridge to OpenCode: Conflicting Paseo tool definition: tell_user';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead', reason: expect.stringContaining('its tools could not be bound to opencode') });
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+    offset = 11 * 60_000;
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead' });
+  });
+
+  test('a member in error with the bind conflict is reloaded once per 10 minutes too, not every sweep', async () => {
+    await sendTask();
+    coder().status = 'error';
+    coder().lastError = 'Cannot connect the Paseo tool bridge to OpenCode: Conflicting Paseo tool definition: tell_user';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead', reason: expect.stringContaining('its tools could not be bound to opencode') });
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+    offset = 11 * 60_000;
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead' });
+  });
+
+  test('an unreachable server is no bind conflict', async () => {
+    await sendTask();
+    coder().status = 'idle';
+    coder().lastError = 'Cannot reach OpenCode v2 server; agent_refresh_failed';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
   });
 
   test('another failure (a missing model, a closed agent) is healed as before', async () => {
@@ -708,3 +807,204 @@ describe('launch_member surfaces a start that fails', () => {
   });
 });
 
+
+describe('G9: a member that already exists keeps an off-list model (replace, self-heal), only a new one is refused', () => {
+  const OFF = 'anthropic/claude-sonnet-4-6';
+  const list = { models: [{ id: 'anthropic/claude-haiku-5-5' }, { id: 'openrouter/openai/gpt-6.2-sol' }] };
+  let deps: LaunchDeps;
+  const created = () => (h.paseo.calls.agentCreate as Array<{ config: { provider: string } }>).map(c => c.config.provider);
+
+  beforeEach(() => {
+    setup({ launch: (paseo, team, input, options) => launchMember(paseo, deps, team, input, options), allowedModels: () => list });
+    deps = { store: h.store, tasks: h.service, recordedWithinMs: 5, startCheckMs: 2000, sleep: async () => {}, allowedModels: () => list, health: { revive: (paseo, t, label) => health.revive(paseo, t, label) } };
+    const team = h.team();
+    team.charter!.members[0].model = OFF;
+    h.store.save(team);
+    coder().provider = `opencode/${OFF}`;
+  });
+
+  test('replace of a running member on an off-list model starts its replacement on that model', async () => {
+    coder().status = 'closed';
+    const result = await health.replaceNow(h.paseo.api, h.team(), 'coder', 'the user asked');
+    expect(result.replaced).toBe(true);
+    expect(created()).toEqual([`opencode/${OFF}`]);
+  });
+
+  test('self-heal and launch_member of a dead member on the roster also bring it back on that model', async () => {
+    coder().status = 'closed';
+    const result = await launchMember(h.paseo.api, deps, h.team(), { member: 'coder' });
+    expect(result).toMatchObject({ note: expect.stringContaining('replaced with a new worker') });
+    expect(created()).toEqual([`opencode/${OFF}`]);
+  });
+
+  test('the same for a claude-provider member: its dead agent is replaced on its off-list model', async () => {
+    const team = h.team();
+    Object.assign(team.charter!.members[0], { provider: 'claude', model: 'claude-sonnet-4-6' });
+    h.store.save(team);
+    coder().provider = 'claude/claude-sonnet-4-6';
+    coder().status = 'closed';
+    expect((await health.replaceNow(h.paseo.api, h.team(), 'coder', 'the user asked')).replaced).toBe(true);
+    expect(created()).toEqual(['claude/claude-sonnet-4-6']);
+  });
+
+  test('C6: when the first start of a replacement fails, an automatic replacement does not switch the member to the provider default: it gives up and says why; with no list too (D250)', async () => {
+    await sendTask();
+    const tried: boolean[] = [];
+    const failing = (allowedModels: () => { models: { id: string }[] }) => new Health({
+      ...(health as any).deps, allowedModels,
+      launch: async (paseo: any, team: any, input: any, options: any) => {
+        tried.push(options.defaultModel === true);
+        if (!options.defaultModel) throw new Error(`coder could not start with opencode/${OFF}: model not found`);
+        recordMember(h.store, team.id, { label: input.member, serverId: 'srv_1', agentId: 'a-default', provider: 'opencode', addedAt: 'now' });
+        return { agentId: 'a-default', label: input.member, provider: 'opencode' };
+      },
+    });
+    coder().status = 'closed';
+    await expect(failing(() => list).revive(h.paseo.api, h.team(), 'coder')).rejects.toThrow(/could not be replaced: coder could not start with opencode\/anthropic\/claude-sonnet-4-6/);
+    expect(tried).toEqual([false]);
+    expect(created()).toEqual([]);
+    expect(h.team().members.map(m => m.label)).toEqual(['orchestrator']);
+    const team = h.team();
+    recordMember(h.store, team.id, { label: 'coder', serverId: 'srv_1', agentId: 'a-coder', provider: 'opencode', addedAt: 'now' });
+    tried.length = 0;
+    h.paseo.addAgent('a-coder');
+    coder().status = 'closed';
+    await expect(failing(() => ({ models: [] })).revive(h.paseo.api, h.team(), 'coder')).rejects.toThrow(/could not be replaced/);
+    expect(tried).toEqual([false]);
+    expect(created()).toEqual([]);
+  });
+
+  /** A health whose replacement launches fail with `message` for the first `failures` starts, then go through launchMember. */
+  const flaky = (failures: number, message = 'provider overloaded', allowedModels: () => any = () => list) => {
+    let left = failures;
+    return new Health({
+      ...(health as any).deps, allowedModels,
+      launch: async (paseo: any, team: any, input: any, options: any) => {
+        if (left-- > 0) throw new Error(message);
+        return launchMember(paseo, deps, team, input, options);
+      },
+    });
+  };
+  const charterOf = () => h.team().charter!.members.find(m => m.label === 'coder')!;
+
+  test('C6: a replacement that failed leaves the member an existing one: launch_member starts it on its off-list model and the first start that works ends the record (#89 round 3)', async () => {
+    await sendTask();
+    coder().provider = `opencode/${OFF}`;
+    coder().status = 'closed';
+    await expect(flaky(5).revive(h.paseo.api, h.team(), 'coder')).rejects.toThrow(/could not be replaced: provider overloaded/);
+    expect(h.team().members.map(m => m.label)).toEqual(['orchestrator']);
+    expect(charterOf().kept).toEqual({ provider: `opencode/${OFF}` });
+    const result = await launchMember(h.paseo.api, deps, h.team(), { member: 'coder' });
+    expect(result.provider).toBe(`opencode/${OFF}`);
+    expect(created()).toEqual([`opencode/${OFF}`]);
+    expect(charterOf().kept).toBeUndefined();
+  });
+
+  test('C6: the member keeps what its old agent really ran on, not what the charter now says (a legacy member, or one that fell back to the default before the list existed)', async () => {
+    await sendTask();
+    const team = h.team();
+    team.charter!.members[0].model = 'anthropic/claude-haiku-5-5';
+    h.store.save(team);
+    coder().provider = `opencode/${OFF}`;
+    coder().status = 'closed';
+    await expect(flaky(1).revive(h.paseo.api, h.team(), 'coder')).rejects.toThrow(/could not be replaced/);
+    await launchMember(h.paseo.api, deps, h.team(), { member: 'coder' });
+    expect(created()).toEqual([`opencode/${OFF}`]);
+  });
+
+  /** The Paseo of a daemon that has deleted agent `a-coder`: looking it up fails, archiving it does nothing. */
+  const withCoderDeleted = () => {
+    const api = h.paseo.api as any;
+    const ref = api.agents.ref.bind(api.agents);
+    return { ...api, agents: { ...api.agents, ref: (id: string) => (id === 'a-coder' ? { refresh: async () => { throw new Error('agent not found'); }, archive: async () => { throw new Error('agent not found'); }, current: () => undefined } : ref(id)) } };
+  };
+
+  test('C6: an agent that was deleted and left no record of its model is not replaced on the charter\'s or the default model: it stops, in one line, with nothing removed', async () => {
+    await sendTask();
+    coder().status = 'closed';
+    await expect(health.replaceNow(withCoderDeleted(), h.team(), 'coder', 'the user asked')).rejects.toThrow(/the model coder ran on cannot be established.*amend coder/);
+    expect(h.team().members.map(m => m.label)).toContain('coder');
+    expect(charterOf().kept).toBeUndefined();
+    expect(created()).toEqual([]);
+    expect((await h.call('orchestrator', 'task_list')).text).toMatch(/input-required|waits for you|cannot be established/);
+  });
+
+  test('C6: a deleted agent whose start the plugin recorded (launchedAs on the roster) is replaced on exactly that model, not the charter\'s', async () => {
+    coder().status = 'closed';
+    const team = h.team();
+    team.members.find(m => m.label === 'coder')!.launchedAs = 'opencode/openrouter/openai/gpt-6.2-sol';
+    h.store.save(team);
+    await expect(health.replaceNow(withCoderDeleted(), h.team(), 'coder', 'the user asked')).resolves.toMatchObject({ replaced: true });
+    expect(created()).toEqual(['opencode/openrouter/openai/gpt-6.2-sol']);
+  });
+
+  test('C6: a claude member whose agent was deleted is replaced on the provider string the plugin recorded; with only the bare provider name and the charter\'s model it stops, whatever provider the charter names', async () => {
+    const team = h.team();
+    Object.assign(team.charter!.members[0], { provider: 'opencode', model: 'anthropic/claude-haiku-5-5' });
+    team.members.find(m => m.label === 'coder')!.provider = 'claude';
+    h.store.save(team);
+    coder().status = 'closed';
+    await expect(health.replaceNow(withCoderDeleted(), h.team(), 'coder', 'the user asked')).rejects.toThrow(/cannot be established/);
+    expect(created()).toEqual([]);
+    expect(h.team().members.map(m => m.label)).toContain('coder');
+    expect(charterOf().kept).toBeUndefined();
+    const again = h.team();
+    again.members.find(m => m.label === 'coder')!.launchedAs = 'claude/claude-sonnet-4-6';
+    h.store.save(again);
+    await expect(health.replaceNow(withCoderDeleted(), h.team(), 'coder', 'the user asked')).resolves.toMatchObject({ replaced: true });
+    expect(created()).toEqual(['claude/claude-sonnet-4-6']);
+    expect(charterOf().kept).toBeUndefined();
+  });
+
+  test.each(['codex', 'claude', 'opencode', 'codex/'])('C6: a recorded provider that names no model (%s) is no identity: the replacement of a deleted agent stops before anything is created or looked up', async bare => {
+    coder().status = 'closed';
+    const team = h.team();
+    team.members.find(m => m.label === 'coder')!.launchedAs = bare;
+    h.store.save(team);
+    await expect(health.replaceNow(withCoderDeleted(), h.team(), 'coder', 'the user asked')).rejects.toThrow(/cannot be established/);
+    expect(created()).toEqual([]);
+    expect(h.team().members.map(m => m.label)).toContain('coder');
+    expect(charterOf().kept).toBeUndefined();
+  });
+
+  test('C6: a kept marker with a bare provider is no identity either: a launch of that member stops before the model list is read', async () => {
+    const team = h.team();
+    team.charter!.members[0].kept = { provider: 'codex' };
+    team.charter!.members[0].state = 'planned';
+    team.members = team.members.filter(m => m.label !== 'coder');
+    h.store.save(team);
+    await expect(launchMember(h.paseo.api, deps, h.team(), { member: 'coder' }, { existing: true })).rejects.toThrow(/not recorded in full \("codex"\)/);
+    expect(created()).toEqual([]);
+  });
+
+  test('C6: an old marker that has no provider in it (kept: {}) is no record: a launch of that member stops, and a replacement looks for the record again', async () => {
+    const team = h.team();
+    team.charter!.members[0].kept = {};
+    team.charter!.members[0].state = 'planned';
+    team.members = team.members.filter(m => m.label !== 'coder');
+    h.store.save(team);
+    await expect(launchMember(h.paseo.api, deps, h.team(), { member: 'coder' }, { existing: true })).rejects.toThrow(/ran before, but the model it ran on is not recorded in full/);
+    expect(created()).toEqual([]);
+  });
+
+  test('C6: an amend that asked for a new model (the user\'s decision, checked against the list) starts the replacement on the charter\'s model, with no marker left', async () => {
+    coder().provider = `opencode/${OFF}`;
+    const team = h.team();
+    team.charter!.members[0].model = 'anthropic/claude-haiku-5-5';
+    h.store.save(team);
+    coder().status = 'closed';
+    await expect(flaky(1).replaceNow(h.paseo.api, h.team(), 'coder', 'the user changed the model', { strictModel: true })).rejects.toThrow();
+    expect(charterOf().kept).toBeUndefined();
+    await launchMember(h.paseo.api, deps, h.team(), { member: 'coder' });
+    expect(created()).toEqual(['opencode/anthropic/claude-haiku-5-5']);
+  });
+
+  test('a new member (never started) on the same model is refused, and nothing is created', async () => {
+    const team = h.team();
+    team.members = team.members.filter(m => m.label !== 'coder');
+    team.charter!.members[0].state = 'planned';
+    h.store.save(team);
+    await expect(launchMember(h.paseo.api, deps, h.team(), { member: 'coder' })).rejects.toThrow(/Not launched: coder: the model "anthropic\/claude-sonnet-4-6" is not on the user's allowed-models list/);
+    expect(created()).toEqual([]);
+  });
+});

@@ -39,6 +39,8 @@ export interface RetireOutcome {
   pr?: string;
   /** The open tasks it held: canceled (requested, team ended) or still assigned (archived by hand). */
   openTasks?: string[];
+  /** Why its pane stayed open, when the pane could not be closed: the member is retired all the same. */
+  paneLeftOpen?: string;
   message: string;
 }
 
@@ -195,7 +197,7 @@ export class Retirer {
       this.pending.delete(key);
       // The completion already told the orchestrator the result, and a closing member retiring is what the charter promised: it only
       // hears of the retire when something is off (a kept worktree, tasks canceled). HISTORY.md and `resume_member` have the rest.
-      if (outcome.worktree === 'kept' || outcome.openTasks?.length) await this.deps.tasks.notifyOrchestrator(paseo, team, `[team] ${outcome.message}`);
+      if (outcome.worktree === 'kept' || outcome.paneLeftOpen || outcome.openTasks?.length) await this.deps.tasks.notifyOrchestrator(paseo, team, `[team] ${outcome.message}`);
       else this.log(`${label} retired after its task: ${outcome.message}`);
       return;
     }
@@ -253,13 +255,14 @@ export class Retirer {
       const resume: ResumeInfo = {
         serverId: entry.serverId,
         agentId: entry.agentId,
+        ...(entry.launchedAs ? { launchedAs: entry.launchedAs } : {}),
         ...(worktree ? { branch: worktree.branch } : {}),
         retiredAt: this.now().toISOString(),
         ...(options.summary ? { summary: options.summary } : {}),
       };
       // Recorded first: if the daemon dies after the agent is archived, the way back is on disk.
       this.markRetired(teamId, label, resume);
-      const problem = await this.closeAndArchive(paseo, team, entry);
+      const { problem, paneLeftOpen } = await this.closeAndArchive(paseo, team, entry);
       if (problem) {
         this.markActive(teamId, entry);
         return kept(problem);
@@ -269,7 +272,7 @@ export class Retirer {
 
       const canceled = open.length ? await this.deps.tasks.cancelOpenTasks(paseo, team, label, `${label} was retired before finishing this`) : [];
       const removal = worktree ? await this.removeWorktreeOf(paseo, team, label, worktree) : undefined;
-      return this.record(team, entry, resume, { removal, pr: options.pr, openTasks: canceled, cause: options.cause });
+      return this.record(team, entry, resume, { removal, pr: options.pr, openTasks: canceled, cause: options.cause, paneLeftOpen });
     } finally {
       this.busy.delete(key);
     }
@@ -282,25 +285,28 @@ export class Retirer {
   }
 
   /**
-   * The pane closes first, so a pane that cannot be closed leaves the member as it was; then the agent is archived (on its own
-   * host, for a member there: it has no pane, and the watch of it ends).
+   * The pane closes first; a pane that cannot be closed (iTerm's `pane close` failed) does not keep the member on the team: the agent is
+   * archived all the same and the outcome says the pane stayed open. Then the agent is archived (on its own host, for a member there:
+   * it has no pane, and the watch of it ends); an agent that cannot be archived leaves the member as it was.
    */
-  private async closeAndArchive(paseo: PaseoApi, team: Team, entry: RosterMember): Promise<string | undefined> {
+  private async closeAndArchive(paseo: PaseoApi, team: Team, entry: RosterMember): Promise<{ problem?: string; paneLeftOpen?: string }> {
     const remote = isRemote(team, entry);
+    let paneLeftOpen: string | undefined;
     if (!remote) {
       try {
         await this.deps.windows.close(entry.agentId, entry.paneSessionId);
       } catch (error) {
-        return `its pane could not be closed (${(error as Error).message})`;
+        paneLeftOpen = (error as Error).message.split('\n')[0]!.slice(0, 160);
+        this.log(`${entry.label}: its pane ${entry.paneSessionId ?? ''} could not be closed (${paneLeftOpen}); retiring it anyway`);
       }
     }
     try {
       await (await this.apiOf(paseo, entry.serverId)).agents.ref(entry.agentId).archive();
     } catch (error) {
-      return `its agent could not be archived${remote ? ` on ${entry.host ?? entry.serverId}` : ''} (${(error as Error).message})`;
+      return { problem: `its agent could not be archived${remote ? ` on ${entry.host ?? entry.serverId}` : ''} (${(error as Error).message})` };
     }
     if (remote) this.deps.remote?.stop(entry.agentId);
-    return undefined;
+    return paneLeftOpen ? { paneLeftOpen } : {};
   }
 
   private markRetired(teamId: string, label: string, resume: ResumeInfo): void {
@@ -340,8 +346,8 @@ export class Retirer {
   }
 
   /** The record after a retire: HISTORY.md, and the outcome (whose message is what the orchestrator is told). */
-  private record(team: Team, entry: RosterMember, resume: ResumeInfo, details: { removal?: { removed: boolean; reason?: string }; pr?: string; openTasks: string[]; cause: RetireCause }): RetireOutcome {
-    const { removal, pr, cause } = details;
+  private record(team: Team, entry: RosterMember, resume: ResumeInfo, details: { removal?: { removed: boolean; reason?: string }; pr?: string; openTasks: string[]; cause: RetireCause; paneLeftOpen?: string }): RetireOutcome {
+    const { removal, pr, cause, paneLeftOpen } = details;
     const label = entry.label;
     const worktree = entry.worktree;
     const where = [worktree ? `branch ${worktree.branch}` : undefined, pr ? `PR ${pr}` : undefined].filter(Boolean).join(', ');
@@ -350,7 +356,7 @@ export class Retirer {
     const tasks = cause === 'archived by hand' && details.openTasks.length
       ? ` It still holds ${details.openTasks.length === 1 ? 'a task' : 'tasks'} (${details.openTasks.join(', ')}): resume it to hand ${details.openTasks.length === 1 ? 'it' : 'them'} back, or task_cancel.`
       : details.openTasks.length ? ` Its open tasks (${details.openTasks.join(', ')}) were canceled.` : '';
-    const message = `${label} ${what}. ${entry.paneSessionId ? 'Its pane is closed and its agent archived' : isRemote(team, entry) ? `Its agent on ${entry.host ?? entry.serverId} is archived` : 'Its agent is archived'}${worktree ? removal?.removed ? ' and its worktree removed' : ' (worktree kept)' : ''}${where ? `; ${where}` : ''}.${worktreeNote}${tasks} Resume it with resume_member (member "${label}").`;
+    const message = `${label} ${what}. ${entry.paneSessionId ? paneLeftOpen ? `Its agent is archived, but its pane ${entry.paneSessionId} stayed open (it could not be closed: ${paneLeftOpen}): close it by hand` : 'Its pane is closed and its agent archived' : isRemote(team, entry) ? `Its agent on ${entry.host ?? entry.serverId} is archived` : 'Its agent is archived'}${worktree ? removal?.removed ? ' and its worktree removed' : ' (worktree kept)' : ''}${where ? `; ${where}` : ''}.${worktreeNote}${tasks} Resume it with resume_member (member "${label}").`;
     try {
       appendHistory(this.deps.store.folder(team.id), team.name, `${label} retired${cause === 'finished' ? '' : ` (${cause})`}${resume.summary ? `: ${resume.summary}` : ''}${where ? ` (${where})` : ''}. Resume: resume_member "${label}".${worktreeNote}`, this.now());
     } catch (error) {
@@ -360,6 +366,7 @@ export class Retirer {
       label, retired: true, message, worktree: worktree ? (removal?.removed ? 'removed' : 'kept') : 'none',
       ...(worktree ? { branch: worktree.branch } : {}), ...(pr ? { pr } : {}), ...(details.openTasks.length ? { openTasks: details.openTasks } : {}),
       ...(worktreeNote && removal?.reason ? { reason: removal.reason } : {}),
+      ...(paneLeftOpen ? { paneLeftOpen } : {}),
     };
   }
 
@@ -386,7 +393,7 @@ export class Retirer {
     this.busy.add(key);
     try {
       this.forget(key);
-      const resume: ResumeInfo = { serverId: entry.serverId, agentId: entry.agentId, ...(entry.worktree ? { branch: entry.worktree.branch } : {}), retiredAt: this.now().toISOString() };
+      const resume: ResumeInfo = { serverId: entry.serverId, agentId: entry.agentId, ...(entry.launchedAs ? { launchedAs: entry.launchedAs } : {}), ...(entry.worktree ? { branch: entry.worktree.branch } : {}), retiredAt: this.now().toISOString() };
       this.markRetired(teamId, meta.label, resume);
       await this.deps.resumeNotes?.clearMember(teamId, meta.label).catch(() => false);
       const open = this.deps.tasks.openTasksOf(teamId, meta.label).map(task => task.id);
@@ -443,7 +450,7 @@ export class Retirer {
       const entry: RosterMember = {
         label, serverId: resume.serverId, agentId: resume.agentId, provider: baseProvider(provider),
         role: planned.role, ...(planned.kind ? { roleKind: planned.kind } : {}), ...(planned.model ? { model: planned.model } : {}),
-        ...(worktree ? { worktree } : {}), ...(host ? { host } : {}), ...(remote && ref.cwd ? { cwd: ref.cwd } : {}), addedAt: this.now().toISOString(),
+        ...(worktree ? { worktree } : {}), ...(host ? { host } : {}), ...(remote && ref.cwd ? { cwd: ref.cwd } : {}), ...(resume.launchedAs ? { launchedAs: resume.launchedAs } : {}), addedAt: this.now().toISOString(),
       };
       this.deps.store.update(teamId, current => {
         current.members.push(entry);

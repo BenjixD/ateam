@@ -3,9 +3,11 @@
 // follow-ups the orchestrator recorded. What the orchestrator records is in state.json (the team's folder) and survives a restart
 // and a compaction; the rest is read from the roster, the task store and Paseo when asked. STATE.md is the same text, for a person
 // or an agent that has no tool: it is rewritten (never polled) a moment after something changed.
+import { holds, readHung } from './hungFile';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import type { PaseoApi } from '@getpaseo/client';
+import { modelRefusal, NO_LIST, type AllowedModels } from '../models';
 import { isTerminalState, messageText, type Task, toTaskStateName } from '../protocol';
 import type { RosterMember, Team, WorktreeInfo } from '../model';
 import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared';
@@ -159,8 +161,12 @@ export interface MemberView {
   /** What the member has used, from the metrics (absent: none recorded). */
   usage?: string;
   lastActivityAt?: string;
+  /** What the plugin told about it: its turn has run long with no change (census.ts). Shown only while its agent still runs. */
+  hung?: string;
   keepOpen?: boolean;
   note?: string;
+  /** Its model, when it is not on the user's allowed-models list (G9): it keeps running, and is flagged. */
+  offList?: string;
 }
 
 export interface Snapshot {
@@ -181,6 +187,10 @@ export interface TeamStateDeps {
   metrics?: Pick<Metrics, 'agent' | 'task'>;
   /** The notices still waiting for the orchestrator (the permission requests among them are in snapshot.json). Absent: none. */
   notices?: { pending: (teamId: string) => string[] };
+  /** The requests the team's members still wait on, read from Paseo (Needs you). Absent: only the notices. */
+  pendingPermissions?: (paseo: PaseoApi, team: Team) => Promise<Array<{ member: string; text: string }>>;
+  /** The user's allowed-models list (G9): a member on a model off it is flagged. Absent: none. */
+  allowedModels?: () => AllowedModels;
   /** The API that reaches a member's agent (a member on a connected host is reached through that host). Default: the daemon's own. */
   apiOf?: (paseo: PaseoApi, serverId: string) => Promise<PaseoApi>;
   now?: () => number;
@@ -255,6 +265,8 @@ export class TeamState {
     for (let i = events.length - 1; i >= 0; i--) {
       if (events[i].data.by === label) { activity = Math.max(activity, Date.parse(events[i].timestamp) || 0); break; }
     }
+    const moved = roster ? Math.max(Date.parse(agent.updatedAt ?? '') || 0, this.deps.tasks.lastActivityAt(roster.agentId) ?? 0) || undefined : undefined;
+    const hung = roster ? readHung(this.deps.store.folder(team.id)).find(r => r.label === label && holds(r, { agentId: roster.agentId, running: agent.status === 'running', moved })) : undefined;
     const taskUsage = current ? this.deps.metrics?.task(team.id, current.id) : undefined;
     const usage = this.deps.metrics?.agent(team.id, label);
     return {
@@ -268,9 +280,19 @@ export class TeamState {
       ...(pr ? { pr } : {}),
       ...(usage ? { usage: describeUsage(usage) } : {}),
       ...(activity ? { lastActivityAt: new Date(activity).toISOString() } : {}),
+      ...(hung ? { hung: hung.line } : {}),
       ...(notes?.keepOpen ? { keepOpen: true } : {}),
       ...(notes?.note ? { note: notes.note } : {}),
+      ...(this.offList(roster?.model ?? planned?.model, roster?.provider ?? planned?.provider) ? { offList: (roster?.model ?? planned?.model)! } : {}),
     };
+  }
+
+  private offList(model: string | undefined, provider: string | undefined): boolean {
+    try {
+      return Boolean(model) && modelRefusal(model, this.deps.allowedModels?.() ?? NO_LIST, undefined, provider) !== undefined;
+    } catch {
+      return false;
+    }
   }
 
   private summaryOf(task: Task): string | undefined {
@@ -324,8 +346,10 @@ export class TeamState {
         ...(m.worktree ? [`wt ${m.worktree}`] : []),
         ...(m.pr ? [`PR ${m.pr}`] : []),
         ...(m.lastActivityAt ? [`active ${when(m.lastActivityAt)}`] : []),
+        ...(m.hung ? [`hung?: ${m.hung}`] : []),
         ...(m.keepOpen ? ['keep-open'] : []),
         ...(m.note ? [`note: ${m.note}`] : []),
+        ...(m.offList ? [`model ${m.offList} is not on the allowed-models list (it keeps running; new launches use the list)`] : []),
       ];
       lines.push(`- ${head}: ${parts.join(' · ')}`);
       if (m.task?.usage) lines.push(`    ${m.task.id} used: ${m.task.usage}`);
@@ -353,7 +377,7 @@ export class TeamState {
   }
 
   /** snapshot.json (docs/snapshot.md): the same state as STATE.md and the team's other records, for a reader that is not an agent. */
-  fileOf(team: Team, view: Snapshot): SnapshotFile {
+  fileOf(team: Team, view: Snapshot, pendingPermissions: Array<{ member: string; text: string }> = []): SnapshotFile {
     const records = this.deps.notes.read(team.id);
     return buildSnapshotFile({
       team,
@@ -362,6 +386,7 @@ export class TeamState {
       recordedPr: label => records.members[label]?.pr,
       notices: this.deps.notices?.pending(team.id) ?? [],
       usageOf: label => this.deps.metrics?.agent(team.id, label),
+      pendingPermissions,
       now: () => (this.deps.now ?? Date.now)(),
       metricsText: () => { try { return readFileSync(join(this.deps.store.folder(team.id), 'metrics.jsonl'), 'utf8'); } catch { return ''; } },
     });
@@ -378,7 +403,8 @@ export class TeamState {
       writeFileAtomic(this.statePath(teamId), text);
     }
     try {
-      const file = this.fileOf(team, view);
+      const foreign = await this.deps.pendingPermissions?.(this.paseo, team).catch(() => []);
+      const file = this.fileOf(team, view, foreign);
       const body = JSON.stringify({ ...file, generatedAt: '' });
       if (this.writtenFile.get(teamId) !== body) {
         writeFileAtomic(this.snapshotFilePath(teamId), JSON.stringify(file, null, 2) + '\n');

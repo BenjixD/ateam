@@ -135,6 +135,8 @@ export interface SnapshotSources {
   /** The notices still waiting for the orchestrator. */
   notices: string[];
   usageOf: (label: string) => AgentUsage | undefined;
+  /** The requests members still wait on: shown under Needs you whether or not the notice was read, and gone once answered. */
+  pendingPermissions?: Array<{ member: string; text: string }>;
   /** The team's metrics journal (an always-on team's day is counted from it, as `aoo status` does) and the time to count the day at. */
   metricsText?: () => string;
   now?: () => number;
@@ -179,6 +181,9 @@ export function buildSnapshotFile(from: SnapshotSources): SnapshotFile {
     const found = PERMISSION.exec(text);
     return found ? { member: found[1], text: `${found[1]}: ${found[2]}` } : { text: text.split('\n')[0] };
   });
+  // A read ask is one line for the member and the service, whichever request it names first: the notice's line and the live one are the same.
+  const askOf = (text: string) => text.replace(/ \(first request: .*\)$/, '');
+  for (const item of from.pendingPermissions ?? []) if (!permissions.some(p => askOf(p.text) === askOf(item.text))) permissions.push(item);
   const questions: SnapshotFile['needsYou']['questions'] = [];
   for (const goal of (team.project?.goals ?? []).filter(g => g.status !== 'done')) {
     for (const q of goalFileOf(team.project!, goal.id)?.questions ?? []) {
