@@ -8,6 +8,7 @@ import type { TeamStore } from './store';
 import type { TeamNotes } from './teamState';
 
 const modeSchema = z.enum(['automatic', 'supervised', 'manual']);
+const wireModeSchema = z.enum(['automatic', 'supervised', 'manual', 'autopilot']);
 /** The old names still arrive from an older client or a person typing them. */
 const spellingSchema = z.enum([...APPROVAL_MODES, ...(Object.keys(APPROVAL_ALIASES) as Array<keyof typeof APPROVAL_ALIASES>)]);
 
@@ -22,9 +23,16 @@ export const setApprovalRpc = defineRpc({
     /** The field an older client sends (the mode was `autopilot`): read as `confirmAutomatic`. */
     confirmAutopilot: z.boolean().optional(),
   }),
-  output: z.object({ team: z.string(), from: modeSchema, to: modeSchema, changed: z.boolean() }),
+  output: z.object({ team: z.string(), from: wireModeSchema, to: wireModeSchema, changed: z.boolean() }),
 });
-export type ApprovalChange = z.output<typeof setApprovalRpc.output>;
+export interface ApprovalChange { team: string; from: ApprovalMode; to: ApprovalMode; changed: boolean }
+
+/** The reply an older client (one that sent `confirmAutopilot`) can parse: it knows `autopilot`, not `automatic`. */
+export const legacyReply = (change: ApprovalChange): z.output<typeof setApprovalRpc.output> => ({
+  ...change,
+  from: change.from === 'automatic' ? 'autopilot' : change.from,
+  to: change.to === 'automatic' ? 'autopilot' : change.to,
+});
 
 /** What `PermissionPolicy.keepAuto` writes as the anchor of a grant the plugin gave on its own (the user did not say it); a test pins it. */
 export const PLUGIN_GRANT_ANCHOR = 'allowed by the plugin for the orchestrator';

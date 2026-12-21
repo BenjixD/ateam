@@ -39,7 +39,7 @@ import { CursorStore } from './server/tasks/CursorStore';
 import { RemoteHosts, RemoteWatcher, remoteTranscript } from './server/team/remote';
 import { withDryRun } from './server/team/dryRun';
 import { openPaneRpc, Panes } from './server/team/panes';
-import { setApprovalMode, setApprovalRpc } from './server/team/approvalMode';
+import { legacyReply, setApprovalMode, setApprovalRpc } from './server/team/approvalMode';
 import { WindowManager } from './server/team/windows';
 import { Namer, nameForTask } from './server/team/names';
 import { setUpTemplates, templatesDir } from './server/teams/templates';
@@ -151,7 +151,10 @@ export default function contribute(server: PluginServerContext) {
     if (!team) throw new Error(`No team ${project}: it has not been started on this machine.`);
     return panes.show(paseo, team, label);
   });
-  server.handle(setApprovalRpc, async ({ project, mode, confirmAutomatic, confirmAutopilot }) => setApprovalMode(store, notes, project, mode, { confirmAutomatic: confirmAutomatic ?? confirmAutopilot, log }));
+  server.handle(setApprovalRpc, async ({ project, mode, confirmAutomatic, confirmAutopilot }) => {
+    const change = setApprovalMode(store, notes, project, mode, { confirmAutomatic: confirmAutomatic ?? confirmAutopilot, log });
+    return confirmAutopilot === undefined ? change : legacyReply(change);
+  });
   server.handle(endTeamRpc, async ({ project, confirmAlwaysOn }, { paseo }) => {
     const teamId = store.idOf(project);
     if (!store.get(teamId)) throw new Error(`No team ${project}: it has not been started on this machine.`);
