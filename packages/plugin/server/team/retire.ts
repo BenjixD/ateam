@@ -251,6 +251,7 @@ export class Retirer {
       const resume: ResumeInfo = {
         serverId: entry.serverId,
         agentId: entry.agentId,
+        ...(entry.launchedAs ? { launchedAs: entry.launchedAs } : {}),
         ...(worktree ? { branch: worktree.branch } : {}),
         retiredAt: this.now().toISOString(),
         ...(options.summary ? { summary: options.summary } : {}),
@@ -383,7 +384,7 @@ export class Retirer {
     this.busy.add(key);
     try {
       this.forget(key);
-      const resume: ResumeInfo = { serverId: entry.serverId, agentId: entry.agentId, ...(entry.worktree ? { branch: entry.worktree.branch } : {}), retiredAt: this.now().toISOString() };
+      const resume: ResumeInfo = { serverId: entry.serverId, agentId: entry.agentId, ...(entry.launchedAs ? { launchedAs: entry.launchedAs } : {}), ...(entry.worktree ? { branch: entry.worktree.branch } : {}), retiredAt: this.now().toISOString() };
       this.markRetired(teamId, meta.label, resume);
       const open = this.deps.tasks.openTasksOf(teamId, meta.label).map(task => task.id);
       const removal = entry.worktree ? await this.removeWorktreeOf(paseo, team, meta.label, entry.worktree) : undefined;
@@ -439,7 +440,7 @@ export class Retirer {
       const entry: RosterMember = {
         label, serverId: resume.serverId, agentId: resume.agentId, provider: baseProvider(provider),
         role: planned.role, ...(planned.kind ? { roleKind: planned.kind } : {}), ...(planned.model ? { model: planned.model } : {}),
-        ...(worktree ? { worktree } : {}), ...(host ? { host } : {}), ...(remote && ref.cwd ? { cwd: ref.cwd } : {}), addedAt: this.now().toISOString(),
+        ...(worktree ? { worktree } : {}), ...(host ? { host } : {}), ...(remote && ref.cwd ? { cwd: ref.cwd } : {}), ...(resume.launchedAs ? { launchedAs: resume.launchedAs } : {}), addedAt: this.now().toISOString(),
       };
       this.deps.store.update(teamId, current => {
         current.members.push(entry);

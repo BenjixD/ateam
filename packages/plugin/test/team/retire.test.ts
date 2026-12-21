@@ -129,6 +129,14 @@ describe('automatic retire', () => {
     expect(h.store.teamFilePath('guess') && readFileSync(h.store.teamFilePath('guess'), 'utf8')).toContain('coder: retired');
   });
 
+  test('G9 C6: the resume record keeps what the member\'s agent ran on, for a replacement of a retired member whose agent is gone', async () => {
+    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.launchedAs = 'opencode/anthropic/claude-sonnet-4-6'; });
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await giveAndComplete('coder');
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+    expect(charterOf('coder').resume).toMatchObject({ launchedAs: 'opencode/anthropic/claude-sonnet-4-6' });
+  });
+
   test('a retire that had to keep its worktree is the one retire the orchestrator is told about', async () => {
     const wt = worktreeOf('coder');
     commitFile(wt.path, 'a.txt', true);
@@ -378,6 +386,15 @@ describe.each(['opencode', 'claude', 'codex'])('resume (%s)', provider => {
     expect(panes.opened).toEqual([]);
     expect(h.paseo.agents.get('a-coder')!.metadata.team).toMatchObject({ id: 'guess', label: 'coder' });
     expect(renamed).toEqual([{ target: { agentId: 'a-coder', provider }, name: 'coder: coder role' }]);
+  });
+
+  test('G9 C6: what the member\'s agent ran on is kept through a retire and a resume, so a replacement of it later can start on the same model', async () => {
+    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.launchedAs = `${provider}/some-model`; });
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await retirer.retire(h.paseo.api, 'guess', 'coder', { cause: 'requested' });
+    expect(charterOf('coder').resume).toMatchObject({ launchedAs: `${provider}/some-model` });
+    await retirer.resume(h.paseo.api, 'guess', 'coder');
+    expect(h.store.get('guess')!.members.find(m => m.label === 'coder')).toMatchObject({ launchedAs: `${provider}/some-model` });
   });
 
   test('a retired member can be retired and resumed again', async () => {

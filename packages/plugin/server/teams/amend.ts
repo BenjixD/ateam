@@ -146,6 +146,7 @@ export function amendCharter(charter: Charter, roster: ReadonlySet<string>, chan
       const provider = providerFor(change.provider, member.provider, model, id);
       if (model) member.model = model; else delete member.model;
       if (provider) member.provider = provider; else delete member.provider;
+      if (member.model !== before.model || member.provider !== before.provider) delete member.kept;
     }
     if (change.role?.trim()) member.role = change.role.trim();
     if (change.kind) {

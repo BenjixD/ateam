@@ -6,6 +6,7 @@
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import type { PaseoApi } from '@getpaseo/client';
+import { modelRefusal, NO_LIST, type AllowedModels } from '../models';
 import { isTerminalState, messageText, type Task, toTaskStateName } from '../protocol';
 import type { RosterMember, Team, WorktreeInfo } from '../model';
 import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared';
@@ -161,6 +162,8 @@ export interface MemberView {
   lastActivityAt?: string;
   keepOpen?: boolean;
   note?: string;
+  /** Its model, when it is not on the user's allowed-models list (G9): it keeps running, and is flagged. */
+  offList?: string;
 }
 
 export interface Snapshot {
@@ -181,6 +184,8 @@ export interface TeamStateDeps {
   metrics?: Pick<Metrics, 'agent' | 'task'>;
   /** The notices still waiting for the orchestrator (the permission requests among them are in snapshot.json). Absent: none. */
   notices?: { pending: (teamId: string) => string[] };
+  /** The user's allowed-models list (G9): a member on a model off it is flagged. Absent: none. */
+  allowedModels?: () => AllowedModels;
   /** The API that reaches a member's agent (a member on a connected host is reached through that host). Default: the daemon's own. */
   apiOf?: (paseo: PaseoApi, serverId: string) => Promise<PaseoApi>;
   now?: () => number;
@@ -270,7 +275,16 @@ export class TeamState {
       ...(activity ? { lastActivityAt: new Date(activity).toISOString() } : {}),
       ...(notes?.keepOpen ? { keepOpen: true } : {}),
       ...(notes?.note ? { note: notes.note } : {}),
+      ...(this.offList(roster?.model ?? planned?.model, roster?.provider ?? planned?.provider) ? { offList: (roster?.model ?? planned?.model)! } : {}),
     };
+  }
+
+  private offList(model: string | undefined, provider: string | undefined): boolean {
+    try {
+      return Boolean(model) && modelRefusal(model, this.deps.allowedModels?.() ?? NO_LIST, undefined, provider) !== undefined;
+    } catch {
+      return false;
+    }
   }
 
   private summaryOf(task: Task): string | undefined {
@@ -326,6 +340,7 @@ export class TeamState {
         ...(m.lastActivityAt ? [`active ${when(m.lastActivityAt)}`] : []),
         ...(m.keepOpen ? ['keep-open'] : []),
         ...(m.note ? [`note: ${m.note}`] : []),
+        ...(m.offList ? [`model ${m.offList} is not on the allowed-models list (it keeps running; new launches use the list)`] : []),
       ];
       lines.push(`- ${head}: ${parts.join(' · ')}`);
       if (m.task?.usage) lines.push(`    ${m.task.id} used: ${m.task.usage}`);
