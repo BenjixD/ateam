@@ -65,15 +65,24 @@ export function ownRoots(team: Team, member: RosterMember, folder: string, tmp: 
 }
 
 /**
- * The directories that belong to someone else: every other member's worktree and checkout, on this team and on any other, and the other
- * teams' folders. A root of the member that holds one of them (a charter repo or team folder above a peer's worktree) does not make it the member's.
+ * The directories that belong to someone else: every other member's worktree, checkout and own folder under the OpenCode temp dir (members of the
+ * charter that are not on the roster yet too), on this team and on any other, and the other teams' folders. Whatever root of the member matched,
+ * a path inside one of them is not the member's unless a root of the member is itself inside it (its own worktree nested there).
  */
-export function peerRoots(teams: readonly Team[], team: Team, member: RosterMember, folderOf: (teamId: string) => string): string[] {
+export function peerRoots(teams: readonly Team[], team: Team, member: RosterMember, folderOf: (teamId: string) => string, tmp: string = tmpdir()): string[] {
   const roots: Array<string | undefined> = [];
   for (const other of teams) {
     if (other.id !== team.id) roots.push(folderOf(other.id));
-    for (const m of other.members) if (!(other.id === team.id && m.label === member.label)) roots.push(m.worktree?.path);
-    for (const c of other.charter?.members ?? []) if (!(other.id === team.id && c.label === member.label)) roots.push(c.checkout?.path);
+    const labels = new Set<string>();
+    for (const m of other.members) {
+      labels.add(m.label);
+      if (!(other.id === team.id && m.label === member.label)) roots.push(m.worktree?.path);
+    }
+    for (const c of other.charter?.members ?? []) {
+      labels.add(c.label);
+      if (!(other.id === team.id && c.label === member.label)) roots.push(c.checkout?.path);
+    }
+    for (const label of labels) if (!(other.id === team.id && label === member.label)) roots.push(memberTempDir(other.id, label, tmp));
   }
   const named = roots.filter((root): root is string => typeof root === 'string' && root.startsWith('/'));
   return [...new Set(named.flatMap(root => [resolve(root), resolveClosed(root)]).filter((root): root is string => root !== undefined))];

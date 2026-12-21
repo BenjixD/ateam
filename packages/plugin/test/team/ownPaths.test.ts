@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { ApprovalMode } from '../../server/model';
 import { PermissionPolicy } from '../../server/team/permissions';
+import { decide } from '../../server/team/policy';
 import { insideOwnRoots, memberTempDir, memberTempRoot, requestPaths } from '../../server/team/ownPaths';
 import { scheduleSweepAfterLoad, sweepOverDaemon } from '../../server/team/sweepAfterLoad';
 import { hookAgent } from '../helpers/fakes';
@@ -190,16 +191,73 @@ describe('external_directory inside a member\'s own roots is answered without th
     expect(stranger?.action).toBe('user');
   });
 
-  test('approve-all is the user\'s own yes and still allows every directory; other actions in orchestrator-only are unchanged', async () => {
+  test('approve-all is the user\'s own yes and still allows every directory', async () => {
     h.cleanup();
     rmSync(base, { recursive: true, force: true });
     setUp('approve-all');
     expect((await asks('coder-1', dir([`${other}/*`]))).verdict).toMatchObject({ action: 'allow', reason: expect.stringContaining('approve-all') });
-    h.cleanup();
-    rmSync(base, { recursive: true, force: true });
-    setUp('orchestrator-only');
-    const bash = { id: 'b', provider: 'opencode', name: 'bash', kind: 'tool', input: { command: 'ls /etc' } } as never;
-    expect((await asks('coder-1', bash)).verdict).toMatchObject({ action: 'allow', reason: expect.stringContaining('orchestrator-only') });
+  });
+
+  test('this change grants nothing but external_directory: every other request gets the verdict the approval policy alone gives, shell included', async () => {
+    // The blanket allow of a member's ordinary actions in an orchestrator-only team is the approval policy's (policy.ts `decide`, case 'action', since phase 4), not this change's.
+    const requests = [
+      { id: 'b', provider: 'opencode', name: 'bash', kind: 'tool', input: { command: `rm -rf ${wt1}/x` } },
+      { id: 'b2', provider: 'opencode', name: 'shell', kind: 'tool', input: { command: `ls ${wt1}` }, description: `${wt1}/*` },
+      { id: 'e', provider: 'opencode', name: 'edit', kind: 'tool', input: { patterns: [`${wt1}/a.ts`] } },
+      { id: 'm', provider: 'opencode', name: 'iterm-mcp_write_to_terminal', kind: 'tool', mcp: { server: 'iterm-mcp', tool: 'write_to_terminal' }, input: { patterns: [`${wt1}/*`] } },
+      { id: 's', provider: 'opencode', name: 'slack_slack_post_message', kind: 'tool', mcp: { server: 'slack', tool: 'slack_post_message' }, input: { patterns: [`${wt1}/*`] } },
+      { id: 'g', provider: 'opencode', name: 'shell', kind: 'tool', input: { command: 'gh pr merge 1' } },
+    ];
+    for (const mode of ['orchestrator-only', 'everywhere', 'approve-all'] as const) {
+      h.cleanup();
+      rmSync(base, { recursive: true, force: true });
+      setUp(mode);
+      const rules = { approval: mode, external: 'ask' as const, externalTools: ['slack', 'atlassian'], externalRead: [] };
+      for (const request of requests) {
+        const { verdict } = await asks('coder-1', request as never);
+        const alone = decide(request as never, { provider: 'opencode', policyClass: 'member' }, rules);
+        expect({ mode, id: request.id, action: verdict?.action }).toEqual({ mode, id: request.id, action: alone.action });
+      }
+    }
+  });
+
+  test('in an everywhere team no shell command is allowed, not even one on the member\'s own worktree', async () => {
+    const shell = { id: 's', provider: 'opencode', name: 'shell', kind: 'tool', input: { command: `touch ${wt1}/x` }, description: `${wt1}/*` } as never;
+    expect((await asks('coder-1', shell)).verdict?.action).toBe('user');
+    expect(h.paseo.permissionResponses).toEqual([]);
+  });
+
+  test('a broad root does not cover another member\'s folders under the temp dir: its temp dir, a charter member that is not on the roster, another team\'s', async () => {
+    const tmp = realpathSync(tmpdir());
+    const namespace = join(tmp, 'opencode', 'agent-teams');
+    const peerTmp = memberTempDir('guess', 'coder-2', tmp);
+    const unlaunched = memberTempDir('guess', 'reviewer-x', tmp);
+    const otherTeam = memberTempDir('other-team', 'coder-1', tmp);
+    for (const dirPath of [peerTmp, unlaunched, otherTeam]) mkdirSync(dirPath, { recursive: true });
+    h.store.update('guess', team => {
+      team.charter!.repo = namespace;
+      team.charter!.members.push({ ...team.charter!.members[0]!, label: 'reviewer-x' });
+    });
+    const spy = vi.spyOn(h.store, 'list').mockReturnValue([...h.store.list(), { id: 'other-team', members: [{ label: 'coder-1' }] } as never]);
+    for (const path of [peerTmp, `${peerTmp}/src/file.ts`, unlaunched, otherTeam]) {
+      expect((await asks('coder-1', dir([`${path}/*`]))).verdict?.action, path).toBe('user');
+    }
+    expect((await asks('coder-1', dir([`${tmpChild}/*`]))).verdict?.action).toBe('allow');
+    expect((await asks('coder-1', dir([`${namespace}/unrecorded/*`]))).verdict?.action).toBe('allow');
+    expect((await asks('coder-2', dir([`${peerTmp}/*`]))).verdict?.action).toBe('allow');
+    spy.mockRestore();
+    rmSync(join(namespace, 'other-team'), { recursive: true, force: true });
+  });
+
+  test('the same through the team folder: a peer\'s worktree under the folder does not become the member\'s, and the folder itself still does', async () => {
+    const tmp = realpathSync(tmpdir());
+    const folder = h.store.folder('guess');
+    const insideFolder = join(folder, 'wt-peer');
+    mkdirSync(insideFolder, { recursive: true });
+    h.store.update('guess', team => { team.members.find(m => m.label === 'coder-2')!.worktree = { path: insideFolder, branch: 'c2', repo }; });
+    expect((await asks('coder-1', dir([`${folder}/reports/*`]))).verdict?.action).toBe('allow');
+    expect((await asks('coder-1', dir([`${insideFolder}/*`]))).verdict?.action).toBe('user');
+    expect((await asks('coder-1', dir([`${memberTempDir('guess', 'coder-2', tmp)}/*`]))).verdict?.action).toBe('user');
   });
 
   test('a member on another host always asks, in every mode but approve-all: a link out of its directory cannot be ruled out from here', async () => {
