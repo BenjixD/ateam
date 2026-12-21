@@ -3,7 +3,7 @@
 import { canBlock, hasSignal, parseSpecs, unitsOf, type ParsedSpec } from './spec';
 import { PR30_ROUNDS, type PrRounds, type Reaction, type SpecAcceptance } from './audit';
 
-export interface Thresholds { minSpecs: number; minReaction: number; minBlocking: number; maxUnverifiable: number; maxRejected: number; baselineRounds: number }
+interface Thresholds { minSpecs: number; minReaction: number; minBlocking: number; maxUnverifiable: number; maxRejected: number; baselineRounds: number }
 
 /** The thresholds are judgement defaults set before running, not derived (design 10.3). */
 export const THRESHOLDS: Thresholds = {
@@ -21,7 +21,7 @@ export const THRESHOLDS: Thresholds = {
   baselineRounds: PR30_ROUNDS,
 };
 
-export interface TallyInput {
+interface TallyInput {
   /** Every spec text found (PROJECT.md, HISTORY.md, the timeline). Directives are counted over all of them; the rules read the latest version of each goal. */
   specs: ParsedSpec[];
   acceptance: SpecAcceptance[];
@@ -32,7 +32,7 @@ export interface TallyInput {
   prRounds: PrRounds[];
 }
 
-export interface RuleResult {
+interface RuleResult {
   id: 'a' | 'b' | 'c' | 'harm-findings' | 'harm-rounds';
   name: string;
   /** What was measured, or undefined when the inputs have no data for it. */
@@ -43,7 +43,7 @@ export interface RuleResult {
   detail: string;
 }
 
-export interface Tally {
+interface Tally {
   /** Spec'd directives: the unit the "about 10 specs" of the stop rule counts (a goal can take many). */
   specs: number;
   /** Goals those specs make up: the unit of rule (c) alone, at each goal's latest version. Rules (a) and (b) use the directives, like `specs`. */

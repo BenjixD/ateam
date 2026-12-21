@@ -3,21 +3,21 @@
 import { blocksAt, hedgeWords, parseSpecs, unitsOf, type ParsedSpec } from './spec';
 
 /** At this many unmet verdicts in a row on one criterion and one PR, the orchestrator stops sending fix rounds and asks the user. */
-export const STREAK_CAP = 3;
+const STREAK_CAP = 3;
 /** At most this many graded rounds on one PR or report. */
-export const ROUND_CAP = 5;
+const ROUND_CAP = 5;
 /** Review rounds PR #30 needed, each finding a different real defect: the baseline the harm rule compares with. */
 export const PR30_ROUNDS = 4;
 
 /** One thing the audit says about the spec text; `error` makes the audit fail, `warn` is shown. */
-export interface Problem { level: 'error' | 'warn'; text: string }
+interface Problem { level: 'error' | 'warn'; text: string }
 
 // ---- user messages and spec versions in an orchestrator's timeline ----
 
 export interface TimelineLike { type: string; text?: string; name?: string; detail?: any; [key: string]: unknown }
 
 /** A prompt the plugin queued (a task, a team notice, a permission notice): never the user's own words. */
-export const PLUGIN_PROMPT = /^\s*\[(?:task|team|permission|agent-teams)\b/;
+const PLUGIN_PROMPT = /^\s*\[(?:task|team|permission|agent-teams)\b/;
 
 export const toolName = (name: string): string => name.replace(/^mcp__paseo__/, '').replace(/^paseo[_.]/, '');
 
@@ -43,7 +43,7 @@ export function eventsOf(items: TimelineLike[]): Event[] {
 
 // ---- 1. quotes ----
 
-export type QuoteStatus = 'verbatim' | 'near' | 'missing' | 'none';
+type QuoteStatus = 'verbatim' | 'near' | 'missing' | 'none';
 
 const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
 const loose = (text: string) => squash(text).toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\s.,;:!?\u2026"'`]+$/g, '');
@@ -57,7 +57,7 @@ export function verifyQuote(quote: string, messages: string[]): QuoteStatus {
   return l && messages.some(message => loose(message).includes(l)) ? 'near' : 'missing';
 }
 
-export interface QuoteFinding {
+interface QuoteFinding {
   goal: string;
   kind: 'criterion' | 'directive';
   criterion?: string;
@@ -135,7 +135,7 @@ export type Verdict = 'met' | 'unmet' | 'unknown' | 'not checkable' | 'n/a';
 
 export interface CriteriaRow { goal: string; id: string; by?: string; check?: string; verdict: Verdict; evidence?: string; redGreen?: string }
 
-export function normaliseVerdict(text: string): Verdict | undefined {
+function normaliseVerdict(text: string): Verdict | undefined {
   const t = text.toLowerCase();
   if (/not\s+checkable|unverifiable|not\s+graded/.test(t)) return 'not checkable';
   if (/\bunmet\b|\bfail/.test(t)) return 'unmet';
@@ -176,7 +176,7 @@ export function parseCriteriaTables(report: string): CriteriaRow[] {
 
 export interface Review { taskNumber: number; reviewer: string; artifact: string; rows: CriteriaRow[] }
 
-export interface Streak {
+interface Streak {
   goal: string;
   criterion: string;
   artifact: string;

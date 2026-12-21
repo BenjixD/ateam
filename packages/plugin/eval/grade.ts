@@ -13,7 +13,7 @@ import {
 } from './timeline';
 
 /** A message the orchestrator sent a player: the task's first message or a later one (task_reply). */
-export interface SentMessage {
+interface SentMessage {
   taskId: string;
   to: string;
   text: string;
@@ -111,7 +111,7 @@ function checkRun({ run }: GradeContext): Check[] {
 }
 
 /** The players that were launched: on the roster, or (once they retired) on the charter with the agent they ran as. */
-export function launchedPlayers(team: Team | undefined): string[] {
+function launchedPlayers(team: Team | undefined): string[] {
   const labels = new Set((team?.members ?? []).filter(m => m.label !== ORCHESTRATOR_LABEL).map(m => m.label));
   for (const m of team?.charter?.members ?? []) if (m.agentId && m.serverId && m.label !== ORCHESTRATOR_LABEL) labels.add(m.label);
   return [...labels];

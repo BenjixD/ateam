@@ -36,11 +36,11 @@ const SNAPSHOT = /^cursors\.(\d+)\.snap$/;
 const TEMPORARY = /^cursors\.\d+\.snap\..+\.tmp$/;
 const DEAD = /^(cursors\.(?:\d+\.(?:log|snap)|log))\.[a-z0-9]+\.dead$/;
 const STALE_MS = 60_000;
-export const SEGMENT_BYTES = 4096;
+const SEGMENT_BYTES = 4096;
 const WRITE_TRIES = 6;
 const READ_TRIES = 3;
 
-export interface CursorStoreOptions {
+interface CursorStoreOptions {
   /** The size of the active segment above which the writer compacts (default 4 KB). */
   maxSegmentBytes?: number;
   /** The clock (default Date.now), for the age of files a compactor left behind. */

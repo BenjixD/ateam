@@ -8,7 +8,7 @@ const MODES = ['text/plain', 'application/json'];
 const teamRole = (label: string) => (label === ORCHESTRATOR_LABEL ? 'orchestrator' : 'worker');
 
 /** The card of one member, or undefined when the team has no member with this label (on the roster or in the charter). */
-export interface MemberStatus {
+interface MemberStatus {
   /** The last turn of the member's agent that the plugin saw start or end. */
   lastActivityAt?: string;
   turn?: 'running';

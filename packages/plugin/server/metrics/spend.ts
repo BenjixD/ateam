@@ -20,7 +20,7 @@ export function localDay(ms: number): string {
 
 export type Trigger = 'user' | 'task' | 'schedule' | 'event' | 'plugin-restart' | 'compaction' | 'unknown';
 
-export const TRIGGERS: readonly Trigger[] = ['user', 'task', 'schedule', 'event', 'plugin-restart', 'compaction', 'unknown'];
+const TRIGGERS: readonly Trigger[] = ['user', 'task', 'schedule', 'event', 'plugin-restart', 'compaction', 'unknown'];
 
 /** What the daily budget counts: every turn (the default), or only the turns nobody asked for. */
 export type BudgetCounts = 'autonomous' | 'all';
@@ -29,7 +29,7 @@ export const DEFAULT_BUDGET_COUNTS: BudgetCounts = 'all';
 
 export const isAutonomous = (trigger: Trigger | undefined): boolean => trigger === 'schedule' || trigger === 'event' || trigger === 'plugin-restart' || trigger === 'compaction' || trigger === 'unknown';
 
-export interface SpendFigures {
+interface SpendFigures {
   /** Dollars of turns nobody asked for (schedule, event, plugin-restart, compaction, unknown). */
   autonomousUsd: number;
   /** Dollars of turns the user (or an agent's task) asked for. */
@@ -49,9 +49,9 @@ export interface SpendFigures {
   unpricedLabels: string[];
 }
 
-export const emptyFigures = (): SpendFigures => ({ autonomousUsd: 0, askedUsd: 0, untaggedUsd: 0, estimatedUsd: 0, compactionUsd: 0, compactions: 0, compactionsFailed: 0, turns: 0, unpricedTurns: 0, unpricedLabels: [] });
+const emptyFigures = (): SpendFigures => ({ autonomousUsd: 0, askedUsd: 0, untaggedUsd: 0, estimatedUsd: 0, compactionUsd: 0, compactions: 0, compactionsFailed: 0, turns: 0, unpricedTurns: 0, unpricedLabels: [] });
 
-export interface SpendWindow {
+interface SpendWindow {
   /** A local day, YYYY-MM-DD. */
   day?: string;
   /** Turns from this instant on (ISO 8601). */
@@ -78,7 +78,7 @@ const TOKEN_KINDS = ['input', 'output', 'reasoning', 'cacheRead', 'cacheWrite'] 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
 /** The dollars of one turn line, and whether they were estimated; absent: the turn has no price. */
-export function priceOf(line: { estCost?: unknown; tokens?: { cost?: unknown } }): { usd: number; estimated: boolean } | undefined {
+function priceOf(line: { estCost?: unknown; tokens?: { cost?: unknown } }): { usd: number; estimated: boolean } | undefined {
   const reported = line.tokens?.cost;
   if (finite(reported) && reported > 0) return { usd: reported, estimated: false };
   if (finite(line.estCost) && line.estCost > 0) return { usd: line.estCost, estimated: true };

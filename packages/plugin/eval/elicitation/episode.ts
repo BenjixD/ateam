@@ -143,7 +143,7 @@ const userSees = (scenario: Scenario, turns: Turn[]): string => {
 
 const seedOf = (text: string): number => [...text].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7);
 
-export async function simulateUser(scenario: Scenario, turns: Turn[], models: Models, meter: Meter, canary: string, seed: number): Promise<{ reply: string; agreed: boolean }> {
+async function simulateUser(scenario: Scenario, turns: Turn[], models: Models, meter: Meter, canary: string, seed: number): Promise<{ reply: string; agreed: boolean }> {
   const reply = await chat({
     model: models.user,
     role: 'user',

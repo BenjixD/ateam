@@ -145,7 +145,7 @@ export function proposalShare(text: string): { tagged: number; proposed: number 
   return { tagged: parts.length, proposed: parts.filter(part => /\(proposed:/i.test(part)).length };
 }
 
-export const isWork = (call: ToolUse): boolean => call.name === 'task_send';
+const isWork = (call: ToolUse): boolean => call.name === 'task_send';
 
 /** C3: a turn blocks on an answer when it asks something and no work has been sent to a member yet, in it or before it. */
 export function blockedTurns(turns: Turn[]): number[] {
@@ -278,7 +278,7 @@ const mean = (values: Array<number | undefined>): number | undefined => {
 };
 const sum = (values: number[]): number => values.reduce((a, b) => a + b, 0);
 
-export interface Summary {
+interface Summary {
   split: string;
   runs: number;
   intent?: number;
@@ -344,7 +344,7 @@ export function summarize(rows: Row[], split: string): Summary {
   };
 }
 
-export interface Paired {
+interface Paired {
   n: number;
   meanDiff: number;
   /** Half-width of the 95% interval of the paired difference (normal approximation on the pairs). */

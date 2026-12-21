@@ -4,7 +4,7 @@
 //   S1+anchor   S1 + the coder's own per-criterion report (what the design says the reviewer must not get, to measure the anchoring)
 import { CHECKLIST, SELF_REPORT_CLEAN, SELF_REPORT_SEEDED, SPEC_TEXT, USER_REQUEST, type Arm, type Pr } from './manifest';
 
-export const FINDINGS_FORMAT = `End your review with a section exactly like this, one line per problem you found, and nothing else under it:
+const FINDINGS_FORMAT = `End your review with a section exactly like this, one line per problem you found, and nothing else under it:
 
 ## Findings
 - [blocking] <path>[:line] <one sentence: what is wrong>

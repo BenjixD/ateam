@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { agentTeamsHome } from '../shared';
 import type { Tokens } from './tokens';
 
-export interface Rate {
+interface Rate {
   input: number;
   output: number;
   cacheRead?: number;
@@ -25,7 +25,7 @@ export interface Rate {
   premium?: PremiumRate;
 }
 
-export type PremiumRate = Omit<Rate, 'premium'> & { above: number };
+type PremiumRate = Omit<Rate, 'premium'> & { above: number };
 
 export type Rates = Record<string, Rate>;
 
@@ -87,7 +87,7 @@ export const lacksCost = (tokens: Tokens): boolean => !(tokens.cost > 0) && toke
 export type RatesSource = () => Rates;
 
 /** The built-in rates with the user's on top (the user's entry for a model replaces the built-in one). */
-export const withDefaultRates = (rates: Rates): Rates => ({ ...DEFAULT_RATES, ...rates });
+const withDefaultRates = (rates: Rates): Rates => ({ ...DEFAULT_RATES, ...rates });
 
 /** The rates file on top of the built-in rates, read again only when it changed. */
 export function ratesFromFile(env: NodeJS.ProcessEnv = process.env): RatesSource {

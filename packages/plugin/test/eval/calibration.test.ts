@@ -140,7 +140,7 @@ describe('scoring', () => {
   });
 
   it('does not pass an empty review: all outputs "- none" is incomplete, however the arms compare', () => {
-    const empty = scoreAll(matrix({ B0: 0, S1: 0, 'S1+anchor': 0 }, (arm) => `## Findings\n- none`));
+    const empty = scoreAll(matrix({ B0: 0, S1: 0, 'S1+anchor': 0 }, () => `## Findings\n- none`));
     expect(empty.pooled.map(s => s.missRate)).toEqual([1, 1, 1]);
     expect(empty.gate.verdict).toBe('incomplete');
     expect(empty.gate.degenerate).toBe(true);
