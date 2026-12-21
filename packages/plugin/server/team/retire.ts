@@ -82,6 +82,8 @@ export interface RetirerDeps {
   notes?: { keepOpen(teamId: string, label: string): boolean; followUpsFor(teamId: string, label: string): Array<{ id: string }> };
   /** A member the roster lists but whose agent is dead is brought back or replaced by `resume` instead of refused (health.ts). */
   health?: { revive(paseo: PaseoApi, team: Team, label: string): Promise<{ agentId: string; message: string; openTasks: string[] } | undefined> };
+  /** The resume notes put in opencode sessions (compaction/noteLedger.ts): a retired member's is taken out, and a team that ends has all of its out. Never fails the retire. */
+  resumeNotes?: { clearMember(teamId: string, label: string): Promise<boolean>; clearTeam(teamId: string): Promise<boolean> };
 }
 
 interface Pending {
@@ -266,6 +268,7 @@ export class Retirer {
         return kept(problem);
       }
       this.forget(key);
+      await this.deps.resumeNotes?.clearMember(teamId, label).catch(() => false);
 
       const canceled = open.length ? await this.deps.tasks.cancelOpenTasks(paseo, team, label, `${label} was retired before finishing this`) : [];
       const removal = worktree ? await this.removeWorktreeOf(paseo, team, label, worktree) : undefined;
@@ -392,6 +395,7 @@ export class Retirer {
       this.forget(key);
       const resume: ResumeInfo = { serverId: entry.serverId, agentId: entry.agentId, ...(entry.launchedAs ? { launchedAs: entry.launchedAs } : {}), ...(entry.worktree ? { branch: entry.worktree.branch } : {}), retiredAt: this.now().toISOString() };
       this.markRetired(teamId, meta.label, resume);
+      await this.deps.resumeNotes?.clearMember(teamId, meta.label).catch(() => false);
       const open = this.deps.tasks.openTasksOf(teamId, meta.label).map(task => task.id);
       const removal = entry.worktree ? await this.removeWorktreeOf(paseo, team, meta.label, entry.worktree) : undefined;
       const outcome = this.record(team, entry, resume, { removal, openTasks: open, cause: 'archived by hand' });
@@ -514,6 +518,8 @@ export class Retirer {
     let workspaceArchived = false;
     if (kept.length === 0) {
       this.deps.store.update(teamId, current => { current.endedAt = this.now().toISOString(); });
+      // The orchestrator's session is not a member of the roster (an adopted one is the user's own): its note goes with the team.
+      if (!(await this.deps.resumeNotes?.clearTeam(teamId).catch(() => false) ?? true)) this.log(`resume notes of ${team.name}: a removal failed; it stays recorded and the periodic sweep tries again`);
       try {
         appendHistory(this.deps.store.folder(teamId), team.name, `team ended: ${outcomes.length} member${outcomes.length === 1 ? '' : 's'} retired${worktreesKept.length ? `; worktrees kept: ${worktreesKept.map(o => o.label).join(', ')}` : ''}.`, this.now());
       } catch (error) {

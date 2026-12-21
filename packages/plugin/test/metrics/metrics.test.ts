@@ -2,7 +2,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { countedUsd, describeUsage, Metrics, opencodeTokens, spendOf, type Tokens, type TokenSource } from '../../server/metrics';
+import { countedUsd, describeUsage, Metrics, opencodeCompactionUsage, opencodeTokens, spendOf, type Tokens, type TokenSource } from '../../server/metrics';
 import { teamMeta, toTaskState } from '../../server/protocol';
 import { Identity } from '../../server/team/identity';
 import { onTurnEnd } from '../../server/team/turnEnd';
@@ -331,6 +331,13 @@ describe('the opencode token source', () => {
     expect(queries[0]).toContain("/db|with recursive s(id) as (select id from session_v2 where id='ses_abc123'");
   });
 
+  test('also gives the model the session runs, as provider/model', async () => {
+    const model = JSON.stringify({ id: 'openai/gpt-5.6-sol', providerID: 'openrouter', variant: 'high' });
+    expect(await opencodeTokens({ run: async () => JSON.stringify([{ ...row, model }]) })('opencode', 'ses_abc')).toMatchObject({ cost: 0.5, model: 'openrouter/openai/gpt-5.6-sol' });
+    expect(await opencodeTokens({ run: async () => JSON.stringify([{ ...row, model: JSON.stringify({ id: 'claude-sonnet-5-5', providerID: 'anthropic' }) }]) })('opencode', 'ses_abc')).toMatchObject({ model: 'anthropic/claude-sonnet-5-5' });
+    expect(await opencodeTokens({ run: async () => JSON.stringify([{ ...row, model: null }]) })('opencode', 'ses_abc')).not.toHaveProperty('model');
+  });
+
   test('says nothing for another provider, an id that is not a session id (no SQL from outside), no such session, or a store that cannot be read', async () => {
     let ran = 0;
     const read = opencodeTokens({ run: async () => { ran++; return JSON.stringify([{ ...row, n: 0 }]); } });
@@ -632,5 +639,113 @@ describe('a task inherits what started the chain that sent it (G7 C4)', () => {
     expect(await metrics.originOf('a-orchestrator')).toBeUndefined();
     await send('orchestrator', 'coder');
     expect(teamMeta(h.service.store.list('guess', { to: 'coder' })[0]!).origin).toBeUndefined();
+  });
+});
+
+describe('OpenRouter sol turns are priced from the built-in rates (G7)', () => {
+  const records = () => readFileSync(journal(), 'utf8').split('\n').filter(l => l.includes('"k":"turn"')).map(l => JSON.parse(l));
+  const free = (input: number, output = 0, cacheRead = 0, cacheWrite = 0): Tokens => ({ input, output, reasoning: 0, cacheRead, cacheWrite, cost: 0 });
+
+  async function solTurn(model: string, rates?: () => Record<string, { input: number; output: number }>) {
+    totals.ses_a = { ...free(0), model } as Tokens;
+    const priced = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: source, now: () => clock, ...(rates ? { rates } : {}) });
+    await priced.turnStarted(h.paseo.api, agent('coder'));
+    totals.ses_a = { ...free(100_000, 10_000, 100_000, 10_000), model } as Tokens;
+    clock += 1;
+    await priced.turnEnded(h.paseo.api, agent('coder'), 't1');
+    return records()[0];
+  }
+
+  test('gpt-5.6-sol: $5 in, $30 out, $0.5 cache read, $6.25 cache write per million tokens, found from the session\'s own model', async () => {
+    const line = await solTurn('openrouter/openai/gpt-5.6-sol');
+    expect(line.model).toBe('openrouter/openai/gpt-5.6-sol');
+    expect(line.tokens.cost).toBe(0);
+    expect(line.estCost).toBeCloseTo(0.5 + 0.3 + 0.05 + 0.0625);
+  });
+
+  test('gpt-6.2-sol: $2 in, $10 out, $0.1 cache read, $2.5 cache write', async () => {
+    expect((await solTurn('openrouter/openai/gpt-6.2-sol')).estCost).toBeCloseTo(0.2 + 0.1 + 0.01 + 0.025);
+  });
+
+  test('the -pro variants are not priced as the plain model by prefix, and an unknown model stays unpriced', async () => {
+    expect((await solTurn('openrouter/openai/gpt-5.6-sol-pro')).estCost).toBeCloseTo(0.5 + 0.3 + 0.05 + 0.0625);
+    rmSync(journal());
+    expect((await solTurn('openrouter/openai/gpt-7-mystery')).estCost).toBeUndefined();
+  });
+
+  test('a rate the user gave replaces the built-in one', async () => {
+    expect((await solTurn('openrouter/openai/gpt-5.6-sol', () => ({ 'openrouter/openai/gpt-5.6-sol': { input: 1, output: 1 } }))).estCost).toBeCloseTo(0.1 + 0.01 + 0.1 + 0.01);
+  });
+
+  test('the budget counts the estimate: the day\'s spend is not zero, and it is marked as estimated', async () => {
+    await solTurn('openrouter/openai/gpt-6.2-sol');
+    const figures = spendOf(readFileSync(journal(), 'utf8'));
+    expect(figures.unpricedTurns).toBe(0);
+    expect(countedUsd(figures, 'all')).toBeCloseTo(0.335);
+    expect(figures.estimatedUsd).toBeCloseTo(0.335);
+  });
+
+  test('a turn of 272k prompt tokens or more is priced at the premium rate, so the budget is never short by the base rate', async () => {
+    totals.ses_a = { ...free(0), model: 'openrouter/openai/gpt-6.2-sol' } as Tokens;
+    await metrics.turnStarted(h.paseo.api, agent('coder'));
+    totals.ses_a = { ...free(100_000, 10_000, 200_000, 0), model: 'openrouter/openai/gpt-6.2-sol' } as Tokens;
+    clock += 1;
+    await metrics.turnEnded(h.paseo.api, agent('coder'), 't1');
+    expect(records()[0].estCost).toBeCloseTo(0.4 + 0.15 + 0.04);
+    expect(records()[0].estCost).toBeGreaterThan(0.2 + 0.1 + 0.02);
+  });
+
+  test('the agent\'s dollars (what the sidebar and task.metrics show) include the estimate, and say so', async () => {
+    const priced = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: source, now: () => clock });
+    totals.ses_a = { ...free(0), model: 'openrouter/openai/gpt-6.2-sol' } as Tokens;
+    await priced.turnStarted(h.paseo.api, agent('coder'));
+    totals.ses_a = { ...free(200_000), model: 'openrouter/openai/gpt-6.2-sol' } as Tokens;
+    clock += 1;
+    await priced.turnEnded(h.paseo.api, agent('coder'), 't1');
+    const usage = priced.agent('guess', 'coder')!;
+    expect(usage.tokens?.cost).toBeCloseTo(0.4);
+    expect(usage.estimatedUsd).toBeCloseTo(0.4);
+    expect(describeUsage(usage)).toContain('$0.40 (of which $0.40 estimated from tokens)');
+  });
+
+  test('a price the provider reported is never replaced by a rate', async () => {
+    totals.ses_a = { ...free(0), model: 'openrouter/openai/gpt-5.6-sol' } as Tokens;
+    await metrics.turnStarted(h.paseo.api, agent('coder'));
+    totals.ses_a = { ...free(1_000_000), cost: 0.25, model: 'openrouter/openai/gpt-5.6-sol' } as Tokens;
+    clock += 1;
+    await metrics.turnEnded(h.paseo.api, agent('coder'), 't1');
+    expect(records()[0].estCost).toBeUndefined();
+    expect(records()[0].tokens.cost).toBeCloseTo(0.25);
+  });
+});
+
+
+describe('what a compaction used, read by message id', () => {
+  const row = { id: 'msg_a', input: 5, output: 700, reasoning: 0, cacheRead: 9000, cacheWrite: 300, cost: 0.12 };
+
+  test('reads each compaction message asked for (an id with no message is zero), in that session only, and nothing else', async () => {
+    const queries: string[] = [];
+    const read = opencodeCompactionUsage({ database: () => '/db', run: async (_db, query) => { queries.push(query); return JSON.stringify([row]); } });
+    expect(await read('ses_abc', ['msg_a', 'msg_b'])).toEqual({ msg_a: { input: 5, output: 700, reasoning: 0, cacheRead: 9000, cacheWrite: 300, cost: 0.12 }, msg_b: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 } });
+    expect(queries[0]).toContain("session_id='ses_abc'");
+    expect(queries[0]).toContain("type='compaction'");
+    expect(queries[0]).toContain("id in ('msg_a','msg_b')");
+  });
+
+  test('reads the model the compaction message names (provider and id), when it has one', async () => {
+    const read = opencodeCompactionUsage({ database: () => '/db', run: async (_db, query) => { expect(query).toContain("json_extract(data,'$.model')"); return JSON.stringify([{ ...row, model: '{"id":"openai/gpt-6.2-sol","providerID":"openrouter"}' }]); } });
+    const used = (await read('ses_abc', ['msg_a', 'msg_b']))!;
+    expect(used.msg_a.model).toBe('openrouter/openai/gpt-6.2-sol');
+    expect(used.msg_b).not.toHaveProperty('model');
+  });
+
+  test('no ids is nothing used, an id that is not a message id is never put in a query, and a read that fails is unknown', async () => {
+    let ran = 0;
+    const read = opencodeCompactionUsage({ run: async () => { ran++; return JSON.stringify([row]); } });
+    expect(await read('ses_abc', [])).toEqual({});
+    expect(await read('ses_abc', ["msg_a') or ('1"])).toBeUndefined();
+    expect(await read("ses_abc'; drop", ['msg_a'])).toBeUndefined();
+    expect(ran).toBe(0);
+    expect(await opencodeCompactionUsage({ run: async () => { throw new Error('locked'); } })('ses_abc', ['msg_a'])).toBeUndefined();
   });
 });

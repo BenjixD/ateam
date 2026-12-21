@@ -32,15 +32,16 @@ import { dirname, join } from 'node:path';
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { isTerminalState, teamMeta, type Task } from '../protocol';
+import { teamMetaValue } from '../team/meta';
 import type { TaskService } from '../tasks';
 import type { Identity } from '../team/identity';
 import type { TeamStore } from '../team/store';
 import { baseProvider } from '../team/providers';
 import { charterMemberOf } from '../model';
 import type { TaskOrigin } from '../protocol';
-import { lacksCost, priceTokens, type RatesSource, rateFor } from './pricing';
+import { DEFAULT_RATES, lacksCost, priceTokens, type RatesSource, rateFor } from './pricing';
 import { isAutonomous, type Trigger } from './spend';
-import { addTokens, type TokenSource, type Tokens, tokensSince } from './tokens';
+import { addTokens, type CompactionTokens, type CompactionUsage, noTokens, sumTokens, type TokenSource, type Tokens, tokensSince } from './tokens';
 import { classifyTurn, type TurnPrompt } from './trigger';
 
 export interface Usage {
@@ -59,6 +60,8 @@ export interface Usage {
   toolCallsUnknown?: number;
   /** How many of the turns were shared with other tasks: the figures of those are estimates. */
   sharedTurns?: number;
+  /** Of the dollars in `tokens.cost`: how many are an estimate from the tokens at a rate (the provider reported no cost for those turns). */
+  estimatedUsd?: number;
 }
 
 export interface AgentUsage extends Usage {
@@ -98,6 +101,10 @@ interface TurnRecord {
   tasks: string[];
   /** What started the turn (see spend.ts). Absent: a line from before turns were tagged. */
   trigger?: Trigger;
+  /** On a `compaction` turn: a line that adds what the compaction used after an earlier line was written (it timed out, or its usage was unread then). */
+  topUp?: boolean;
+  /** On a `compaction` turn: how the compaction ended. A failed one is recorded too (the model may have been called). */
+  compaction?: 'completed' | 'failed' | 'timeout';
   /** For a `task` turn: who the chain of tasks behind it is for. Absent: not known (counted as asked). */
   origin?: TaskOrigin;
   /** The model the member runs on, from its charter entry: what a rate is looked up by. */
@@ -129,7 +136,19 @@ interface UnrecordedRecord {
   tokens?: Tokens;
 }
 
-type Record_ = TurnRecord | BaselineRecord | UnrecordedRecord;
+/** A compaction the plugin has asked for and not yet recorded: written when the request is accepted, so a plugin that stops before the end is written can still charge it (see `settleLate`). */
+interface PendingRecord {
+  k: 'pending';
+  /** `<agent id>:compaction:<message id>`: the key of the line that will record it. */
+  key: string;
+  label: string;
+  agent: string;
+  provider: string;
+  at: string;
+  session: string;
+}
+
+type Record_ = TurnRecord | BaselineRecord | UnrecordedRecord | PendingRecord;
 
 interface Folded {
   keys: Set<string>;
@@ -137,6 +156,8 @@ interface Folded {
   tasks: Map<string, TaskUsage>;
   /** Per agent id: the last totals read, and of which session. */
   last: Map<string, { session: string; totals: Tokens }>;
+  /** Per `<agent id>:<compaction id>`: how its first line said it ended, whether its usage was unread then, what the lines of it hold so far and how many there are. */
+  compactions: Map<string, { status: string | undefined; unread: boolean; pending?: boolean; paid: Tokens; lines: number; session?: string; model?: string; provider?: string; label?: string; at?: string }>;
 }
 
 export interface MetricsDeps {
@@ -144,13 +165,15 @@ export interface MetricsDeps {
   tasks: TaskService;
   identity: Pick<Identity, 'lookup'>;
   tokens: TokenSource;
+  /** What a compaction used, by its message ids: kept out of the session totals a turn is measured by, and given to the compaction. Absent: no split. */
+  compactionUsage?: CompactionUsage;
   now?: () => number;
   log?: (message: string) => void;
   /** Longest wait for Paseo to say a session id or a timeline (default 5 s). */
   readMs?: number;
   /** The kind of prompt the plugin queued for this agent that its next turn will be (it does not consume it); absent: none was queued. */
   expected?: (agentId: string) => 'task' | 'plugin-restart' | undefined;
-  /** Rates for tokens a provider put no price on (default: `rates.json` in the agent-teams home). Absent: none. */
+  /** Rates for tokens a provider put no price on (default: the built-in rates, see pricing.ts, and `rates.json` in the agent-teams home on top). */
   rates?: RatesSource;
 }
 
@@ -176,7 +199,10 @@ function addTurn(into: Usage, turn: TurnRecord, weight: number, shared: boolean)
   if (turn.toolCalls === undefined) into.toolCallsUnknown = (into.toolCallsUnknown ?? 0) + 1; else into.toolCalls += turn.toolCalls * weight;
   if (turn.tokens) {
     const t = turn.tokens;
-    into.tokens = addTokens(into.tokens, { input: t.input * weight, output: t.output * weight, reasoning: t.reasoning * weight, cacheRead: t.cacheRead * weight, cacheWrite: t.cacheWrite * weight, cost: t.cost * weight });
+    // A turn the provider put no price on counts at its estimate, so a team's dollars (the sidebar, task.metrics) are not short by it.
+    const estimate = !(t.cost > 0) && turn.estCost ? turn.estCost : 0;
+    if (estimate) into.estimatedUsd = (into.estimatedUsd ?? 0) + estimate * weight;
+    into.tokens = addTokens(into.tokens, { input: t.input * weight, output: t.output * weight, reasoning: t.reasoning * weight, cacheRead: t.cacheRead * weight, cacheWrite: t.cacheWrite * weight, cost: (t.cost + estimate) * weight });
   } else {
     const gap = turn.gap ?? 'unread';
     into.gaps = { ...into.gaps, [gap]: (into.gaps?.[gap] ?? 0) + 1 };
@@ -185,7 +211,7 @@ function addTurn(into: Usage, turn: TurnRecord, weight: number, shared: boolean)
 }
 
 function fold(text: string): Folded {
-  const folded: Folded = { keys: new Set(), agents: new Map(), tasks: new Map(), last: new Map() };
+  const folded: Folded = { keys: new Set(), agents: new Map(), tasks: new Map(), last: new Map(), compactions: new Map() };
   for (const line of text.split('\n')) {
     let record: Record_;
     try { record = JSON.parse(line) as Record_; } catch { continue; }
@@ -198,9 +224,26 @@ function fold(text: string): Folded {
       if (record.totals && record.session) folded.last.set(record.agent, { session: record.session, totals: record.totals });
       else folded.last.delete(record.agent);
       folded.agents.set(record.label, mine);
+    } else if (record?.k === 'pending' && typeof record.key === 'string' && typeof record.session === 'string') {
+      const id = /^(.+):compaction:(msg_[A-Za-z0-9]+)$/.exec(record.key);
+      if (id && !folded.compactions.has(`${id[1]}:${id[2]}`)) folded.compactions.set(`${id[1]}:${id[2]}`, { status: undefined, unread: true, pending: true, paid: noTokens(), lines: 0, session: record.session, provider: record.provider, label: record.label, at: record.at });
     } else if (record?.k === 'turn' && typeof record.key === 'string' && Array.isArray(record.tasks) && !folded.keys.has(record.key)) {
       folded.keys.add(record.key);
-      if (record.totals && record.session) folded.last.set(record.agent, { session: record.session, totals: record.totals });
+      if (record.trigger === 'compaction') {
+        const id = /^(.+):compaction:(msg_[A-Za-z0-9]+)(?::\+\d+)?$/.exec(record.key);
+        if (id) {
+          const mine = folded.compactions.get(`${id[1]}:${id[2]}`) ?? { status: record.compaction, unread: record.gap !== undefined, paid: noTokens(), lines: 0, ...(record.session ? { session: record.session } : {}), provider: record.provider, label: record.label, at: record.at };
+          if (mine.pending && !record.topUp) { mine.pending = false; mine.status = record.compaction; mine.unread = record.gap !== undefined; }
+          if (record.tokens) mine.paid = addTokens(mine.paid, record.tokens);
+          if (record.session && !mine.session) mine.session = record.session;
+          if (record.model && !mine.model) mine.model = record.model;
+          mine.lines++;
+          folded.compactions.set(`${id[1]}:${id[2]}`, mine);
+        }
+      }
+      // A compaction is measured by its own usage, not by the totals: it leaves the agent's baseline where it is.
+      if (record.trigger === 'compaction') { /* baseline untouched */ }
+      else if (record.totals && record.session) folded.last.set(record.agent, { session: record.session, totals: record.totals });
       else folded.last.delete(record.agent);
       const mine = folded.agents.get(record.label) ?? { ...empty(), agentId: record.agent };
       mine.agentId = record.agent;
@@ -228,6 +271,10 @@ export class Metrics {
   private readonly log: (message: string) => void;
   private readonly cache = new Map<string, { size: number; mtime: number; folded: Folded }>();
   private readonly started = new Map<string, Started>();
+  /** The compactions the plugin asked for, by agent: from the request on, their usage is theirs (also those in the journal, see `compactionsOf`). */
+  private readonly asked = new Map<string, Set<string>>();
+  /** The compactions this process asked for whose end it has not recorded yet (`<agent id>:<message id>`): it records them itself, so settlement leaves them be. */
+  private readonly waiting = new Set<string>();
   private readonly chains = new Map<string, Promise<void>>();
   /** The tasks whose event this process knows is in the log. */
   private readonly announced = new Set<string>();
@@ -285,7 +332,7 @@ export class Metrics {
     return this.serial(agent.id, async () => {
       this.reconcile(teamId);
       if (this.folded(teamId).last.has(agent.id)) return;
-      const reading = await this.read(paseo, agent);
+      const reading = await this.read(paseo, agent, teamId);
       if (reading.totals && reading.session) this.append(teamId, { k: 'baseline', label: who.label, agent: agent.id, session: reading.session, totals: reading.totals });
     });
   }
@@ -305,6 +352,89 @@ export class Metrics {
     const root: TaskOrigin = isAutonomous(classifyTurn(undefined, prompt)) ? 'autonomous' : 'asked';
     if (this.started.get(agentId) === turn) turn.root = root;
     return root;
+  }
+
+  /** The plugin asked for the compaction `id` of the agent's session: from now on its usage is its own, kept out of the totals every turn is measured by. */
+  compactionRequested(agentId: string, id: string, pending?: { teamId: string; label: string; provider: string; session: string }): void {
+    const ids = this.asked.get(agentId) ?? new Set<string>();
+    ids.add(id);
+    this.asked.set(agentId, ids);
+    if (!pending) return;
+    // Written at once, before the wait: the cost of a request that was accepted is owed even if this process stops before its end is recorded.
+    this.waiting.add(`${agentId}:${id}`);
+    try {
+      this.append(pending.teamId, { k: 'pending', key: `${agentId}:compaction:${id}`, label: pending.label, agent: agentId, provider: pending.provider, at: new Date(this.now()).toISOString(), session: pending.session });
+    } catch (error) {
+      this.log(`metrics: could not note the compaction of ${pending.label} as pending: ${(error as Error).message}`);
+    }
+  }
+
+  /** The ids of the compactions the plugin asked for on the agent's session: this process's requests and the ones in the journal. */
+  private compactionsOf(teamId: string, agentId: string): string[] {
+    const ids = new Set(this.asked.get(agentId) ?? []);
+    const prefix = `${agentId}:`;
+    for (const key of this.folded(teamId).compactions.keys()) if (key.startsWith(prefix)) ids.add(key.slice(prefix.length));
+    return [...ids];
+  }
+
+  /**
+   * A compaction that ended without its whole usage on record (it timed out, or its usage could not be read then) goes on using the model
+   * until it stops, and every turn is measured without what its message holds now. So whatever it holds beyond what its lines hold is added as
+   * a line of its own (`topUp`), each increment once: the budget and the compaction figure see all of it, whenever it arrived.
+   */
+  private topUp(teamId: string, agent: PluginHookAgent, session: string, used: Record<string, CompactionTokens>, model: string | undefined): void {
+    for (const [id, usage] of Object.entries(used)) {
+      const mine = this.folded(teamId).compactions.get(`${agent.id}:${id}`);
+      if (!mine || (mine.status === 'completed' && !mine.unread) || (mine.pending && this.waiting.has(`${agent.id}:${id}`))) continue;
+      const more = tokensSince(usage, mine.paid);
+      if (tokenTotal(more) === 0 && !(more.cost > 0)) continue;
+      // Attributed as the request was (its label is on its first line), not as the roster says now: the member may have been replaced since.
+      const label = mine.label ?? this.deps.identity.lookup(agent)?.label ?? agent.id;
+      const record: TurnRecord = { k: 'turn', key: `${agent.id}:compaction:${id}:+${mine.lines}`, label, agent: agent.id, provider: agent.provider, at: new Date(this.now()).toISOString(), tasks: [], toolCalls: 0, trigger: 'compaction', topUp: true, session, tokens: more, ...(mine.status ? { compaction: mine.status as never } : {}) };
+      // Priced as the compaction itself was: on the model its own message names (it may appear only after the request timed out), else the one noted
+      // on its first line, not the one the member runs on now.
+      this.price(record, usage.model ?? mine.model ?? model ?? this.modelOf(teamId, label));
+      this.append(teamId, record);
+    }
+  }
+
+  /**
+   * The compaction the plugin asked for at idle has ended: its own turn in the journal (trigger `compaction`, no task), with what that
+   * compaction used, read by its id. The session totals no turn is measured by hold that usage (`read`), so it is in this one figure and
+   * in no turn's, whether a turn ran around it or not, and the baseline is not touched. Never throws.
+   */
+  compactionEnded(paseo: PaseoApi, agent: PluginHookAgent, compaction: { id: string; model?: string; session?: string; team?: { id: string; label: string }; activeMs?: number; status?: 'completed' | 'failed' | 'timeout' }): Promise<void> {
+    // The team and label the request was made for, as the compactor knew them: the member may have been replaced while it ran (then the roster no longer knows this agent).
+    const found = this.deps.identity.lookup(agent);
+    const known = compaction.team ?? (found ? { id: found.team.id, label: found.label } : undefined);
+    if (!known) { this.waiting.delete(`${agent.id}:${compaction.id}`); return Promise.resolve(); }
+    const { id: teamId, label } = known;
+    this.compactionRequested(agent.id, compaction.id);
+    return this.serial(agent.id, async () => {
+      try {
+        const key = `${agent.id}:compaction:${compaction.id}`;
+        if (this.folded(teamId).keys.has(key)) return;
+        const reading = await this.read(paseo, agent, teamId);
+        // The session the request went to, as the compactor knew it: the agent may have lost its runtime session since (then it is not asked of the agent again).
+        const session = compaction.session ?? reading.session;
+        const read = session && this.deps.compactionUsage ? (await this.deps.compactionUsage(session, [compaction.id]))?.[compaction.id] : undefined;
+        const { model: ownModel, ...own } = read ?? ({} as CompactionTokens);
+        const record: TurnRecord = { k: 'turn', key, label, agent: agent.id, provider: agent.provider, at: new Date(this.now()).toISOString(), tasks: [], toolCalls: 0, trigger: 'compaction', ...(compaction.status ? { compaction: compaction.status } : {}), ...(compaction.activeMs !== undefined ? { activeMs: compaction.activeMs } : {}) };
+        if (session) record.session = session;
+        // What the journal already holds for this request (a settlement by another run of the plugin, or an earlier look) is not charged again:
+        // every path charges only the usage beyond what the request's lines hold, so a request is paid once however many of them reach it.
+        const paid = this.folded(teamId).compactions.get(`${agent.id}:${compaction.id}`)?.paid;
+        if (read) record.tokens = paid ? tokensSince(own as Tokens, paid) : (own as Tokens);
+        else record.gap = session ? 'unread' : (reading.gap ?? 'unread');
+        this.price(record, ownModel ?? compaction.model ?? reading.model ?? this.modelOf(teamId, label));
+        this.append(teamId, record);
+      } catch (error) {
+        this.log(`metrics: could not record the compaction of ${label}: ${(error as Error).message}`);
+      } finally {
+        // Recorded (or not, and then its pending entry is settled like any other): the late-charge settlement may take it from here.
+        this.waiting.delete(`${agent.id}:${compaction.id}`);
+      }
+    });
   }
 
   /**
@@ -334,7 +464,7 @@ export class Metrics {
         if (!key) {
           this.log(`metrics: a turn of ${label} has no turn id and no timeline entry to key it by: it is not recorded`);
           // Its tokens are not charged to the next turn: the baseline moves to this turn's end (or goes, if it cannot be read).
-          const reading = await this.read(paseo, agent);
+          const reading = await this.read(paseo, agent, teamId);
           const last = this.folded(teamId).last.get(agent.id);
           const record: UnrecordedRecord = { k: 'unrecorded', label, agent: agent.id, provider: agent.provider, at: new Date(endedAt).toISOString() };
           if (reading.session && reading.totals) {
@@ -344,7 +474,7 @@ export class Metrics {
           }
           this.append(teamId, record);
         } else if (!this.folded(teamId).keys.has(key)) {
-          const reading = await this.read(paseo, agent);
+          const reading = await this.read(paseo, agent, teamId);
           const last = this.folded(teamId).last.get(agent.id);
           const record: TurnRecord = { k: 'turn', key, label, agent: agent.id, provider: agent.provider, at: new Date(endedAt).toISOString(), tasks: mine.map(task => task.id) };
           if (begun) record.activeMs = Math.max(0, endedAt - begun.at);
@@ -356,12 +486,7 @@ export class Metrics {
           else record.gap = 'no-baseline';
           record.trigger = classifyTurn(begun?.expected, timeline.prompt);
           if (record.trigger === 'task' && begun?.origin) record.origin = begun.origin;
-          const model = this.modelOf(teamId, label);
-          if (model) record.model = model;
-          if (record.tokens && lacksCost(record.tokens)) {
-            const rate = rateFor(this.deps.rates?.() ?? {}, model);
-            if (rate) record.estCost = priceTokens(record.tokens, rate);
-          }
+          this.price(record, reading.model ?? this.modelOf(teamId, label));
           this.append(teamId, record);
         }
       }
@@ -369,20 +494,66 @@ export class Metrics {
     });
   }
 
+  /**
+   * Late charges, taken in without a turn: a compaction that timed out (or whose usage was unread when it ended) goes on using the model, and the
+   * only other time its extra usage is read is the next metrics read of that agent's session, which may be hours away (or never, if the agent is gone).
+   * Every compaction of the team from the last day that did not end complete is read again, by its session, and what it holds beyond what its lines
+   * hold becomes a line of its own, so the budget guard and `aoo status` see it whenever they look. Each increment is added once; never throws.
+   */
+  async settleLate(teamId: string): Promise<void> {
+    if (!this.deps.compactionUsage) return;
+    const since = this.now() - 24 * 3_600_000;
+    const groups = new Map<string, { agent: string; session: string; provider: string; label: string; ids: string[] }>();
+    for (const [key, entry] of this.folded(teamId).compactions) {
+      if ((entry.status === 'completed' && !entry.unread) || !entry.session || !entry.provider || !entry.label || Date.parse(entry.at ?? '') < since) continue;
+      const [agent, id] = [key.slice(0, key.lastIndexOf(':msg_')), key.slice(key.lastIndexOf(':msg_') + 1)];
+      const group = groups.get(`${agent}:${entry.session}`) ?? { agent, session: entry.session, provider: entry.provider, label: entry.label, ids: [] };
+      group.ids.push(id);
+      groups.set(`${agent}:${entry.session}`, group);
+    }
+    await Promise.all([...groups.values()].map(group => this.serial(group.agent, async () => {
+      const used = await this.deps.compactionUsage!(group.session, group.ids);
+      if (!used) return;
+      const agent = { id: group.agent, provider: group.provider, metadata: { team: teamMetaValue({ teamId, label: group.label }) } } as unknown as PluginHookAgent;
+      this.topUp(teamId, agent, group.session, used, undefined);
+    })));
+  }
+
+  /** The model the turn ran on (the session's own, else the charter's) and, for tokens the provider put no price on, what they cost at a rate. */
+  private price(record: TurnRecord, model: string | undefined): void {
+    if (model) record.model = model;
+    if (record.tokens && lacksCost(record.tokens)) {
+      const rate = rateFor(this.deps.rates?.() ?? DEFAULT_RATES, model);
+      if (rate) record.estCost = priceTokens(record.tokens, rate);
+    }
+  }
+
   private modelOf(teamId: string, label: string): string | undefined {
     return charterMemberOf(this.deps.store.get(teamId)?.charter, label)?.model;
   }
 
   /** The session id and its totals, or why not: no source for the provider, or a read that failed. */
-  private async read(paseo: PaseoApi, agent: PluginHookAgent): Promise<{ session?: string; totals?: Tokens; gap?: string }> {
+  private async read(paseo: PaseoApi, agent: PluginHookAgent, teamId: string): Promise<{ session?: string; totals?: Tokens; model?: string; gap?: string }> {
     const provider = baseProvider(agent.provider);
     if (provider !== 'opencode') return { gap: `unsupported:${provider}` };
     try {
       const ref = paseo.agents.ref(agent.id);
       if (!ref.runtimeInfo?.sessionId) await withTimeout(ref.refresh(), this.deps.readMs ?? 5_000);
       const session = ref.runtimeInfo?.sessionId ?? undefined;
-      const totals = session ? await this.deps.tokens(agent.provider, session) : undefined;
-      return totals && session ? { session, totals } : { ...(session ? { session } : {}), gap: 'unread' };
+      const read = session ? await this.deps.tokens(agent.provider, session) : undefined;
+      if (!read || !session) return { ...(session ? { session } : {}), gap: 'unread' };
+      const { model, ...all } = read;
+      // What the compactions the plugin asked for used is theirs (their records, by id): the session's totals, and so every turn's baseline and
+      // delta, are without it, whenever the turn is measured, so no turn absorbs a compaction that ran around it.
+      const ids = this.compactionsOf(teamId, agent.id);
+      let totals: Tokens = all;
+      if (ids.length > 0 && this.deps.compactionUsage) {
+        const used = await this.deps.compactionUsage(session, ids);
+        if (!used) return { session, gap: 'unread' };
+        totals = tokensSince(all, sumTokens(used));
+        this.topUp(teamId, agent, session, used, model);
+      }
+      return { session, totals, ...(model ? { model } : {}) };
     } catch {
       return { gap: 'unread' };
     }
@@ -468,7 +639,7 @@ export function describeUsage(usage: Usage & { elapsedMs?: number }): string {
   if (t) {
     const all = t.input + t.output + t.reasoning + t.cacheRead + t.cacheWrite;
     parts.push(`${compact(all)} tokens (in ${compact(t.input)}, out ${compact(t.output)}${t.reasoning ? `, reasoning ${compact(t.reasoning)}` : ''}, cache read ${compact(t.cacheRead)}, write ${compact(t.cacheWrite)})`);
-    if (t.cost) parts.push(`$${t.cost.toFixed(2)}`);
+    if (t.cost) parts.push(`$${t.cost.toFixed(2)}${usage.estimatedUsd ? ` (of which $${usage.estimatedUsd.toFixed(2)} estimated from tokens)` : ''}`);
   } else {
     parts.push('tokens not available');
   }

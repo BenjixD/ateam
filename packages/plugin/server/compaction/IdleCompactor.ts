@@ -1,0 +1,278 @@
+// Compaction at idle (G7): an always-on team's member or orchestrator that ends a turn with a large context is compacted right away,
+// while the provider's prompt cache (about 5 minutes) is still warm. Otherwise the next wake, minutes or hours later, writes the whole
+// history to the cache again at the cache-write price; the researcher found those cold calls were half of the pilot's spend.
+//
+// What it costs: a compaction is one model call (a summary of the history, on the model the session runs: opencode's compact request takes no
+// other), so it adds a turn by nature, and the cold wake it saves is rewritten at the cache-write price. The turn is never hidden: it is a
+// `compaction` turn in the metrics (autonomous, counted by the daily budget, also when it fails or times out) and `aoo status` shows what the
+// compactions cost on their own line.
+//
+// Rules, each of them tested:
+//   * only a team marked always-on, not ended, not paused, and not one whose definition opted out (`alwaysOn.compact: false`);
+//   * only after a turn that completed, and only when the session's last prompt is above the team's threshold (`compactAt`, default 60000);
+//   * only when the whole team is idle: no task of the team is `submitted` or `working` (for anyone), and no other member's agent is running
+//     or waits for a permission. This is read fresh after the slow reads and once more, synchronously, just before the request goes out;
+//   * a turn that begins anywhere on the team while the checks run, or after them and before the request goes out, stops it too: the plugin counts
+//     the turns that begin (`turnBegan`, also those of members on other hosts, which the watcher reports), the statuses are asked again at the
+//     last moment, and a member whose status cannot be read is taken as busy (only an agent Paseo no longer has is gone);
+//   * never mid-turn: the compaction is queued (opencode's `delivery: queue` waits for the session to finish what it is doing; it does not know
+//     about the team, which is why the checks above are ours) and is not asked for while an earlier one of the session is running or after a
+//     compaction that is newer than the last model call. What cannot be closed by looking beforehand: a status from another host is a snapshot and
+//     a watcher event may be late, so no look reserves the team's idleness. The compaction is therefore watched while it runs, and a turn that begins on
+//     the team meanwhile takes it back (cancelled while queued, interrupted once started, only while it is the session's running compaction; the cost so
+//     far is recorded). A task sent in the few milliseconds after the request is delivered after the compaction (seconds), not mid-turn;
+//   * just before the request, a resume note (resumeNote.ts: intent, progress, state, next step, key files, gotchas, from what the plugin records, no model
+//     turn) is stored as an instruction entry of the session, which the compaction keeps, and taken out again (noteLedger.ts) once read, when no request goes out, when its member retires or the team ends;
+//   * the compaction is a turn in the metrics (trigger `compaction`, counted as autonomous), with its own tokens and cost.
+// It never throws into the turn hooks: a failure is logged, and the member simply keeps its long context.
+import type { PaseoApi } from '@getpaseo/client';
+import { orchestratorOf, type Team } from '../model';
+import type { PluginHookAgent } from '@getpaseo/plugin/server';
+import { baseProvider } from '../team/providers';
+import { compactionOf } from '../team/alwaysOn';
+import type { Identity } from '../team/identity';
+import { type Abort, type Compact, type ContextSource, NotIdleError, type PutInstruction } from './opencodeSession';
+import type { NoteLedger } from './noteLedger';
+import { RESUME_NOTE_KEY } from './resumeNote';
+
+export interface CompactorDeps {
+  identity: Pick<Identity, 'lookup'>;
+  /** The tasks of the team, to anyone (the task store). */
+  openTasks: (teamId: string) => Array<{ status: { state: string } }>;
+  context: ContextSource;
+  compact: Compact;
+  /** Takes a compaction back (cancels it while queued, interrupts it once running) when the team stops being idle while it is watched. */
+  abort: Abort;
+  record: (paseo: PaseoApi, agent: PluginHookAgent, compaction: { id: string; model?: string; session?: string; team?: { id: string; label: string }; activeMs?: number; status: 'completed' | 'failed' | 'timeout' }) => Promise<void>;
+  /** The team as it is now (read fresh: it can change between the hook and the request): always-on, ended, paused, and who is on it. */
+  team: (teamId: string) => Team | undefined;
+  /** The API of the host an agent runs on (default: this daemon's). */
+  apiOf?: (paseo: PaseoApi, serverId: string) => Promise<PaseoApi>;
+  /** The resume note of a member (or `orchestrator`) of a team, as it stands now; stored in the session's instructions before the compaction is asked for. Absent: no note. */
+  note?: (teamId: string, label: string) => string | undefined;
+  putInstruction?: PutInstruction;
+  /** Where the notes put are written down, so that each is taken out again (read by the session's next turn, a compaction that did not go ahead, a member retired, a team ended). */
+  ledger?: NoteLedger;
+  /** The compaction `id` of the agent's session was asked for: its usage is the compaction's own, not the next turn's (see Metrics). */
+  requested?: (agent: PluginHookAgent, id: string, pending: { teamId: string; label: string; session: string }) => void;
+  log?: (message: string) => void;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  /** How often, and for how long, the compaction is watched until it is done (default every 2 s for 3 minutes). */
+  pollMs?: number;
+  waitMs?: number;
+}
+
+export type CompactOutcome = 'compacted' | 'skipped' | 'failed';
+
+/** A turn the plugin saw begin and never saw end is forgotten after this (a killed agent has no end). */
+const STALE_MS = 30 * 60_000;
+const NOT_FOUND = /not found|unknown agent|no such/i;
+const IN_PROGRESS = new Set(['TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING']);
+
+export class IdleCompactor {
+  private readonly inFlight = new Set<string>();
+  /** Turns that began on a team, counted: a count that moved since a look at the team means somebody started working after it. */
+  private readonly began = new Map<string, number>();
+  /** The agents whose turn the plugin saw begin and not yet end, with when (a turn that never ends is forgotten after `STALE_MS`). */
+  private readonly running = new Map<string, number>();
+
+  constructor(private readonly deps: CompactorDeps) {}
+
+  /** `agent.turn.before`, or the start of a turn the watcher sees on another host: somebody on the team starts a turn. Synchronous; the compaction in the making sees it (and so does a request about to go out). */
+  turnBegan(agent: Pick<PluginHookAgent, 'id' | 'metadata'>): void {
+    try {
+      const found = this.deps.identity.lookup(agent);
+      if (!found) return;
+      this.began.set(found.team.id, (this.began.get(found.team.id) ?? 0) + 1);
+      this.running.set(agent.id, (this.deps.now ?? Date.now)());
+    } catch { /* a hook that only counts never breaks the turn */ }
+  }
+
+  /** A turn of an agent the plugin follows on another host ended (the hook runs only for this daemon's agents). */
+  turnEnded(agent: Pick<PluginHookAgent, 'id'>): void {
+    this.running.delete(agent.id);
+  }
+
+  /** `agent.turn.after`, after the turn is recorded. Resolves when the compaction (if any) is done and recorded. */
+  async afterTurn(paseo: PaseoApi, agent: PluginHookAgent, outcome: 'completed' | 'failed' | 'canceled'): Promise<CompactOutcome> {
+    const log = this.deps.log ?? (() => {});
+    this.running.delete(agent.id);
+    if (this.inFlight.has(agent.id)) return 'skipped';
+    const found = this.deps.identity.lookup(agent);
+    // A turn ended after a note was put: the session has read it (it is in the instructions of every call), so it is taken out now.
+    // (On the way to a compaction this is done once the agent is marked in flight, so that a second turn end cannot slip in between.)
+    if (outcome !== 'completed' || baseProvider(agent.provider) !== 'opencode' || !found) {
+      if (found) await this.retryGone(found.team);
+      if (found) await this.deps.ledger?.clearAgent(found.team.id, agent.id).catch(() => false);
+      return 'skipped';
+    }
+    this.inFlight.add(agent.id);
+    const teamId = found.team.id;
+    let id: string | undefined;
+    let status: 'completed' | 'failed' | 'timeout' = 'failed';
+    let model: string | undefined;
+    let requested: string | undefined;
+    const ran: { model?: string } = {};
+    let started = 0;
+    let stored = false;
+    try {
+      await this.retryGone(found.team);
+      await this.deps.ledger?.clearAgent(teamId, agent.id).catch(() => false);
+      const seen = this.began.get(teamId) ?? 0;
+      if ((await this.busy(paseo, teamId, agent.id)) !== undefined) return 'skipped';
+      const at = compactionOf(this.deps.team(found.team.id)!).at;
+      const session = await this.sessionOf(paseo, agent);
+      if (!session) return 'skipped';
+      const before = await this.deps.context(session);
+      if (!before?.promptTokens || before.promptTokens < at) return 'skipped';
+      // A compaction newer than the last model call has already shrunk it (the next call has not been made yet), or is still running.
+      if (before.compaction && (before.compaction.status === 'running' || before.compaction.seq > (before.assistantSeq ?? 0))) return 'skipped';
+      // The reads above took time: look at the team again, and once more (without waiting) as the request is about to go out.
+      if ((await this.busy(paseo, teamId, agent.id)) !== undefined) return 'skipped';
+      stored = await this.storeNote(teamId, agent.id, found.label, session);
+      started = (this.deps.now ?? Date.now)();
+      // The last look: the other agents' statuses are asked again (they include a member on another host, whose turn the plugin only hears of
+      // through its watch), then the records and the counted turn starts are read synchronously, and the request goes out right after.
+      const idle = async () => (await this.busy(paseo, teamId, agent.id)) === undefined && this.quiet(teamId, seen, agent.id);
+      id = (await this.deps.compact(session, idle)).id;
+      requested = session;
+      this.deps.requested?.(agent, id, { teamId, label: found.label, session });
+      log(`compaction: ${found.label} ended a turn with ${before.promptTokens} tokens of context (limit ${at}): compacting session ${session}`);
+      // The statuses of other hosts are a snapshot and a watcher event may be late, so no look before the request can reserve the team's idleness:
+      // the compaction is watched as it runs, and a turn that begins on the team meanwhile (seen by the watcher, or in a fresh status) takes it back.
+      const stop = async () => (await this.busy(paseo, teamId, agent.id)) ?? (this.quiet(teamId, seen, agent.id) ? undefined : 'a turn began on the team');
+      const done = await this.waitFor(session, id, stop, ran);
+      status = !done || 'timedOut' in done ? 'timeout' : 'stopped' in done ? 'failed' : done.status === 'failed' ? 'failed' : 'completed';
+      model = (done && 'model' in done ? done.model : undefined) ?? ran.model;
+      // A queued request that was cancelled never ran: the note put for it has nothing to carry over. Any other end (interrupted, gone, timed out) is not
+      // known to be that, so the note stays until the member's next turn end reads it, or the sweep.
+      if (done && 'cancelled' in done && done.cancelled) await this.deps.ledger?.clearAgent(teamId, agent.id).catch(() => false);
+      if (status !== 'completed') log(`compaction: ${found.label}: the compaction ${done && 'stopped' in done ? `was taken back (${done.stopped})` : status === 'failed' ? 'failed' : 'did not finish in time'} (its cost so far is recorded)`);
+      return status === 'completed' ? 'compacted' : 'failed';
+    } catch (error) {
+      // A request that did not go out (the last look found work, or it failed) leaves no reason for the note to stay.
+      if (stored && !id) await this.deps.ledger?.clearAgent(teamId, agent.id).catch(() => false);
+      if (error instanceof NotIdleError) return 'skipped';
+      log(`compaction: ${found.label}: ${(error as Error).message}`);
+      return 'failed';
+    } finally {
+      this.inFlight.delete(agent.id);
+      // Asked for, so the model was called (or may have been): recorded whatever became of the wait, so the budget sees what it cost.
+      if (id) await this.deps.record(paseo, agent, { id, status, ...(requested ? { session: requested } : {}), team: { id: teamId, label: found.label }, activeMs: Math.max(0, (this.deps.now ?? Date.now)() - started), ...(model ? { model } : {}) }).catch(error => log(`compaction: ${found.label}: could not record it: ${(error as Error).message}`));
+    }
+  }
+
+  /** A removal that failed once for a member that is gone since (retired, archived by hand) is tried again at the next turn end of its team. */
+  private async retryGone(team: Pick<Team, 'id' | 'members'>): Promise<void> {
+    await this.deps.ledger?.clearInactive(team.id, new Set(team.members.map(m => m.agentId))).catch(() => false);
+  }
+
+  /** The resume note goes into the session's instructions, which a compaction keeps; a note that cannot be stored never stops the compaction. True when one may be there. */
+  private async storeNote(teamId: string, agentId: string, label: string, session: string): Promise<boolean> {
+    if (!this.deps.note || !this.deps.putInstruction) return false;
+    try {
+      const note = this.deps.note(teamId, label);
+      if (!note) return false;
+      // A note that cannot be written down could never be taken out again, so it is not put.
+      const key = this.deps.ledger ? this.deps.ledger.record(teamId, agentId, label, session) : RESUME_NOTE_KEY;
+      if (!key) throw new Error('the ledger of notes could not be written');
+      try {
+        // Behind the removals already asked for on this session, and ahead of the ones asked for after: the note is never put after its removal.
+        const put = this.deps.putInstruction;
+        await (this.deps.ledger ? this.deps.ledger.serial(session, () => put(session, key, note)) : put(session, key, note));
+      } catch (error) {
+        await this.deps.ledger?.clearAgent(teamId, agentId).catch(() => false);
+        throw error;
+      }
+      return true;
+    } catch (error) {
+      (this.deps.log ?? (() => {}))(`compaction: ${label}: the resume note was not stored (${(error as Error).message})`);
+      return false;
+    }
+  }
+
+  /** Why the team is not idle (or may not be compacted), or undefined when it is: what a look at the team's records says. */
+  private busySync(teamId: string): string | undefined {
+    const team = this.deps.team(teamId);
+    if (!team?.alwaysOn) return 'the team is not always-on';
+    if (team.endedAt) return 'the team has ended';
+    if (team.alwaysOn.pausedAt) return 'the team is paused';
+    if (!compactionOf(team).enabled) return 'the definition opted out';
+    const open = this.deps.openTasks(teamId).find(task => IN_PROGRESS.has(task.status.state));
+    return open ? 'a task of the team is in progress' : undefined;
+  }
+
+  /** Nothing the plugin itself knows says the team is busy: records, no turn begun since `seen`, no other turn that has not ended. */
+  private quiet(teamId: string, seen: number, selfId: string): boolean {
+    return this.busySync(teamId) === undefined && (this.began.get(teamId) ?? 0) === seen && ![...this.running.keys()].some(running => running !== selfId && this.runningNow(running));
+  }
+
+  /** Whether the plugin saw this agent's turn begin, and not end, within `STALE_MS`. */
+  private runningNow(agentId: string): boolean {
+    const since = this.running.get(agentId);
+    return since !== undefined && (this.deps.now ?? Date.now)() - since < STALE_MS;
+  }
+
+  /**
+   * `busySync`, and what every other agent of the team is doing now (asked of Paseo, on the host it runs on): the members and the orchestrator,
+   * which an adopted team keeps outside the roster. One that is running, still starting, waits for a permission, or whose status cannot be
+   * read is busy; only an agent Paseo no longer has is gone. A turn the plugin saw begin and not end counts as running too.
+   */
+  private async busy(paseo: PaseoApi, teamId: string, selfId: string): Promise<string | undefined> {
+    const reason = this.busySync(teamId);
+    if (reason) return reason;
+    const team = this.deps.team(teamId);
+    const who = new Map<string, { label: string; serverId?: string }>();
+    for (const member of team?.members ?? []) who.set(member.agentId, { label: member.label, serverId: member.serverId });
+    const orchestrator = team ? orchestratorOf(team) : undefined;
+    if (orchestrator && !who.has(orchestrator.agentId)) who.set(orchestrator.agentId, { label: 'the orchestrator', serverId: orchestrator.serverId });
+    for (const [agentId, { label, serverId }] of who) {
+      if (agentId === selfId) continue;
+      if (this.runningNow(agentId)) return `${label} is in a turn`;
+      try {
+        const api = serverId && this.deps.apiOf ? await this.deps.apiOf(paseo, serverId) : paseo;
+        const ref = api.agents.ref(agentId);
+        await ref.refresh();
+        if (ref.archivedAt || ref.status === 'closed') continue;
+        if (ref.status !== 'idle' && ref.status !== 'error') return `${label} is not idle (${ref.status ?? 'status unknown'})`;
+        if ((ref.pendingPermissions ?? []).length > 0) return `${label} waits for a permission`;
+      } catch (error) {
+        if (NOT_FOUND.test((error as Error).message)) continue;
+        return `${label}'s status could not be read`;
+      }
+    }
+    return undefined;
+  }
+
+  private async sessionOf(paseo: PaseoApi, agent: PluginHookAgent): Promise<string | undefined> {
+    const ref = paseo.agents.ref(agent.id);
+    if (!ref.runtimeInfo?.sessionId) await ref.refresh();
+    return ref.runtimeInfo?.sessionId ?? undefined;
+  }
+
+  /** Waits until the compaction `id` ends. `stop` says why the team is no longer idle; then the compaction is taken back (and the abort asked again at the next look if it failed). */
+  private async waitFor(session: string, id: string, stop: () => Promise<string | undefined>, ran: { model?: string }): Promise<{ status: string; model?: string } | { stopped: string; cancelled: boolean } | { timedOut: true }> {
+    const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+    const now = this.deps.now ?? Date.now;
+    const deadline = now() + (this.deps.waitMs ?? 180_000);
+    const log = this.deps.log ?? (() => {});
+    for (;;) {
+      const current = (await this.deps.context(session))?.compaction;
+      // The model it runs on is known as soon as it has started, so a compaction that never ends is still priced as itself.
+      if (current?.id === id && current.model) ran.model = current.model;
+      if (current?.id === id && current.status !== 'running') return current;
+      const why = await stop();
+      if (why) {
+        try {
+          const taken = await this.deps.abort(session, id, async () => { const latest = (await this.deps.context(session))?.compaction; return latest?.id === id && latest.status === 'running'; });
+          return { stopped: why, cancelled: taken === 'cancelled' };
+        } catch (error) {
+          log(`compaction: could not take back the compaction of ${session} (${(error as Error).message}); trying again`);
+        }
+      }
+      if (now() >= deadline) return { timedOut: true };
+      await sleep(this.deps.pollMs ?? 2_000);
+    }
+  }
+}
