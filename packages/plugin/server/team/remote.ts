@@ -96,6 +96,8 @@ export interface WatcherDeps {
   permissions: PermissionPolicy;
   /** The retire policy's turn-end hook; set after construction because retiring a member stops its watch. */
   onTurnEnd?: (paseo: PaseoApi, agent: Pick<Followed, 'id' | 'metadata'>) => Promise<void>;
+  /** A turn of a remote member began or ended, as the stream says (the daemon's own hooks do not run for it): the idle compactor counts them. */
+  turns?: { began: (agent: Pick<Followed, 'id' | 'metadata'>) => void; ended: (agent: Pick<Followed, 'id' | 'metadata'>) => void };
   now?: () => number;
   log?: (message: string) => void;
 }
@@ -186,10 +188,12 @@ export class RemoteWatcher {
     switch (event.type) {
       case 'turn_started':
         state.turn = { startedAt: this.now(), text: '', inMessage: false };
+        this.deps.turns?.began(ctx.followed);
         this.deps.tasks.turnBefore(ctx.followed);
         return;
       case 'timeline': {
         const item = event.item as { type: string; text?: string };
+        if (!state.turn) this.deps.turns?.began(ctx.followed);
         const turn = (state.turn ??= { startedAt: this.now(), text: '', inMessage: false });
         if (item.type === 'assistant_message') {
           turn.text = turn.inMessage ? turn.text + (item.text ?? '') : item.text ?? '';
@@ -231,6 +235,7 @@ export class RemoteWatcher {
     const { home, api, followed, state } = ctx;
     const turn = state.turn;
     state.turn = undefined;
+    this.deps.turns?.ended(followed);
     const team = this.deps.store.get(ctx.teamId);
     const member = team?.members.find(m => m.agentId === followed.id);
     if (!team || !member) return;

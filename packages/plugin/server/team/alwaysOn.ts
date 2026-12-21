@@ -6,6 +6,9 @@ import { TeamStore } from './store';
 
 export const DEFAULT_DAILY_BUDGET = 5;
 
+/** The context size (tokens) above which an always-on team's session is compacted when it goes idle. */
+export const DEFAULT_COMPACT_AT = 60_000;
+
 export const isAlwaysOn = (team: Team): boolean => team.alwaysOn !== undefined;
 
 /** Paused by the user or the budget guard: not brought back by the watchdog, its schedules stay off. */
@@ -16,6 +19,9 @@ export const dailyBudgetOf = (team: Team): number => team.alwaysOn?.dailyBudget 
 
 /** What the daily budget counts for the team: its `budgetCounts`, else every turn. */
 export const budgetCountsOf = (team: Team): BudgetCounts => team.alwaysOn?.budgetCounts ?? DEFAULT_BUDGET_COUNTS;
+
+/** Whether the team's sessions are compacted at idle (default yes), and above how many tokens of context. */
+export const compactionOf = (team: Team): { enabled: boolean; at: number } => ({ enabled: team.alwaysOn !== undefined && team.alwaysOn.compact !== false, at: team.alwaysOn?.compactAt ?? DEFAULT_COMPACT_AT });
 
 /**
  * The always-on teams that are not ended, paused ones included (check `isPaused`). Read from the team records: no daemon call.
@@ -40,15 +46,17 @@ export const alwaysOnEndRefusal = (team: Team): string =>
  * be: `retire` becomes `keep` and `external` `ask`, so an always-on team keeps its members and asks before anything is posted outside.
  * Without a charter those rules would not be there to enforce, so nothing is written. A pause is kept.
  */
-export function markAlwaysOn(store: TeamStore, id: string, options: { dailyBudget?: number; budgetCounts?: BudgetCounts; now?: Date } = {}): Team {
+export function markAlwaysOn(store: TeamStore, id: string, options: { dailyBudget?: number; budgetCounts?: BudgetCounts; compact?: boolean; compactAt?: number; now?: Date } = {}): Team {
   if (options.budgetCounts !== undefined && options.budgetCounts !== 'autonomous' && options.budgetCounts !== 'all') throw new Error(`The budget counts 'autonomous' or 'all' turns (not ${String(options.budgetCounts)}).`);
+  if (options.compactAt !== undefined && !(Number.isFinite(options.compactAt) && options.compactAt > 0)) throw new Error(`The compaction threshold must be a number of tokens above 0 (not ${options.compactAt}).`);
   const budget = options.dailyBudget;
   if (budget !== undefined && !(Number.isFinite(budget) && budget > 0)) throw new Error(`The daily budget must be a number of dollars above 0 (not ${budget}).`);
   const updated = store.update(id, team => {
     if (team.endedAt) throw new Error(`${team.name} has ended: an ended team cannot be always-on.`);
     if (!team.charter) throw new Error(`${team.name} has no approved charter: an always-on orchestrator must keep its members and ask before posting outside, and that is set on the charter. Have the orchestrator propose and get your yes to a team first (approve_team), then run this again.`);
     const current = team.alwaysOn;
-    team.alwaysOn = { ...current, dailyBudget: budget ?? current?.dailyBudget ?? DEFAULT_DAILY_BUDGET, since: current?.since ?? (options.now ?? new Date()).toISOString(), budgetCounts: options.budgetCounts ?? current?.budgetCounts ?? DEFAULT_BUDGET_COUNTS };
+    team.alwaysOn = { ...current, dailyBudget: budget ?? current?.dailyBudget ?? DEFAULT_DAILY_BUDGET, since: current?.since ?? (options.now ?? new Date()).toISOString(), budgetCounts: options.budgetCounts ?? current?.budgetCounts ?? DEFAULT_BUDGET_COUNTS,
+      ...(options.compact !== undefined ? { compact: options.compact } : {}), ...(options.compactAt !== undefined ? { compactAt: options.compactAt } : {}) };
     team.charter.retire = 'keep';
     team.charter.external = 'ask';
   });

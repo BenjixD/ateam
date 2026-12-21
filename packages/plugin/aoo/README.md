@@ -34,6 +34,13 @@ The steps it may use are a fixed list (`launchd`, `gate`, `always-on`, `team-fil
 `_template/README.md` for the fields. To watch something new (Slack, a release board) a definition can reuse `watchdog`, mark a team
 always-on and bring its own team template and config file; a new kind of check (like the PR gate) is code in the plugin's `server/`.
 
+### Compaction at idle
+
+An always-on team's members and orchestrator are compacted when they end a turn with a context above 60000 tokens, while the provider's
+prompt cache is still warm (a cold wake would rewrite the whole history; see the root README, "Compaction at idle"). The `always-on` step of
+a definition can change it: `{ "type": "always-on", "compact": false }` opts out, `{ "type": "always-on", "compactAt": 90000 }` moves the
+threshold (tokens of the last prompt). A team that is already marked keeps what it has; `aoo status` shows the setting.
+
 ## Legacy
 
 A machine that already ran an always-on team before this (the launchd job installed by hand, a team with a `gate.json`) is recognised the first

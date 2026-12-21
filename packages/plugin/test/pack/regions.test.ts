@@ -22,7 +22,7 @@ const where = (dir: string): string[] => {
     return [];
   }
 };
-const candidates = () => [...['agents', 'skills', 'templates', 'server'].flatMap(dir => where(join(PLUGIN, dir))), ...['aoo', 'docs'].flatMap(dir => where(join(REPO, dir))).filter(file => !file.includes('/docs/upstream/'))];
+const candidates = () => [...['agents', 'skills', 'templates', 'server', 'aoo'].flatMap(dir => where(join(PLUGIN, dir))), ...['aoo', 'docs'].flatMap(dir => where(join(REPO, dir))).filter(file => !file.includes('/docs/upstream/'))];
 
 export const regionsOf = (text: string) => [...text.matchAll(REGION)].map(m => ({ ids: m[1].trim(), credit: m[2], body: m[3] }));
 /** What the firewall finds in the text of a region: every class, in every file. */

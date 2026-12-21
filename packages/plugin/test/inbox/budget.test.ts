@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { belongsTo, BudgetGuard, Inbox, localDay, spentOn, Teller } from '../../server/inbox';
@@ -112,6 +112,21 @@ describe('what the budget counts (G7 C4)', () => {
     const everything = world({ metrics: false });
     writeFileSync(join(everything.store.folder(everything.team.id), 'metrics.jsonl'), fanOut('user', 'asked'));
     expect(await everything.guard.run()).toMatchObject([{ action: 'paused', spentUsd: 6.1 }]);
+  });
+
+  test('late compaction charges are taken in before the day is read: a team under its cap by what it was told at the time is over it once they arrive, and a failing read does not stop the check', async () => {
+    const w = world({ metrics: false, alwaysOn: { dailyBudget: 5, budgetCounts: 'all' } });
+    const journal = join(w.store.folder(w.team.id), 'metrics.jsonl');
+    writeFileSync(journal, line({ trigger: 'schedule', tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 3 } }) + '\n');
+    const settled: string[] = [];
+    const late = line({ trigger: 'compaction', compaction: 'timeout', topUp: true, tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 2.5 } }) + '\n';
+    const guard = new BudgetGuard({ teller: w.guard['deps'].teller, store: w.store, exec: w.paseo.exec, paseo: 'paseo', now: () => NOW, daemonSchedule: async () => { throw new Error('no daemon in tests'); }, settle: async id => { settled.push(id); appendFileSync(journal, late); } });
+    expect(await guard.run()).toMatchObject([{ action: 'paused', spentUsd: 5.5 }]);
+    expect(settled).toEqual([w.team.id]);
+    const broken = world({ metrics: false, alwaysOn: { dailyBudget: 5, budgetCounts: 'all' } });
+    writeFileSync(join(broken.store.folder(broken.team.id), 'metrics.jsonl'), line({ trigger: 'schedule', tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 6 } }) + '\n');
+    const failing = new BudgetGuard({ teller: broken.guard['deps'].teller, store: broken.store, exec: broken.paseo.exec, paseo: 'paseo', now: () => NOW, daemonSchedule: async () => { throw new Error('no daemon in tests'); }, settle: async () => { throw new Error('opencode is down'); } });
+    expect(await failing.run()).toMatchObject([{ action: 'paused', spentUsd: 6 }]);
   });
 
   test('an autonomous-budget team over its cap by autonomous spend pauses, and the note says only autonomous turns are counted', async () => {

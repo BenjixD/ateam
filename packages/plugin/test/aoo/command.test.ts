@@ -140,9 +140,10 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
     expect(text).toContain('daily budget: $5');
     expect(text).toContain('session: ses_pr (agent agent-pr)');
     expect(text).toContain('inbox: 1 unread');
+    expect(text).toContain('compaction: at idle, above 60000 tokens of context');
     expect(text).toContain('[pr] PR 12 needs your review: checks green');
     expect(text).not.toContain('other team');
-    expect((await runAoo('status', { name: 'pr', json: true }, ctx())).json).toMatchObject({ id: 'pr', state: 'working', inboxUnread: 1, sessionId: 'ses_pr' });
+    expect((await runAoo('status', { name: 'pr', json: true }, ctx())).json).toMatchObject({ id: 'pr', state: 'working', inboxUnread: 1, sessionId: 'ses_pr', compaction: { enabled: true, at: 60000 } });
   });
 });
 
