@@ -110,10 +110,10 @@ export function isReadOnlyShell(text: string): boolean {
   }
 }
 
-const PS_FLAGS: readonly RegExp[] = [/^-[AaefjlMrTuwxy]+$/, /^-[AaefjlMrTuwxy]*[opU]$/];
+const PS_FLAGS: readonly RegExp[] = [/^-[AafjlMrTuwxy]+$/, /^-[AafjlMrTuwxy]*[opU]$/];
 const PGREP_FLAGS: readonly RegExp[] = [/^-[flaxinoqv]+$/, /^-[flaxinoqv]*[uPgtUG]$/];
 
-/** `ps`: the flags above, each `-o`/`-p`/`-U` taking one value, and bare words only as pids or BSD letters without `e` (`ps eww` prints every process's environment). */
+/** `ps`: the flags above, each `-o`/`-p`/`-U` taking one value, and bare words only as pids or BSD letters without `e` (`ps eww` prints every process's environment, and so does `-e` in macOS legacy mode (COMMAND_MODE=legacy), so `-e` is left out; `-A` lists everything). */
 function safePs(args: string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const word = args[i];

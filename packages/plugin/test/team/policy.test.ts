@@ -285,13 +285,13 @@ describe('process listing', () => {
     provider === 'opencode' ? { name: 'shell', kind: 'tool', input: { command } } : provider === 'claude' ? { name: 'Bash', kind: 'tool', input: { command } } : { name: 'CodexBash', kind: 'tool', input: { command } };
 
   test.each([
-    'ps', 'ps aux', 'ps -ef', 'ps -A', 'ps -ax', 'ps -eo pid,etime,command', 'ps -o pid,etime,command -p 4401,4453,4487', 'ps -p 4401 -o pid=,command=', 'ps -ww -p 12', 'ps -axo pid,ppid,comm', 'ps 4401',
+    'ps', 'ps aux', 'ps -Af', 'ps -A', 'ps -ax', 'ps -Ao pid,etime,command', 'ps -o pid,etime,command -p 4401,4453,4487', 'ps -p 4401 -o pid=,command=', 'ps -ww -p 12', 'ps -axo pid,ppid,comm', 'ps 4401',
     'pgrep vitest', 'pgrep -f vitest', 'pgrep -fl opencode', 'pgrep -u benjaminzhao node', 'pgrep -f -x node',
   ])('%s is a process listing', command => expect(isProcessListing(command)).toBe(true));
 
   test.each([
     'kill 12', 'kill -9 12', 'pkill node', 'pkill -f vitest', 'killall node', 'ps; kill 12', 'ps && kill 12', 'ps aux | xargs kill', 'ps aux | grep x', 'ps aux > out.txt', 'ps aux >> out.txt', 'ps $(echo 1)', 'ps `echo 1`',
-    'ps -p $PID', 'ps -p "12"', 'ps eww', 'ps -E', 'ps -o', 'ps -o -p 12', 'ps -p', 'ps --help', 'ps -k', 'ps -D x', 'ps aux\nkill 1', 'pgrep', 'pgrep -L f', 'pgrep -f x | xargs kill', 'pgrep -f x; rm y', 'pgrep --signal TERM x', 'pgrep -f $(echo x)',
+    'ps -p $PID', 'ps -p "12"', 'ps eww', 'ps -E', 'ps -e', 'ps -ef', 'ps -eo pid,command', 'ps -Ae', 'ps -p 1 -e', 'ps -o', 'ps -o -p 12', 'ps -p', 'ps --help', 'ps -k', 'ps -D x', 'ps aux\nkill 1', 'pgrep', 'pgrep -L f', 'pgrep -f x | xargs kill', 'pgrep -f x; rm y', 'pgrep --signal TERM x', 'pgrep -f $(echo x)',
     'sudo ps aux', 'env ps aux', 'xargs ps', 'bash -c ps', 'psql', 'pstree', 'lsof -i', 'top', 'renice 5 12', 'sleep 10 && ps',
   ])('%s is not', command => expect(isProcessListing(command)).toBe(false));
 
