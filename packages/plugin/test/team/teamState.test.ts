@@ -145,6 +145,7 @@ describe('a member reported as hung (G11 N1b)', () => {
   test('team_state shows it while the agent runs, in the member line, and not after it went idle or was replaced', async () => {
     report();
     h.paseo.agents.get('a-coder')!.status = 'running';
+    h.paseo.agents.get('a-coder')!.updatedAt = new Date(Date.now() - 60_000).toISOString();
     expect((await view('coder')).hung).toContain('The oldest process under its worktree is vitest');
     expect(state.render(await snap())).toContain('- coder [running]:');
     expect(state.render(await snap())).toContain('hung?: coder has been in one turn for 2 h');
@@ -167,6 +168,17 @@ describe('a member reported as hung (G11 N1b)', () => {
     const fresh = await view('coder');
     expect(fresh.hung).toBeUndefined();
     expect(state.render(await snap())).not.toContain('hung?');
+  });
+
+  test('a member whose turn cannot be dated is not shown the report', async () => {
+    report();
+    h.paseo.agents.get('a-coder')!.status = 'running';
+    h.paseo.agents.get('a-coder')!.updatedAt = undefined;
+    expect((await view('coder')).hung).toBeUndefined();
+    h.paseo.agents.get('a-coder')!.updatedAt = 'not a date';
+    expect((await view('coder')).hung).toBeUndefined();
+    h.paseo.agents.get('a-coder')!.updatedAt = new Date(Date.now() - 60_000).toISOString();
+    expect((await view('coder')).hung).toContain('coder has been in one turn');
   });
 
   test('another member of the team is not shown it', async () => {

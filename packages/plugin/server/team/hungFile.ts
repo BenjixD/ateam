@@ -49,14 +49,15 @@ export function clearHung(folder: string, label: string): void {
 export interface MemberNow {
   agentId: string | undefined;
   running: boolean;
-  /** The later of Paseo's `updatedAt` and, where the reader has it, the last turn the plugin saw. Absent: unknown. */
+  /** The later of Paseo's `updatedAt` and, where the reader has it, the last turn the plugin saw. Absent: unknown, and then no record holds. */
   moved: number | undefined;
 }
 
 /**
  * Whether a record still describes the member: it is the same agent as the roster's (not a replacement), that agent runs, and no turn has begun
- * after the one that was reported. A record that was not cleared (a reload, a team no longer swept) must never flag a new turn or a new agent.
+ * after the one that was reported. A record that was not cleared (a reload, a team no longer swept) must never flag a new turn or a new agent;
+ * when the reader cannot tell which turn is running (no timestamp), that is not evidence that it is the reported one, so the record is not shown.
  */
 export function holds(record: HungRecord, now: MemberNow): boolean {
-  return now.agentId === record.agentId && now.running && (now.moved === undefined || now.moved <= record.turnStartedAt);
+  return now.agentId === record.agentId && now.running && (now.moved !== undefined && now.moved <= record.turnStartedAt);
 }

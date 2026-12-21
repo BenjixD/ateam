@@ -35,7 +35,8 @@ test('a record holds only for the roster\'s agent, while it runs, until a later 
   const now = { agentId: 'a-a', running: true, moved: 1000 };
   expect(holds(r, now)).toBe(true);
   expect(holds(r, { ...now, moved: 400 })).toBe(true);
-  expect(holds(r, { ...now, moved: undefined })).toBe(true);
+  expect(holds(r, { ...now, moved: undefined })).toBe(false);
+  expect(holds(r, { ...now, moved: Number.NaN })).toBe(false);
   expect(holds(r, { ...now, moved: 1001 })).toBe(false);
   expect(holds(r, { ...now, running: false })).toBe(false);
   expect(holds(r, { ...now, agentId: 'a-other' })).toBe(false);
