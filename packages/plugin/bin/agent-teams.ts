@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
 import { describePane, openPaneViaDaemon } from '../server/team/paneClient';
+import { describeApproval, setApprovalViaDaemon } from '../server/team/approvalClient';
+import { APPROVAL_MODES } from '../server/team/approvalMode';
 import { runAdopt, runActivate, runAttach, runMigrate, runProceed, runRehome, runUnbind, unbindAfterEnd, type CliResult } from '../server/adopt/command';
 import { callTimeoutMs, closeQuietly, connectTimeoutMs, connectWithin, withDeadline } from '../server/adopt/connect';
 import { checkProjectDir } from '../server/adopt/dirs';
@@ -34,6 +36,7 @@ const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the ses
        agent-teams team start [<template>] [--spawn] [options]
        agent-teams team end [<team>] [--yes] [--url <ws-url>] [--json]
        agent-teams team pane <team> <member> [--url <ws-url>] [--json]
+       agent-teams team approval <team> <approve-all|orchestrator-only|everywhere> [--yes] [--url <ws-url>] [--json]
        agent-teams aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts all|autonomous] [--json]
        agent-teams aoo available|new <name>|install <name>|uninstall <name> [--team <team>] [--set <key=value>] [--yes] [--dry-run] [--json]
        agent-teams team migrate <team id> | --all [--dry-run] [--json]
@@ -61,6 +64,8 @@ start:  from an opencode session this is \`adopt\`. With --spawn (also implied b
         proposes it to the user.
 pane:  opens the member's iTerm pane (opencode attached to its session), or brings it to the front when one is open: what a click on the member in
         the sidebar runs. The plugin opens no pane on its own. A closed or retired member's last session is shown read only; nothing is restarted.
+approval: sets the running team's approval mode (what the sidebar's permission modal runs): the next request a member raises is decided under it,
+        and a team note records the change. approve-all needs --yes (the modal asks first). Needs an approved charter.
 migrate: copies teams from ~/.local/state/agent-teams/teams (left untouched, read only) to ~/.agent-teams/teams.
 end:   (an always-on orchestrator asks first: type y at the prompt, or pass --yes; without a terminal it refuses without --yes)
        every member retires under the same checks as retire_member (its worktree clean and pushed), what could not be closed
@@ -190,8 +195,8 @@ async function main(argv: string[]): Promise<number> {
     if (err) process.stderr.write(err);
     return code;
   }
-  const TEAM_ACTIONS = ['start', 'end', 'adopt', 'attach', 'rehome', 'activate', 'unbind', 'migrate', 'proceed', 'pane'];
-  if (values.help || group !== 'team' || !TEAM_ACTIONS.includes(action) || extra.length > (action === 'pane' ? 1 : 0) || (action === 'pane' && !extra.length)) {
+  const TEAM_ACTIONS = ['start', 'end', 'adopt', 'attach', 'rehome', 'activate', 'unbind', 'migrate', 'proceed', 'pane', 'approval'];
+  if (values.help || group !== 'team' || !TEAM_ACTIONS.includes(action) || extra.length > (action === 'pane' || action === 'approval' ? 1 : 0) || ((action === 'pane' || action === 'approval') && !extra.length)) {
     process.stderr.write(USAGE);
     return values.help ? 0 : 2;
   }
@@ -199,6 +204,7 @@ async function main(argv: string[]): Promise<number> {
   const context = { env: process.env, cwd: process.cwd(), url, bundle: fileURLToPath(import.meta.url) };
   const teamName = values.name ?? values.project;
   if (action === 'end') return endTeam(template ?? teamName ?? basename(resolve(values.dir ?? process.cwd())), url, values.json ?? false, context, values.yes ?? false);
+  if (action === 'approval') return setApproval(template!, extra[0], url, values.json ?? false, values.yes ?? false);
   if (action === 'pane') return showPane(template!, extra[0], url, values.json ?? false);
   if (action === 'proceed') return (await runProceed({ team: template }, context)).code;
   if (action === 'unbind') return (await runUnbind({ team: template }, context)).code;
@@ -266,6 +272,22 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   } finally {
     await closeQuietly(() => client.close());
+  }
+}
+
+/** `team approval <team> <mode>`: the running team's approval mode changed through the plugin in the daemon (what choosing a mode in the sidebar runs). */
+async function setApproval(team: string, mode: string, url: string, json: boolean, yes: boolean): Promise<number> {
+  if (!(APPROVAL_MODES as readonly string[]).includes(mode)) {
+    process.stderr.write(`The mode is ${APPROVAL_MODES.join(', ')} (not "${mode}")\n`);
+    return 2;
+  }
+  try {
+    const change = await setApprovalViaDaemon(team, mode as (typeof APPROVAL_MODES)[number], url, yes);
+    process.stdout.write(json ? JSON.stringify(change) + '\n' : describeApproval(change));
+    return 0;
+  } catch (error) {
+    process.stderr.write(`agent-teams: ${safeMessage(error)}\n`);
+    return 1;
   }
 }
 
