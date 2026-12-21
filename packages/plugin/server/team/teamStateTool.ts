@@ -32,8 +32,10 @@ export function teamStateTool(store: TeamStore, state: TeamState, notes: TeamNot
       const { team } = caller;
       try {
         const did = notes.apply(team.id, input, label => team.members.some(m => m.label === label) || Boolean(team.charter?.members.some(m => m.label === label)));
-        const snapshot = await state.snapshot(context.paseo, team);
         if (did.length) state.touch(context.paseo, team.id);
+        // The description is frozen (a running opencode server has bound it): what a write answers is told here, in the result, and in the README.
+        if (did.length && input.notes !== true) return { text: `Recorded: ${did.join(', ')}. (The state is not echoed: call team_state with no input to read it.)` };
+        const snapshot = await state.snapshot(context.paseo, team);
         return { text: `${did.length ? `Recorded: ${did.join(', ')}.\n\n` : ''}${state.render(snapshot, Date.now(), { notes: input.notes === true })}` };
       } catch (error) {
         return { isError: true, text: (error as Error).message };

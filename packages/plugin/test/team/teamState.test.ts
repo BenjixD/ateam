@@ -225,9 +225,14 @@ describe('team_state', () => {
     expect(first.text).toContain('## Members');
     expect(first.text).not.toContain('Recorded');
     const recorded = await run({ decisions: { add: ['which model?'] }, mergeOrder: ['#28'] });
-    expect(recorded.text).toMatch(/^Recorded: D1 recorded, merge order set\./);
-    expect(recorded.text).toContain('1 note');
-    expect(recorded.text).not.toContain('which model?');
+    expect(recorded.text).toBe('Recorded: D1 recorded, merge order set. (The state is not echoed: call team_state with no input to read it.)');
+    const again = await run({});
+    expect(again.text).toContain('## Members');
+    expect(again.text).toContain('1 note');
+    expect(again.text).not.toContain('which model?');
+    const withNotes = await run({ decisions: { add: ['second?'] }, notes: true });
+    expect(withNotes.text).toMatch(/^Recorded: D2 recorded\.\n\n/);
+    expect(withNotes.text).toContain('## Members');
     expect((await run({ notes: true })).text).toContain('- D1: which model?');
     expect(timers).toHaveLength(1);
     const refused = await run({}, hookAgent({ id: 'a-coder', metadata: { team: { id: 'Guess', label: 'coder' } } }));
@@ -259,11 +264,12 @@ describe('team_state', () => {
       notes.apply('guess', { followUps: { add: [{ text: 'rebase the old branch' }] } });
       const closed = await run({ decisions: { resolve: ['D1'] }, followUps: { done: ['F3'] } });
       const after = await run({});
+      expect(closed.text).not.toContain('Recently closed');
       for (const text of [closed.text!, after.text!]) {
         expect(text).not.toContain('standing note number 1');
         expect(text).not.toContain('rebase the old branch');
-        expect(text).toContain('Recently closed: D1, F3 (their text is not shown; pass notes: true to read it)');
       }
+      expect(after.text).toContain('Recently closed: D1, F3 (their text is not shown; pass notes: true to read it)');
       const all = (await run({ notes: true })).text!;
       expect(all).toContain('Recently closed: D1: standing note number 1 | F3: rebase the old branch');
       expect(state.render(await snap())).toContain('Recently closed: D1: standing note number 1');
