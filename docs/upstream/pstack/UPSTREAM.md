@@ -75,6 +75,8 @@ the multi-vendor review panels and `hillclimb` (a loop whose attempts go to sub-
 
 ## Bumping the pin
 
+`node scripts/pstack-drift.mjs [--to <ref>] [--json]` lists each upstream file in the table above as `unchanged`, `changed` (with a compare URL from the pin) or `missing`. It is a read-only report: it exits 0 whatever it finds, calls no model and writes nothing.
+
 Read what changed upstream since the pin, rewrite only what we want, then change `PIN`, the snapshot files and hashes in the table, the header line of each derived file
 and `NOTICE` in one PR (the pin test fails on a half bump). Do not loosen `conformance.test.ts`'s patterns or add an allowed sentence without the user's yes.
 
