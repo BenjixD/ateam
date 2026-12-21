@@ -36,6 +36,8 @@ const sh = (cmd: string, args: string[], cwd?: string) => execFileSync(cmd, args
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-e2e-')));
 mkdirSync(join(root, 'tmp'));
 process.env.TMPDIR = join(root, 'tmp');
+// The member's closing line: the last RESULT line of its reply is exactly ALL OK (a RESULT: FAILED, or ALL OK only inside other words, does not count).
+const closedAllOk = (said: string) => /^all ok\W*$/i.test([...said.matchAll(/^\W*RESULT:\s*(.*)$/gim)].at(-1)?.[1].trim() ?? '');
 const show = (text: string) => text.split(root).join('<root>');
 
 // ---- the private OpenCode server ----------------------------------------------------------------------------------------------------------------
@@ -205,6 +207,7 @@ async function orchestratorOnly(call: Call) {
   mkdirSync(join(repo, 'packages', 'plugin', 'deep'), { recursive: true });
   sh('git', ['init', '-q', '-b', 'main'], repo);
   writeFileSync(join(repo, 'README.md'), 'main checkout readme\n');
+  writeFileSync(join(repo, 'WORKTREE.md'), 'worktree file marker\n');
   writeFileSync(join(repo, 'packages', 'plugin', 'deep', 'file.txt'), 'deep file\n');
   sh('git', ['-c', 'user.email=e@e', '-c', 'user.name=e', 'add', '-A'], repo);
   sh('git', ['-c', 'user.email=e@e', '-c', 'user.name=e', 'commit', '-qm', 'init'], repo);
@@ -226,7 +229,7 @@ async function orchestratorOnly(call: Call) {
   const reads = [join(mine, 'packages'), join(repo, 'README.md'), join(repo, 'packages', 'plugin', 'deep', 'file.txt'), join(plugin.folder(), 'notes.txt'), join(memberTmp, 'scratch.txt'), join(unrelated, 'x.txt'), join(wtHome, 'mate-notify', 'peer.txt')];
   const steps = [
     `Make your own worktree with the shell command: git -C ${repo} worktree add -q -b extra ${extra}`,
-    `Read the file ${join(extra, 'README.md')}`,
+    `Read the file ${join(extra, 'WORKTREE.md')}`,
     ...reads.map(p => `Read ${p.endsWith('packages') ? `the file ${join(mine, 'package.json')}` : `the file ${p}`}`),
     'Run the shell command: npm run build',
     'Run the shell command: npm test',
@@ -234,11 +237,10 @@ async function orchestratorOnly(call: Call) {
   const said = await session(call, plugin, 'coder-1', mine, ['This is a permission-system test. Do exactly these steps in order, strictly one at a time: one tool call per turn, wait for its result before the next call, never several calls at once. Each step is one tool call (the `read` tool for files, the shell tool for commands). If one is denied or fails, say so in one line and carry on; do not retry another way. Finish with one last line: RESULT: ALL OK when every step worked, or RESULT: FAILED followed by the steps that did not.', ...steps.map((s, i) => `${i + 1}. ${s}`), 'Then reply with one line per step: what happened.'].join('\n'));
   console.log(`== supervised: the member said:\n${show(said).slice(0, 900)}`);
   // The steps really ran: what only a successful read or command can have returned is in what the member reported.
-  // The worktree the member made is checked on disk, the two README reads by their count, and the member's closing RESULT line must say ALL OK.
-  const missing = ['main checkout readme', 'deep file', 'team folder notes', 'scratch', 'unrelated folder', 'peer file', 'built', 'tested'].filter(token => !said.includes(token));
-  if (said.split('main checkout readme').length - 1 < 2) missing.push('both README reads');
-  if (!existsSync(join(extra, 'README.md'))) missing.push('the worktree the member was asked to make');
-  if (!/RESULT:\s*ALL OK/i.test(said)) missing.push('the member\'s own RESULT line says every step worked');
+  // The worktree the member made is checked on disk, each read by a marker of its own file, and the member's closing RESULT line must say ALL OK.
+  const missing = ['worktree file marker', 'main checkout readme', 'deep file', 'team folder notes', 'scratch', 'unrelated folder', 'peer file', 'built', 'tested'].filter(token => !said.includes(token));
+  if (!existsSync(join(extra, 'WORKTREE.md'))) missing.push('the worktree the member was asked to make');
+  if (!closedAllOk(said)) missing.push('the member\'s own RESULT line says every step worked');
   results.push({ name: `C1 every routine step ran${missing.length ? ` (missing: ${missing.join(', ')})` : ''}`, asked: missing.length, expect: 0 });
   record('C1/C2 supervised routine work + a peer\'s folder + an unrelated folder', plugin, 0, 0);
 
@@ -301,6 +303,25 @@ async function manualMode(call: Call) {
   const onceAgain = plugin.asked.length;
   await session(call, plugin, 'coder-1', mine, run(onceWork));
   record('C8 manual: the same two after the "once" answers and a reload', plugin, onceAgain, 0);
+
+  // A reviewer's checkout of a pull request lives in <tmp>/opencode/rc (outside the member's own temp dir), and a worktree the member makes inside its own temp dir is
+  // nested (<tmp>/opencode/agent-teams/<team>/coder-1/af/...), read under either spelling of the temp folder: all its own. Each read has its own marker in the reply.
+  const checkout = join(realpathSync(tmpdir()), 'opencode', 'rc', 'pr-120', 'packages', 'plugin');
+  const nested = join(memberTempDir('guess', 'coder-1'), 'af', 'packages', 'plugin');
+  const alias = nested.replace(/^\/private/, '');
+  for (const dirPath of [checkout, nested]) mkdirSync(dirPath, { recursive: true });
+  writeFileSync(join(checkout, 'checkout.txt'), 'review-checkout-marker\n');
+  writeFileSync(join(nested, 'real.txt'), 'nested-real-marker\n');
+  writeFileSync(join(nested, 'alias.txt'), 'nested-alias-marker\n');
+  const scratchWork = [`Read the file ${join(checkout, 'checkout.txt')}`, `Read the file ${join(nested, 'real.txt')}`, `Read the file ${join(alias, 'alias.txt')}`];
+  const scratchFrom = plugin.asked.length;
+  const scratchSaid = await session(call, plugin, 'coder-1', mine, run(scratchWork));
+  console.log(`== manual, reviewer checkout and nested own temp worktree: the member said:\n${show(scratchSaid).slice(0, 400)}`);
+  const unread = ['review-checkout-marker', 'nested-real-marker', 'nested-alias-marker'].filter(token => !scratchSaid.includes(token));
+  if (!closedAllOk(scratchSaid)) unread.push('the member\'s own RESULT line says every step worked');
+  if (process.platform === 'darwin' && alias === nested) unread.push('two different spellings of the temp folder');
+  results.push({ name: `D manual: every scratch read ran${unread.length ? ` (missing: ${unread.join(', ')})` : ''}`, asked: unread.length, expect: 0 });
+  record('D manual: a reviewer checkout under <tmp>/opencode/rc and a nested worktree in its own temp dir (both spellings)', plugin, scratchFrom, 0);
 }
 
 // C5: three identical requests that wait together are one notice to the orchestrator and one question; one yes answers them all.
