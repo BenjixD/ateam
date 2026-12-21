@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { runAutostartCommand } from '../../server/autostart/command';
 import { runAutostart, type RunDeps } from '../../server/autostart/run';
-import { alwaysOnTeams, fileMemory, readToolsRecord, TOOLS_FILE, writeToolsRecord, type AlwaysOnTeam, type Memory } from '../../server/autostart/watchdog';
+import { alwaysOnTeams, fileMemory, isBridgeError, readToolsRecord, TOOLS_FILE, writeToolsRecord, type AlwaysOnTeam, type Memory } from '../../server/autostart/watchdog';
 import { fail, fakeExec, ok, script, tmp, writeTeam } from './helpers';
 
 const RUNNING = JSON.stringify({ localDaemon: 'running', pid: 1, listen: '127.0.0.1:6767' });
@@ -389,5 +389,105 @@ console.log(JSON.stringify({ ok: true, checks: [] }));`);
     writeFileSync(join(dir, 'calls'), '');
     expect((await tick()).code).toBe(0);
     expect(read('calls').trim().split('\n')).toEqual(['paseo daemon status --json', 'opencode service status', 'paseo agent inspect ag_watch --json']);
+  });
+});
+
+describe('the watchdog: a Paseo tool definition that the server refuses (the 01:08 outage)', () => {
+  const CONFLICT = 'Error: Conflicting Paseo tool definition: tell_user';
+  const DOWN = 'the orchestrator ag_w is closed and Paseo could not reload it (Cannot reach OpenCode v2 server; agent_refresh_failed). Nothing was changed.';
+
+  test('what counts: the definition conflict and the bind wrapper; a server that cannot be reached is no cause a restart cures', () => {
+    expect(isBridgeError(CONFLICT)).toBe(true);
+    expect(isBridgeError('Cannot connect the Paseo tool bridge to OpenCode: bind failed')).toBe(true);
+    expect(isBridgeError(`Cannot connect the Paseo tool bridge to OpenCode (${CONFLICT})`)).toBe(true);
+    expect(isBridgeError(DOWN)).toBe(false);
+    expect(isBridgeError('agent_refresh_failed')).toBe(false);
+    expect(isBridgeError('Cannot connect the Paseo tool bridge to OpenCode: Cannot reach OpenCode v2 server')).toBe(false);
+  });
+
+  /** The reload works; `team attach` says the conflict until the server was restarted. */
+  const world = (detail: string, teams: AlwaysOnTeam[], extra: { running?: number[] } = {}) => {
+    const m = machine({ opencode: true, agents: { ag_w: 'closed' } });
+    let restarts = 0;
+    const events: string[] = [];
+    const exec: RunDeps['exec'] = async (file, args, o) => {
+      const cmd = args.join(' ');
+      if (file === 'opencode' && cmd === 'service restart') { restarts++; events.push('restart'); m.calls.push('opencode service restart'); return ok(); }
+      if (file === 'paseo' && cmd === 'ls --json') { const n = extra.running?.shift() ?? 0; events.push(`running ${n}`); return ok(JSON.stringify(Array.from({ length: n + 2 }, (_, i) => ({ id: `a${i}`, status: i < n ? 'running' : 'idle' })))); }
+      return m.exec(file, args, o);
+    };
+    const attach = async (t: string, options?: { recover?: boolean }) => {
+      m.calls.push(`team attach ${t}${options?.recover ? ' --recover' : ''}`);
+      if (restarts > 0 || options?.recover) { giveTools(teams.find(x => x.team === t)!, m.tick.now + 1); return { ok: true, detail: 'checks passed' }; }
+      return { ok: false, detail };
+    };
+    const warned: string[] = [];
+    const warn = async (team: AlwaysOnTeam, text: string) => { events.push('warn'); warned.push(`${team.team}: ${text}`); };
+    return { m, exec, attach, warn, warned, events, restarts: () => restarts };
+  };
+  const restarts = (calls: string[]) => calls.filter(c => c === 'opencode service restart');
+
+  test('a conflict in the attach step restarts the server at once (it was ignored before: only "tool bridge" counted)', async () => {
+    const team = teamAt(root, 'watch', 'ag_w');
+    const w = world(CONFLICT, [team]);
+    const outcome = await runAutostart(base(w.m, [team], { exec: w.exec, attach: w.attach, warn: w.warn }));
+    expect(restarts(w.m.calls)).toHaveLength(1);
+    expect(outcome.alwaysOn.repaired).toEqual(['watch']);
+  });
+
+  test('a server that cannot be reached is not restarted by the watchdog: a restart would only end every running turn', async () => {
+    const team = teamAt(root, 'watch', 'ag_w');
+    const w = world(DOWN, [team]);
+    await runAutostart(base(w.m, [team], { exec: w.exec, attach: async (t, o) => { w.m.calls.push(`team attach ${t}`); return { ok: false, detail: DOWN }; }, warn: w.warn }));
+    expect(restarts(w.m.calls)).toHaveLength(0);
+    expect(w.warned).toEqual([]);
+  });
+
+  test('the user is told before the restart, with what it ends', async () => {
+    const team = teamAt(root, 'watch', 'ag_w');
+    const w = world(CONFLICT, [team]);
+    await runAutostart(base(w.m, [team], { exec: w.exec, attach: w.attach, warn: w.warn }));
+    expect(w.events.indexOf('warn')).toBeGreaterThanOrEqual(0);
+    expect(w.events.indexOf('warn')).toBeLessThan(w.events.indexOf('restart'));
+    expect(w.warned[0]).toMatch(/^watch: .*restarted once.*Every turn that is running now ends/);
+  });
+
+  test('it waits for the running turns to end, looking every 10 s, and restarts when none is running', async () => {
+    const team = teamAt(root, 'watch', 'ag_w');
+    const w = world(CONFLICT, [team], { running: [3, 2, 0] });
+    const before = w.m.tick.now;
+    await runAutostart(base(w.m, [team], { exec: w.exec, attach: w.attach, warn: w.warn }));
+    expect(w.events.filter(e => e.startsWith('running'))).toEqual(['running 3', 'running 2', 'running 0']);
+    expect(w.events.at(-1)).toBe('restart');
+    expect(w.m.tick.now - before).toBeGreaterThanOrEqual(20_000);
+    expect(lines.join('\n')).toMatch(/no turn is running/);
+  });
+
+  test('it does not wait for ever: after a minute of running turns it restarts anyway', async () => {
+    const team = teamAt(root, 'watch', 'ag_w');
+    const w = world(CONFLICT, [team], { running: Array.from({ length: 50 }, () => 4) });
+    const before = w.m.tick.now;
+    await runAutostart(base(w.m, [team], { exec: w.exec, attach: w.attach, warn: w.warn }));
+    expect(restarts(w.m.calls)).toHaveLength(1);
+    expect(w.m.tick.now - before).toBeLessThan(5 * 60_000);
+    expect(lines.join('\n')).toMatch(/4 agent\(s\) still running a turn after 60s; restarting anyway/);
+  });
+
+  test('a restart within 30 minutes of the last one is not repeated: the team is recovered by team attach --recover instead', async () => {
+    const team = teamAt(root, 'watch', 'ag_w');
+    const store: Record<string, number> = {};
+    const memory: Memory = { get: k => store[k], set: (k, at) => { if (at === undefined) delete store[k]; else store[k] = at; } };
+    const first = world(CONFLICT, [team]);
+    await runAutostart(base(first.m, [team], { exec: first.exec, attach: first.attach, warn: first.warn, memory }));
+    expect(restarts(first.m.calls)).toHaveLength(1);
+
+    const second = world(CONFLICT, [team]);
+    second.m.tick.now = first.m.tick.now + 12 * 60_000;
+    // the second server never gets fixed by a restart: only a recover works
+    const outcome = await runAutostart(base(second.m, [team], { exec: second.exec, attach: second.attach, warn: second.warn, memory }));
+    expect(restarts(second.m.calls)).toHaveLength(0);
+    expect(second.m.calls).toContain('team attach watch --recover');
+    expect(outcome.alwaysOn.repaired).toEqual(['watch']);
+    expect(lines.join('\n')).toMatch(/not restarted again/);
   });
 });
