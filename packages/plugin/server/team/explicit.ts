@@ -133,7 +133,7 @@ const SWAP_VERB = /\b(?:replace|swap|switch|change|use|move|upgrade|restart|relo
 const MAX_IMPLIED_CHANGES = 8;
 
 /** The first word of a member id or role kind: what the user calls it (`reviewer-gpt` is a "reviewer"). */
-const roleWord = (id: string) => id.split(/[-_]/)[0];
+export const roleWord = (id: string) => id.split(/[-_]/)[0];
 
 /**
  * A model the user did not name is the orchestrator's choice (the allowed list still holds: `membersRefusal`). One the user named is
@@ -154,6 +154,8 @@ export interface AmendContext {
   idle?: ReadonlySet<string>;
   /** Members that have run: moving one to another model is the user's call, so the message must name the model. */
   ran?: ReadonlySet<string>;
+  /** Members already added on the strength of this same message, by role: a yes or a request covers a role's members once, however many calls carry them. */
+  priorAdds?: ReadonlyMap<string, number>;
 }
 
 /**
@@ -264,7 +266,7 @@ export function explicitAmendment(text: string, changes: readonly Change[], know
   if (!asked.ok) return asked;
   if (changes.length === 0 || changes.length > MAX_IMPLIED_CHANGES) return fail(`a request carries 1 to ${MAX_IMPLIED_CHANGES} changes`);
   const lower = text.toLowerCase();
-  const adds = new Map<string, number>();
+  const adds = new Map<string, number>(context.priorAdds);
   const cleanup = cleanupScope(text);
   for (const change of changes) {
     const word = roleWord(change.id);
@@ -337,7 +339,7 @@ function offersObject(sentence: string, name: string): boolean {
  */
 export function offerCovers(changes: readonly Change[], said: readonly string[], reply: string, known: ReadonlyMap<string, string | undefined>, context: AmendContext = {}): boolean {
   const sentences = said.flatMap(sentencesOf);
-  const adds = new Map<string, number>();
+  const adds = new Map<string, number>(context.priorAdds);
   for (const change of changes) {
     const word = roleWord(change.id);
     const verb = change.op === 'add' ? OFFER_ID : change.op === 'remove' ? REMOVE_VERB : change.op === 'replace' || change.model !== undefined || change.provider !== undefined ? SWAP_VERB : /./;
@@ -356,4 +358,22 @@ export function offerCovers(changes: readonly Change[], said: readonly string[],
     if (adds.get(word)! > offered && !explicitAmendment(reply, [change], known, context).ok) return false;
   }
   return true;
+}
+
+/** A follow-up the orchestrator recorded (`team_state`): its id (`F560`) and what it says. */
+export interface FollowUpRecord { id: string; text: string }
+const FOLLOW_UP_REF = /(?<![\w-])f(\d+)(?![\w-])/gi;
+const FOLLOW_UP_YES = /\b(?:done|yes|yep|yeah|ok|okay|approved?|agreed?|go ahead|do it|confirm(?:ed)?|fine|sure|proceed|go for it)\b/i;
+const FOLLOW_UP_NO = /\b(?:no|not|never|nope|nah|don'?t|isn'?t|wasn'?t|hasn'?t|stop|wait|hold on|cancel)\b/i;
+
+/**
+ * The follow-ups the user's reply says yes to ("F560 is done", "yes F560", "ok, F560 and F561"): the reply names each by its id, every id it
+ * names is one the orchestrator recorded, it reads as a yes, and nothing in it takes the yes back. What the follow-up says then stands as
+ * what was put to the user, so a removal it names needs no second question.
+ */
+export function followUpsAnswered(reply: string, records: readonly FollowUpRecord[]): FollowUpRecord[] {
+  const ids = [...new Set([...reply.matchAll(FOLLOW_UP_REF)].map(match => `F${match[1]}`))];
+  if (ids.length === 0 || reply.length > 200 || !FOLLOW_UP_YES.test(reply) || FOLLOW_UP_NO.test(reply)) return [];
+  const found = ids.map(id => records.find(record => record.id.toUpperCase() === id));
+  return found.every(record => record !== undefined) ? (found as FollowUpRecord[]) : [];
 }

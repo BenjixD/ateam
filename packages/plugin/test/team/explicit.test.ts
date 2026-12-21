@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { BUILTIN_TEMPLATES } from '../../server/teams/builtin';
 import { parseTemplate } from '../../server/teams/format';
-import { explicitRequest } from '../../server/team/explicit';
+import { explicitRequest, followUpsAnswered } from '../../server/team/explicit';
 import { TeamStore } from '../../server/team/store';
 import { approveTeamTool } from '../../server/team/tools';
 import type { Team } from '../../server/model';
@@ -154,5 +154,22 @@ describe('approve_team on an explicit request', () => {
     const approved = await call('solo-review', [request, { type: 'assistant_message', text: 'Setting up.' }]);
     expect(approved.isError).toBeUndefined();
     expect(store.get('big-change')!.charter!.changes).toEqual([expect.stringContaining('message msg_1')]);
+  });
+});
+
+describe('followUpsAnswered', () => {
+  const records = [{ id: 'F560', text: 'Remove retired c10-compact' }, { id: 'F561', text: 'Add a communicator' }];
+  const ids = (reply: string) => followUpsAnswered(reply, records).map(record => record.id);
+
+  test.each([['F560 is done', ['F560']], ['f560 is done', ['F560']], ['yes F560', ['F560']], ['ok F560 and F561', ['F560', 'F561']], ['F560 done.', ['F560']]])('"%s" answers %j', (reply, expected) => {
+    expect(ids(reply)).toEqual(expected);
+  });
+
+  test.each(['F999 is done', 'F560 is done and F999', 'is it done?', 'F560', "F560 isn't done", 'no F560', "F560 is done, but don't", 'F560 is done. ' + 'x'.repeat(200)])('"%s" answers nothing', reply => {
+    expect(ids(reply)).toEqual([]);
+  });
+
+  test('no recorded follow-ups answer nothing', () => {
+    expect(followUpsAnswered('F560 is done', [])).toEqual([]);
   });
 });

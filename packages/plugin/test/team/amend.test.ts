@@ -343,11 +343,12 @@ describe('amend_team', () => {
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  const call = (changes: Change[], conversation: Array<{ type: string; text: string; messageId?: string }>, options: { label?: string; implied?: boolean; why?: string; verify?: string; unattended?: boolean } = {}) => {
+  const call = (changes: Change[], conversation: Array<{ type: string; text: string; messageId?: string }>, options: { label?: string; implied?: boolean; why?: string; verify?: string; unattended?: boolean; followUps?: Array<{ id: string; text: string }> } = {}) => {
     const tool = amendTeamTool(store, {
       replace: async (_paseo, _team, label, why, origin) => { replaced.push({ label, why, origin }); return { agentId: 'r2', message: `${label} was replaced with a new worker (agent r2).` }; },
       verify: async () => options.verify,
       impliedApproval: async () => options.implied ?? true,
+      followUps: () => options.followUps ?? [],
     }, undefined, () => new Date('2026-12-16T10:00:00Z'));
     const paseo = fakePaseo('srv_1');
     paseo.addAgent('o1').timeline = conversation;
@@ -412,6 +413,91 @@ describe('amend_team', () => {
     expect(result.isError).toBeUndefined();
     expect(charter().members.find(m => m.label === 'reviewer')).toMatchObject({ model: 'claude-opus-4-5', provider: 'claude' });
     expect(charter().members.find(m => m.label === 'reviewer')).not.toHaveProperty('agent');
+  });
+
+  describe('a reply that names a follow-up, and one yes across the cap', () => {
+    const F560 = { id: 'F560', text: "Remove retired old-compact from the charter after user's yes" };
+    const retire = () => store.update('big-change', t => { t.charter!.members.push({ label: 'old-compact', role: '', provider: 'opencode', worktree: false, checks: [], start: 'now', state: 'retired', serverId: 'srv_gone', agentId: 'gone-agent' } as never); });
+    const remove: Change[] = [{ op: 'remove', id: 'old-compact' }];
+    const reply = (text: string, said: string[] = []) => [...approved, ...said.map(t => ({ type: 'assistant_message', text: t })), { type: 'user_message', text, messageId: 'm-2' }];
+
+    test.each(['F560 is done', 'f560 is done', 'yes F560', 'ok, F560', 'F560 done.'])('"%s" is the user\'s yes to the removal F560 records, with nothing asked of them twice', async text => {
+      retire();
+      const result = await call(remove, reply(text), { followUps: [F560] });
+      expect(result.isError).toBeUndefined();
+      expect(ids(charter())).not.toContain('old-compact');
+      expect(charter().approvedBy).toBe('m-2');
+    });
+
+    test('the same words without a recorded follow-up, or with an id nobody recorded, are still no yes', async () => {
+      retire();
+      expect((await call(remove, reply('F560 is done'))).isError).toBe(true);
+      expect((await call(remove, reply('F999 is done'), { followUps: [F560] })).isError).toBe(true);
+      expect((await call(remove, reply('F560 is done and F999 too'), { followUps: [F560] })).isError).toBe(true);
+      expect(ids(charter())).toContain('old-compact');
+    });
+
+    test.each(["F560 isn't done", 'no F560', "F560 is done, but don't remove old-compact", 'wait, F560 is not ready'])('"%s" takes nothing out of the charter', async text => {
+      retire();
+      expect((await call(remove, reply(text), { followUps: [F560] })).isError).toBe(true);
+      expect(ids(charter())).toContain('old-compact');
+    });
+
+    test('the follow-up covers only what it says: another member is not removed by it', async () => {
+      retire();
+      const result = await call([{ op: 'remove', id: 'coder' }], reply('F560 is done'), { followUps: [F560] });
+      expect(result.isError).toBe(true);
+      expect(ids(charter())).toContain('coder');
+    });
+
+    test('a follow-up that only adds a member does not remove one', async () => {
+      retire();
+      const result = await call(remove, reply('F561 is done'), { followUps: [{ id: 'F561', text: 'Add a communicator for the PR comments' }] });
+      expect(result.isError).toBe(true);
+    });
+
+    test('a closed follow-up still answers: the orchestrator may have marked it done before the user said so', async () => {
+      retire();
+      const result = await call(remove, reply('F560 is done'), { followUps: [F560] });
+      expect(result.isError).toBeUndefined();
+    });
+
+    test('a retired member whose agent the daemon no longer knows is removed like any other', async () => {
+      retire();
+      const result = await call(remove, reply('Remove the retired old-compact'));
+      expect(result.isError).toBeUndefined();
+      expect(ids(charter())).not.toContain('old-compact');
+    });
+
+    test('one yes carries a change the cap of one amendment splits in two calls, and nothing it does not cover', async () => {
+      const proposal = reply('yes', ['I propose adding reviewer-a and reviewer-b to check the PRs. OK?']);
+      const first = await call([{ op: 'add', id: 'reviewer-a', role: 'r' }], proposal);
+      expect(first.isError).toBeUndefined();
+      expect(charter().approvedBy).toBe('m-2');
+      const second = await call([{ op: 'add', id: 'reviewer-b', role: 'r' }], proposal);
+      expect(second.isError).toBeUndefined();
+      expect(ids(charter())).toEqual(expect.arrayContaining(['reviewer-a', 'reviewer-b']));
+      expect(charter().approvedAdds).toEqual(['reviewer-a', 'reviewer-b']);
+      const third = await call([{ op: 'add', id: 'reviewer-c', role: 'r' }], proposal);
+      expect(third.isError).toBe(true);
+      expect(ids(charter())).not.toContain('reviewer-c');
+    });
+
+    test('a role offered as a count is spent across the calls, and a later message ends the reuse', async () => {
+      const proposal = reply('yes', ['I can add two coders to split the work. OK?']);
+      expect((await call([{ op: 'add', id: 'coder-a', role: 'r', kind: 'developer' }], proposal)).isError).toBeUndefined();
+      expect((await call([{ op: 'add', id: 'coder-b', role: 'r', kind: 'developer' }], proposal)).isError).toBeUndefined();
+      expect((await call([{ op: 'add', id: 'coder-c', role: 'r', kind: 'developer' }], proposal)).isError).toBe(true);
+      const later = [...proposal, { type: 'user_message', text: 'thanks', messageId: 'm-3' }];
+      expect((await call([{ op: 'add', id: 'coder-d', role: 'r', kind: 'developer' }], later)).isError).toBe(true);
+      expect(ids(charter())).toEqual(expect.not.arrayContaining(['coder-c', 'coder-d']));
+    });
+
+    test('the same change cannot be made twice on one yes', async () => {
+      const proposal = reply('yes', ['I propose adding reviewer-a. OK?']);
+      expect((await call([{ op: 'add', id: 'reviewer-a', role: 'r' }], proposal)).isError).toBeUndefined();
+      expect((await call([{ op: 'add', id: 'reviewer-a', role: 'r' }], proposal)).isError).toBe(true);
+    });
   });
 
   describe('G13: a team change the user already asked for needs no second proposal and yes', () => {
@@ -652,9 +738,11 @@ describe('amend_team', () => {
       });
     });
 
-    test('one message approves once: the same request cannot approve a second change', async () => {
+    test('one message approves what it covers, across calls: a change it does not cover needs another yes', async () => {
       expect((await run([adds[0]], tonight)).isError).toBeUndefined();
-      expect((await run([adds[1]], tonight)).isError).toBe(true);
+      expect((await run([adds[1]], tonight)).isError).toBeUndefined();
+      expect((await run([{ op: 'add', id: 'communicator-late', role: 'Posts', kind: 'communicator' }], tonight)).isError).toBe(true);
+      expect(ids(charter())).not.toContain('communicator-late');
     });
   });
 
