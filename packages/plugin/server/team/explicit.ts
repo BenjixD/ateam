@@ -370,13 +370,14 @@ export function offerCovers(changes: readonly Change[], said: readonly string[],
   for (const change of changes) {
     const word = roleWord(change.id);
     const verb = change.op === 'add' ? OFFER_ID : change.op === 'remove' ? REMOVE_VERB : change.op === 'replace' || change.model !== undefined || change.provider !== undefined ? SWAP_VERB : /./;
-    // A swap a follow-up records is covered in one form only, "Replace <member> with <model>": the model it names is the destination, and nothing else (no provider, role or other setting) comes with it.
+    // A swap a follow-up records is covered in one form only, "Replace <member> with <model>": the whole record is that sentence, the model it names is the destination, and nothing else (no provider, role or other setting) comes with it.
     const swapRecorded = (sentence: string) => {
-      if (!context.recorded || (change.op !== 'replace' && change.model === undefined)) return true;
+      if (!context.recorded || (change.op !== 'replace' && change.model === undefined && change.provider === undefined)) return true;
+      if (!said.some(text => sentencesOf(text).length === 1 && sentencesOf(text)[0] === sentence)) return false;
       if (!change.model || Object.entries(change).some(([key, value]) => value !== undefined && !['op', 'id', 'model'].includes(key))) return false;
       const form = new RegExp(`^\\s*(?:please\\s+)?(?:replace|swap|switch|change|upgrade)\\s+(?:the\\s+)?(?:(?:retired|old|dead|idle|stale|unused|stuck)\\s+)*${change.id.replace(/[^\w-]/g, '\\$&')}\\s+(?:with|to)\\s+(?:the\\s+)?(?:model\\s+)?([\\w./:-]+?)\\.?\\s*$`, 'i').exec(sentence);
       const destination = form?.[1].toLowerCase();
-      return destination !== undefined && (change.model.toLowerCase() === destination || change.model.toLowerCase().endsWith(`/${destination}`));
+      return destination !== undefined && (change.model.toLowerCase() === destination || (!destination.includes('/') && change.model.toLowerCase().endsWith(`/${destination}`)));
     };
     const actsOn = (sentence: string) => swapRecorded(sentence) && (context.recorded ? recordedTargets(sentence, verb, known).has(change.id) : idPattern(change.id).test(sentence) && affirmed(sentence, verb));
     const byId = sentences.some(sentence => change.op === 'add' ? offersId(sentence, change.id) : actsOn(sentence));

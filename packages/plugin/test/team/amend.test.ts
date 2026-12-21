@@ -570,6 +570,7 @@ describe('amend_team', () => {
       test.each([
         ['a mentioned model', 'Replace old-compact with anthropic/claude-sonnet-5-5 (currently anthropic/claude-opus-4-5)'],
         ['two versions of one family', 'Switch old-compact from anthropic/claude-sonnet-4-5 to anthropic/claude-sonnet-5-5'],
+        ['a later sentence that excludes the model', 'Replace old-compact with anthropic/claude-sonnet-5-5. Do not use anthropic/claude-sonnet-5-5.'],
         ['a model only excluded', 'Replace old-compact with its current model (not anthropic/claude-sonnet-5-5)'],
       ])('%s is no yes', async (_name, text) => {
         for (const model of ['anthropic/claude-sonnet-4-5', 'anthropic/claude-sonnet-5-5']) expect((await swap(model, 'F560 is done', [{ id: 'F560', text }])).isError).toBe(true);
@@ -578,6 +579,10 @@ describe('amend_team', () => {
         expect((await swap(undefined, 'F560 is done', [one])).isError).toBe(true);
         expect((await swap('anthropic/claude-sonnet-5-5', 'F560 is done', [one], { role: 'Something else' })).isError).toBe(true);
         expect((await swap('anthropic/claude-sonnet-5-5', 'F560 is done', [one], { provider: 'claude' })).isError).toBe(true);
+        expect((await swap('openrouter/anthropic/claude-sonnet-5-5', 'F560 is done', [one])).isError).toBe(true);
+        retire();
+        const change = await call([{ op: 'change', id: 'old-compact', provider: 'claude' }], reply('F560 is done'), { followUps: [{ id: 'F560', text: 'Switch old-compact to opencode' }] });
+        expect(change.isError).toBe(true);
       });
     });
 
