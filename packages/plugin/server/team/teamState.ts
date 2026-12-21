@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import type { PaseoApi } from '@getpaseo/client';
 import { modelRefusal, NO_LIST, type AllowedModels } from '../models';
-import { isTerminalState, messageText, type Task, toTaskStateName } from '../protocol';
+import { isTerminalState, messageText, type Task, toTaskStateName, writtenAt } from '../protocol';
 import type { RosterMember, Team, WorktreeInfo } from '../model';
 import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared';
 import type { TaskService } from '../tasks';
@@ -318,11 +318,23 @@ export class TeamState {
     return text ? firstLine(text) : undefined;
   }
 
-  /** A member's tasks, newest first; after `pr: null` only those the member touched since. */
+  /**
+   * A member's tasks, newest first. After `pr: null`, only what was written after it is left in them: a message or artifact stamped
+   * before it (or not stamped, so older than this) is dropped, so a later update to the same task does not bring back the cleared PR.
+   */
   private tasksSince(teamId: string, label: string, notes: MemberNotes | undefined): Task[] {
     const tasks = this.deps.tasks.store.list(teamId, { to: label });
     const cleared = Date.parse(notes?.prClearedAt ?? '');
-    return Number.isNaN(cleared) ? tasks : tasks.filter(task => Date.parse(task.status.timestamp ?? '') > cleared);
+    if (Number.isNaN(cleared)) return tasks;
+    const after = (item: { metadata?: Record<string, unknown> }) => (writtenAt(item) ?? 0) > cleared;
+    return tasks.flatMap(task => {
+      const artifacts = (task.artifacts ?? []).filter(after);
+      const history = (task.history ?? []).filter(after);
+      const message = task.status.message && after(task.status.message) ? task.status.message : undefined;
+      if (!artifacts.length && !history.length && !message) return [];
+      const { message: _dropped, ...status } = task.status;
+      return [{ ...task, artifacts, history, status: { ...status, ...(message ? { message } : {}) } }];
+    });
   }
 
   /** The newest PR URL in the member's tasks: an artifact first, else the text of a task's messages. */

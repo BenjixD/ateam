@@ -1,6 +1,6 @@
 // Whether a pull request is still open, for the member lists that show one (team_state, the sidebar's snapshot.json). A merged or closed PR is not
 // what a member is working on, and the lists took every PR a member's tasks ever named. The state comes from `gh`, one `gh api graphql` call per
-// repository for all its PRs, and is kept: merged and closed are final and asked once; open is asked again after a couple of minutes; a PR that
+// repository for all its PRs, and is kept: merged is final and asked once; open is asked again after a couple of minutes, closed after a few (an unmerged PR can be reopened); a PR that
 // could not be told (gh missing, not signed in, a PR of another host, an answer that did not parse) is not asked again for a minute. Reading is
 // from the cache only (`known`), so no read runs `gh`; `refresh` is what asks, and it never throws and never waits past its limit.
 import { runCommand, type Exec } from '../autostart/exec';
@@ -9,6 +9,7 @@ import { findProgram } from '../inbox/which';
 export type PrState = 'open' | 'merged' | 'closed';
 
 const OPEN_RECHECK_MS = 2 * 60_000;
+const CLOSED_RECHECK_MS = 5 * 60_000;
 /** An open answer older than this is not trusted any more: the PR may have merged since, and nothing could ask again. */
 const OPEN_TRUST_MS = 10 * 60_000;
 const UNKNOWN_RECHECK_MS = 60_000;
@@ -52,8 +53,8 @@ export class PrStates {
     if (this.asking.has(url)) return false;
     const entry = this.cache.get(url);
     if (!entry) return true;
-    if (entry.state === 'merged' || entry.state === 'closed') return false;
-    return this.now() - entry.at >= (entry.state === 'open' ? OPEN_RECHECK_MS : UNKNOWN_RECHECK_MS);
+    if (entry.state === 'merged') return false;
+    return this.now() - entry.at >= (entry.state === 'open' ? OPEN_RECHECK_MS : entry.state === 'closed' ? CLOSED_RECHECK_MS : UNKNOWN_RECHECK_MS);
   }
 
   /** Asks for the PRs whose answer is missing or due, grouped by repository, and waits for the answer for at most `waitMs`. */

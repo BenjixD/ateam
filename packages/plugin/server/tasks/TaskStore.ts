@@ -5,7 +5,7 @@ import { writeFileAtomic } from '../shared';
 import { EventLog, type TaskEventData } from './EventLog';
 import {
   type Artifact, isTerminalState, type MemberRef, type Message, messageText, type Part, PART_FIELDS, type Role, type Task, type TaskState,
-  TEAM_EXTENSION_URI, type TaskOrigin, type TeamMessageMeta, type TeamTaskMeta, teamMeta, toTaskStateName,
+  TEAM_EXTENSION_URI, type TaskOrigin, type TeamArtifactMeta, type TeamMessageMeta, type TeamTaskMeta, teamMeta, toTaskStateName,
 } from '../protocol';
 
 /**
@@ -87,13 +87,14 @@ function safeId(id: string): boolean {
 const clockTime = (date: Date) => [date.getHours(), date.getMinutes(), date.getSeconds()].map(part => String(part).padStart(2, '0')).join(':');
 
 /** The artifacts of `inputs` as stored ones, with ids that are new in `task`. */
-function newArtifacts(task: Task, inputs: ArtifactInput[]): Artifact[] {
+function newArtifacts(task: Task, inputs: ArtifactInput[], at: string): Artifact[] {
   const known = new Set((task.artifacts ?? []).map(artifact => artifact.artifactId));
   return inputs.map(input => {
     const artifactId = input.artifactId ?? randomUUID();
     if (known.has(artifactId)) throw new Error(`Invalid artifact: artifactId ${artifactId} already exists in task ${task.id}`);
     known.add(artifactId);
-    return { ...input, artifactId, parts: toParts(input.parts, 'artifact') };
+    const meta = { ...(input.metadata?.[TEAM_EXTENSION_URI] as object | undefined), at } satisfies TeamArtifactMeta;
+    return { ...input, artifactId, parts: toParts(input.parts, 'artifact'), metadata: { ...input.metadata, [TEAM_EXTENSION_URI]: meta } };
   });
 }
 
@@ -189,14 +190,14 @@ export class TaskStore {
     return `T-${max + 1}`;
   }
 
-  private message(task: Pick<Task, 'id' | 'contextId'>, role: Role, from: string, content: MessageContent, referenceTaskIds?: string[]): Message {
+  private message(task: Pick<Task, 'id' | 'contextId'>, role: Role, from: string, content: MessageContent, at: string, referenceTaskIds?: string[]): Message {
     const msg: Message = {
       messageId: randomUUID(),
       ...(task.contextId ? { contextId: task.contextId } : {}),
       taskId: task.id,
       role,
       parts: toParts(content, 'message'),
-      metadata: { [TEAM_EXTENSION_URI]: { from } satisfies TeamMessageMeta },
+      metadata: { [TEAM_EXTENSION_URI]: { from, at } satisfies TeamMessageMeta },
       extensions: [TEAM_EXTENSION_URI],
     };
     if (referenceTaskIds?.length) msg.referenceTaskIds = [...referenceTaskIds];
@@ -230,7 +231,7 @@ export class TaskStore {
     const stamp = now.toISOString();
     const id = this.nextId(teamId);
     const contextId = input.contextId ?? randomUUID();
-    const brief = this.message({ id, contextId }, 'ROLE_USER', input.from, input.message, input.referenceTaskIds);
+    const brief = this.message({ id, contextId }, 'ROLE_USER', input.from, input.message, stamp, input.referenceTaskIds);
     const meta: TeamTaskMeta = {
       teamId,
       from: input.from,
@@ -336,8 +337,8 @@ export class TaskStore {
 
     const message = input.message === undefined
       ? undefined
-      : this.message(task, isAssignee ? 'ROLE_AGENT' : 'ROLE_USER', input.by, input.message);
-    const added = newArtifacts(task, input.artifacts ?? []);
+      : this.message(task, isAssignee ? 'ROLE_AGENT' : 'ROLE_USER', input.by, input.message, stamp);
+    const added = newArtifacts(task, input.artifacts ?? [], stamp);
 
     if (message) task.history = [...(task.history ?? []), message];
     if (added.length) task.artifacts = [...(task.artifacts ?? []), ...added];

@@ -708,6 +708,37 @@ describe('a member\'s current PR (T-910)', () => {
     expect(await listed()).toEqual([NEW]);
   });
 
+  describe('a later update to a task that named the cleared PR', () => {
+    const touch = async (taskId: string, args: Record<string, unknown>) => {
+      await h.call('coder', 'task_update', { taskId, state: 'working', ...args });
+    };
+    const cleared = async () => {
+      open.add(PR);
+      open.add(NEW);
+      const taskId = await report(PR);
+      expect((await view('coder')).pr).toBe(PR);
+      await sleep(5);
+      clock = Date.now();
+      notes.apply('guess', { member: { label: 'coder', pr: null } });
+      await sleep(5);
+      return taskId;
+    };
+
+    test('one that names no PR does not bring it back', async () => {
+      const taskId = await cleared();
+      await touch(taskId, { message: 'still on it' });
+      expect((await view('coder')).pr).toBeUndefined();
+      expect(await listed()).toEqual([]);
+    });
+
+    test('one that names a new PR shows only the new one', async () => {
+      const taskId = await cleared();
+      await touch(taskId, { message: 'moved on', artifacts: [{ name: 'pr', url: NEW }] });
+      expect((await view('coder')).pr).toBe(NEW);
+      expect(await listed()).toEqual([NEW]);
+    });
+  });
+
   test('recording a PR again ends the clearing', async () => {
     open.add(PR);
     await report(PR);

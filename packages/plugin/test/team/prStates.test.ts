@@ -34,7 +34,7 @@ describe('PrStates', () => {
     expect([states.isOpen(A), states.isOpen(B), states.isOpen(C)]).toEqual([false, true, false]);
   });
 
-  test('reading runs nothing; merged and closed are asked once and never again; open is asked again after two minutes', async () => {
+  test('reading runs nothing; merged is asked once and never again; open is asked again after two minutes', async () => {
     const { states, calls, tick } = setUp(() => ({ stdout: reply({ p1: 'MERGED', p2: 'OPEN' }) }));
     await states.refresh([A, B]);
     for (let i = 0; i < 5; i++) { states.known(A); states.isOpen(B); }
@@ -45,6 +45,23 @@ describe('PrStates', () => {
     expect(calls).toHaveLength(2);
     expect(calls[1]).toContain('p2:');
     expect(calls[1]).not.toContain('p1:');
+  });
+
+  test('a closed PR is asked again after five minutes, so one that was reopened shows; a merged one never is', async () => {
+    let state = 'CLOSED';
+    const { states, calls, tick } = setUp(() => ({ stdout: reply({ p1: 'MERGED', p3: state }) }));
+    await states.refresh([A, C]);
+    expect(states.isOpen(C)).toBe(false);
+    tick(4 * 60_000);
+    await states.refresh([A, C]);
+    expect(calls).toHaveLength(1);
+    state = 'OPEN';
+    tick(60_000 + 1);
+    await states.refresh([A, C]);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toContain('p3:');
+    expect(calls[1]).not.toContain('p1:');
+    expect(states.isOpen(C)).toBe(true);
   });
 
   test('a PR that merged since the last answer is hidden at the next asking', async () => {
