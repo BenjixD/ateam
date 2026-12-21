@@ -407,7 +407,7 @@ describe('the watchdog: a Paseo tool definition that the server refuses (the 01:
   });
 
   /** The reload works; `team attach` says the conflict until the server was restarted. */
-  const world = (detail: string, teams: AlwaysOnTeam[], extra: { running?: number[]; probeFails?: boolean } = {}) => {
+  const world = (detail: string, teams: AlwaysOnTeam[], extra: { running?: number[]; probeFails?: boolean; raw?: string[] } = {}) => {
     const m = machine({ opencode: true, agents: { ag_w: 'closed' } });
     let restarts = 0;
     const events: string[] = [];
@@ -416,6 +416,7 @@ describe('the watchdog: a Paseo tool definition that the server refuses (the 01:
       if (file === 'opencode' && cmd === 'service restart') { restarts++; events.push('restart'); m.calls.push('opencode service restart'); return ok(); }
       if (file === 'paseo' && cmd === 'ls --global --background --json') {
         if (extra.probeFails) { events.push('running ?'); return fail(1, 'paseo ls failed'); }
+        if (extra.raw?.length) { events.push('probe raw'); return ok(extra.raw.shift()!); }
         const n = extra.running?.shift() ?? 0; events.push(`running ${n}`);
         return ok(JSON.stringify([...Array.from({ length: n }, (_, i) => ({ id: `a${i}`, status: i % 2 ? 'idle' : 'running', backgroundWork: { count: i % 2 } })), { id: 'z', status: 'idle', backgroundWork: { count: 0 } }]));
       }
@@ -462,7 +463,7 @@ describe('the watchdog: a Paseo tool definition that the server refuses (the 01:
     const w = world(CONFLICT, [team], { running: [3, 2, 0] });
     const before = w.m.tick.now;
     await runAutostart(base(w.m, [team], { exec: w.exec, attach: w.attach, warn: w.warn }));
-    expect(w.events.filter(e => e.startsWith('running'))).toEqual(['running 3', 'running 2', 'running 0']);
+    expect(w.events.filter(e => e.startsWith('running'))).toEqual(['running 3', 'running 2', 'running 0', 'running 0']);
     expect(w.events.at(-1)).toBe('restart');
     expect(w.m.tick.now - before).toBeGreaterThanOrEqual(20_000);
     expect(lines.join('\n')).toMatch(/no turn is running/);
@@ -491,6 +492,35 @@ describe('the watchdog: a Paseo tool definition that the server refuses (the 01:
     expect(lines.join('\n')).not.toMatch(/no turn is running/);
   });
 
+  test('an agent record whose status Paseo does not say counts as unknown, not idle: no restart (T-750 case 2)', async () => {
+    const team = teamAt(root, 'watch', 'ag_w');
+    const w = world(CONFLICT, [team], { raw: Array.from({ length: 20 }, () => JSON.stringify([{ id: 'busy-or-idle', status: 'unknown' }])) });
+    await runAutostart(base(w.m, [team], { exec: w.exec, attach: w.attach, warn: w.warn }));
+    expect(restarts(w.m.calls)).toHaveLength(0);
+    expect(w.warned).toEqual([]);
+    expect(lines.join('\n')).toMatch(/Paseo cannot say whether a turn is running/);
+  });
+
+  test('a turn that starts while the user is being told puts the restart off: the probe is repeated right before it (T-750 case 1)', async () => {
+    const team = teamAt(root, 'watch', 'ag_w');
+    const idle = JSON.stringify([{ id: 'a', status: 'idle' }]);
+    const started = JSON.stringify([{ id: 'a', status: 'running' }]);
+    const w = world(CONFLICT, [team], { raw: [idle, started] });
+    const outcome = await runAutostart(base(w.m, [team], { exec: w.exec, attach: w.attach, warn: w.warn }));
+    expect(w.events.filter(e => e === 'warn' || e === 'probe raw' || e === 'restart')).toEqual(['probe raw', 'warn', 'probe raw']);
+    expect(restarts(w.m.calls)).toHaveLength(0);
+    expect(lines.join('\n')).toMatch(/1 agent\(s\) became active while the user was told; the opencode server is not restarted now/);
+    expect(w.m.calls).toContain('team attach watch --recover');
+    expect(outcome.alwaysOn.repaired).toEqual(['watch']);
+  });
+
+  test('a probe that cannot answer right before the restart also puts it off', async () => {
+    const team = teamAt(root, 'watch', 'ag_w');
+    const w = world(CONFLICT, [team], { raw: [JSON.stringify([]), 'not json'] });
+    await runAutostart(base(w.m, [team], { exec: w.exec, attach: w.attach, warn: w.warn }));
+    expect(restarts(w.m.calls)).toHaveLength(0);
+  });
+
   test('the activity probe looks at every directory and counts background work as active; what it cannot read is unknown, not zero', async () => {
     const asked: string[] = [];
     const list = (stdout: string, code = 0) => async (_f: string, args: string[]) => { asked.push(args.join(' ')); return { code, stdout, stderr: '', timedOut: false } as never; };
@@ -501,6 +531,11 @@ describe('the watchdog: a Paseo tool definition that the server refuses (the 01:
     expect(await runningAgents(list('not json'), 'paseo', 1000)).toBeUndefined();
     expect(await runningAgents(list('{}'), 'paseo', 1000)).toBeUndefined();
     expect(await runningAgents(list('[]', 1), 'paseo', 1000)).toBeUndefined();
+    expect(await runningAgents(list(JSON.stringify([{ status: 'idle' }, { status: 'unknown' }])), 'paseo', 1000)).toBeUndefined();
+    expect(await runningAgents(list(JSON.stringify([{ status: 'running' }, {}])), 'paseo', 1000)).toBeUndefined();
+    expect(await runningAgents(list(JSON.stringify([{ status: 'initializing' }])), 'paseo', 1000)).toBeUndefined();
+    expect(await runningAgents(list(JSON.stringify([{ status: 'idle', backgroundWork: { count: 'x' } }])), 'paseo', 1000)).toBeUndefined();
+    expect(await runningAgents(list(JSON.stringify([{ status: 'closed' }, { status: 'error' }, { status: 'idle', backgroundWork: { count: 0 } }])), 'paseo', 1000)).toBe(0);
   });
 
   test('a restart within 30 minutes of the last one is not repeated: the team is recovered by team attach --recover instead', async () => {

@@ -78,6 +78,9 @@ export async function agentState(exec: Exec, paseo: string, agentId: string, tim
   }
 }
 
+/** The statuses of an agent that Paseo reports for sure: a running turn, or none. Any other (unknown, missing, starting) is not known. */
+const KNOWN = new Set(['running', 'idle', 'closed', 'error']);
+
 /**
  * How many agents on the machine are active: running a turn, or with background work (`paseo ls --global --background --json`, every
  * directory, background agents included: a restart of the server ends them all). undefined when Paseo cannot say: that is not zero.
@@ -88,10 +91,15 @@ export async function runningAgents(exec: Exec, paseo: string, timeoutMs: number
   try {
     const parsed = JSON.parse(result.stdout) as unknown;
     if (!Array.isArray(parsed)) return undefined;
-    return parsed.filter(a => {
+    let active = 0;
+    for (const a of parsed) {
       const agent = a as { status?: unknown; backgroundWork?: { count?: unknown } } | null;
-      return agent?.status === 'running' || (typeof agent?.backgroundWork?.count === 'number' && agent.backgroundWork.count > 0);
-    }).length;
+      const background = agent?.backgroundWork?.count;
+      // A record that cannot be classified (another status, none, a background count that is no number) makes the whole answer unknown, never zero.
+      if (typeof agent?.status !== 'string' || !KNOWN.has(agent.status) || !(background === undefined || typeof background === 'number')) return undefined;
+      if (agent!.status === 'running' || (typeof background === 'number' && background > 0)) active++;
+    }
+    return active;
   } catch {
     return undefined;
   }
@@ -286,16 +294,22 @@ export async function watchAlwaysOn(deps: WatchDeps, teams: AlwaysOnTeam[], opti
           // Something is running, or Paseo cannot say: the restart would end a turn (or may). It is not done; the team is recovered below
           // without it, and the next run, after the cooldown, looks again.
         } else if (deps.restartServer && !outcome.restarted) {
-          deps.log(`always-on ${team.team}: the Paseo tool bridge could not connect to OpenCode; restarting the opencode server once`);
           await deps.warn?.(team, 'The opencode server holds an old definition of a Paseo tool and is about to be restarted once. No turn is running; the always-on teams are reopened after it.');
-          outcome.restarted = true;
-          force = true;
-          forcedBy = 'the opencode server was restarted for another team';
-          outcome.beforeRestart = [...outcome.healthy, ...outcome.repaired, ...outcome.failed];
-          memory.set(RESTART_KEY, deps.now());
-          const up = await deps.restartServer();
-          deps.log(`always-on ${team.team}: opencode server ${up ? 'restarted, retrying the reopen' : 'did not come back; retrying anyway'}`);
-          attached = await reopen();
+          // A turn may have started while the user was being told: look once more, right before the command, and put the restart off if one did (or if Paseo cannot say).
+          const again = await deps.running?.();
+          if (again !== 0) {
+            deps.log(`always-on ${team.team}: ${again === undefined ? 'Paseo cannot say whether a turn is running' : `${again} agent(s) became active while the user was told`}; the opencode server is not restarted now`);
+          } else {
+            deps.log(`always-on ${team.team}: the Paseo tool bridge could not connect to OpenCode; restarting the opencode server once`);
+            outcome.restarted = true;
+            force = true;
+            forcedBy = 'the opencode server was restarted for another team';
+            outcome.beforeRestart = [...outcome.healthy, ...outcome.repaired, ...outcome.failed];
+            memory.set(RESTART_KEY, deps.now());
+            const up = await deps.restartServer();
+            deps.log(`always-on ${team.team}: opencode server ${up ? 'restarted, retrying the reopen' : 'did not come back; retrying anyway'}`);
+            attached = await reopen();
+          }
         }
         if (attached.bridge) {
           deps.log(`always-on ${team.team}: the bridge still fails; falling back to team attach --recover (archives the orchestrator record and imports the session again)`);
