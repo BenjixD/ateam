@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { clearHung, HUNG_FILE, liveHung, readHung, setHung, type HungRecord } from '../../server/team/hungFile';
+import { clearHung, holds, HUNG_FILE, readHung, setHung, type HungRecord } from '../../server/team/hungFile';
 
 let folder: string;
 beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'agent-teams-hung-')); });
@@ -30,7 +30,14 @@ test('a missing, garbled or wrongly shaped file is no record, never an error', (
   expect(readHung(folder).map(r => r.label)).toEqual(['ok']);
 });
 
-test('only the records whose agent still runs hold', () => {
-  const records = [record('a'), record('b')];
-  expect(liveHung(records, id => id === 'a-b').map(r => r.label)).toEqual(['b']);
+test('a record holds only for the roster\'s agent, while it runs, until a later turn begins', () => {
+  const r = record('a', { turnStartedAt: 1000 });
+  const now = { agentId: 'a-a', running: true, moved: 1000 };
+  expect(holds(r, now)).toBe(true);
+  expect(holds(r, { ...now, moved: 400 })).toBe(true);
+  expect(holds(r, { ...now, moved: undefined })).toBe(true);
+  expect(holds(r, { ...now, moved: 1001 })).toBe(false);
+  expect(holds(r, { ...now, running: false })).toBe(false);
+  expect(holds(r, { ...now, agentId: 'a-other' })).toBe(false);
+  expect(holds(r, { ...now, agentId: undefined })).toBe(false);
 });

@@ -3,7 +3,7 @@
 // follow-ups the orchestrator recorded. What the orchestrator records is in state.json (the team's folder) and survives a restart
 // and a compaction; the rest is read from the roster, the task store and Paseo when asked. STATE.md is the same text, for a person
 // or an agent that has no tool: it is rewritten (never polled) a moment after something changed.
-import { readHung } from './hungFile';
+import { holds, readHung } from './hungFile';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import type { PaseoApi } from '@getpaseo/client';
@@ -258,7 +258,8 @@ export class TeamState {
     for (let i = events.length - 1; i >= 0; i--) {
       if (events[i].data.by === label) { activity = Math.max(activity, Date.parse(events[i].timestamp) || 0); break; }
     }
-    const hung = roster && agent.status === 'running' ? readHung(this.deps.store.folder(team.id)).find(r => r.label === label && r.agentId === roster.agentId) : undefined;
+    const moved = roster ? Math.max(Date.parse(agent.updatedAt ?? '') || 0, this.deps.tasks.lastActivityAt(roster.agentId) ?? 0) || undefined : undefined;
+    const hung = roster ? readHung(this.deps.store.folder(team.id)).find(r => r.label === label && holds(r, { agentId: roster.agentId, running: agent.status === 'running', moved })) : undefined;
     const taskUsage = current ? this.deps.metrics?.task(team.id, current.id) : undefined;
     const usage = this.deps.metrics?.agent(team.id, label);
     return {

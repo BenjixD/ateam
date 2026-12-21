@@ -140,7 +140,7 @@ describe('the snapshot', () => {
 });
 
 describe('a member reported as hung (G11 N1b)', () => {
-  const report = (extra: Partial<HungRecord> = {}) => setHung(h.store.folder('guess'), { label: 'coder', agentId: 'a-coder', turnStartedAt: 1, toldAt: 2, line: 'coder has been in one turn for 2 h with no change. The oldest process under its worktree is vitest (pid 9).', ...extra });
+  const report = (extra: Partial<HungRecord> = {}) => setHung(h.store.folder('guess'), { label: 'coder', agentId: 'a-coder', turnStartedAt: Date.now() + 60_000, toldAt: 2, line: 'coder has been in one turn for 2 h with no change. The oldest process under its worktree is vitest (pid 9).', ...extra });
 
   test('team_state shows it while the agent runs, in the member line, and not after it went idle or was replaced', async () => {
     report();
@@ -155,6 +155,18 @@ describe('a member reported as hung (G11 N1b)', () => {
     h.paseo.agents.get('a-coder')!.status = 'running';
     report({ agentId: 'a-old' });
     expect((await view('coder')).hung).toBeUndefined();
+  });
+
+  test('a record of an earlier turn is not shown for a turn that began after it, or for the same agent before it', async () => {
+    h.paseo.agents.get('a-coder')!.status = 'running';
+    const turn = Date.now() - 3 * 3_600_000;
+    h.paseo.agents.get('a-coder')!.updatedAt = new Date(turn).toISOString();
+    report({ turnStartedAt: turn });
+    expect((await view('coder')).hung).toContain('coder has been in one turn');
+    h.paseo.agents.get('a-coder')!.updatedAt = new Date(turn + 60_000).toISOString();
+    const fresh = await view('coder');
+    expect(fresh.hung).toBeUndefined();
+    expect(state.render(await snap())).not.toContain('hung?');
   });
 
   test('another member of the team is not shown it', async () => {

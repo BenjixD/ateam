@@ -94,14 +94,17 @@ export function findAooTeam(store: TeamStore, name: string | undefined, always =
   return { error: `No always-on orchestrator "${name}".${pool.length ? ` Known: ${pool.map(t => t.name).join(', ')}.` : ''}` };
 }
 
-/** The Paseo status of each agent (`running`, `idle`, `closed`, ...), by id; undefined when `paseo ls` cannot be read. */
-async function agentStates(exec: Exec): Promise<Map<string, string> | undefined> {
-  const states = new Map<string, string>();
+/** The Paseo status of each agent (`running`, `idle`, `closed`, ...), by id, and when each last changed (`moved`, ms); undefined when `paseo ls` cannot be read. */
+async function agentStates(exec: Exec): Promise<(Map<string, string> & { moved: Map<string, number> }) | undefined> {
+  const states = Object.assign(new Map<string, string>(), { moved: new Map<string, number>() });
   try {
     const result = await exec('paseo', ['ls', '-a', '--json'], { timeoutMs: 8000 });
     if (result.code !== 0) return undefined;
-    for (const agent of JSON.parse(result.stdout) as Array<{ id?: string; status?: string; archivedAt?: string | null }>) {
-      if (agent.id) states.set(agent.id, agent.archivedAt ? 'archived' : agent.status ?? 'unknown');
+    for (const agent of JSON.parse(result.stdout) as Array<{ id?: string; status?: string; archivedAt?: string | null; updatedAt?: string }>) {
+      if (!agent.id) continue;
+      states.set(agent.id, agent.archivedAt ? 'archived' : agent.status ?? 'unknown');
+      const at = Date.parse(agent.updatedAt ?? '');
+      if (!Number.isNaN(at)) states.moved.set(agent.id, at);
     }
   } catch {
     return undefined; // no daemon or an unreadable answer: the state is `unknown`
@@ -118,8 +121,8 @@ const listTable = (lines: string[][]): string => {
 const day = (iso: string): string => iso.replace('T', ' ').replace(/:\d\d(\.\d+)?Z$/, 'Z');
 
 /** The one-word health of the team (server/team/aooState.ts), from the records on disk, the inbox, the watchdog's log and Paseo's list. */
-const healthOf = (team: Team, agents: Map<string, string> | undefined, store: TeamStore, inbox: Inbox, env: NodeJS.ProcessEnv, now: Date) =>
-  aooState(readAooSignals({ team, now: now.getTime(), agents, unread: inbox.list({ team: team.id, unread: true }), teamFolder: id => store.folder(id), autostartLog: readAutostartLog(logFile(env)), dailyBudget: dailyBudgetOf(team), hung: readHung(store.folder(team.id)) }));
+const healthOf = (team: Team, agents: (Map<string, string> & { moved?: Map<string, number> }) | undefined, store: TeamStore, inbox: Inbox, env: NodeJS.ProcessEnv, now: Date) =>
+  aooState(readAooSignals({ team, now: now.getTime(), agents, unread: inbox.list({ team: team.id, unread: true }), teamFolder: id => store.folder(id), autostartLog: readAutostartLog(logFile(env)), dailyBudget: dailyBudgetOf(team), hung: readHung(store.folder(team.id)), ...(agents?.moved ? { agentMoved: agents.moved } : {}) }));
 
 export const entryLine = (entry: InboxEntry): string => `  ${day(entry.at)}${entry.kind ? ` [${entry.kind}]` : ''} ${entry.title}${entry.text ? `: ${entry.text}` : ''}${entry.url ? ` ${entry.url}` : ''}`;
 

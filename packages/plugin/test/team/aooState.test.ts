@@ -10,6 +10,7 @@ import type { Team } from '../../server/model/types';
 import { markAlwaysOn, pauseAlwaysOn } from '../../server/team/alwaysOn';
 import { TeamStore } from '../../server/team/store';
 import { TaskStore } from '../../server/tasks/TaskStore';
+import { setHung } from '../../server/team/hungFile';
 
 const NOW = Date.parse('2026-12-17T10:00:00.000Z');
 const minutesAgo = (n: number): number => NOW - n * 60_000;
@@ -28,9 +29,9 @@ describe('a member reported as hung (G11 N1b)', () => {
     expect(result.reason).toContain('gh (pid 7)');
   });
 
-  test('an open task that is moving is no work while the member it is for is reported hung; the orchestrator\'s own running turn still is', () => {
+  test('an orchestrator whose own turn runs stays working with the hung member added', () => {
     expect(word({ active: 1 })).toBe('working');
-    expect(word({ active: 1, hung })).toBe('stuck');
+    expect(word({ active: 1, hung })).toBe('working');
     const running = aooState(base({ agent: 'running', hung }));
     expect(running.state).toBe('working');
     expect(running.reason).toContain('its agent is running a turn; communicator has been in one turn');
@@ -42,15 +43,49 @@ describe('a member reported as hung (G11 N1b)', () => {
     expect(word({ hung, agent: 'closed', watchdog: { lastRunAt: minutesAgo(1), repair: { kind: 'failed', at: minutesAgo(1), detail: 'x' } } })).toBe('down');
   });
 
-  test('readAooSignals keeps a record only while its agent runs', () => {
+  test('readAooSignals keeps a record only for the roster\'s agent, while it runs, until a later turn begins', () => {
     const root = mkdtempSync(join(tmpdir(), 'agent-teams-aoo-hung-'));
     try {
-      const team = { id: 't', name: 'T', orchestrator: { agentId: 'ag' } } as unknown as Team;
-      const records = [{ label: 'comm', agentId: 'a-comm', turnStartedAt: 1, toldAt: 2, line: 'comm has been in one turn.' }, { label: 'old', agentId: 'a-old', turnStartedAt: 1, toldAt: 2, line: 'old.' }];
-      const read = (agents: Map<string, string> | undefined) => readAooSignals({ team, now: NOW, agents, unread: [], teamFolder: id => join(root, id), autostartLog: '', dailyBudget: 5, hung: records }).hung;
-      expect(read(new Map([['ag', 'idle'], ['a-comm', 'running'], ['a-old', 'idle']]))).toEqual([{ label: 'comm', line: 'comm has been in one turn.' }]);
+      const team = { id: 't', name: 'T', orchestrator: { agentId: 'ag' }, members: [{ label: 'comm', agentId: 'a-comm' }, { label: 'old', agentId: 'a-new' }] } as unknown as Team;
+      const records = [{ label: 'comm', agentId: 'a-comm', turnStartedAt: 1000, toldAt: 2, line: 'comm has been in one turn.' }, { label: 'old', agentId: 'a-old', turnStartedAt: 1000, toldAt: 2, line: 'old.' }];
+      const read = (agents: Map<string, string> | undefined, agentMoved?: Map<string, number>) => readAooSignals({ team, now: NOW, agents, unread: [], teamFolder: id => join(root, id), autostartLog: '', dailyBudget: 5, hung: records, ...(agentMoved ? { agentMoved } : {}) }).hung;
+      const running = new Map([['ag', 'idle'], ['a-comm', 'running'], ['a-old', 'running'], ['a-new', 'running']]);
+      // `old` was replaced (its roster agent is a-new): the old agent still running does not flag it.
+      expect(read(running)).toEqual([{ label: 'comm', line: 'comm has been in one turn.' }]);
+      expect(read(running, new Map([['a-comm', 1000]]))).toHaveLength(1);
+      expect(read(running, new Map([['a-comm', 1001]]))).toEqual([]);
+      expect(read(new Map([['ag', 'idle'], ['a-comm', 'idle']]))).toEqual([]);
       expect(read(new Map([['ag', 'idle']]))).toEqual([]);
       expect(read(undefined)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('one hung member does not hide the work of the others, and each is reported by name', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-teams-aoo-hung-'));
+    try {
+      const tasks = new TaskStore(id => join(root, id));
+      tasks.create('t', { from: 'orchestrator', to: 'coder', message: 'one' });
+      tasks.create('t', { from: 'orchestrator', to: 'reviewer', message: 'two' });
+      const team = { id: 't', name: 'T', orchestrator: { agentId: 'ag' }, members: [{ label: 'coder', agentId: 'a-coder' }, { label: 'reviewer', agentId: 'a-rev' }] } as unknown as Team;
+      const hungRecord = { label: 'coder', agentId: 'a-coder', turnStartedAt: 1000, toldAt: 2, line: 'coder has been in one turn for 2 h with no change.' };
+      const signals = (hung: typeof hungRecord[]) => readAooSignals({ team, now: Date.now(), agents: new Map([['ag', 'idle'], ['a-coder', 'running'], ['a-rev', 'running']]), unread: [], teamFolder: id => join(root, id), autostartLog: '', dailyBudget: 5, hung });
+      const both = signals([hungRecord]);
+      expect(both.active).toBe(1);
+      expect(both.hung).toEqual([{ label: 'coder', line: hungRecord.line }]);
+      const result = aooState(both);
+      expect(result.state).toBe('working');
+      expect(result.reason).toContain('1 task open and moving');
+      expect(result.reason).toContain('coder has been in one turn for 2 h');
+      expect(signals([]).active).toBe(2);
+      // only the hung member has work: nothing else is going, so the orchestrator is stuck, and says who
+      const alone = signals([hungRecord]);
+      tasks.update('t', 'T-2', { by: 'reviewer', state: 'TASK_STATE_COMPLETED', message: 'done' });
+      const stuck = aooState(signals([hungRecord]));
+      expect(alone.active).toBe(1);
+      expect(stuck.state).toBe('stuck');
+      expect(stuck.reason).toContain('coder has been in one turn');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -204,6 +239,37 @@ describe('aoo list and status show the state (G7 C9), each one forced through th
     log('2026-12-17T09:58:00.000Z run start', '2026-12-17T09:58:20.000Z run done ok: paseo running, opencode running, nothing started, always-on: 1 healthy, 0 reopened');
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  describe('a hung member is read from the team folder and checked against Paseo, as the CLI sees it (G11 N1b)', () => {
+    const TURN = NOW - 3 * 3_600_000;
+    const agents = (rows: Array<{ id: string; status: string; updatedAt: string }>): Exec => async () => ({ code: 0, stdout: JSON.stringify([{ id: 'agent-pr', status: 'idle', updatedAt: new Date(NOW).toISOString() }, ...rows]), stderr: '', timedOut: false });
+    const coder = (agentId = 'a-coder') => ({ label: 'coder', agentId });
+    const report = (agentId = 'a-coder') => setHung(store.folder('pr'), { label: 'coder', agentId, turnStartedAt: TURN, toldAt: TURN + 1, line: 'coder has been in one turn for 3 h with no change. The oldest process under its worktree is gh (pid 7).' });
+    beforeEach(() => { store.save({ ...store.get('pr')!, members: [coder() as never] }); });
+
+    test('it makes an orchestrator with nothing else going stuck, while that turn is the one reported', async () => {
+      report();
+      const same = agents([{ id: 'a-coder', status: 'running', updatedAt: new Date(TURN).toISOString() }]);
+      expect(await row({ exec: same })).toBe('stuck');
+      expect(await status({ exec: same })).toContain('coder has been in one turn for 3 h');
+    });
+
+    test('not for a turn that began after it, a member that was replaced, or one that went idle', async () => {
+      report();
+      expect(await row({ exec: agents([{ id: 'a-coder', status: 'running', updatedAt: new Date(TURN + 60_000).toISOString() }]) })).toBe('idle');
+      expect(await row({ exec: agents([{ id: 'a-coder', status: 'idle', updatedAt: new Date(TURN).toISOString() }]) })).toBe('idle');
+      store.save({ ...store.get('pr')!, members: [coder('a-new') as never] });
+      expect(await row({ exec: agents([{ id: 'a-coder', status: 'running', updatedAt: new Date(TURN).toISOString() }, { id: 'a-new', status: 'running', updatedAt: new Date(NOW).toISOString() }]) })).toBe('idle');
+    });
+
+    test('another member\'s open task keeps the orchestrator working, with the hung member added to the reason', async () => {
+      report();
+      new TaskStore(id => store.folder(id)).create('pr', { from: 'orchestrator', to: 'reviewer', message: 'q' });
+      const same = agents([{ id: 'a-coder', status: 'running', updatedAt: new Date(TURN).toISOString() }]);
+      expect(await row({ exec: same })).toBe('working');
+      expect(await status({ exec: same })).toContain('1 task open and moving; coder has been in one turn');
+    });
+  });
 
   test('idle, working, unknown', async () => {
     expect(await row()).toBe('idle');

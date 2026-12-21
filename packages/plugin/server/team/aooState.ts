@@ -7,7 +7,7 @@ import type { InboxEntry } from '../inbox/Inbox';
 import { type Task, teamMeta } from '../protocol';
 import { TaskStore } from '../tasks/TaskStore';
 import { shellArg } from './alwaysOn';
-import type { HungRecord } from './hungFile';
+import { holds, type HungRecord } from './hungFile';
 
 /**
  * In the order they win when several apply:
@@ -124,8 +124,8 @@ export function aooState(s: AooSignals): AooState {
     : undefined;
   const hung = s.hung ?? [];
   const hungNote = hung.length ? `; ${hung[0]!.line}${hung.length > 1 ? ` (and ${plural(hung.length - 1, 'other')})` : ''}` : '';
-  // A task that is open and moving is not work while the member it is for is reported hung: its turn has run long with no change.
-  const ongoing = s.agent === 'running' || (s.agent !== 'unknown' && s.active > 0 && hung.length === 0);
+  // `active` leaves out the tasks of a member reported hung (its turn has run long with no change); the work of the others still counts.
+  const ongoing = s.agent === 'running' || (s.agent !== 'unknown' && s.active > 0);
   if (ongoing) {
     const doing = s.agent === 'running' ? 'its agent is running a turn' : `${plural(s.active, 'task')} open and moving`;
     return done('working', `${asks ? `${doing}; ${asks}` : s.failed.length ? `${doing}; task ${s.failed[0]!.id} failed lately` : doing}${hungNote}`);
@@ -198,8 +198,10 @@ export interface SignalSources {
   /** The autostart log's text (empty when there is none). */
   autostartLog: string;
   dailyBudget: number;
-  /** What the plugin reported as hung (`hung.json`); the ones whose agent no longer runs are dropped here. */
+  /** What the plugin reported as hung (`hung.json`); a record holds only for the roster's current agent, while it runs and no later turn began (hungFile.ts `holds`). */
   hung?: HungRecord[];
+  /** When each agent last changed (Paseo's `updatedAt`, ms), by id: what tells a new turn from the reported one. */
+  agentMoved?: Map<string, number>;
 }
 
 const KNOWN_AGENT = new Set(['running', 'idle', 'closed', 'error', 'archived']);
@@ -210,6 +212,8 @@ export function readAooSignals(src: SignalSources): AooSignals {
   const status = id === undefined ? 'none' : src.agents === undefined ? 'unknown' : src.agents.get(id) ?? 'absent';
   const agent = (KNOWN_AGENT.has(status) || status === 'none' || status === 'absent' ? status : 'unknown') as AgentSignal;
 
+  const hungNow = (src.hung ?? []).filter(r => holds(r, { agentId: (team.members ?? []).find(m => m.label === r.label)?.agentId, running: src.agents?.get(r.agentId) === 'running', moved: src.agentMoved?.get(r.agentId) }));
+  const hungLabels = new Set(hungNow.map(r => r.label));
   let tasks: Task[] = [];
   try { tasks = new TaskStore(src.teamFolder).list(team.id, { unordered: true }); } catch { /* unreadable tasks: none counted */ }
   const failed: AooSignals['failed'] = [];
@@ -227,7 +231,7 @@ export function readAooSignals(src: SignalSources): AooSignals {
       if (Number.isFinite(when) && now - when > STALLED_AFTER_MS) stalled.push({ id: task.id, to, hours: Math.floor((now - when) / 3_600_000) });
       else if (state === 'TASK_STATE_INPUT_REQUIRED') waiting.push({ id: task.id, to });
       else if (state === 'TASK_STATE_AUTH_REQUIRED') needsYou.push({ kind: 'auth', title: `task ${task.id} (to ${to}) needs a login` });
-      else active++;
+      else if (!hungLabels.has(to)) active++;
     }
   }
 
@@ -246,7 +250,7 @@ export function readAooSignals(src: SignalSources): AooSignals {
     stalled,
     active,
     waiting,
-    hung: (src.hung ?? []).filter(r => src.agents?.get(r.agentId) === 'running').map(r => ({ label: r.label, line: r.line })),
+    hung: hungNow.map(r => ({ label: r.label, line: r.line })),
   };
 }
 

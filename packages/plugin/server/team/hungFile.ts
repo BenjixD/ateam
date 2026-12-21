@@ -30,7 +30,7 @@ export function readHung(folder: string): HungRecord[] {
 const write = (folder: string, records: HungRecord[]) => {
   const file = join(folder, HUNG_FILE);
   if (!records.length) {
-    try { writeFileAtomic(file, '[]\n'); } catch { /* the folder is gone: nothing to clear */ }
+    try { writeFileAtomic(file, '[]\n'); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     return;
   }
   writeFileAtomic(file, JSON.stringify(records, null, 2) + '\n');
@@ -45,7 +45,18 @@ export function clearHung(folder: string, label: string): void {
   if (before.some(r => r.label === label)) write(folder, before.filter(r => r.label !== label));
 }
 
-/** The records that still hold: the member's agent is running, and is the agent the record names. `running`: agent id to status. */
-export function liveHung(records: HungRecord[], running: (agentId: string) => boolean): HungRecord[] {
-  return records.filter(r => running(r.agentId));
+/** What a reader knows of the member now: the agent on its roster entry, whether that agent runs, and the latest sign that a turn began (ms). */
+export interface MemberNow {
+  agentId: string | undefined;
+  running: boolean;
+  /** The later of Paseo's `updatedAt` and, where the reader has it, the last turn the plugin saw. Absent: unknown. */
+  moved: number | undefined;
+}
+
+/**
+ * Whether a record still describes the member: it is the same agent as the roster's (not a replacement), that agent runs, and no turn has begun
+ * after the one that was reported. A record that was not cleared (a reload, a team no longer swept) must never flag a new turn or a new agent.
+ */
+export function holds(record: HungRecord, now: MemberNow): boolean {
+  return now.agentId === record.agentId && now.running && (now.moved === undefined || now.moved <= record.turnStartedAt);
 }
