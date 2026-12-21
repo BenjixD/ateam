@@ -156,6 +156,8 @@ export interface PermissionAsk {
   read?: boolean;
   /** A batch question (`label` "all"): every request it lists, and only those. One yes, plain or an approve-all, allows them; a request that arrives later is not in it. */
   batch?: PermissionBatchItem[];
+  /** A batch question's requests that the user's yes allowed and that were not delivered (the member's host failed): a call with the same ref delivers these, and only these, without a second yes. */
+  undelivered?: Array<{ label: string; agentId: string; requestId: string }>;
   /** The exact question put to the user (member, service, request id, scope, ref): the yes counts only as the first real reply after a message that holds it in full. */
   question?: string;
   askedAt: string;

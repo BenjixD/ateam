@@ -643,4 +643,134 @@ describe('T-789: one question for every waiting request (member "all")', () => {
     expect(result.text).toContain('its own question');
     expect(h.team().permissionAsks).toBeUndefined();
   });
+
+  describe('T-795: delivery is per request, and a GitHub write keeps its own yes', () => {
+    const failWith = (id: string, what: 'respond' | 'read') => {
+      const refOf = h.paseo.api.agents.ref.bind(h.paseo.api.agents);
+      const state = { failing: true };
+      (h.paseo.api.agents as { ref: unknown }).ref = (agentId: string) => {
+        const real = refOf(agentId);
+        if (agentId !== id) return real;
+        return Object.create(real, what === 'respond'
+          ? { respondToPermission: { value: async (args: unknown) => { if (state.failing) throw new Error('temporary host transport failure'); return (real as { respondToPermission: (a: unknown) => Promise<void> }).respondToPermission(args); } } }
+          : { refresh: { value: async () => { if (state.failing) throw new Error('host unreachable'); return (real as unknown as { refresh: () => Promise<void> }).refresh(); } } });
+      };
+      return state;
+    };
+
+    test('one failed delivery leaves that request owed under the same yes; the others still go; a retry sends the rest and no second yes is asked', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      const first = JSON.parse((await go(asked)).text!).answered;
+      expect(first.answered).toHaveLength(2);
+      expect(first.failed).toEqual([expect.stringContaining('req_1'), expect.stringContaining('req_2')]);
+      expect(first.retry).toContain('the same ref');
+      expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow']);
+      expect(h.team().permissionAsks![0]!.undelivered!.map(u => u.requestId)).toEqual(['req_1', 'req_2']);
+      expect(h.team().permissionAsks![0]!.spentBy).toBe('m-yes');
+      host.failing = false;
+      const retry = JSON.parse((await go(asked)).text!).answered;
+      expect(retry.answered).toHaveLength(2);
+      expect(retry.failed).toBeUndefined();
+      expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow', 'a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      expect((await go(asked)).isError).toBe(true);
+      expect(answered()).toHaveLength(4);
+    });
+
+    test('when nothing could be delivered it is an error that says the yes is kept, and a retry still works', async () => {
+      waiting('comm', pending('req_1'));
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'all approved');
+      const result = await go(asked);
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain('the same ref');
+      expect(h.team().permissionAsks![0]!.undelivered).toHaveLength(1);
+      host.failing = false;
+      expect((await go(asked)).isError).toBeUndefined();
+      expect(answered()).toEqual(['a-comm:req_1:allow']);
+    });
+
+    test('a member whose requests cannot be read when the yes arrives is owed, not dropped', async () => {
+      setup();
+      const host = failWith('a-comm', 'read');
+      host.failing = false;
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      host.failing = true;
+      const first = JSON.parse((await go(asked)).text!).answered;
+      expect(first.answered).toHaveLength(2);
+      expect(first.failed).toEqual([expect.stringContaining('could not be read'), expect.stringContaining('could not be read')]);
+      host.failing = false;
+      expect(JSON.parse((await go(asked)).text!).answered.answered).toHaveLength(2);
+      expect(answered()).toHaveLength(4);
+    });
+
+    test('a retry sends only what the question listed: a request that arrived since is not added, one answered elsewhere is dropped', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      host.failing = false;
+      waiting('comm', pending('req_1'), pending('req_late', '#new'), slackPost() as never);
+      const retry = JSON.parse((await go(asked)).text!).answered;
+      expect(retry.answered).toEqual([expect.stringContaining('req_1')]);
+      expect(answered()).not.toContain('a-comm:req_late:allow');
+      expect(answered()).not.toContain('a-comm:req_p:allow');
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+    });
+
+    test('nothing is allowed without the yes: a question the user did not answer with a yes leaves nothing owed and cannot be retried into an allow', async () => {
+      setup();
+      failWith('a-comm', 'respond');
+      const asked = await askAll();
+      conversation({ type: 'user_message', text: 'approve all permissions', messageId: 'm-0' }, put(asked), said('hmm not sure', 'm-no'));
+      expect((await go(asked)).isError).toBe(true);
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      expect((await go(asked)).isError).toBe(true);
+      expect(answered()).toEqual([]);
+    });
+
+    test('a deny delivers per request too: a failure for one member does not stop the others', async () => {
+      setup();
+      failWith('a-comm', 'respond');
+      const result = JSON.parse((await run({ member: 'all', answer: 'deny' })).text!).answered;
+      expect(result.failed).toHaveLength(3);
+      expect(answered()).toEqual(['a-coder:req_c1:deny', 'a-coder:req_c2:deny']);
+    });
+
+    test.each([
+      ['gh pr comment 5 --body "looks good"'],
+      ['gh issue create --title x --body y'],
+      ['gh api repos/o/r/issues/1/comments -X POST -f body=hi'],
+      ['gh pr review 5 --approve'],
+    ])('a GitHub write (%s) is never in a batch: it is named under separately and an approve-all does not answer it', async command => {
+      waiting('coder', bash('req_c1') as never, { ...bash('req_gh'), input: { command } } as never);
+      const asked = await askAll();
+      expect(asked.question).not.toContain('req_gh');
+      expect(asked.question).toContain('req_c1');
+      expect(asked.separately).toEqual([expect.stringContaining('req_gh')]);
+      reply(asked, 'approve all');
+      expect((await go(asked)).isError).toBeUndefined();
+      expect(answered()).toEqual(['a-coder:req_c1:allow']);
+    });
+
+    test('when only a GitHub write waits there is nothing to batch: it keeps its own question', async () => {
+      waiting('coder', { ...bash('req_gh'), input: { command: 'gh pr comment 5 --body hi' } } as never);
+      const result = await run({ member: 'all' });
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain('its own question');
+    });
+
+    test('a read-only gh command is an ordinary request and is batched', async () => {
+      waiting('coder', { ...bash('req_view'), input: { command: 'gh pr view 5' } } as never, bash('req_c1') as never);
+      const asked = await askAll();
+      expect(asked.question).toContain('req_view');
+      expect(asked.separately).toBeUndefined();
+    });
+  });
 });

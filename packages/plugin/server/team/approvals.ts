@@ -76,12 +76,32 @@ export function batchQuestion(entries: Array<{ member: string; requestIds: strin
   return `Permission question for ${entries.length} ${entries.length === 1 ? 'request' : 'requests'}, all of them and no others. ${list} Allow all of them, yes or no? Say yes or approve all. (ref ${ref})`;
 }
 
+/**
+ * A request that keeps its own question and its own yes whatever else is asked at once: an action on an outside service (a Slack or
+ * Atlassian post, any other MCP tool of a service), a GitHub write run as a shell command, a plan, question or mode change. Outside
+ * posting is never covered by an approve-all.
+ */
+function needsOwnYes(team: Team, pending: PendingRequest): boolean {
+  if (pending.readService) return false;
+  if (serviceAsked(team, pending) !== undefined) return true;
+  const member = team.members.find(m => m.label === pending.label);
+  if (!member) return true;
+  const found = classify(pending.request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
+  return found.kind === 'external' || found.kind === 'gh-write' || found.kind === 'interaction';
+}
+
 export class Approvals {
   constructor(private readonly deps: ApprovalsDeps) {}
 
   /** The requests the team's members wait on now, read from Paseo (what was answered elsewhere is not there). */
   async pending(paseo: PaseoApi, team: Team): Promise<PendingRequest[]> {
+    return (await this.pendingRead(paseo, team)).found;
+  }
+
+  /** Like `pending`, and the members whose requests could not be read (they may still wait: that is not the same as having none). */
+  private async pendingRead(paseo: PaseoApi, team: Team): Promise<{ found: PendingRequest[]; unreadable: Set<string> }> {
     const found: PendingRequest[] = [];
+    const unreadable = new Set<string>();
     await Promise.all(membersOf(team).map(async agent => {
       try {
         const api = this.deps.apiOf ? await this.deps.apiOf(paseo, agent.serverId) : paseo;
@@ -89,10 +109,11 @@ export class Approvals {
         await ref.refresh();
         for (const request of ref.pendingPermissions ?? []) found.push({ ...agent, request: request as AgentPermissionRequest, ...readServiceOf(team, agent.label, request as AgentPermissionRequest) });
       } catch (error) {
+        unreadable.add(agent.label);
         this.deps.log?.(`${team.name}/${agent.label}: could not read its pending requests: ${(error as Error).message}`);
       }
     }));
-    return found.sort((a, b) => a.label.localeCompare(b.label));
+    return { found: found.sort((a, b) => a.label.localeCompare(b.label)), unreadable };
   }
 
   /** What the sidebar shows under Needs you: one line per request that still waits (the reads of one service, one line for the member), in the form of the `[permission]` notices (so a notice and its request are one line). */
@@ -151,7 +172,7 @@ export class Approvals {
   private async askAll(paseo: PaseoApi, team: Team): Promise<{ ref: string; question: string; requestId: string; separately?: string[] }> {
     const waiting = await this.pending(paseo, team);
     if (waiting.length === 0) throw new Error('Nothing is waiting on the user: the requests may have been answered in Paseo or in the members\' panes. Nothing was sent.');
-    const own = (p: PendingRequest) => !p.readService && serviceAsked(team, p) !== undefined;
+    const own = (p: PendingRequest) => needsOwnYes(team, p);
     const covered = waiting.filter(p => !own(p));
     const separately = waiting.filter(own).map(p => `${p.label}: ${p.request.id}: ${describeRequest(p.request)} (needs its own yes: call ${PERMISSION_TOOL} with member "${p.label}", requestId "${p.request.id}", no answer)`);
     if (covered.length === 0) throw new Error(`Everything that waits asks to act on an outside service, and each of those needs its own question: ${separately.join('; ')}. Nothing was recorded.`);
@@ -180,53 +201,89 @@ export class Approvals {
   /**
    * The user's answer to a batch question. A deny needs nothing and refuses everything that waits. An allow needs the ref of a recorded
    * batch question and the user's own reply to it: a plain yes or an approve-all, as the very next reply, used once. It allows exactly the
-   * requests the question listed that still wait; one that arrived later, or was answered elsewhere, is not touched.
+   * requests the question listed. Each request is delivered on its own: one that fails (the member's host is unreachable) stays listed
+   * as undelivered, the others go through, and calling again with the same ref delivers the rest under the same yes (it never needs
+   * a second one and never adds a request the question did not list). A request answered elsewhere is dropped.
    */
-  private async answerAll(paseo: PaseoApi, team: Team, orchestratorAgentId: string, input: { answer: 'allow' | 'deny'; ref?: string; message?: string }): Promise<{ answered: string[]; member: string; answer: string; granted?: string; signIn?: string }> {
-    const waiting = await this.pending(paseo, team);
-    let covered: PendingRequest[];
+  private async answerAll(paseo: PaseoApi, team: Team, orchestratorAgentId: string, input: { answer: 'allow' | 'deny'; ref?: string; message?: string }): Promise<{ answered: string[]; member: string; answer: string; granted?: string; signIn?: string; failed?: string[]; retry?: string }> {
+    const { found: waiting, unreadable } = await this.pendingRead(paseo, team);
+    let targets: Array<{ label: string; agentId: string; requestId: string }>;
     const grants: Array<{ label: string; agentId: string; service: string }> = [];
+    let ask: PermissionAsk | undefined;
     if (input.answer === 'allow') {
       if (!input.ref) throw new Error(`An allow needs the question the user answered: call ${PERMISSION_TOOL} with member "${ALL_MEMBERS}" and no answer first, put its question to the user word for word, as a message of its own, and give its ref with their yes. Nothing was sent.`);
-      const ask = (team.permissionAsks ?? []).find(a => a.ref === input.ref);
+      ask = (team.permissionAsks ?? []).find(a => a.ref === input.ref);
       if (!ask?.batch) throw new Error(`No batch question ${input.ref} was recorded. Ask again (call ${PERMISSION_TOOL} with member "${ALL_MEMBERS}" and no answer). Nothing was sent.`);
-      if (ask.spentBy !== undefined) throw new Error(`The question ${input.ref} was already answered. Ask the user again. Nothing was sent.`);
-      if (!ask.question) throw new Error(`The question ${input.ref} has no recorded text, so no reply can be matched to it. Ask again. Nothing was sent.`);
-      covered = [];
-      for (const item of ask.batch) {
-        if (team.members.find(m => m.label === item.label)?.agentId !== item.agentId) continue;
-        const now = waiting.filter(p => p.label === item.label && p.agentId === item.agentId && item.requestIds.includes(p.request.id) && (!item.read || p.readService === item.service));
-        covered.push(...now);
-        if (item.read && now.length > 0) grants.push({ label: item.label, agentId: item.agentId, service: item.service! });
+      if (ask.spentBy !== undefined) {
+        // The yes was given and recorded; what could not be delivered then is delivered now, and nothing else.
+        if (!ask.undelivered?.length) throw new Error(`The question ${input.ref} was already answered. Ask the user again. Nothing was sent.`);
+        targets = [...ask.undelivered];
+      } else {
+        if (!ask.question) throw new Error(`The question ${input.ref} has no recorded text, so no reply can be matched to it. Ask again. Nothing was sent.`);
+        targets = [];
+        for (const item of ask.batch) {
+          if (team.members.find(m => m.label === item.label)?.agentId !== item.agentId) continue;
+          for (const requestId of item.requestIds) targets.push({ label: item.label, agentId: item.agentId, requestId });
+          if (item.read) grants.push({ label: item.label, agentId: item.agentId, service: item.service! });
+        }
+        const live = targets.filter(t => waiting.some(p => p.label === t.label && p.request.id === t.requestId) || unreadable.has(t.label));
+        if (live.length === 0) throw new Error('Every request that question listed was answered in Paseo or in the members\' panes. Nothing was sent.');
+        const { orchestrator } = team;
+        const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
+        const confirmation = await confirmedByUser(paseo, orchestratorAgentId, [ask.ref], boundary, undefined, team.permissionConfirmedBy, {
+          tool: PERMISSION_TOOL,
+          question: ask.question,
+          yes: text => isClearYes(text) || isApproveAll(text),
+          ask: `Put the question from ${PERMISSION_TOOL} (member "${ALL_MEMBERS}", no answer) to the user word for word, the ref included, as a message of its own with nothing added before or after it; then end your turn. The reply counts only as the user's very next reply to that question, and only when it is a plain yes or an approve-all.`,
+        });
+        if (!confirmation.ok) throw new Error(`${confirmation.reason} Nothing was sent.`);
+        // The yes is used up here, once, and what it allows is recorded with it: every listed request, delivered below one by one.
+        let spent = false;
+        const askRef = ask.ref;
+        this.deps.store.update(team.id, current => {
+          const recorded = (current.permissionAsks ?? []).find(a => a.ref === askRef);
+          if (!recorded || recorded.spentBy !== undefined || current.permissionConfirmedBy === confirmation.anchor) { spent = true; return; }
+          recorded.spentBy = confirmation.anchor;
+          recorded.undelivered = targets.map(t => ({ ...t }));
+          current.permissionConfirmedBy = confirmation.anchor;
+          for (const grant of grants) applyGrant(current, grant, grant.service, confirmation.anchor);
+        });
+        if (spent) throw new Error('That question or that yes was already used. Ask the user again. Nothing was sent.');
       }
-      if (covered.length === 0) throw new Error('Every request that question listed was answered in Paseo or in the members\' panes. Nothing was sent.');
-      const { orchestrator } = team;
-      const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
-      const confirmation = await confirmedByUser(paseo, orchestratorAgentId, [ask.ref], boundary, undefined, team.permissionConfirmedBy, {
-        tool: PERMISSION_TOOL,
-        question: ask.question,
-        yes: text => isClearYes(text) || isApproveAll(text),
-        ask: `Put the question from ${PERMISSION_TOOL} (member "${ALL_MEMBERS}", no answer) to the user word for word, the ref included, as a message of its own with nothing added before or after it; then end your turn. The reply counts only as the user's very next reply to that question, and only when it is a plain yes or an approve-all.`,
-      });
-      if (!confirmation.ok) throw new Error(`${confirmation.reason} Nothing was sent.`);
-      let spent = false;
-      this.deps.store.update(team.id, current => {
-        const recorded = (current.permissionAsks ?? []).find(a => a.ref === ask.ref);
-        if (!recorded || recorded.spentBy !== undefined || current.permissionConfirmedBy === confirmation.anchor) { spent = true; return; }
-        recorded.spentBy = confirmation.anchor;
-        current.permissionConfirmedBy = confirmation.anchor;
-        for (const grant of grants) applyGrant(current, grant, grant.service, confirmation.anchor);
-      });
-      if (spent) throw new Error('That question or that yes was already used. Ask the user again. Nothing was sent.');
     } else {
-      covered = waiting;
-      if (covered.length === 0) throw new Error('Nothing is waiting on the user. Nothing was sent.');
+      targets = waiting.map(p => ({ label: p.label, agentId: p.agentId, requestId: p.request.id }));
+      if (targets.length === 0 && unreadable.size === 0) throw new Error('Nothing is waiting on the user. Nothing was sent.');
     }
+    const answered: string[] = [];
+    const failed: string[] = [];
+    const stillOwed: typeof targets = [];
     const labels = new Set<string>();
-    for (const p of covered) {
-      const api = this.deps.apiOf ? await this.deps.apiOf(paseo, p.serverId) : paseo;
-      await api.agents.ref(p.agentId).respondToPermission({ requestId: p.request.id, response: input.answer === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: input.message ?? 'The user said no.' } });
-      labels.add(p.label);
+    for (const target of targets) {
+      const member = team.members.find(m => m.label === target.label);
+      if (member?.agentId !== target.agentId) continue;
+      const p = waiting.find(w => w.label === target.label && w.request.id === target.requestId);
+      if (!p) {
+        // Not among what waits: answered elsewhere, unless its member could not be read just now.
+        if (unreadable.has(target.label)) { stillOwed.push(target); failed.push(`${target.label}: ${target.requestId}: could not be read (its host may be unreachable)`); }
+        continue;
+      }
+      try {
+        const api = this.deps.apiOf ? await this.deps.apiOf(paseo, p.serverId) : paseo;
+        await api.agents.ref(p.agentId).respondToPermission({ requestId: p.request.id, response: input.answer === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: input.message ?? 'The user said no.' } });
+        answered.push(`${p.label}: ${p.request.id}: ${describeRequest(p.request)}`);
+        labels.add(p.label);
+      } catch (error) {
+        stillOwed.push(target);
+        failed.push(`${p.label}: ${p.request.id}: ${(error as Error).message}`);
+        this.deps.log?.(`${p.label}: the answer to ${p.request.id} could not be delivered: ${(error as Error).message}`);
+      }
+    }
+    if (input.answer === 'allow' && ask) {
+      const askRef = ask.ref;
+      this.deps.store.update(team.id, current => {
+        const recorded = (current.permissionAsks ?? []).find(a => a.ref === askRef);
+        if (recorded) { if (stillOwed.length) recorded.undelivered = stillOwed; else delete recorded.undelivered; }
+      });
     }
     for (const label of labels) this.deps.released?.(team.id, label);
     const signIns: string[] = [];
@@ -236,8 +293,10 @@ export class Approvals {
         if (state && !state.connected) signIns.push(`${serviceName(service)} is not signed in: call ${MCP_AUTH_TOOL} (service "${service}")`);
       }
     }
-    this.deps.log?.(`${[...labels].join(', ')}: ${covered.length} request(s) ${input.answer === 'allow' ? 'allowed' : 'denied'} through the orchestrator in one batch, on the user's word`);
-    return { answered: covered.map(p => `${p.label}: ${p.request.id}: ${describeRequest(p.request)}`), member: ALL_MEMBERS, answer: input.answer, ...(grants.length ? { granted: grants.map(g => `${g.label}: read-only ${serviceName(g.service)} access`).join('; ') } : {}), ...(signIns.length ? { signIn: signIns.join('; ') } : {}) };
+    this.deps.log?.(`${[...labels].join(', ') || 'no member'}: ${answered.length} request(s) ${input.answer === 'allow' ? 'allowed' : 'denied'} through the orchestrator in one batch, on the user's word${failed.length ? `; ${failed.length} not delivered` : ''}`);
+    const retry = input.answer === 'allow' && stillOwed.length ? `Call ${PERMISSION_TOOL} again with member "${ALL_MEMBERS}", answer allow and the same ref to deliver the rest: the user's yes is recorded and is not asked for again. It sends only what the question listed.` : undefined;
+    if (answered.length === 0 && failed.length > 0) throw new Error(`Nothing could be delivered: ${failed.join('; ')}. ${retry ?? ''}`.trim());
+    return { answered, member: ALL_MEMBERS, answer: input.answer, ...(grants.length ? { granted: grants.map(g => `${g.label}: read-only ${serviceName(g.service)} access`).join('; ') } : {}), ...(signIns.length ? { signIn: signIns.join('; ') } : {}), ...(failed.length ? { failed, ...(retry ? { retry } : {}) } : {}) };
   }
 
   /**
