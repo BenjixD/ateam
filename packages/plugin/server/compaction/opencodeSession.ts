@@ -138,3 +138,20 @@ export function opencodeInstruction(deps: CompactDeps = {}): PutInstruction {
     if (!response.ok) throw new Error(`opencode answered ${response.status} to the instruction entry`);
   };
 }
+
+/** Removes the entry again; resolves when it is gone (or the session or the entry is already gone). Throws with a reason that holds no secret. */
+export type RemoveInstruction = (sessionId: string, key: string) => Promise<void>;
+
+/** `DELETE /api/experimental/session/:id/instructions/entries/:key`: only the keyed entry the plugin wrote; the session and the user's configuration are not touched. */
+export function opencodeRemoveInstruction(deps: CompactDeps = {}): RemoveInstruction {
+  const doFetch = deps.fetch ?? fetch;
+  const timeoutMs = deps.timeoutMs ?? 30_000;
+  const service = serviceOf(deps);
+  return async (sessionId, key) => {
+    if (!SESSION_ID.test(sessionId)) throw new Error('not an opencode session id');
+    if (!ENTRY_KEY.test(key)) throw new Error('not an instruction key');
+    const { url, headers } = await service();
+    const response = await doFetch(`${url}/api/experimental/session/${sessionId}/instructions/entries/${key}`, { method: 'DELETE', headers, signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok && response.status !== 404) throw new Error(`opencode answered ${response.status} to the removal of the instruction entry`);
+  };
+}

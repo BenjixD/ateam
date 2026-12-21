@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { IdleCompactor, NotIdleError, type SessionContext } from '../../server/compaction';
+import { IdleCompactor, NoteLedger, NotIdleError, type SessionContext } from '../../server/compaction';
 import { countedUsd, Metrics, spendOf, type Tokens } from '../../server/metrics';
 import { toTaskState } from '../../server/protocol';
 import { Identity } from '../../server/team/identity';
@@ -487,6 +487,73 @@ describe('the resume note', () => {
     context = { promptTokens: 80_000, assistantSeq: 10 };
     expect(await compactor.afterTurn(h.paseo.api, agent(), 'failed')).toBe('skipped');
     expect(stored).toEqual([]);
+  });
+
+  describe('and taken out again', () => {
+    let removed: Array<[string, string]>;
+    let failRemove: boolean;
+    const ledgerOf = () => new NoteLedger({ folder: id => h.store.folder(id), remove: async (session, key) => { if (failRemove) throw new Error('opencode is down'); removed.push([session, key]); }, log: m => logs.push(m) });
+    beforeEach(() => { removed = []; failRemove = false; });
+    const wired = () => { wire(); compactor['deps'].ledger = ledgerOf(); };
+
+    test('when the session\'s next turn ends: it has read the note', async () => {
+      alwaysOn();
+      wired();
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+      expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(true);
+      expect(removed).toEqual([]);
+      context = { promptTokens: 1000, assistantSeq: 60 };
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+      expect(removed).toEqual([['ses_a', 'team-resume']]);
+      expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(false);
+    });
+
+    test('also after a turn that failed; and a note that could not be taken out is tried again at the next turn', async () => {
+      alwaysOn();
+      wired();
+      await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+      failRemove = true;
+      await compactor.afterTurn(h.paseo.api, agent(), 'failed');
+      expect(removed).toEqual([]);
+      expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(true);
+      failRemove = false;
+      await compactor.afterTurn(h.paseo.api, agent(), 'failed');
+      expect(removed).toEqual([['ses_a', 'team-resume']]);
+    });
+
+    test('when the last look finds work and no request goes out: the note put a moment before is taken out at once', async () => {
+      alwaysOn();
+      wired();
+      beforeRequest = () => { h.service.store.create('guess', { from: 'orchestrator', to: 'other', message: 'new work' }); };
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+      expect(compacts).toEqual([]);
+      expect(stored).toHaveLength(1);
+      expect(removed).toEqual([['ses_a', 'team-resume']]);
+      expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(false);
+    });
+
+    test('when the request itself fails; and when the note could not be put (nothing is left half written)', async () => {
+      alwaysOn();
+      wired();
+      compactError = new Error('opencode answered 500 to the compact request');
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+      expect(removed).toEqual([['ses_a', 'team-resume']]);
+      compactError = undefined;
+      removed = [];
+      compactor['deps'].putInstruction = async () => { throw new Error('opencode answered 500 to the instruction entry'); };
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+      expect(removed).toEqual([['ses_a', 'team-resume']]);
+      expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(false);
+    });
+
+    test('a note is recorded before it is put, so one that hangs is still found', async () => {
+      alwaysOn();
+      wired();
+      let during = false;
+      compactor['deps'].putInstruction = async () => { during = compactor['deps'].ledger!.has('guess', 'a-coder'); };
+      await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+      expect(during).toBe(true);
+    });
   });
 
   test('without a note builder nothing is stored and the compaction is as before', async () => {
