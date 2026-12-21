@@ -13,7 +13,6 @@ import { Teller } from '../inbox/tell';
 
 interface CommandContext {
   env: NodeJS.ProcessEnv;
-  /** The CLI bundle this process runs (dist/agent-teams.mjs). */
   bundle: string;
   exec?: Exec;
   platform?: NodeJS.Platform;

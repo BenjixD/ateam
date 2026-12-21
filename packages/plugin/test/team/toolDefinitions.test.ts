@@ -35,7 +35,7 @@ describe('member tool definitions', () => {
   });
 
   // tell_user is bound by every member of an always-on team. Its description is frozen: the guidance for one run (what to end the turn with)
-  // belongs in the tool result and the prompt, which can change without a restart. #91 edited the description, the bridge refused the new
+  // belongs in the tool result and the prompt, which can change without a restart. Once the description was edited, the bridge refused the new
   // definition, and the watchdog's restart of opencode killed every running turn.
   test('tell_user stays what a running opencode server has bound', () => {
     const tool = tellUserTool({} as never, {} as never);
@@ -51,9 +51,9 @@ describe('member tool definitions', () => {
       amend_team: 'd4185f49845de13e',
       launch_member: '477e577e31cc76cb',
       agent_card: '5a3469672e70a2de',
-      // T-755: the `notes` input and the description's wording changed on purpose (the decisions log is written, read on request): needs an opencode restart.
+      // The `notes` input and the description's wording changed on purpose (the decisions log is written, read on request): needs an opencode restart.
       team_state: '976a98f93d9f7957',
-      // G14: `approve-all` became `autopilot` in the description (needs an opencode restart).
+      // `approve-all` became `autopilot` in the description (needs an opencode restart).
       project_update: 'a1475b5012f820d1',
       retire_member: 'f12eceef8e59e55e',
       resume_member: 'd3f55aeb4f5f05c4',
@@ -61,13 +61,13 @@ describe('member tool definitions', () => {
     });
   });
 
-  // Added by #92. #95 reworded its description, which the running server had not bound: the old text is frozen here and the
-  // guidance for read grants stays in the tool result and the prompt, so merging #95 needs no opencode restart.
+  // Its description was reworded while the running server had not bound it: the old text is frozen here and the
+  // guidance for read grants stays in the tool result and the prompt, so changing that guidance needs no opencode restart.
   test('team_permission stays what a running opencode server has bound', () => {
     expect(fingerprint(permissionTool({} as never, {} as never, {} as never))).toBe('316da04662a1c2c0');
   });
 
-  // Added by #95: the orchestrator binds it once the sign-in flow is available.
+  // The orchestrator binds it once the sign-in flow is available.
   test('team_mcp_auth stays what a running opencode server has bound', () => {
     expect(fingerprint(mcpAuthTool({} as never, {} as never, {} as never))).toBe('fe35cd4f0efd877a');
   });

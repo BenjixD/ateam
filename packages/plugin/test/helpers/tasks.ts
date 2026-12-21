@@ -27,7 +27,6 @@ export interface Harness {
   store: TeamStore;
   paseo: FakePaseo;
   service: TaskService;
-  /** Runs a tool as the member `label`. */
   call(label: string, tool: string, input?: Record<string, unknown>): Promise<{ isError?: boolean; text?: string; json: any }>;
   team(): Team;
   cleanup(): void;

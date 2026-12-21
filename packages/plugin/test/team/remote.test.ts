@@ -1,4 +1,4 @@
-// Members on a connected host (design 6.5): launch, completion from the host's timeline, retire, resume and the end of the team,
+// Members on a connected host: launch, completion from the host's timeline, retire, resume and the end of the team,
 // and what is refused. Both daemons are fakes; the second one is reached through `hosts.client`.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

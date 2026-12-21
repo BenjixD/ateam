@@ -24,7 +24,7 @@ interface StartTeamInput {
   prompt?: string;
   /**
    * Nobody is there to say yes to the team (the eval): `approve_team` does not ask the user. Without it the orchestrator can
-   * only approve a team after the user said yes to it in the conversation (design 6.3).
+   * only approve a team after the user said yes to it in the conversation.
    */
   unattended?: boolean;
   /** Default `opencode`, the provider with a pane; `claude` and `codex` start a pane-less orchestrator. */
@@ -33,7 +33,7 @@ interface StartTeamInput {
   model?: string;
   /** Where `template` is looked up for its `orchestrator-model`. Default: the user's templates folder, then the built-in ones. */
   templatesDir?: string;
-  /** The user's allowed-models list (G9): an orchestrator on a model off it is not started. Absent: any model. */
+  /** The user's allowed-models list: an orchestrator on a model off it is not started. Absent: any model. */
   allowedModels?: AllowedModels;
   /** Absent: for opencode `orchestrator`. */
   mode?: string;

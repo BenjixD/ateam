@@ -21,7 +21,6 @@ export async function endTeamOver(client: { invokePluginRpc(plugin: string, name
   return endTeamRpc.output.parse(raw);
 }
 
-/** The lines `agent-teams team end` prints. */
 export function describeEnd(project: string, outcome: EndTeamResult): string {
   const lines = [`Team ${project}: ${outcome.closed.length} member${outcome.closed.length === 1 ? '' : 's'} retired${outcome.closed.length ? ` (${outcome.closed.join(', ')})` : ''}.`];
   for (const { label, reason } of outcome.kept) lines.push(`  ${label} stays open: ${reason}.`);

@@ -1,4 +1,4 @@
-// What the plugin writes into Paseo's `metadata` so a member can be found from Paseo alone (design 6.1).
+// What the plugin writes into Paseo's `metadata` so a member can be found from Paseo alone.
 import type { JsonValue } from '@getpaseo/protocol/agent-types';
 
 type Metadata = Readonly<Record<string, JsonValue>> | null | undefined;
@@ -10,7 +10,6 @@ type Metadata = Readonly<Record<string, JsonValue>> | null | undefined;
 export interface TeamMeta {
   /** The team id (`TeamStore.idOf` also takes an older team's name). Also the pane group. */
   teamId: string;
-  /** The member's label (`orchestrator`, `coder-1`). */
   label: string;
   /** The iTerm pane showing it; opencode members only. */
   paneSessionId?: string;

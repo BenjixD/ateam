@@ -32,7 +32,6 @@ interface CommandContext {
   bundle?: string;
 }
 
-/** The store of `~/.agent-teams/teams`. */
 const adoptStore = (env: NodeJS.ProcessEnv = process.env) => new TeamStore(teamsDir(env));
 
 /** Starts `team activate` detached, so it outlives the turn that asked for it; it logs to `<team folder>/activate.log`. */

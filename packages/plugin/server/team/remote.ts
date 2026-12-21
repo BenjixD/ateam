@@ -1,4 +1,4 @@
-// Members on another Paseo host (design 6.5). The orchestrator's daemon A launches a member on a connected host B through
+// Members on another Paseo host. The orchestrator's daemon A launches a member on a connected host B through
 // `paseo.hosts.client(serverId)`. B's own plugin hooks never see the member (they run on B, and B has no team), so everything
 // the hooks do for a local member is done here by watching the member's timeline from A: the end of a turn completes the
 // member's tasks with its final message (it has no task tools), and its permission requests go through the permission policy.
@@ -207,7 +207,7 @@ export class RemoteWatcher {
         await this.deps.permissions.onPermission(ctx.api, ctx.followed, event.request, { home: ctx.home, host: ctx.host });
         return;
       case 'permission_resolved':
-        // An allow the user gave on that host (its UI or the member's pane) is kept like one given here (G10 C8).
+        // An allow the user gave on that host (its UI or the member's pane) is kept like one given here.
         await this.deps.permissions.onResolved(ctx.followed, event.requestId, event.resolution);
         return;
       case 'turn_completed':
@@ -301,11 +301,9 @@ export async function remoteTranscript(api: PaseoApi, member: Pick<RosterMember,
   return lines.join('\n') + '\n';
 }
 
-/** What one watch needs to handle an event. */
 interface Context {
   /** This daemon's API, where the orchestrator and the tasks are. */
   home: PaseoApi;
-  /** The member's host's API. */
   api: PaseoApi;
   teamId: string;
   followed: Followed;

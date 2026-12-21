@@ -3,7 +3,6 @@
 // are taken from team members only while every other agent on the daemon keeps them (spike S10).
 import type { PaseoApi } from '@getpaseo/client';
 
-/** The providers a team member can run on. */
 const TEAM_BASES = ['opencode', 'claude', 'codex'] as const;
 type TeamBase = (typeof TEAM_BASES)[number];
 
@@ -48,7 +47,6 @@ export function toTeamProvider(provider: string): string | undefined {
   return [teamProviderId(base as TeamBase), ...model].join('/');
 }
 
-/** The provider entries for Paseo's `config.providers`. */
 export function teamProviderProfiles() {
   return Object.fromEntries(TEAM_BASES.map(base => [
     teamProviderId(base),

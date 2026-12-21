@@ -9,7 +9,6 @@ import type { SkillResult } from '../skills/install';
 const AGENT_FILE = 'orchestrator.md';
 const CLI_NAME = 'agent-teams';
 
-/** opencode's global agents folder. */
 export function agentsDirOf(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
   return join(env.XDG_CONFIG_HOME || join(home, '.config'), 'opencode', 'agents');
 }
@@ -28,13 +27,10 @@ export function onPath(dir: string, env: NodeJS.ProcessEnv = process.env): boole
 }
 
 interface AgentInstallOptions {
-  /** The plugin's `agents/orchestrator.md`. */
   source: string;
-  /** The agents folder to install into. */
   dir: string;
   /** Where to put the `agent-teams` command; absent: no command. */
   binDir?: string;
-  /** The CLI bundle the command runs. */
   bundle: string;
   /** `link` (default) or `copy`, for the agent file. */
   mode?: 'link' | 'copy';

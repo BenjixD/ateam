@@ -175,7 +175,7 @@ describe('explicitAmendment', () => {
     expect(ok('Remove the members that are not running, except the reviewers', 'reviewer-2')).toBe(false);
     expect(ok('Clean up the members that are not running. Keep reviewer-2.', 'reviewer-2')).toBe(false);
     expect(ok('Clean up the members that are not running. Keep reviewer-2.', 'reviewer-sol-fourth')).toBe(true);
-    // T-824: an id taken out counts exactly as a role word does
+    // An id taken out counts exactly as a role word does
     expect(ok('Remove the unused coders except coder-2', 'coder-2')).toBe(false);
     expect(ok('Remove the unused coders except coder-2', 'coder-3')).toBe(true);
     expect(ok('Remove all inactive reviewers except reviewer-2', 'reviewer-2')).toBe(false);
@@ -188,7 +188,7 @@ describe('explicitAmendment', () => {
     expect(ok('Keep coder-3 and remove coder-2', 'coder-3')).toBe(false);
     expect(ok('Remove coder-2. Keep coder-3.', 'coder-2')).toBe(true);
     expect(ok('Remove coder-2 and coder-3, leave the reviewers', 'reviewer-2')).toBe(false);
-    // T-823 (the reviewer's exact repros): keep, not, don't touch, leave ... alone, except all take a member out, by id
+    // The reviewer's exact repros: keep, not, don't touch, leave ... alone, except all take a member out, by id
     const known2 = new Map<string, string | undefined>([['coder-1', 'developer'], ['coder-2', 'developer'], ['reviewer-sol', 'reviewer'], ['reviewer-claude', 'reviewer'], ['communicator', 'communicator']]);
     const ok2 = (text: string, id: string) => explicitAmendment(text, [rm(id)], known2, { idle: new Set(known2.keys()) }).ok;
     expect(ok2('remove the idle members but keep coder-1', 'coder-1')).toBe(false);
@@ -201,7 +201,7 @@ describe('explicitAmendment', () => {
     expect(ok2("clean up the idle members, don't touch coder-1", 'coder-1')).toBe(false);
     expect(ok2('remove the idle ones and leave coder-1 alone', 'coder-1')).toBe(false);
     expect(ok2('remove the idle members other than coder-1', 'coder-1')).toBe(false);
-    // T-838: the long tail of ways to say "not this one"
+    // The long tail of ways to say "not this one"
     for (const text of [
       'remove the idle members, not coder-1',
       'remove the idle members, skip coder-1',
@@ -255,7 +255,7 @@ describe('explicitAmendment', () => {
       expect(yes(offer, 'coder-1'), offer).toBe(false);
       expect(yes(offer, 'coder-2'), offer).toBe(true);
     }
-    // T-854/T-850: an exclusion anywhere in the proposal, in any sentence, or in what the user adds to the yes
+    // An exclusion anywhere in the proposal, in any sentence, or in what the user adds to the yes
     for (const offer of [
       'Shall I remove coder-1 and coder-2? Keep coder-1.',
       'Shall I remove coder-1 and coder-2? Leave coder-1 alone.',

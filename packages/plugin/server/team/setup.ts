@@ -1,4 +1,4 @@
-// Makes a team member's provider raise the requests the permission policy needs (design 6.3). The policy can only allow, deny
+// Makes a team member's provider raise the requests the permission policy needs. The policy can only allow, deny
 // or leave a request that exists, and a provider raises none for what its own settings let through (opencode asks for no
 // MCP tool, Codex asks for nothing inside its sandbox). So each member's session is given its settings when it is created:
 // per session, never in the user's own opencode, Claude or Codex configuration, and never for an agent outside a team.
@@ -55,7 +55,7 @@ export function approvalSetup(provider: PolicyProvider, config: Pick<AgentSessio
 }
 
 /**
- * The team's own tools, pre-approved at the daemon for an opencode member that is not strict (T-816): Paseo adds an `allow` rule per
+ * The team's own tools, pre-approved at the daemon for an opencode member that is not strict: Paseo adds an `allow` rule per
  * tool after the `ask` for everything, so the request never waits for the user while the plugin is stopped (a reload). It is the
  * set the policy already allows for a member (`team-tool`), nothing else: no shell, edit, read, other MCP server or post. A path
  * (`external_directory`) cannot be pre-allowed this way: Paseo's opencode options take no per-tool rule beside `permission: "ask"`

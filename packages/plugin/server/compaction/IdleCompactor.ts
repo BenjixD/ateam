@@ -1,4 +1,4 @@
-// Compaction at idle (G7): an always-on team's member or orchestrator that ends a turn with a large context is compacted right away,
+// Compaction at idle: an always-on team's member or orchestrator that ends a turn with a large context is compacted right away,
 // while the provider's prompt cache (about 5 minutes) is still warm. Otherwise the next wake, minutes or hours later, writes the whole
 // history to the cache again at the cache-write price; the researcher found those cold calls were half of the pilot's spend.
 //

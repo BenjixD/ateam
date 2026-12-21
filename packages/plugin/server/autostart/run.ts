@@ -18,7 +18,6 @@ export interface LiveOrchestrator {
 
 export interface RunDeps {
   exec: Exec;
-  /** Whether `url` answers over HTTP within `ms`. */
   answers: (url: string, ms: number) => Promise<boolean>;
   sleep: (ms: number) => Promise<void>;
   /** The clock the waits are measured on (default Date.now); a test moves it with `sleep`. */

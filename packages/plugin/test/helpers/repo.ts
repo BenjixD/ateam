@@ -13,7 +13,6 @@ export interface TestRepo {
   /** The main checkout, on `main`, pushed. */
   repo: string;
   origin: string;
-  /** Where fake worktrees are made. */
   worktrees: string;
 }
 

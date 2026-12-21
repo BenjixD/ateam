@@ -18,7 +18,6 @@ export interface AgentInfo {
   sessionId?: string;
   /** The session id the running provider reports (`runtimeInfo`), when it has one. */
   runtimeSessionId?: string;
-  /** The agent's last error text, if Paseo has one. */
   lastError?: string;
   labels: Record<string, string>;
   metadata: Record<string, unknown>;

@@ -11,7 +11,7 @@ import { TeamStore } from '../../server/team/store';
 import { hookAgent } from '../helpers/fakes';
 import { charter, harness, member, type Harness } from '../helpers/tasks';
 
-// G10 C6: an allow is an allow always. The one the plugin sends selects the provider's "Always allow" (and an outside post never does, C4), and what
+// An allow is an allow always. The one the plugin sends selects the provider's "Always allow" (and an outside post never does), and what
 // the user allowed is kept for the member: it survives a restart (a new store over the same files, a new policy and approvals) and a narrower or
 // repeated request is not asked again.
 let h: Harness;
@@ -164,7 +164,7 @@ describe('what the user allowed is kept for the member', () => {
   });
 });
 
-// G10 C8: every path that grants once is recorded as allow always, with the C6 scope. The orchestrator's yes (team_permission) and a batch yes send the
+// Every path that grants once is recorded as allow always. The orchestrator's yes (team_permission) and a batch yes send the
 // always allow (above and in approvals tests); here the user's own click, "allow once", in Paseo or in the member's pane (`agent.permission.after`).
 describe('C8: an allow once given in Paseo or in the pane is kept as an allow always', () => {
   const once = { behavior: 'allow', selectedActionId: 'once' } as never;
@@ -220,7 +220,7 @@ describe('C8: an allow once given in Paseo or in the pane is kept as an allow al
   });
 });
 
-// G10 C6 (the plugin's own allows are kept too) and C5 (hooks that overlap are one notice).
+// The plugin's own allows are kept too, and hooks that overlap are one notice.
 describe('C6: what the plugin allowed on its own is kept for the member', () => {
   const ONCE_ONLY = [{ id: 'once', label: 'Allow', behavior: 'allow' }, { id: 'reject', label: 'Deny', behavior: 'deny' }];
   const plainBash = (command: string, id: string) => ({ ...(bash(command, id) as object), actions: ONCE_ONLY }) as never;
@@ -274,7 +274,7 @@ describe('C5: hooks for one decision that overlap are one notice', () => {
   });
 });
 
-// G10 C6 + C8: a read-only command (`pwd`) is an action for a member, so every path that allows it once keeps it.
+// A read-only command (`pwd`) is an action for a member, so every path that allows it once keeps it.
 describe('C8: a read-only command is kept by every path like any other command', () => {
   beforeEach(() => setUp('manual'));
   const again = async (id: string) => {

@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 export const SKILL_TARGETS = ['claude', 'opencode', 'codex'] as const;
 export type SkillTarget = (typeof SKILL_TARGETS)[number];
 
-/** The three iterm-mcp skills these replace (design 7); `iterm-spawn` stays, for shell panes only (D8). */
+/** The three iterm-mcp skills these replace; `iterm-spawn` stays, for shell panes only. */
 const REPLACED_SKILLS = ['iterm-fanout', 'iterm-project-status', 'iterm-project-teardown'] as const;
 
 /**
@@ -41,9 +41,7 @@ export interface SkillResult {
 }
 
 interface InstallOptions {
-  /** The plugin's `skills` folder. */
   source: string;
-  /** The skills folders to install into. */
   dirs: string[];
   /** `link` (default) or `copy`. */
   mode?: 'link' | 'copy';
@@ -51,7 +49,6 @@ interface InstallOptions {
   force?: boolean;
   /** Remove the symlinks of the iterm-mcp skills these replace (only symlinks into an iterm-mcp checkout; a real folder is left). */
   replaceIterm?: boolean;
-  /** Report what would happen and change nothing. */
   dryRun?: boolean;
 }
 
@@ -60,7 +57,6 @@ const exists = (path: string) => {
 };
 const isLink = (path: string) => exists(path) && lstatSync(path).isSymbolicLink();
 
-/** Where a symlink points, as an absolute path. */
 function linkTarget(path: string): string {
   const target = readlinkSync(path);
   return isAbsolute(target) ? target : resolve(dirname(path), target);

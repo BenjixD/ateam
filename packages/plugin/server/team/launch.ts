@@ -1,4 +1,4 @@
-// launch_member: the orchestrator starts a charter member as a Paseo agent in the team workspace (design 6.1 step 3).
+// launch_member: the orchestrator starts a charter member as a Paseo agent in the team workspace.
 // The plugin's hooks do the rest, as for any agent created there: the member joins on its team provider, is recorded,
 // and starts it (no pane opens: the user opens one by clicking the member in the sidebar).
 import { existsSync } from 'node:fs';
@@ -86,7 +86,7 @@ export interface LaunchDeps {
   /** Connected hosts: without it a member can only run on this machine. */
   remote?: RemoteSupport;
   templatesDir?: () => Promise<string>;
-  /** The user's allowed-models list (G9), read when a member starts. Default: none, so every model is allowed. */
+  /** The user's allowed-models list, read when a member starts. Default: none, so every model is allowed. */
   allowedModels?: () => AllowedModels;
   now?: () => Date;
   /** Who the caller is (identity.ts). Default: one over `store`. */
@@ -231,7 +231,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
 }
 
 /**
- * `launch_member` for a member on a connected host (design 6.5). The agent is created on that host without a prompt, followed,
+ * `launch_member` for a member on a connected host. The agent is created on that host without a prompt, followed,
  * recorded on the roster, and only then sent its first prompt: the team's rules and its brief, because the host's hooks do not
  * add the team's text and the host cannot read the team file. Every check that can refuse the member runs before anything is
  * created there: an unknown or offline host, a worktree, no directory, a provider the plugin cannot set up there.

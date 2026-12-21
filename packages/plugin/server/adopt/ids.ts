@@ -15,7 +15,6 @@ export function uuidv5(name: string, namespace: string = TEAM_NAMESPACE): string
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/** The team id for an opencode session id (`ses_...`). */
 export const teamIdForSession = (sessionId: string): string => uuidv5(sessionId);
 
 export const SESSION_ID = /^ses_[A-Za-z0-9]+$/;

@@ -20,7 +20,6 @@ export function fakeExec(answer: (file: string, args: string[]) => ExecResult | 
   };
 }
 
-/** A team.json in `dir/<id>/`. */
 export function writeTeam(dir: string, id: string, extra: Record<string, unknown> = {}, agentId: string | null = `ag_${id}`): void {
   mkdirSync(join(dir, id), { recursive: true });
   const team = {
@@ -31,7 +30,6 @@ export function writeTeam(dir: string, id: string, extra: Record<string, unknown
   writeFileSync(join(dir, id, 'team.json'), JSON.stringify(team));
 }
 
-/** An executable shell script. */
 export function script(path: string, body: string): void {
   writeFileSync(path, `#!/bin/sh\n${body}\n`);
   chmodSync(path, 0o755);

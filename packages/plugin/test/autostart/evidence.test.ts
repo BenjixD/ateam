@@ -1,4 +1,4 @@
-// G11 S3: the job writes the load, the busiest processes and the opencode server's state next to a failure it cannot explain.
+// The job writes the load, the busiest processes and the opencode server's state next to a failure it cannot explain.
 import { beforeEach, describe, expect, test } from 'vitest';
 import { runAutostartCommand } from '../../server/autostart/command';
 import { busiest, collectEvidence, reduceSample } from '../../server/autostart/evidence';

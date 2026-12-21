@@ -8,7 +8,6 @@ export class FlowPaseo implements AdoptPaseo {
   /** Replaces ensureProvider (the real one writes the daemon's config). */
   onEnsureProvider?: () => Promise<void>;
   importError?: string;
-  /** Makes reload fail (the bridge could not bind). */
   reloadError?: string;
   /** The newest timeline sequence number of every agent: where its history ends now. */
   seq = 0;
