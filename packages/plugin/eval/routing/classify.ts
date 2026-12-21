@@ -4,10 +4,10 @@
 // mcp__paseo__<tool>, paseo.<tool>).
 import { toolBase, type TimelineItem } from '../timeline';
 
-export type Kind = 'team' | 'pane' | 'subagent' | 'ask';
-export type Handoff = 'launch' | 'task' | 'subagent' | 'team';
+type Kind = 'team' | 'pane' | 'subagent' | 'ask';
+type Handoff = 'launch' | 'task' | 'subagent' | 'team';
 
-export interface Step {
+interface Step {
   label: string;
   /** The routing choice this call makes, if it makes one. */
   kind?: Kind;
@@ -24,7 +24,7 @@ export interface Context {
 }
 
 /** The plugin's tools (the orchestrator's and the members'). */
-export const PLUGIN_TOOLS = new Set([
+const PLUGIN_TOOLS = new Set([
   'approve_team', 'amend_team', 'launch_member', 'agent_card', 'retire_member', 'resume_member', 'end_team',
   'task_send', 'task_get', 'task_list', 'task_update', 'task_reply', 'task_cancel', 'task_wait',
 ]);
@@ -119,8 +119,8 @@ export function stepOf(item: TimelineItem, context: Context): Step {
 export const orchestratorSteps = (items: TimelineItem[], context: Context): Step[] =>
   items.filter(item => item.type === 'tool_call' && typeof item.name === 'string' && item.name !== 'agent_message').map(item => stepOf(item, context));
 
-export const finalTextOf = (items: TimelineItem[]): string => [...items].reverse().find(i => i.type === 'assistant_message' && i.text)?.text ?? '';
-export const allTextOf = (items: TimelineItem[]): string =>
+const finalTextOf = (items: TimelineItem[]): string => [...items].reverse().find(i => i.type === 'assistant_message' && i.text)?.text ?? '';
+const allTextOf = (items: TimelineItem[]): string =>
   items.flatMap(item => (item.type === 'assistant_message' && item.text ? [item.text] : isAsk(item) ? [JSON.stringify(item.detail ?? {})] : [])).join('\n');
 
 /**

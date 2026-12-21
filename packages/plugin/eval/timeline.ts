@@ -19,7 +19,7 @@ export function toolBase(name: string): string {
 /** A tool the agent called. `agent_message` is Paseo showing a queued message arriving (spike S4), not a call. */
 export const isToolCall = (item: TimelineItem) => item.type === 'tool_call' && typeof item.name === 'string' && item.name !== ARRIVAL;
 
-export const ARRIVAL = 'agent_message';
+const ARRIVAL = 'agent_message';
 
 /** The text of a message that arrived in the timeline: a queued task prompt shows as an `agent_message` tool_call. */
 export const arrivalText = (item: TimelineItem): string | undefined =>

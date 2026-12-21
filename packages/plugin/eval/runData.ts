@@ -8,7 +8,7 @@ import type { AgentUsage } from './report';
 import type { TimelineItem } from './timeline';
 
 /** One line of a player's answers.md: `<tag> | <asker> | <question> | <answer>`. */
-export interface LoggedAnswer {
+interface LoggedAnswer {
   tag: string;
   asker: string;
   question: string;
@@ -24,7 +24,7 @@ export interface PlayerTruth {
   answers: LoggedAnswer[];
 }
 
-export interface ReportedPlayer {
+interface ReportedPlayer {
   label: string;
   sessionId?: string;
   commitment?: string;

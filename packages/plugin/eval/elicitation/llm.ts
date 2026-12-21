@@ -14,14 +14,14 @@ export type Message =
   | { role: 'assistant'; content: string; toolCalls?: ToolCall[] }
   | { role: 'tool'; toolCallId: string; content: string };
 
-export interface Usage {
+interface Usage {
   calls: number;
   inputTokens: number;
   outputTokens: number;
   cachedTokens: number;
   costUsd: number;
 }
-export const emptyUsage = (): Usage => ({ calls: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 });
+const emptyUsage = (): Usage => ({ calls: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 });
 
 /** Cost by role (drafter, user, grader), summed from what OpenRouter reports for each call. */
 export class Meter {
@@ -35,7 +35,7 @@ export class Meter {
   }
 }
 
-export interface ChatOptions {
+interface ChatOptions {
   model: string;
   role: string;
   meter: Meter;
@@ -49,7 +49,7 @@ export interface ChatOptions {
   /** Mark the system prompt cacheable (Anthropic models): the same few thousand tokens go out on every turn. */
   cacheSystem?: boolean;
 }
-export interface Reply {
+interface Reply {
   text: string;
   toolCalls: ToolCall[];
 }
@@ -149,5 +149,5 @@ export function parseJson<T>(text: string): T | undefined {
 }
 
 /** The provider prefix of an OpenRouter model id (`anthropic/claude-sonnet-5.5` -> `anthropic`). */
-export const family = (model: string): string => model.replace(/^~/, '').split('/')[0];
+const family = (model: string): string => model.replace(/^~/, '').split('/')[0];
 export const sameFamily = (a: string, b: string): boolean => family(a) === family(b);

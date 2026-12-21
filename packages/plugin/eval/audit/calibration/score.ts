@@ -16,7 +16,7 @@ import { ARMS, DEFECTS, PRS, SPEC_TEXT, type Arm, type Pr, type SeededDefect } f
 
 export const DEFAULT_REVIEWERS = ['reviewer-claude', 'reviewer-sol'];
 
-export interface Finding { level: 'blocking' | 'note'; file: string; text: string }
+interface Finding { level: 'blocking' | 'note'; file: string; text: string }
 
 /** The `## Findings` section of a review (the last one), one `- [blocking|note] <path>[:line] <text>` line each. */
 export function parseFindings(output: string): Finding[] {
@@ -39,7 +39,7 @@ export function credited(findings: Finding[], defects: SeededDefect[] = DEFECTS)
 
 export interface Run { reviewer: string; arm: Arm; pr: Pr; output: string }
 
-export interface RunScore {
+interface RunScore {
   run: Run;
   findings: Finding[];
   rows: CriteriaRow[];
@@ -78,7 +78,7 @@ export function scoreRun(run: Run): RunScore {
   };
 }
 
-export interface ArmScore {
+interface ArmScore {
   arm: Arm;
   reviewer: string;
   seededRuns: number;
@@ -93,7 +93,7 @@ export interface ArmScore {
 
 const ratio = (part: number, whole: number) => (whole === 0 ? undefined : part / whole);
 
-export function armScore(scores: RunScore[], arm: Arm, reviewer = 'all'): ArmScore {
+function armScore(scores: RunScore[], arm: Arm, reviewer = 'all'): ArmScore {
   const mine = scores.filter(score => score.run.arm === arm && (reviewer === 'all' || score.run.reviewer === reviewer));
   const seeded = mine.filter(score => score.run.pr === 'pr-seeded');
   const clean = mine.filter(score => score.run.pr === 'pr-clean');
@@ -111,7 +111,7 @@ export function armScore(scores: RunScore[], arm: Arm, reviewer = 'all'): ArmSco
   return out;
 }
 
-export interface Gate {
+interface Gate {
   /** S1's miss rate is at or below B0's. */
   s1BeatsB0?: boolean;
   /** S1+anchor is not worse than S1 by more than the margin. */
@@ -158,7 +158,7 @@ export function validateRun(run: Run): string[] {
 }
 
 /** The predeclared matrix: each reviewer did each arm on each PR at least once, and every output is a review. */
-export function validateMatrix(runs: Run[], reviewers: string[]): string[] {
+function validateMatrix(runs: Run[], reviewers: string[]): string[] {
   const problems: string[] = [];
   for (const reviewer of reviewers) for (const arm of ARMS) for (const pr of PRS) {
     if (!runs.some(run => run.reviewer === reviewer && run.arm === arm && run.pr === pr)) problems.push(`missing: ${runFileName(reviewer, arm, pr)}`);
@@ -168,7 +168,7 @@ export function validateMatrix(runs: Run[], reviewers: string[]): string[] {
 }
 
 /** Defects one reviewer caught and another missed in the same arm, over the defects. */
-export function disagreement(scores: RunScore[], arm: Arm): number | undefined {
+function disagreement(scores: RunScore[], arm: Arm): number | undefined {
   const seeded = scores.filter(score => score.run.arm === arm && score.run.pr === 'pr-seeded');
   const reviewers = [...new Set(seeded.map(score => score.run.reviewer))];
   if (reviewers.length < 2) return undefined;
@@ -212,4 +212,3 @@ export function renderScores(result: ReturnType<typeof scoreAll>): string {
 /** `<reviewer>__<arm>__<pr>.md`, with `__<n>` before `.md` for a repeat run in a fresh context. */
 export const RUN_FILE = /^(.+?)__(B0|S1\+anchor|S1)__(pr-seeded|pr-clean)(?:__\d+)?\.md$/;
 export const runFileName = (reviewer: string, arm: Arm, pr: Pr) => `${reviewer}__${arm}__${pr}.md`;
-export { ARMS, PRS };

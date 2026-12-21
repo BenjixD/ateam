@@ -157,7 +157,6 @@ const checks = gradeGoalSpec({
 });
 const ok = passed(checks);
 const money = summariseSpend(everyone.map((agent: any) => ({ model: String(agent.model ?? agent.provider ?? agent.title), ...(agent.lastUsage ? { usage: agent.lastUsage } : {}) })));
-const costUsd = money.totalCostUsd;
 const seconds = Math.round((Date.now() - began) / 1000);
 writeFileSync(join(dir, 'report.json'), `${JSON.stringify({ passed: ok, seconds, ...money, replay, ...(correction ? { correction } : {}), blockedBeforeLaunch, checks }, null, 2)}\n`);
 console.log(`${renderChecks(checks)}\n== ${ok ? 'PASSED' : 'FAILED'} (${dir}): ${seconds} s, ${renderSpend(money)} over ${everyone.length} agents`);

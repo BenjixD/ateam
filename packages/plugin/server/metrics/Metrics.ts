@@ -76,7 +76,7 @@ export interface AgentUsage extends Usage {
   unrecordedTokens?: Tokens;
 }
 
-export interface TaskUsage extends Usage {
+interface TaskUsage extends Usage {
   label: string;
   /** From the task's creation to its end (to now while it is open). */
   elapsedMs?: number;
@@ -160,7 +160,7 @@ interface Folded {
   compactions: Map<string, { status: string | undefined; unread: boolean; pending?: boolean; paid: Tokens; lines: number; session?: string; model?: string; provider?: string; label?: string; at?: string }>;
 }
 
-export interface MetricsDeps {
+interface MetricsDeps {
   store: TeamStore;
   tasks: TaskService;
   identity: Pick<Identity, 'lookup'>;

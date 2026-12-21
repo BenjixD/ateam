@@ -44,7 +44,7 @@ export const queueDelivery: Deliver = async (paseo, target, text, source) => {
  * batched over `debounceMs`, only once it has been idle for `minIdleMs` and not sooner than `minGapMs` after the last wake. Nothing
  * runs while nothing changed: a timer exists only while there are task updates the orchestrator has not read.
  */
-export type WakeMode = 'idle' | 'notify' | 'off';
+type WakeMode = 'idle' | 'notify' | 'off';
 
 export interface WakeOptions {
   /**
@@ -116,7 +116,7 @@ const LAST_WORDS_MAX = 300;
 /** The user steering a member is noted for the orchestrator at most this often per member. */
 const STEER_NOTE_EVERY_MS = 30 * 60_000;
 
-export interface SendResult {
+interface SendResult {
   taskId?: string;
   to: string;
   error?: string;

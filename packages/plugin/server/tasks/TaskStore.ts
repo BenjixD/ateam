@@ -40,7 +40,7 @@ interface CreateTaskInput {
   origin?: TaskOrigin;
 }
 
-export interface UpdateTaskInput {
+interface UpdateTaskInput {
   /** Who makes the change: a member label, or 'system'. */
   by: string;
   state?: TaskState;
@@ -52,7 +52,7 @@ export interface UpdateTaskInput {
   artifacts?: ArtifactInput[];
 }
 
-export interface TaskFilter {
+interface TaskFilter {
   from?: string;
   to?: string;
   states?: TaskState[];

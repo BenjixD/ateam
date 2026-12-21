@@ -15,7 +15,7 @@ const FIXTURE = [join(dirname(fileURLToPath(import.meta.url)), 'fixture'), join(
 export const baseFixture = (): string => join(FIXTURE, 'base');
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=calibration', '-c', 'user.email=calibration@example.com', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' });
 
-export interface PreparedRun { id: string; arm: Arm; pr: Pr; /** What a reviewer is given: only this folder. */ dir: string; repo: string; task: string }
+interface PreparedRun { id: string; arm: Arm; pr: Pr; /** What a reviewer is given: only this folder. */ dir: string; repo: string; task: string }
 
 export interface Matrix {
   /** The reviewers each run must be done by, the arms and the PRs: every combination needs an output. */

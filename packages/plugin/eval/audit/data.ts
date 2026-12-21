@@ -6,7 +6,7 @@ import { basename, join, resolve } from 'node:path';
 import { agentTeamsHome, projectDir, teamsDir } from '../../server/shared/paths';
 import { PR_URL, type TaskLite, type TimelineLike } from './audit';
 
-export interface TeamData {
+interface TeamData {
   dir: string;
   teamId: string;
   /** The project context from team.json (the spec sections live in it). */
@@ -21,7 +21,7 @@ const read = (path: string): string => (existsSync(path) ? readFileSync(path, 'u
 const readJson = (path: string): any => { try { return JSON.parse(read(path)); } catch { return undefined; } };
 
 /** A team's folder: a path, or an id under `~/.agent-teams/teams`. */
-export function teamFolder(idOrPath: string): string {
+function teamFolder(idOrPath: string): string {
   const direct = resolve(idOrPath);
   if (existsSync(join(direct, 'team.json'))) return direct;
   const named = join(teamsDir(), idOrPath);

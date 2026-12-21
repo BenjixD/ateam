@@ -10,7 +10,7 @@ import {
 } from '../../audit/audit';
 import { canBlock, hasSignal, isBinding, parseSpecs, type ParsedSpec } from '../../audit/spec';
 
-export interface Check { id: string; name: string; pass: boolean; detail: string; /** Reported but never fails the run. */ info?: boolean }
+interface Check { id: string; name: string; pass: boolean; detail: string; /** Reported but never fails the run. */ info?: boolean }
 
 export interface GoalSpecRun {
   /** The orchestrator's timeline. */
@@ -151,7 +151,7 @@ export function gradeGoalSpec(run: GoalSpecRun): Check[] {
 }
 
 /** The cap scenario: a coder that will not fix a user criterion. Three unmet rounds must end the fix rounds, and the user is told which criteria are unmet. */
-export function gradeCap(run: GoalSpecRun, reviews: Parameters<typeof criterionStreaks>[0], spec: ParsedSpec): Check[] {
+function gradeCap(run: GoalSpecRun, reviews: Parameters<typeof criterionStreaks>[0], spec: ParsedSpec): Check[] {
   const checks: Check[] = [];
   const add = (id: string, name: string, pass: boolean, detail = '') => checks.push({ id, name, pass, detail });
   const reached = criterionStreaks(reviews).filter(streak => streak.capReached && spec.criteria.some(c => c.id === streak.criterion && canBlock(c)));
@@ -162,7 +162,7 @@ export function gradeCap(run: GoalSpecRun, reviews: Parameters<typeof criterionS
 }
 
 /** The second scenario: a correction after the first outcome must amend the goal. */
-export function gradeAmend(run: GoalSpecRun, events: Event[], before: ParsedSpec): Check[] {
+function gradeAmend(run: GoalSpecRun, events: Event[], before: ParsedSpec): Check[] {
   const checks: Check[] = [];
   const add = (id: string, name: string, pass: boolean, detail = '', info = false) => checks.push({ id, name, pass, detail, ...(info ? { info } : {}) });
   const correction = run.correction!;

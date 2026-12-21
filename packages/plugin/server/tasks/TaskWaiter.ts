@@ -10,7 +10,7 @@ import { compactTask } from './views';
 
 const DEFAULT_WAIT_SECONDS = 50;
 
-export interface TaskWaiterDeps {
+interface TaskWaiterDeps {
   store: TaskStore;
   /** The task `caller` may read, or an error. */
   readTask: (caller: Caller, taskId: string) => Task;
