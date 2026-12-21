@@ -30,6 +30,14 @@ const isYes = (text: string) => YES.test(text) && !NO.test(text);
  * team approval keeps its own, wider `isYes`.
  */
 const BARE_YES = new Set(['yes', 'y', 'yep', 'yeah', 'yup', 'ok', 'okay', 'sure', 'approve', 'approved', 'allow', 'allowed', 'proceed', 'lgtm', 'go ahead', 'do it', 'yes please', 'yes go ahead', 'yes do it', 'ok go ahead', 'okay go ahead', 'sure go ahead', 'i approve', 'approve it']);
+/**
+ * What the user may also say to a batch question (one that lists every waiting request): a closed list again, so "approve all" and
+ * "all permission requests approved" count, and nothing that only contains such words does. A single request's question takes only
+ * the plain yes above.
+ */
+const APPROVE_ALL = new Set(['approve all', 'approve all permissions', 'approve all requests', 'approve all permission requests', 'approve them all', 'all approved', 'all permissions approved', 'all requests approved', 'all permission requests approved', 'approved all', 'allow all', 'allow them all', 'allow all permissions', 'allow all requests', 'yes to all', 'yes all', 'yes approve all', 'yes approve all permissions', 'yes approve them all', 'yes all approved', 'yes allow all']);
+export const isApproveAll = (text: string): boolean => APPROVE_ALL.has(text.toLowerCase().trim().replace(/[\s.,!;:]+$/, '').replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' '));
+
 export const isClearYes = (text: string): boolean => BARE_YES.has(text.toLowerCase().trim().replace(/[\s.,!;:]+$/, '').replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' '));
 
 interface Entry {
@@ -102,6 +110,8 @@ export interface ConfirmWording {
    * yes (`isClearYes`): a refusal answers the question, so a later yes does not.
    */
   question?: string;
+  /** Replaces the closed list of plain yeses that answers a structured `question` (a batch question also takes an approve-all). */
+  yes?: (text: string) => boolean;
   /**
    * Replaces the default "an earlier message of the orchestrator's names one of `names`" with a check of the whole proposal against
    * the user's reply: the message the orchestrator wrote last before the reply, and the reply itself (what the user typed).
@@ -163,7 +173,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
       return text !== undefined && wanted.some(name => text.includes(name));
     });
 
-  const yes = asked !== undefined ? isClearYes : isYes;
+  const yes = wording.yes ?? (asked !== undefined ? isClearYes : isYes);
   const unproposed = reply < 0 || !proposed;
   const impliedByRequest = implied && (unproposed || !yes(spoken(entries[reply], 'user_message')!)) ? approvedByRequest(all, entries, boundary, implied) : undefined;
   if (impliedByRequest?.ok) return { ...impliedByRequest, byRequest: true };

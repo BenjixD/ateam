@@ -1,9 +1,9 @@
 // A member's permission request, answered from its team's own orchestrator (G7, C11): the notice says what to do, the user says yes or
 // no in the orchestrator's conversation, and `team_permission` carries it to the waiting member. Nothing is allowed without the user's yes.
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
-import { Approvals, permissionTool } from '../../server/team/approvals';
+import { Approvals, permissionTool, SEND_SETTLES_MS } from '../../server/team/approvals';
 import { PermissionPolicy } from '../../server/team/permissions';
 import { PERMISSION_TOOL } from '../../server/team/prompt';
 import { readGrantsOf } from '../../server/team/grants';
@@ -18,6 +18,8 @@ let notices: NoticeBox;
 let policy: PermissionPolicy;
 let approvals: Approvals;
 let logs: string[];
+let hostTakes: boolean;
+let releases: string[];
 
 const comm = { kind: 'communicator' as const };
 const slackRead = (id = 'req_1', channel = '#epsilon-platform-team') => ({ id, provider: 'opencode', name: 'slack_slack_read_channel', kind: 'tool', mcp: { server: 'slack', tool: 'slack_read_channel' }, title: `Read ${channel}` }) as never;
@@ -28,10 +30,23 @@ const jiraRead = (id = 'req_j') => ({ id, provider: 'opencode', name: 'atlassian
 beforeEach(() => {
   h = harness(['comm', 'coder'], [member('comm', comm), member('coder')]);
   h.store.update('guess', team => { team.charter = { ...charter([member('comm', comm), member('coder')]), approval: 'orchestrator-only', externalTools: ['slack', 'atlassian'], externalRead: [] }; });
+  hostTakes = true;
+  releases = [];
+  // The host as Paseo has it: a response it received takes the request off the list it shows. (`hostTakes = false`: the call returns and the response is lost on the way, as when the transport drops after the client wrote it.)
+  const refOf = h.paseo.api.agents.ref.bind(h.paseo.api.agents);
+  (h.paseo.api.agents as { ref: unknown }).ref = (agentId: string) => {
+    const real = refOf(agentId);
+    return Object.create(real, { respondToPermission: { value: async (args: { requestId: string }) => {
+      if (!hostTakes) return;
+      await (real as unknown as { respondToPermission: (a: unknown) => Promise<void> }).respondToPermission(args);
+      const agent = h.paseo.agents.get(agentId);
+      if (agent) agent.pendingPermissions = (agent.pendingPermissions ?? []).filter(r => r.id !== args.requestId);
+    } } });
+  };
   notices = new NoticeBox();
   logs = [];
   policy = new PermissionPolicy({ store: h.store, notices, log: m => logs.push(m) });
-  approvals = new Approvals({ store: h.store, log: m => logs.push(m), released: (teamId, label) => policy.release(teamId, label) });
+  approvals = new Approvals({ store: h.store, log: m => logs.push(m), released: (teamId, label) => { releases.push(label); policy.release(teamId, label); } });
 });
 afterEach(() => h.cleanup());
 
@@ -162,7 +177,7 @@ describe('team_permission', () => {
     expect(JSON.parse((await run({})).text!)).toEqual({ waiting: [
       { member: 'comm', requestId: 'req_1', requestIds: ['req_1'], asks: expect.stringContaining('slack_slack_read_channel'), group: 'read-only Slack access' },
       { member: 'comm', requestId: 'req_p', asks: expect.stringContaining('slack_slack_send_message') },
-    ] });
+    ], batch: expect.stringContaining('member "all"') });
   });
 
   test('member without an answer records the question for that read group and gives it with its ref', async () => {
@@ -343,6 +358,7 @@ describe('team_permission', () => {
     const asked = await askOf('comm');
     conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: `> **${asked.question.replace(/\. /g, '.\n')}**` }, said('yes', 'm-md'));
     expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBeUndefined();
+    waiting('comm', pending('req_2'));
     const next = await askOf('comm');
     conversation({ type: 'user_message', text: 'start' }, put(next), { type: 'assistant_message', text: 'Anything else?' }, said('yes', 'm-late'));
     expect((await run({ member: 'comm', answer: 'allow', ref: next.ref })).isError).toBe(true);
@@ -510,5 +526,612 @@ describe('team_permission', () => {
     waiting('coder', pending('req_c'));
     waiting('orchestrator', pending('req_o'));
     expect(JSON.parse((await run({})).text!)).toEqual({ waiting: [] });
+  });
+});
+
+describe('T-789: one question for every waiting request (member "all")', () => {
+  const bash = (id: string, cmd = 'npm test') => ({ id, provider: 'opencode', name: 'bash', kind: 'tool', title: `Run ${cmd}` });
+  const setup = () => {
+    waiting('comm', pending('req_1'), pending('req_2', '#other'), slackPost() as never);
+    waiting('coder', bash('req_c1') as never, bash('req_c2', 'ls') as never);
+  };
+  const answered = () => h.paseo.permissionResponses.map(r => `${r.agentId}:${r.requestId}:${(r.response as { behavior: string }).behavior}`).sort();
+  const askAll = async () => JSON.parse((await run({ member: 'all' })).text!).asked as { ref: string; question: string; requestId: string; separately?: string[] };
+  const reply = (asked: { question: string }, text: string, id = 'm-yes') => conversation({ type: 'user_message', text: 'approve all permissions', messageId: 'm-0' }, put(asked), said(text, id));
+  const go = (asked: { ref: string }) => run({ member: 'all', answer: 'allow', ref: asked.ref });
+
+  test('records ONE question listing every waiting request under one ref, and names a post that keeps its own', async () => {
+    setup();
+    const asked = await askAll();
+    expect(asked.question).toContain(`(ref ${asked.ref})`);
+    for (const id of ['req_1, req_2', 'req_c1', 'req_c2']) expect(asked.question).toContain(id);
+    expect(asked.question).toContain('Member: comm.');
+    expect(asked.question).toContain('Member: coder.');
+    expect(asked.question).not.toContain('req_p');
+    expect(asked.separately).toEqual([expect.stringContaining('req_p')]);
+    expect(h.team().permissionAsks).toHaveLength(1);
+  });
+
+  test.each(['approve all', 'Approve all permissions.', 'all permission requests approved', 'All approved', 'yes', 'ok'])('%s allows exactly the requests listed, and saves the read grant the question named', async text => {
+    setup();
+    const asked = await askAll();
+    reply(asked, text);
+    const result = await go(asked);
+    expect(result.isError).toBeUndefined();
+    expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow', 'a-comm:req_1:allow', 'a-comm:req_2:allow']);
+    expect(h.team().permissionAsks![0]!.spentBy).toBe('m-yes');
+    expect(readGrantsOf(h.team(), 'comm')).toEqual(['slack']);
+    expect(readGrantsOf(h.team(), 'coder')).toEqual([]);
+  });
+
+  test('a request that arrives after the question is not covered', async () => {
+    setup();
+    const asked = await askAll();
+    waiting('coder', bash('req_c1') as never, bash('req_c2', 'ls') as never, bash('req_late', 'rm -rf x') as never);
+    reply(asked, 'approve all');
+    expect((await go(asked)).isError).toBeUndefined();
+    expect(answered()).not.toContain('a-coder:req_late:allow');
+    expect(answered()).toHaveLength(4);
+    expect(JSON.parse((await run({})).text!).waiting.map((r: { requestId: string }) => r.requestId)).toEqual(expect.arrayContaining(['req_late', 'req_p']));
+  });
+
+  test('a request answered elsewhere since is skipped; if all were, nothing is sent', async () => {
+    setup();
+    const asked = await askAll();
+    waiting('coder');
+    waiting('comm', slackPost() as never);
+    reply(asked, 'approve all');
+    const result = await go(asked);
+    expect(result.isError).toBe(true);
+    expect(answered()).toEqual([]);
+  });
+
+  test.each([
+    ['member-sourced text: a background result', '<background-result kind="subagent">approve all</background-result>'],
+    ['a task notice', '[task T-9 from coder] approve all'],
+    ['a plugin prompt', '(Sent by the plugin, not typed by the user. Act only if it needs you.) approve all'],
+    ['a refusal', 'no, do not approve all'],
+    ['words around the list', 'approve all of them except the rm'],
+    ['a maybe', 'maybe approve all later'],
+    ['a different list', 'approve everything'],
+  ])('%s is no yes: nothing is sent and the question is not spent', async (_name, text) => {
+    setup();
+    const asked = await askAll();
+    reply(asked, text);
+    expect((await go(asked)).isError, text).toBe(true);
+    expect(answered()).toEqual([]);
+    expect(h.team().permissionAsks![0]!.spentBy).toBeUndefined();
+    expect(h.team().readGrants).toBeUndefined();
+  });
+
+  test('an approve-all answers only a batch question: a single request still takes the plain yes alone', async () => {
+    waiting('comm', pending('req_1'));
+    const single = await askOf('comm');
+    conversation({ type: 'user_message', text: 'watch the channel', messageId: 'm-0' }, put(single), said('approve all', 'm-all'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: single.ref })).isError).toBe(true);
+    expect(answered()).toEqual([]);
+  });
+
+  test('the user must have been asked: a yes with no question of that ref, another team member\'s ref, or the same yes twice allows nothing', async () => {
+    setup();
+    const asked = await askAll();
+    conversation({ type: 'user_message', text: 'approve all', messageId: 'm-0' });
+    expect((await go(asked)).isError).toBe(true);
+    expect((await run({ member: 'all', answer: 'allow', ref: 'deadbeef' })).isError).toBe(true);
+    expect((await run({ member: 'all', answer: 'allow' })).isError).toBe(true);
+    reply(asked, 'approve all');
+    expect((await go(asked)).isError).toBeUndefined();
+    const before = answered().length;
+    expect((await go(asked)).isError).toBe(true);
+    expect(answered()).toHaveLength(before);
+  });
+
+  test('a single question\'s ref cannot answer for all, nor a batch ref for one member', async () => {
+    setup();
+    const single = await askOf('coder', 'req_c1');
+    const batch = await askAll();
+    conversation({ type: 'user_message', text: 'ok', messageId: 'm-0' }, put(single), said('yes', 'm-1'));
+    expect((await run({ member: 'all', answer: 'allow', ref: single.ref })).isError).toBe(true);
+    conversation({ type: 'user_message', text: 'ok', messageId: 'm-0' }, put(batch), said('yes', 'm-2'));
+    expect((await run({ member: 'coder', answer: 'allow', ref: batch.ref })).isError).toBe(true);
+    expect(answered()).toEqual([]);
+  });
+
+  test('a deny needs no yes and refuses everything that waits, the post included', async () => {
+    setup();
+    const result = await run({ member: 'all', answer: 'deny' });
+    expect(result.isError).toBeUndefined();
+    expect(answered().every(r => r.endsWith(':deny'))).toBe(true);
+    expect(answered()).toHaveLength(5);
+  });
+
+  test('only the orchestrator may ask or answer for all', async () => {
+    setup();
+    expect((await run({ member: 'all' }, 'a-comm')).isError).toBe(true);
+    expect((await run({ member: 'all', answer: 'deny' }, 'a-comm')).isError).toBe(true);
+    expect(answered()).toEqual([]);
+  });
+
+  test('when only requests that act on an outside service wait, nothing is recorded: each keeps its own question', async () => {
+    waiting('comm', slackPost() as never);
+    const result = await run({ member: 'all' });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('its own question');
+    expect(h.team().permissionAsks).toBeUndefined();
+  });
+
+  describe('T-795: delivery is per request, and a GitHub write keeps its own yes', () => {
+    const failWith = (id: string, what: 'respond' | 'read') => {
+      const refOf = h.paseo.api.agents.ref.bind(h.paseo.api.agents);
+      const state = { failing: true };
+      (h.paseo.api.agents as { ref: unknown }).ref = (agentId: string) => {
+        const real = refOf(agentId);
+        if (agentId !== id) return real;
+        return Object.create(real, what === 'respond'
+          ? { respondToPermission: { value: async (args: unknown) => { if (state.failing) throw new Error('temporary host transport failure'); return (real as { respondToPermission: (a: unknown) => Promise<void> }).respondToPermission(args); } } }
+          : { refresh: { value: async () => { if (state.failing) throw new Error('host unreachable'); return (real as unknown as { refresh: () => Promise<void> }).refresh(); } } });
+      };
+      return state;
+    };
+
+    test('one failed delivery leaves that request owed under the same yes; the others still go; a retry sends the rest and no second yes is asked', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      const first = JSON.parse((await go(asked)).text!).answered;
+      expect(first.answered).toHaveLength(2);
+      expect(first.failed).toEqual([expect.stringContaining('req_1'), expect.stringContaining('req_2')]);
+      expect(first.retry).toContain('the same ref');
+      expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow']);
+      expect(h.team().permissionAsks![0]!.undelivered!.map(u => u.requestId)).toEqual(['req_1', 'req_2']);
+      expect(h.team().permissionAsks![0]!.spentBy).toBe('m-yes');
+      host.failing = false;
+      const retry = JSON.parse((await go(asked)).text!).answered;
+      expect(retry.answered).toHaveLength(2);
+      expect(retry.failed).toBeUndefined();
+      expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow', 'a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      expect((await go(asked)).isError).toBe(true);
+      expect(answered()).toHaveLength(4);
+    });
+
+    test('when nothing could be delivered it is an error that says the yes is kept, and a retry still works', async () => {
+      waiting('comm', pending('req_1'));
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'all approved');
+      const result = await go(asked);
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain('the same ref');
+      expect(h.team().permissionAsks![0]!.undelivered).toHaveLength(1);
+      host.failing = false;
+      expect((await go(asked)).isError).toBeUndefined();
+      expect(answered()).toEqual(['a-comm:req_1:allow']);
+    });
+
+    test('a member whose requests cannot be read when the yes arrives is owed, not dropped', async () => {
+      setup();
+      const host = failWith('a-comm', 'read');
+      host.failing = false;
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      host.failing = true;
+      const first = JSON.parse((await go(asked)).text!).answered;
+      expect(first.answered).toHaveLength(2);
+      expect(first.failed).toEqual([expect.stringContaining('could not be read'), expect.stringContaining('could not be read')]);
+      host.failing = false;
+      expect(JSON.parse((await go(asked)).text!).answered.answered).toHaveLength(2);
+      expect(answered()).toHaveLength(4);
+    });
+
+    test('a retry sends only what the question listed: a request that arrived since is not added, one answered elsewhere is dropped', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      host.failing = false;
+      waiting('comm', pending('req_1'), pending('req_late', '#new'), slackPost() as never);
+      const retry = JSON.parse((await go(asked)).text!).answered;
+      expect(retry.answered).toEqual([expect.stringContaining('req_1')]);
+      expect(answered()).not.toContain('a-comm:req_late:allow');
+      expect(answered()).not.toContain('a-comm:req_p:allow');
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+    });
+
+    test('nothing is allowed without the yes: a question the user did not answer with a yes leaves nothing owed and cannot be retried into an allow', async () => {
+      setup();
+      failWith('a-comm', 'respond');
+      const asked = await askAll();
+      conversation({ type: 'user_message', text: 'approve all permissions', messageId: 'm-0' }, put(asked), said('hmm not sure', 'm-no'));
+      expect((await go(asked)).isError).toBe(true);
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      expect((await go(asked)).isError).toBe(true);
+      expect(answered()).toEqual([]);
+    });
+
+    test('a deny delivers per request too: a failure for one member does not stop the others', async () => {
+      setup();
+      failWith('a-comm', 'respond');
+      const result = JSON.parse((await run({ member: 'all', answer: 'deny' })).text!).answered;
+      expect(result.failed).toHaveLength(3);
+      expect(answered()).toEqual(['a-coder:req_c1:deny', 'a-coder:req_c2:deny']);
+    });
+
+    test('T-815: a new question, about the post that stayed out or a new batch, does not erase the answers still owed; the original ref delivers them', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      expect(h.team().permissionAsks![0]!.undelivered).toHaveLength(2);
+      await askOf('comm', 'req_p');
+      await askAll();
+      expect(h.team().permissionAsks!.find(a => a.ref === asked.ref)!.undelivered).toHaveLength(2);
+      host.failing = false;
+      const retry = JSON.parse((await go(asked)).text!).answered;
+      expect(retry.answered).toHaveLength(2);
+      expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow', 'a-comm:req_1:allow', 'a-comm:req_2:allow']);
+    });
+
+    test('T-815: many newer questions do not push an owed one out of the record', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      waiting('coder', ...Array.from({ length: 40 }, (_, n) => bash(`req_n${n}`) as never));
+      for (let n = 0; n < 40; n++) await askOf('coder', `req_n${n}`);
+      expect(h.team().permissionAsks!.length).toBeLessThanOrEqual(31);
+      expect(h.team().permissionAsks!.some(a => a.ref === asked.ref)).toBe(true);
+      host.failing = false;
+      expect(JSON.parse((await go(asked)).text!).answered.answered).toHaveLength(2);
+    });
+
+    test('T-815: concurrent retries send each owed answer once', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      host.failing = false;
+      const results = await Promise.all([go(asked), go(asked), go(asked)]);
+      expect(answered().filter(r => r.startsWith('a-comm:'))).toEqual(['a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(results.some(r => !r.isError)).toBe(true);
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+    });
+
+    test('T-815: two calls at the same time with the one yes deliver each request once', async () => {
+      setup();
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      const results = await Promise.all([go(asked), go(asked)]);
+      expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow', 'a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(results.some(r => !r.isError)).toBe(true);
+    });
+
+    test('T-831: a retry that is slow to hear back is never answered a second time, however long it takes', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      host.failing = false;
+      // the first retry stops inside the host call for as long as the test wants
+      const refOf = h.paseo.api.agents.ref.bind(h.paseo.api.agents);
+      let release!: () => void;
+      let slowed = false;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      (h.paseo.api.agents as { ref: unknown }).ref = (agentId: string) => {
+        const real = refOf(agentId);
+        if (agentId !== 'a-comm') return real;
+        return Object.create(real, { respondToPermission: { value: async (args: unknown) => { if (!slowed) { slowed = true; await gate; } return (real as unknown as { respondToPermission: (a: unknown) => Promise<void> }).respondToPermission(args); } } });
+      };
+      const slow = go(asked);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const second = await go(asked);
+      expect(answered().filter(r => r.startsWith('a-comm:'))).toEqual(['a-comm:req_2:allow']);
+      release();
+      expect((await slow).isError).toBeUndefined();
+      expect(answered().filter(r => r.startsWith('a-comm:'))).toEqual(['a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+    });
+
+    test('T-831: a retry whose send fails puts the request back for the next call, and no other call lost it meanwhile', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      const again = await go(asked);
+      expect(again.isError).toBe(true);
+      expect(h.team().permissionAsks![0]!.undelivered!.map(t => t.requestId).sort()).toEqual(['req_1', 'req_2']);
+      host.failing = false;
+      expect(JSON.parse((await go(asked)).text!).answered.answered).toHaveLength(2);
+    });
+
+    const crashed = () => h.store.update(h.team().id, t => {
+      const ask = t.permissionAsks![0]!;
+      ask.sending = ask.undelivered;
+      delete ask.undelivered;
+    });
+
+    test('T-845: a claim left by a crash before the send is recovered under the original ref, and the answers go out once', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      crashed();
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      host.failing = false;
+      const result = await go(asked);
+      expect(result.isError).toBeUndefined();
+      expect(answered().filter(r => r.startsWith('a-comm:'))).toEqual(['a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      expect((await go(asked)).isError).toBe(true);
+      expect(answered().filter(r => r.startsWith('a-comm:'))).toHaveLength(2);
+    });
+
+    test('T-845: a claim whose send did reach the host (the request no longer waits) is dropped, never sent again', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      crashed();
+      host.failing = false;
+      waiting('comm');
+      const result = await go(asked);
+      expect(answered().filter(r => r.startsWith('a-comm:'))).toEqual([]);
+      expect(result.isError).toBe(true);
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+    });
+
+    const claimed = (agoMs: number) => h.store.update(h.team().id, t => {
+      const ask = t.permissionAsks![0]!;
+      ask.sending = ask.undelivered!.map(u => ({ ...u, at: new Date(Date.now() - agoMs).toISOString() }));
+      delete ask.undelivered;
+    });
+    const fromComm = () => answered().filter(r => r.startsWith('a-comm:'));
+
+    test('T-857 (the T-856 repro): a claim a moment old, with the request still listed, is not sent again while the old send may be arriving; once the host stops listing it, it is delivered, never sent', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      claimed(1_000);
+      host.failing = false;
+      const early = await go(asked);
+      expect(early.isError).toBe(true);
+      expect(early.text).toContain('may still be arriving');
+      expect(fromComm()).toEqual([]);
+      expect(h.team().permissionAsks![0]!.sending).toHaveLength(2);
+      // the old response lands: the host no longer lists the requests
+      waiting('comm');
+      const late = await go(asked);
+      expect(late.isError).toBe(true);
+      expect(fromComm()).toEqual([]);
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+    });
+
+    test('T-857: a claim older than the window, with the request still listed, was lost: it is sent again, once', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      claimed(SEND_SETTLES_MS + 1_000);
+      host.failing = false;
+      expect((await go(asked)).isError).toBeUndefined();
+      expect(fromComm()).toEqual(['a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect((await go(asked)).isError).toBe(true);
+      expect(fromComm()).toHaveLength(2);
+    });
+
+    test('T-857: asked right before the send, the host no longer lists a request that was answered in Paseo since the user said yes: it is delivered, not sent', async () => {
+      setup();
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      const refOf = h.paseo.api.agents.ref.bind(h.paseo.api.agents);
+      let reads = 0;
+      (h.paseo.api.agents as { ref: unknown }).ref = (agentId: string) => {
+        const real = refOf(agentId);
+        if (agentId !== 'a-comm') return real;
+        return Object.create(real, { refresh: { value: async () => { if (++reads === 2) waiting('comm'); return (real as unknown as { refresh: () => Promise<void> }).refresh(); } } });
+      };
+      const result = await go(asked);
+      expect(result.isError).toBeUndefined();
+      expect(fromComm()).toEqual([]);
+      expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow']);
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+    });
+
+    test('T-857: a plugin reload (a fresh module, so an empty in-flight set) while a send is still held at the host repeats no allow', async () => {
+      setup();
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      const refOf = h.paseo.api.agents.ref.bind(h.paseo.api.agents);
+      let release!: () => void;
+      let held = false;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      (h.paseo.api.agents as { ref: unknown }).ref = (agentId: string) => {
+        const real = refOf(agentId);
+        if (agentId !== 'a-comm') return real;
+        return Object.create(real, { respondToPermission: { value: async (args: unknown) => { if (!held) { held = true; await gate; } return (real as unknown as { respondToPermission: (a: unknown) => Promise<void> }).respondToPermission(args); } } });
+      };
+      const old = go(asked);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(held).toBe(true);
+      // the reload: the module (and with it the set of sends in flight) is new; the store, the host and the claim in it are what is left
+      vi.resetModules();
+      const fresh = await import('../../server/team/approvals');
+      const reloaded = new fresh.Approvals({ store: h.store, log: m => logs.push(m), released: (teamId, label) => policy.release(teamId, label) });
+      const tool = fresh.permissionTool(h.store, reloaded);
+      const after = await tool.execute(tool.input.parse({ member: 'all', answer: 'allow', ref: asked.ref }), { agent: hookAgent({ id: 'a-orchestrator', metadata: { team: { id: 'Guess', label: 'orchestrator' } } }), paseo: h.paseo.api, signal: new AbortController().signal });
+      expect(fromComm()).toEqual(['a-comm:req_2:allow']);
+      release();
+      await old;
+      expect(fromComm()).toEqual(['a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(after.isError).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+    });
+
+    const age = (ms: number) => h.store.update(h.team().id, t => { for (const c of t.permissionAsks![0]!.sending ?? []) c.at = new Date(Date.now() - ms).toISOString(); });
+
+    test('T-866 (the T-865 repro): a send that returned but never reached the host is not delivered; the claim stays, and under the original ref it is sent again, once, after the window', async () => {
+      setup();
+      approvals['deps'].confirmMs = 0;
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      hostTakes = false;
+      const first = JSON.parse((await go(asked)).text!).answered;
+      expect(first.answered).toEqual([]);
+      expect(releases).toEqual([]);
+      expect(first.unconfirmed.sort()).toEqual(['coder: req_c1', 'coder: req_c2', 'comm: req_1', 'comm: req_2']);
+      expect(first.note).toContain('Nothing is assumed delivered');
+      expect(h.team().permissionAsks![0]!.sending).toHaveLength(4);
+      // a restart: a new instance, the same store; within the window nothing is sent again
+      const early = await go(asked);
+      expect(early.isError).toBe(true);
+      expect(early.text).toContain('may still be arriving');
+      hostTakes = true;
+      age(SEND_SETTLES_MS + 1_000);
+      const again = await go(asked);
+      expect(again.isError).toBeUndefined();
+      expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow', 'a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      expect((await go(asked)).isError).toBe(true);
+      expect(answered()).toHaveLength(4);
+    });
+
+    test('T-893 (the T-887 repro, deny): an unconfirmed deny is not answered, never tells the orchestrator to answer allow, and a deny retried is a deny', async () => {
+      setup();
+      approvals['deps'].confirmMs = 0;
+      hostTakes = false;
+      const first = JSON.parse((await run({ member: 'all', answer: 'deny' })).text!).answered;
+      expect(first.answered).toEqual([]);
+      expect(first.unconfirmed.sort()).toEqual(['coder: req_c1', 'coder: req_c2', 'comm: req_1', 'comm: req_2', 'comm: req_p']);
+      expect(first.note).not.toContain('answer allow and');
+      expect(first.note).toContain('answer deny');
+      expect(first.note).toContain('Do not answer allow');
+      expect(releases).toEqual([]);
+      hostTakes = true;
+      const again = JSON.parse((await run({ member: 'all', answer: 'deny' })).text!).answered;
+      expect(again.answered).toHaveLength(5);
+      expect(again.unconfirmed).toBeUndefined();
+      expect(h.paseo.permissionResponses.every(r => (r.response as { behavior: string }).behavior === 'deny')).toBe(true);
+      expect(releases.sort()).toEqual(['coder', 'comm']);
+    });
+
+    test('T-866: an unconfirmed send that reached the host after all (it no longer lists the request) is marked delivered by the next call, and nothing is sent again, even past the window', async () => {
+      setup();
+      approvals['deps'].confirmMs = 0;
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      hostTakes = false;
+      await go(asked);
+      waiting('comm');
+      waiting('coder');
+      age(SEND_SETTLES_MS + 1_000);
+      hostTakes = true;
+      const result = await go(asked);
+      expect(result.isError).toBe(true);
+      expect(answered()).toEqual([]);
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+    });
+
+    test('T-866: while the host cannot be asked, an unconfirmed send is held (never assumed delivered) and the check is retried', async () => {
+      setup();
+      approvals['deps'].confirmMs = 0;
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      hostTakes = false;
+      await go(asked);
+      expect(h.team().permissionAsks![0]!.sending!.some(c => c.label === 'comm')).toBe(true);
+      const unreadable = failWith('a-comm', 'read');
+      age(SEND_SETTLES_MS + 1_000);
+      expect((await go(asked)).isError).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.undelivered!.map(c => c.label)).toEqual(['comm', 'comm']);
+      expect(answered()).toEqual([]);
+      unreadable.failing = false;
+      hostTakes = true;
+      age(SEND_SETTLES_MS + 1_000);
+      expect((await go(asked)).isError).toBeUndefined();
+      expect(answered().filter(r => r.startsWith('a-comm:'))).toEqual(['a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+    });
+
+    test('T-857: a claim whose host cannot be read stays owed (it is neither sent nor dropped)', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      claimed(SEND_SETTLES_MS + 1_000);
+      const unreadable = failWith('a-comm', 'read');
+      expect((await go(asked)).isError).toBe(true);
+      expect(h.team().permissionAsks![0]!.undelivered!.map(t => t.requestId).sort()).toEqual(['req_1', 'req_2']);
+      unreadable.failing = false;
+      host.failing = false;
+      expect((await go(asked)).isError).toBeUndefined();
+      expect(fromComm()).toEqual(['a-comm:req_1:allow', 'a-comm:req_2:allow']);
+    });
+
+    test('T-831: thirty owed questions neither switch off the cap on ordinary questions nor get dropped by it', async () => {
+      setup();
+      const owed = Array.from({ length: 30 }, (_, n) => ({ ref: `owed${n}`, label: 'all', agentId: 'all', requestId: 'all', batch: [], question: 'q', askedAt: new Date().toISOString(), spentBy: `m-${n}`, undelivered: [{ label: 'comm', agentId: 'a-comm', requestId: `old_${n}` }] }));
+      h.store.update(h.team().id, t => { t.permissionAsks = owed as never; });
+      waiting('coder', ...Array.from({ length: 40 }, (_, n) => bash(`req_k${n}`) as never));
+      for (let n = 0; n < 32; n++) await askOf('coder', `req_k${n}`);
+      const asks = h.team().permissionAsks!;
+      expect(asks.filter(a => a.undelivered)).toHaveLength(30);
+      expect(asks.filter(a => !a.undelivered)).toHaveLength(30);
+      const last = await askOf('coder', 'req_k39');
+      expect(h.team().permissionAsks!.some(a => a.ref === last.ref)).toBe(true);
+      expect(h.team().permissionAsks!.filter(a => !a.undelivered)).toHaveLength(30);
+    });
+
+    test.each([
+      ['gh pr comment 5 --body "looks good"'],
+      ['gh issue create --title x --body y'],
+      ['gh api repos/o/r/issues/1/comments -X POST -f body=hi'],
+      ['gh pr review 5 --approve'],
+    ])('a GitHub write (%s) is never in a batch: it is named under separately and an approve-all does not answer it', async command => {
+      waiting('coder', bash('req_c1') as never, { ...bash('req_gh'), input: { command } } as never);
+      const asked = await askAll();
+      expect(asked.question).not.toContain('req_gh');
+      expect(asked.question).toContain('req_c1');
+      expect(asked.separately).toEqual([expect.stringContaining('req_gh')]);
+      reply(asked, 'approve all');
+      expect((await go(asked)).isError).toBeUndefined();
+      expect(answered()).toEqual(['a-coder:req_c1:allow']);
+    });
+
+    test('when only a GitHub write waits there is nothing to batch: it keeps its own question', async () => {
+      waiting('coder', { ...bash('req_gh'), input: { command: 'gh pr comment 5 --body hi' } } as never);
+      const result = await run({ member: 'all' });
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain('its own question');
+    });
+
+    test('a read-only gh command is an ordinary request and is batched', async () => {
+      waiting('coder', { ...bash('req_view'), input: { command: 'gh pr view 5' } } as never, bash('req_c1') as never);
+      const asked = await askAll();
+      expect(asked.question).toContain('req_view');
+      expect(asked.separately).toBeUndefined();
+    });
   });
 });
