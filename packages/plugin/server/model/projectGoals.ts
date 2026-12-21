@@ -311,10 +311,13 @@ function ascertain(project: Project, ops: AscertainOp[], at: string, added: stri
     const version = (current?.version ?? 0) + 1;
     const note = cap(op.note, `${what} note`, LIMITS.note, false) || (op.kind === 'climb' ? 'first draft' : 'revised');
     if (hold) {
+      // The question is the whole revision as the user is asked about it (text, concepts, source), and its ref is made of all of it,
+      // so a proposal that differs in anything has another question and another ref: a yes belongs to exactly one.
+      const proposal = { text, ...(op.implied === undefined ? {} : { implied }), kind: op.kind, ...(ref ? { ref } : {}), ...(quote ? { quote } : {}), ...(op.note?.trim() ? { note } : {}), proposedAt: at, version };
+      const askRef = createHash('sha256').update(JSON.stringify([goal, proposal])).digest('hex').slice(0, 8);
       const source = sourceOf({ kind: op.kind, ...(ref ? { ref } : {}) });
-      const askRef = createHash('sha256').update(`${goal}\n${version}\n${text}\n${at}`).digest('hex').slice(0, 8);
-      const question = `Ascertained directive question. Goal: ${goal}. Revision: v${version}, from ${source}. It would become: ${text} Apply it, yes or no? (ref ${askRef})`;
-      file.ascertainedPending = { text, ...(op.implied === undefined ? {} : { implied }), kind: op.kind, ...(ref ? { ref } : {}), ...(quote ? { quote } : {}), ...(op.note?.trim() ? { note } : {}), proposedAt: at, version, question, askRef };
+      const question = `Ascertained directive question. Goal: ${goal}. Revision: v${version}, from ${source}${quote ? ` (the user: "${quote}")` : ''}${op.note?.trim() ? `, noted: ${note}` : ''}. It would become: ${text}${implied.length && op.implied !== undefined ? ` Implied concepts: ${implied.join('; ')}.` : ''} Apply it, yes or no? (ref ${askRef})`;
+      file.ascertainedPending = { ...proposal, question, askRef };
       did.push(`${goal} ascertained v${version} proposed (${sourceOf({ kind: op.kind, ...(ref ? { ref } : {}), ...(quote ? { quote } : {}) })}), waiting for the user's yes`);
       continue;
     }

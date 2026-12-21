@@ -110,7 +110,7 @@ export function projectUpdateTool(store: TeamStore, identity: Identity = new Ide
       const auto = team.charter?.approval === 'approve-all' || (team.orchestrator === undefined && readTeamMeta(context.agent.metadata as never)?.unattended === true);
       const confirming = (input.ascertainPending ?? []).filter(d => d.decision === 'confirm').map(d => d.goal.toUpperCase());
       let confirmedBy: string | undefined;
-      let confirmedRef: { goal: string; askRef: string } | undefined;
+      let confirmedRef: { goal: string; pending: string } | undefined;
       if (confirming.length && !auto) {
         if (confirming.length > 1) return { isError: true, text: 'Not changed: confirm one goal at a time: a yes answers one question, so each revision is put to the user and confirmed on its own.' };
         const goal = confirming[0]!;
@@ -126,7 +126,7 @@ export function projectUpdateTool(store: TeamStore, identity: Identity = new Ide
           });
           if (!confirmation.ok) return { isError: true, text: `Not changed: ${confirmation.reason}` };
           confirmedBy = confirmation.anchor;
-          confirmedRef = { goal, askRef: pending.askRef };
+          confirmedRef = { goal, pending: JSON.stringify(pending) };
         }
       }
       try {
@@ -134,7 +134,7 @@ export function projectUpdateTool(store: TeamStore, identity: Identity = new Ide
           const copy = structuredClone(current.project ?? emptyProject());
           try {
             if (confirmedBy && current.ascertainConfirmedBy === confirmedBy) throw new Error('that yes of the user already confirmed a revision. Ask them again.');
-            if (confirmedRef && goalFileOf(copy, confirmedRef.goal)?.ascertainedPending?.askRef !== confirmedRef.askRef) throw new Error(`${confirmedRef.goal}'s proposed revision changed while the user's reply was read. Put its new question to the user.`);
+            if (confirmedRef && JSON.stringify(goalFileOf(copy, confirmedRef.goal)?.ascertainedPending) !== confirmedRef.pending) throw new Error(`${confirmedRef.goal}'s proposed revision changed while the user's reply was read. Put its new question to the user.`);
             if (reading) assumed = tickRead(copy, at);
             else did = applyProjectUpdate(copy, input as Parameters<typeof applyProjectUpdate>[1], at, { holdAscertain: !auto });
           } catch (thrown) {

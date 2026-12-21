@@ -38,7 +38,7 @@ describe('project_update', () => {
 
   describe('G12 C7: a revision of the ascertained directive follows the team\'s approval mode', () => {
     const SPEC = 'Spec G1 v1 (proposed)\nDirective: "Make it fast".\nSignal: p95 under 1s.\nCriteria: C1 [signal; user "fast"] p95 under 1s';
-    const timeline = (...entries: Array<{ type: 'user_message' | 'assistant_message'; text: string; messageId?: string }>) => { (h.paseo.agents.get('a-orchestrator') ?? h.paseo.addAgent('a-orchestrator')).timeline = entries; };
+    const timeline = (...entries: Array<{ type: 'user_message' | 'assistant_message'; text: string; messageId?: string }>) => { Object.defineProperty(h.paseo.agents.get('a-orchestrator') ?? h.paseo.addAgent('a-orchestrator'), 'timeline', { value: entries, writable: true, configurable: true }); };
     // The question the plugin made for the waiting revision: the orchestrator puts it to the user word for word.
     const question = () => h.team().project!.goalFiles!.G1!.ascertainedPending!.question;
     const asked = () => ({ type: 'assistant_message' as const, text: question() });
@@ -128,13 +128,19 @@ describe('project_update', () => {
         expect(file()).toContain("waiting for the user's yes");
         return result.text;
       };
+      const unasked = async () => {
+        const result = await confirm();
+        expect(result.isError).toBe(true);
+        expect(file()).toContain("waiting for the user's yes");
+        return result.text;
+      };
       const background = (text: string) => ({ type: 'user_message' as const, text });
 
       test('the tool gives the orchestrator the question to put to the user word for word, and it names the goal, the version, the source and the text', async () => {
         await start('orchestrator-only');
         const result = await revise();
         expect(result.text).toContain(question());
-        expect(question()).toMatch(/^Ascertained directive question\. Goal: G1\. Revision: v1, from climb\. It would become: Pages load fast on mobile Apply it, yes or no\? \(ref [0-9a-f]{8}\)$/);
+        expect(question()).toMatch(/^Ascertained directive question\. Goal: G1\. Revision: v1, from climb\. It would become: Pages load fast on mobile Implied concepts: mobile users\. Apply it, yes or no\? \(ref [0-9a-f]{8}\)$/);
       });
 
       test('a yes to an unrelated question asked after it is no confirmation (red before: it applied)', async () => {
@@ -198,6 +204,57 @@ describe('project_update', () => {
         expect(result.isError).toBe(true);
         expect(result.text).toContain('changed while the user\'s reply was read');
         expect(file()).not.toContain('Ascertained v1');
+      });
+
+      test('a yes confirms exactly the text and source it was asked about: a replacement of the same text and tick from another source is not confirmed by it (T-837, red before: it applied)', async () => {
+        await start('orchestrator-only');
+        await revise();
+        timeline({ type: 'user_message', text: 'start' }, asked(), said('yes', 'm-v1'));
+        expect((await confirm()).isError).toBeUndefined();
+        const finding = (ref: string, extra: Record<string, unknown> = {}) => run('orchestrator', { ascertain: [{ goal: 'G1', text: 'Accommodate mobile users', kind: 'finding', ref, ...extra }] });
+        await finding('report A');
+        const questionA = question();
+        expect(questionA).toContain('from finding report A');
+        const entries = [{ type: 'user_message' as const, text: 'start' }, { type: 'assistant_message' as const, text: questionA }, said('yes', 'm-a')];
+        const agent = h.paseo.agents.get('a-orchestrator')!;
+        let swapped = false;
+        Object.defineProperty(agent, 'timeline', {
+          configurable: true,
+          get: () => { if (!swapped) { swapped = true; void finding('report B'); } return entries; },
+        });
+        const result = await confirm();
+        expect(result.isError).toBe(true);
+        expect(result.text).toContain('changed while the user\'s reply was read');
+        expect(file()).toContain('Ascertained v1');
+        expect(file()).not.toContain('Ascertained v2');
+        expect(file()).toContain("waiting for the user's yes");
+        expect(file()).toContain('finding report B');
+        expect(question()).not.toBe(questionA);
+        // The old yes is void for the replacement: it needs its own question and yes.
+        timeline({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: questionA }, said('yes', 'm-a'));
+        expect(await unasked()).toContain('has not been asked yet');
+        timeline({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: questionA }, said('yes', 'm-a'), asked(), said('yes', 'm-b'));
+        expect((await confirm()).isError).toBeUndefined();
+        expect(file()).toMatch(/v2 \(2026-12-17\) finding report B/);
+      });
+
+      test.each([
+        ['the same text from another quote', { kind: 'user', quote: 'on mobile' }, { kind: 'user', quote: 'on tablets' }],
+        ['the same text with other implied concepts', { kind: 'finding', ref: 'r', implied: ['mobile'] }, { kind: 'finding', ref: 'r', implied: ['offline'] }],
+        ['the same text with another note', { kind: 'finding', ref: 'r', note: 'one' }, { kind: 'finding', ref: 'r', note: 'two' }],
+      ])('a replacement that differs only in %s has its own question and ref, and the old yes does not confirm it', async (_what, first, second) => {
+        await start('orchestrator-only');
+        await revise();
+        timeline({ type: 'user_message', text: 'start' }, asked(), said('yes', 'm-v1'));
+        await confirm();
+        const propose = (extra: Record<string, unknown>) => run('orchestrator', { ascertain: [{ goal: 'G1', text: 'Accommodate mobile users', ...extra }] });
+        await propose(first);
+        const old = { ref: h.team().project!.goalFiles!.G1!.ascertainedPending!.askRef, text: question() };
+        await propose(second);
+        expect(h.team().project!.goalFiles!.G1!.ascertainedPending!.askRef).not.toBe(old.ref);
+        expect(question()).not.toBe(old.text);
+        timeline({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: old.text }, said('yes', 'm-old'));
+        expect(await unasked()).toContain('has not been asked yet');
       });
 
       test('a yes answers one question: two goals are not confirmed in one call', async () => {
