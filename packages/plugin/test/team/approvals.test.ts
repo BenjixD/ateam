@@ -1,7 +1,7 @@
 // A member's permission request, answered from its team's own orchestrator (G7, C11): the notice says what to do, the user says yes or
 // no in the orchestrator's conversation, and `team_permission` carries it to the waiting member. Nothing is allowed without the user's yes.
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
 import { Approvals, permissionTool, SEND_SETTLES_MS } from '../../server/team/approvals';
 import { PermissionPolicy } from '../../server/team/permissions';
@@ -938,6 +938,37 @@ describe('T-789: one question for every waiting request (member "all")', () => {
       expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow']);
       expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
       expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+    });
+
+    test('T-857: a plugin reload (a fresh module, so an empty in-flight set) while a send is still held at the host repeats no allow', async () => {
+      setup();
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      const refOf = h.paseo.api.agents.ref.bind(h.paseo.api.agents);
+      let release!: () => void;
+      let held = false;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      (h.paseo.api.agents as { ref: unknown }).ref = (agentId: string) => {
+        const real = refOf(agentId);
+        if (agentId !== 'a-comm') return real;
+        return Object.create(real, { respondToPermission: { value: async (args: unknown) => { if (!held) { held = true; await gate; } return (real as unknown as { respondToPermission: (a: unknown) => Promise<void> }).respondToPermission(args); } } });
+      };
+      const old = go(asked);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(held).toBe(true);
+      // the reload: the module (and with it the set of sends in flight) is new; the store, the host and the claim in it are what is left
+      vi.resetModules();
+      const fresh = await import('../../server/team/approvals');
+      const reloaded = new fresh.Approvals({ store: h.store, log: m => logs.push(m), released: (teamId, label) => policy.release(teamId, label) });
+      const tool = fresh.permissionTool(h.store, reloaded);
+      const after = await tool.execute(tool.input.parse({ member: 'all', answer: 'allow', ref: asked.ref }), { agent: hookAgent({ id: 'a-orchestrator', metadata: { team: { id: 'Guess', label: 'orchestrator' } } }), paseo: h.paseo.api, signal: new AbortController().signal });
+      expect(fromComm()).toEqual(['a-comm:req_2:allow']);
+      release();
+      await old;
+      expect(fromComm()).toEqual(['a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(after.isError).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
     });
 
     test('T-857: a claim whose host cannot be read stays owed (it is neither sent nor dropped)', async () => {
