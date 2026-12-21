@@ -18,7 +18,7 @@ type OldNames = { agent?: string; provider?: string; id?: string; label?: string
 /**
  * Reads a team written before the renames of docs/glossary.md: a charter member's (and its start failure's) `agent` becomes
  * `provider`, a charter member's `id` becomes `label`, `retire: close` becomes `auto`, and an approval mode's old name becomes its new one
- * (`autopilot` and `approve-all` are `automatic`, `orchestrator-only` is `supervised`, `everywhere` is `manual`). The file on disk is not rewritten until the team is saved.
+ * (`approve-all` is `autopilot`, `orchestrator-only` is `supervised`, `everywhere` is `manual`). The file on disk is not rewritten until the team is saved.
  */
 function upgrade(team: Team): Team {
   const charter = team.charter;

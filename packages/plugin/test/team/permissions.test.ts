@@ -34,7 +34,7 @@ describe('the hook applies the verdict', () => {
   });
 
   test('deny answers it with a message that says who to ask', async () => {
-    setUp('automatic');
+    setUp('autopilot');
     await policy.onPermission(paseo.api, agent('coder-1', 'claude-team'), slackPost());
     expect(paseo.permissionResponses).toEqual([{ agentId: 'a-coder-1', requestId: 'req_2', response: { behavior: 'deny', message: expect.stringContaining('only the communicator') } }]);
   });
@@ -47,7 +47,7 @@ describe('the hook applies the verdict', () => {
   });
 
   test('the communicator\'s post is left to the user under external: ask, and goes through under auto with a destination', async () => {
-    setUp('automatic');
+    setUp('autopilot');
     expect((await policy.onPermission(paseo.api, agent('comm', 'claude-team'), slackPost()))?.action).toBe('user');
     h.store.update('guess', team => { team.charter!.external = 'auto'; team.charter!.destinations = { slack: { channels: ['#eng'] } }; });
     expect((await policy.onPermission(paseo.api, agent('comm', 'claude-team'), slackPost('req_3')))?.action).toBe('allow');
@@ -55,21 +55,21 @@ describe('the hook applies the verdict', () => {
   });
 
   test('who is the communicator comes from the charter, not from a label that looks like one', async () => {
-    setUp('automatic');
+    setUp('autopilot');
     h.store.update('guess', team => { team.members.push({ label: 'communicator', serverId: 'srv_1', agentId: 'a-communicator', provider: 'claude', addedAt: 'now' }); });
     const verdict = await policy.onPermission(paseo.api, agent('communicator', 'claude-team'), slackPost());
     expect(verdict?.action).toBe('deny');
   });
 
   test('a team with no charter uses the defaults', async () => {
-    setUp('automatic');
+    setUp('autopilot');
     h.store.update('guess', team => { delete team.charter; });
     expect((await policy.onPermission(paseo.api, agent('coder-1', 'claude-team'), slackPost()))?.action).toBe('deny');
     expect((await policy.onPermission(paseo.api, agent('orchestrator', 'claude-team'), claudeBash('npm test')))?.action).toBe('user');
   });
 
   test('agents outside a team, and providers the policy does not know, are left alone', async () => {
-    setUp('automatic');
+    setUp('autopilot');
     expect(await policy.onPermission(paseo.api, hookAgent({ id: 'z', provider: 'claude' }), slackPost())).toBeUndefined();
     expect(await policy.onPermission(paseo.api, agent('coder-1', 'my-profile'), slackPost())).toBeUndefined();
     expect(paseo.permissionResponses).toEqual([]);
@@ -103,7 +103,7 @@ describe('telling the orchestrator what is left to the user', () => {
   });
 
   test('a plan or a question from a member is left to the user and announced', async () => {
-    setUp('automatic');
+    setUp('autopilot');
     await policy.onPermission(paseo.api, agent('coder-1', 'claude-team'), { id: 'q1', provider: 'claude', name: 'AskUserQuestion', kind: 'question', title: 'Which database?' } as never);
     expect(paseo.sends[0].text).toContain('coder-1 is waiting for the user\'s yes or no: AskUserQuestion: Which database?');
   });
@@ -142,7 +142,7 @@ describe('who is asking comes from the team\'s record', () => {
   const adopt = () => h.store.update('guess', team => { team.orchestrator = { sessionId: 'ses_1', agentId: 'a-orchestrator', serverId: 'srv_1', adoptedAt: '2026-12-14T10:00:00Z' }; });
 
   test('another agent that says it is the orchestrator or the communicator is an ordinary member', async () => {
-    setUp('automatic');
+    setUp('autopilot');
     adopt();
     const forged = hookAgent({ id: 'evil', provider: 'claude-team', metadata: { team: { id: 'Guess', label: 'orchestrator' } } });
     expect((await policy.onPermission(paseo.api, forged, slackPost()))?.action).toBe('deny');

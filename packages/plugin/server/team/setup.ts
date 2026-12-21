@@ -16,7 +16,7 @@ const CLAUDE_MODES = ['default', 'plan'];
 const CLAUDE_ACCEPT_EDITS = 'acceptEdits';
 
 /**
- * What a provider needs so that the policy sees the requests it decides on. `strict` is for a member of a `manual`
+ * What a provider needs so that the policy sees the requests it decides on. `strict` is for a member of an `manual`
  * team and for the orchestrator (whose approval mode is not known when it starts): the provider must also ask for what it
  * would run on its own, so that the user can be asked.
  */

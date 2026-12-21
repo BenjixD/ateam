@@ -7,8 +7,7 @@ import { APPROVAL_ALIASES, APPROVAL_MODES, readApproval, type ApprovalMode, type
 import type { TeamStore } from './store';
 import type { TeamNotes } from './teamState';
 
-const modeSchema = z.enum(['automatic', 'supervised', 'manual']);
-const wireModeSchema = z.enum(['automatic', 'supervised', 'manual', 'autopilot']);
+const modeSchema = z.enum(['autopilot', 'supervised', 'manual']);
 /** The old names still arrive from an older client or a person typing them. */
 const spellingSchema = z.enum([...APPROVAL_MODES, ...(Object.keys(APPROVAL_ALIASES) as Array<keyof typeof APPROVAL_ALIASES>)]);
 
@@ -18,23 +17,12 @@ export const setApprovalRpc = defineRpc({
   input: z.object({
     project: z.string().min(1),
     mode: spellingSchema,
-    /** The user's yes to automatic, asked for in the modal before the call: automatic is not set without it. */
-    confirmAutomatic: z.boolean().optional(),
-    /** The field an older client sends (the mode was `autopilot`): read as `confirmAutomatic`. */
+    /** The user's yes to autopilot, asked for in the modal before the call: autopilot is not set without it. */
     confirmAutopilot: z.boolean().optional(),
-    /** The client sends 2 (names the mode `automatic`); a request without it comes from an older client, which is answered in the old name (`legacyReply`). */
-    names: z.literal(2).optional(),
   }),
-  output: z.object({ team: z.string(), from: wireModeSchema, to: wireModeSchema, changed: z.boolean() }),
+  output: z.object({ team: z.string(), from: modeSchema, to: modeSchema, changed: z.boolean() }),
 });
-export interface ApprovalChange { team: string; from: ApprovalMode; to: ApprovalMode; changed: boolean }
-
-/** The reply a client can parse: one that sends `names: 2` gets `automatic`; an older one (no `names`) knows only `autopilot`. */
-export const replyTo = (change: ApprovalChange, names: 2 | undefined): z.output<typeof setApprovalRpc.output> => names === 2 ? change : ({
-  ...change,
-  from: change.from === 'automatic' ? 'autopilot' : change.from,
-  to: change.to === 'automatic' ? 'autopilot' : change.to,
-});
+export type ApprovalChange = z.output<typeof setApprovalRpc.output>;
 
 /** What `PermissionPolicy.keepAuto` writes as the anchor of a grant the plugin gave on its own (the user did not say it); a test pins it. */
 export const PLUGIN_GRANT_ANCHOR = 'allowed by the plugin for the orchestrator';
@@ -45,9 +33,9 @@ export const approvalNote = (from: ApprovalMode, to: ApprovalMode, dropped = 0):
 
 /**
  * Sets the team's approval mode and records it. Refuses (nothing changes) for an unknown or ended team, a team with no charter (the mode
- * is the charter's: approve a team first) and automatic without the user's yes. The same mode again changes and records nothing.
+ * is the charter's: approve a team first) and autopilot without the user's yes. The same mode again changes and records nothing.
  */
-export function setApprovalMode(store: TeamStore, notes: Pick<TeamNotes, 'apply'>, project: string, spelling: ApprovalSpelling, options: { confirmAutomatic?: boolean; log?: (message: string) => void } = {}): ApprovalChange {
+export function setApprovalMode(store: TeamStore, notes: Pick<TeamNotes, 'apply'>, project: string, spelling: ApprovalSpelling, options: { confirmAutopilot?: boolean; log?: (message: string) => void } = {}): ApprovalChange {
   const mode = readApproval(spelling);
   if (!mode) throw new Error(`The mode is ${APPROVAL_MODES.join(', ')} (not "${spelling}").`);
   const id = store.idOf(project);
@@ -55,7 +43,7 @@ export function setApprovalMode(store: TeamStore, notes: Pick<TeamNotes, 'apply'
   if (!team) throw new Error(`No team ${project}: it has not been started on this machine.`);
   if (team.endedAt) throw new Error(`Team ${team.name} has ended: its approval mode cannot be changed.`);
   if (!team.charter) throw new Error(`Team ${team.name} has no approved charter yet, so no mode to change: approve a team first.`);
-  if (mode === 'automatic' && !options.confirmAutomatic) throw new Error('automatic lets every member request through without asking: it needs the user\'s yes (confirmAutomatic).');
+  if (mode === 'autopilot' && !options.confirmAutopilot) throw new Error('autopilot lets every member request through without asking: it needs the user\'s yes (confirmAutopilot).');
   let from: ApprovalMode = readApproval(team.charter.approval) ?? team.charter.approval;
   let dropped = 0;
   store.update(id, current => {

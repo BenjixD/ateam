@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Exec } from '../src/actions';
-import { approvalOptions, approvalRow, approvalToast, changeApproval, automaticMessage } from '../src/approval';
+import { approvalOptions, approvalRow, approvalToast, changeApproval, autopilotMessage } from '../src/approval';
 import { APPROVAL_TEXT, type ApprovalMode } from '../src/approvalNames';
 import { loadTeams } from '../src/locate';
 import { tmpTeams } from './fixtures';
@@ -19,14 +19,14 @@ describe('the permission row reads the mode from the team record', () => {
     const { teamsDir, folder } = tmpTeams('ses_orch');
     expect(loadTeams(teamsDir)[0].approval).toBeUndefined();
     expect(approvalRow(undefined)).toMatchObject({ label: 'Permissions', right: 'Supervised (default)' });
-    for (const mode of ['automatic', 'supervised', 'manual'] as const) {
+    for (const mode of ['autopilot', 'supervised', 'manual'] as const) {
       fs.writeFileSync(path.join(folder, 'team.json'), JSON.stringify({ id: 't1', name: 'Team one', directory: '/work', orchestrator: { sessionId: 'ses_orch' }, charter: { approval: mode } }));
       expect(loadTeams(teamsDir)[0].approval).toBe(mode);
       expect(approvalRow(mode)).toMatchObject({ label: 'Permissions', right: APPROVAL_TEXT[mode].label });
     }
   });
 
-  it.each([['autopilot', 'automatic', 'Automatic'], ['approve-all', 'automatic', 'Automatic'], ['orchestrator-only', 'supervised', 'Supervised'], ['everywhere', 'manual', 'Manual']])('a team.json that says %s loads as %s and the row shows "%s"', (old, now, label) => {
+  it.each([['approve-all', 'autopilot', 'Autopilot'], ['orchestrator-only', 'supervised', 'Supervised'], ['everywhere', 'manual', 'Manual']])('a team.json that says %s loads as %s and the row shows "%s"', (old, now, label) => {
     const { teamsDir, folder } = tmpTeams('ses_orch');
     fs.writeFileSync(path.join(folder, 'team.json'), JSON.stringify({ id: 't1', orchestrator: { sessionId: 'ses_orch' }, charter: { approval: old } }));
     const approval = loadTeams(teamsDir)[0].approval;
@@ -35,19 +35,19 @@ describe('the permission row reads the mode from the team record', () => {
     expect(Object.values(APPROVAL_TEXT).map(text => text.label)).toContain(label);
   });
 
-  it('ignores a mode it does not know, and marks automatic as the one to look at', () => {
+  it('ignores a mode it does not know, and marks autopilot as the one to look at', () => {
     const { teamsDir, folder } = tmpTeams('ses_orch');
     fs.writeFileSync(path.join(folder, 'team.json'), JSON.stringify({ id: 't1', orchestrator: { sessionId: 'ses_orch' }, charter: { approval: 'yolo' } }));
     expect(loadTeams(teamsDir)[0].approval).toBeUndefined();
-    expect(approvalRow('automatic').tone).toBe('warn');
+    expect(approvalRow('autopilot').tone).toBe('warn');
     expect(approvalRow('manual').tone).toBe('base');
   });
 
   it('the modal lists every mode with its meaning, and marks the current one', () => {
     const options = approvalOptions('manual');
-    expect(options.map(o => o.value).sort()).toEqual(['automatic', 'manual', 'supervised']);
-    expect(options.map(o => o.value)).toEqual(['automatic', 'supervised', 'manual']);
-    expect(options.map(o => [o.title, o.description])).toEqual([['Automatic', '(auto approvals)'], ['Supervised', '(auto approvals for members only)'], ['Manual', '(manual approvals needed)']]);
+    expect(options.map(o => o.value).sort()).toEqual(['autopilot', 'manual', 'supervised']);
+    expect(options.map(o => o.value)).toEqual(['autopilot', 'supervised', 'manual']);
+    expect(options.map(o => [o.title, o.description])).toEqual([['Autopilot', '(auto approvals)'], ['Supervised', '(auto approvals for members only)'], ['Manual', '(manual approvals needed)']]);
     expect(options.filter(o => o.footer === 'current').map(o => o.value)).toEqual(['manual']);
     expect(options.every(o => o.description === APPROVAL_TEXT[o.value].meaning)).toBe(true);
     expect(approvalOptions(undefined).filter(o => o.footer === 'current').map(o => o.value)).toEqual(['supervised']);
@@ -63,22 +63,22 @@ describe('choosing a mode', () => {
     expect(approvalToast(result!)).toBe('Permissions are now "Manual". It applies to the next request.');
   });
 
-  it('asks for a confirmation before automatic, and runs nothing when it is refused', async () => {
+  it('asks for a confirmation before autopilot, and runs nothing when it is refused', async () => {
     const { run, calls } = runner();
     const asked: string[] = [];
-    const refused = await changeApproval({ team: team('supervised'), select: async () => 'automatic', confirm: async message => { asked.push(message); return false; }, run });
+    const refused = await changeApproval({ team: team('supervised'), select: async () => 'autopilot', confirm: async message => { asked.push(message); return false; }, run });
     expect(refused).toBeUndefined();
-    expect(asked).toEqual([automaticMessage('Team one')]);
+    expect(asked).toEqual([autopilotMessage('Team one')]);
     expect(calls).toEqual([]);
 
-    const allowed = await changeApproval({ team: team('supervised'), select: async () => 'automatic', confirm: async () => true, run });
-    expect(calls).toEqual([['agent-teams', ['team', 'approval', 't1', 'automatic', '--yes', '--json']]]);
-    expect(allowed?.to).toBe('automatic');
+    const allowed = await changeApproval({ team: team('supervised'), select: async () => 'autopilot', confirm: async () => true, run });
+    expect(calls).toEqual([['agent-teams', ['team', 'approval', 't1', 'autopilot', '--yes', '--json']]]);
+    expect(allowed?.to).toBe('autopilot');
   });
 
-  it('leaving automatic asks nothing, and sends no --yes', async () => {
+  it('leaving autopilot asks nothing, and sends no --yes', async () => {
     const { run, calls } = runner();
-    await changeApproval({ team: team('automatic'), select: async () => 'manual', confirm: async () => { throw new Error('asked'); }, run });
+    await changeApproval({ team: team('autopilot'), select: async () => 'manual', confirm: async () => { throw new Error('asked'); }, run });
     expect(calls[0][1]).not.toContain('--yes');
   });
 

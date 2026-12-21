@@ -53,8 +53,8 @@ describe('member tool definitions', () => {
       agent_card: '5a3469672e70a2de',
       // T-755: the `notes` input and the description's wording changed on purpose (the decisions log is written, read on request): needs an opencode restart.
       team_state: '976a98f93d9f7957',
-      // G14: the description names the mode `automatic` (it was `approve-all`) (needs an opencode restart).
-      project_update: '6ced0c6f735db23c',
+      // G14: `approve-all` became `autopilot` in the description (needs an opencode restart).
+      project_update: 'a1475b5012f820d1',
       retire_member: 'f12eceef8e59e55e',
       resume_member: 'd3f55aeb4f5f05c4',
       end_team: '9f924bc9f265c660',

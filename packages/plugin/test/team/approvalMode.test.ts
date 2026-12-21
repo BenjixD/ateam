@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'vitest';
-import { approvalNote, replyTo, PLUGIN_GRANT_ANCHOR, setApprovalMode, setApprovalRpc } from '../../server/team/approvalMode';
+import { approvalNote, PLUGIN_GRANT_ANCHOR, setApprovalMode, setApprovalRpc } from '../../server/team/approvalMode';
 import { describeApproval } from '../../server/team/approvalClient';
 import { PermissionPolicy } from '../../server/team/permissions';
 import { TeamNotes } from '../../server/team/teamState';
@@ -33,9 +33,9 @@ describe('changing the approval mode of a running team', () => {
     expect(asked?.action).toBe('user');
     expect(asked?.reason).toMatch(/^manual/);
 
-    setApprovalMode(h.store, notes, 'guess', 'automatic', { confirmAutomatic: true });
+    setApprovalMode(h.store, notes, 'guess', 'autopilot', { confirmAutopilot: true });
     const allowed = await policy.onPermission(h.paseo.api, coder, shell());
-    expect(allowed).toMatchObject({ action: 'allow', reason: 'automatic' });
+    expect(allowed).toMatchObject({ action: 'allow', reason: 'autopilot' });
 
     setApprovalMode(h.store, notes, 'guess', 'supervised');
     expect((await policy.onPermission(h.paseo.api, coder, shell()))?.reason).toMatch(/^supervised/);
@@ -83,20 +83,12 @@ describe('changing the approval mode of a running team', () => {
     expect(decisions[0].needsUser).toBeUndefined();
   });
 
-  test('automatic is refused without the user\'s yes, and nothing changes or is noted', () => {
+  test('autopilot is refused without the user\'s yes, and nothing changes or is noted', () => {
     const { notes } = setUp('supervised');
-    expect(() => setApprovalMode(h.store, notes, 'guess', 'automatic')).toThrow(/needs the user's yes/);
-    expect(() => setApprovalMode(h.store, notes, 'guess', 'automatic', { confirmAutomatic: false })).toThrow(/needs the user's yes/);
+    expect(() => setApprovalMode(h.store, notes, 'guess', 'autopilot')).toThrow(/needs the user's yes/);
+    expect(() => setApprovalMode(h.store, notes, 'guess', 'autopilot', { confirmAutopilot: false })).toThrow(/needs the user's yes/);
     expect(h.team().charter?.approval).toBe('supervised');
     expect(notes.read('guess').decisions).toEqual([]);
-  });
-
-  test('an older client\'s request (mode `autopilot`, field `confirmAutopilot`) still parses, and is answered in the name it knows', () => {
-    expect(replyTo({ team: 't', from: 'manual', to: 'automatic', changed: true }, undefined)).toEqual({ team: 't', from: 'manual', to: 'autopilot', changed: true });
-    expect(replyTo({ team: 't', from: 'automatic', to: 'supervised', changed: true }, undefined).from).toBe('autopilot');
-    expect(replyTo({ team: 't', from: 'automatic', to: 'supervised', changed: true }, 2).from).toBe('automatic');
-    expect(setApprovalRpc.input.parse({ project: 'g', mode: 'supervised', names: 2 })).toMatchObject({ names: 2 });
-    expect(setApprovalRpc.input.parse({ project: 'guess', mode: 'autopilot', confirmAutopilot: true })).toMatchObject({ mode: 'autopilot', confirmAutopilot: true });
   });
 
   test('the mode it already has changes and records nothing', () => {
