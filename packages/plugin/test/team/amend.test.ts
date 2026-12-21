@@ -225,6 +225,11 @@ describe('explicitAmendment', () => {
     expect(ok2('remove all but the reviewers, the ones that are idle', 'reviewer-sol')).toBe(false);
     // plain "not running" is not an exclusion
     expect(ok2('remove the coders which are not running anymore, reviewers too', 'coder-1')).toBe(true);
+    // a keep instruction in a sentence of its own
+    for (const text of ['Clean up the idle members. Keep coder-1.', 'Remove the idle members. Leave coder-1 alone.', 'Remove the idle members. Do not remove coder-1.']) {
+      expect(ok2(text, 'coder-1'), text).toBe(false);
+      expect(ok2(text, 'coder-2'), text).toBe(true);
+    }
     // ... and by role
     for (const word of ['keep', 'except', 'but not', 'other than', 'apart from']) expect(ok2(`remove the idle members, ${word} the reviewers`, 'reviewer-sol'), word).toBe(false);
     expect(ok2('remove the idle members, but not the reviewers', 'coder-1')).toBe(true);
@@ -250,6 +255,22 @@ describe('explicitAmendment', () => {
       expect(yes(offer, 'coder-1'), offer).toBe(false);
       expect(yes(offer, 'coder-2'), offer).toBe(true);
     }
+    // T-854/T-850: an exclusion anywhere in the proposal, in any sentence, or in what the user adds to the yes
+    for (const offer of [
+      'Shall I remove coder-1 and coder-2? Keep coder-1.',
+      'Shall I remove coder-1 and coder-2? Leave coder-1 alone.',
+      'Shall I remove coder-1 and coder-2? Do not remove coder-1.',
+      'Clean up the idle members. Keep coder-1. Shall I remove coder-1 and coder-2?',
+      'Shall I remove coder-1 and coder-2? Spare coder-1.',
+      'Shall I remove coder-1 and coder-2? Coder-1 stays.',
+      'Shall I remove coder-1 and coder-2?\nAll but coder-1.',
+    ]) {
+      expect(yes(offer, 'coder-1'), offer).toBe(false);
+      expect(yes(offer, 'coder-2'), offer).toBe(true);
+    }
+    expect(offerCovers([rm('coder-1')], ['Shall I remove coder-1 and coder-2?'], 'yes, but keep coder-1', known, { idle })).toBe(false);
+    expect(offerCovers([rm('coder-1')], ['Shall I remove coder-1 and coder-2?'], 'yes, but not coder-1', known, { idle })).toBe(false);
+    expect(offerCovers([rm('coder-2')], ['Shall I remove coder-1 and coder-2?'], 'yes, but keep coder-1', known, { idle })).toBe(true);
     // controls: a proposal that names the member, and one that keeps another, still carry a yes
     expect(yes('Shall I remove coder-1?', 'coder-1')).toBe(true);
     expect(yes('Shall I keep coder-1 and remove coder-2?', 'coder-2')).toBe(true);

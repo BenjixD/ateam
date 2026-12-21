@@ -341,8 +341,10 @@ export function offerCovers(changes: readonly Change[], said: readonly string[],
   for (const change of changes) {
     const word = roleWord(change.id);
     const verb = change.op === 'add' ? OFFER_ID : change.op === 'remove' ? REMOVE_VERB : change.op === 'replace' || change.model !== undefined || change.provider !== undefined ? SWAP_VERB : /./;
-    const byId = sentences.some(sentence => change.op === 'add' ? offersId(sentence, change.id) : idPattern(change.id).test(sentence) && affirmed(sentence, verb) && !takenOut(sentence, change.id, known.get(change.id)));
+    const byId = sentences.some(sentence => change.op === 'add' ? offersId(sentence, change.id) : idPattern(change.id).test(sentence) && affirmed(sentence, verb));
     // Moving a member that has run to another model, replacing it and removing it are the user's own call; any other change to an existing member needs the offer to name it.
+    // Consent to a proposal is consent to all of it, and a yes carries what the user said with it: an exclusion anywhere in either ("Keep coder-2." in the next sentence, "yes, but not coder-2") fails the removal, never just the sentence that offered it.
+    if (change.op !== 'add' && takenOut(`${said.join('\n')}\n${reply}`, change.id, known.get(change.id))) return false;
     const destructive = change.op === 'remove' || change.op === 'replace' || (change.op === 'change' && (change.model !== undefined || change.provider !== undefined) && context.ran?.has(change.id) === true);
     if (destructive || change.op === 'change') {
       if (byId || explicitAmendment(reply, [change], known, context).ok) continue;
