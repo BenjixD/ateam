@@ -81,10 +81,10 @@ describe('an explicit request, roles and models named (Tier 2)', () => {
     const auto = (text: string) => byDraft(text, draft('## reviewer x2\nrole: R\n', 'approval: automatic\n'));
     expect(auto('Start two reviewers; the build runs automatic checks')).toMatchObject({ ok: false });
     expect(auto('Start two reviewers, not automatic approval')).toMatchObject({ ok: false });
-    for (const mention of ['Start two reviewers to evaluate automatic approval', 'Start two reviewers about automatic mode', 'Start two reviewers; autopilot is the topic']) expect(auto(mention)).toMatchObject({ ok: false });
+    for (const mention of ['Start two reviewers to write a guide on automatic approval', 'Start two reviewers with automatic approval notes', 'Start two reviewers, a review in automatic mode', 'Start two reviewers as automatic approval testers', 'Start two reviewers to evaluate automatic approval', 'Start two reviewers about automatic mode', 'Start two reviewers; autopilot is the topic']) expect(auto(mention)).toMatchObject({ ok: false });
     expect(auto('Start two reviewers; automatic approval is a bad fit here, so use manual mode')).toMatchObject({ ok: false });
     for (const refusal of ['Start two reviewers; automatic approval must stay off', 'Start two reviewers. Automatic mode is not allowed', 'Start two reviewers, autopilot never']) expect(auto(refusal)).toMatchObject({ ok: false });
-    for (const ask of ['with automatic approval', 'in automatic mode', 'on autopilot', 'with approve-all', 'with permissions set to automatic']) expect(auto(`Start two reviewers ${ask}`)).toMatchObject({ ok: true });
+    for (const ask of ['using automatic approval', 'and use automatic mode', 'and set autopilot', 'and use approve-all', 'with permissions set to automatic']) expect(auto(`Start two reviewers ${ask}`)).toMatchObject({ ok: true });
     expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\n', 'approval: supervised\nexternal: auto\n'))).toMatchObject({ ok: false });
     expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\nhost: elsewhere\ncwd: /x\n'))).toMatchObject({ ok: false });
   });
