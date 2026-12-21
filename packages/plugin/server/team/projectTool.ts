@@ -3,8 +3,11 @@
 // The user and the orchestrator may change it, so no yes is asked for (unlike the charter, amend_team).
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
-import { AnswerKnown, applyProjectUpdate, emptyProject, goalFileOf, goalStatusLines, MEMORY_SECTIONS, QUESTION_KEYS, tickRead, touchEntry, usesFiles } from '../model';
+import { AnswerKnown, applyProjectUpdate, ASCERTAIN_KINDS, emptyProject, goalFileOf, goalStatusLines, MEMORY_SECTIONS, QUESTION_KEYS, tickRead, touchEntry, usesFiles } from '../model';
+import { confirmedByUser } from './confirm';
+import { typedOnly } from './typedTimeline';
 import { failed, Identity, orchestratorCaller } from './identity';
+import { readTeamMeta } from './meta';
 import { PROJECT_TOOL } from './prompt';
 import { renderProject, renderRead } from './projectFiles';
 import { appendHistory } from '../worktrees';
@@ -31,7 +34,21 @@ export const projectInput = z.object({
     id: goalRef,
     spec: z.string().min(1).describe('The whole spec of the goal, at most 4,000 characters and 7 criteria'),
     version: z.number().int().describe('One more than the spec has now (1 for the first)'),
+    directive: z.string().min(1).optional().describe('The user\'s whole message, exactly as the spec\'s `Directive: "..."` holds it: it marks where their words end, so labels, criteria and quote marks inside them are never read as the spec\'s'),
   }).optional(),
+  ascertain: z.array(z.object({
+    goal: goalRef,
+    text: z.string().min(1).describe('The whole ascertained directive after this revision (what the user means, as the team has learned it), at most 1,500 characters; the verbatim directive in the spec is never changed by it'),
+    implied: z.array(z.string().min(1)).optional().describe('The concepts the user\'s words imply, one short line each (at most 7); leave it out to keep the current ones, send an empty list to clear them'),
+    kind: z.enum(ASCERTAIN_KINDS).describe('What moved it: climb (the first draft, with the spec), answer (a question the user answered), research or finding (a researcher\'s or member\'s result), criterion, user (their own words, also to undo a revision)'),
+    ref: z.string().optional().describe('answer: the question (Q2); criterion: its id (C3); research or finding: the member, task or report it came from'),
+    quote: z.string().optional().describe('user: their own words, verbatim'),
+    note: z.string().optional().describe('What changed, in a few words'),
+  })).optional(),
+  ascertainPending: z.array(z.object({
+    goal: goalRef,
+    decision: z.enum(['confirm', 'drop']).describe('confirm: apply the proposed revision, after the user said yes to it in the conversation (the plugin checks their yes); drop: throw it away (the user said no)'),
+  })).optional().describe('What to do with a revision of an ascertained directive that waits for the user, one per goal'),
   ask: z.array(z.object({
     goal: goalRef,
     key: z.enum(QUESTION_KEYS).describe('One of the fixed keys; "other" for anything else'),
@@ -65,7 +82,8 @@ export const projectDescription = [
   'Orchestrator only. The project behind the team\'s work: PROJECT.md (its context, goals and the outcomes it expects), goals/G<n>.md (a goal\'s spec and question queue) and project/memory.md (what the user said that outlasts a goal). Record them from the user\'s request before launching members, and keep them current when the user changes them or the work shows they should change. No yes from the user is needed.',
   'With no input it reads: PROJECT.md, then the preferences, the glossary, the answers still in scope and the goal files; it also counts as one turn, and a question asked and not closed after two further reads becomes assumed.',
   '`context` replaces the context (empty clears it; about 3,000 characters is advised); `add` takes [{kind: goal|outcome, text}]; `change` takes [{id, text, status}] (G1, O2): text is the new wording, `status` is active (the default) or done for a goal, to mark a finished goal done or reopen it (a done goal stays in PROJECT.md, listed apart); `remove` takes ids.',
-  '`goal` takes {id, spec, version}: it replaces the goal\'s whole spec, and version must be one more than the spec has (a rejected call says the current version and the spec\'s hash).',
+  '`goal` takes {id, spec, version, directive}: it replaces the goal\'s whole spec, and version must be one more than the spec has (a rejected call says the current version and the spec\'s hash); `directive` is the user\'s whole message exactly as the spec\'s Directive: "..." holds it, which marks where their words end (without it the quote marks are guessed, and an `ascertain` criterion source is refused).',
+  '`ascertain` takes [{goal, text, implied, kind, ref, quote, note}]: it sets or revises the goal\'s ascertained directive (the user\'s meaning as the team has learned it, beside the verbatim directive in the spec, which it never changes); the first has kind climb, a later one names its source (answer: the closed question; criterion: its id; research or finding: the member, task or report; user: their own words), and each is a new version. On a team that is not on approve-all a revision is only kept as a proposal, waiting for the user: `ascertainPending` {goal, decision: confirm|drop} settles it after their yes.',
   '`ask` queues questions [{goal, key, text, proposed, cost, needAt}]: key is one of the fixed keys (loss-acceptable, who-are-users, goal-priority, merge-without-me, irreversible-fork, scale) or other; a question the memory already answers is refused with the answer. `asked` marks queued questions as put to the user now [{goal, key}] (at most 3 per call). `close` ends a question [{goal, key, status: answered|assumed|dropped, answer, quote, scope}]; an answer needs the user\'s own words in quote and goes to the memory.',
   '`note` appends to the memory [{section: answers|preferences|lessons|glossary, text, quote, goal, key, scope: goal|project}]; `forget` removes an entry [{section, id}]; `why` records the reason, in a few words. In `goal`, `ask`, `asked`, `close` and `note`, a goal is its id, or "new" for the goal added in the same call.',
 ].join(' ');
@@ -81,23 +99,50 @@ export function projectUpdateTool(store: TeamStore, identity: Identity = new Ide
       if (failed(caller)) return caller;
       const { team } = caller;
       const at = now().toISOString();
-      const reading = ['context', 'add', 'change', 'remove', 'goal', 'ask', 'asked', 'close', 'note', 'forget'].every(field => (input as Record<string, unknown>)[field] === undefined);
+      const reading = ['context', 'add', 'change', 'remove', 'goal', 'ascertain', 'ascertainPending', 'ask', 'asked', 'close', 'note', 'forget'].every(field => (input as Record<string, unknown>)[field] === undefined);
       let did: string[] = [];
       let assumed: string[] = [];
       let error: string | undefined;
       let carried: AnswerKnown | undefined;
       let saved: ReturnType<typeof store.update>;
+      // The team's approval mode decides who answers a revision of an ascertained directive: under approve-all it applies at once; else
+      // it waits as a proposal, and only the user's yes (read from the orchestrator's conversation, as for approve_team) lets it in.
+      const auto = team.charter?.approval === 'approve-all' || (team.orchestrator === undefined && readTeamMeta(context.agent.metadata as never)?.unattended === true);
+      const confirming = (input.ascertainPending ?? []).filter(d => d.decision === 'confirm').map(d => d.goal.toUpperCase());
+      let confirmedBy: string | undefined;
+      let confirmedRef: { goal: string; pending: string } | undefined;
+      if (confirming.length && !auto) {
+        if (confirming.length > 1) return { isError: true, text: 'Not changed: confirm one goal at a time: a yes answers one question, so each revision is put to the user and confirmed on its own.' };
+        const goal = confirming[0]!;
+        const pending = goalFileOf(team.project ?? emptyProject(), goal)?.ascertainedPending;
+        if (pending) {
+          const { orchestrator } = team;
+          const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
+          // The yes must be the user's typed reply to this revision's own question, put to them as the orchestrator's last message before it.
+          const confirmation = await confirmedByUser(typedOnly(context.paseo), context.agent.id, [pending.askRef], boundary, undefined, team.ascertainConfirmedBy, {
+            tool: `${PROJECT_TOOL} with ascertainPending confirm`,
+            question: pending.question,
+            ask: `Put this question to the user word for word, as a message of its own with nothing before or after it, then end your turn: ${pending.question}`,
+          });
+          if (!confirmation.ok) return { isError: true, text: `Not changed: ${confirmation.reason}` };
+          confirmedBy = confirmation.anchor;
+          confirmedRef = { goal, pending: JSON.stringify(pending) };
+        }
+      }
       try {
         saved = store.update(team.id, current => {
           const copy = structuredClone(current.project ?? emptyProject());
           try {
+            if (confirmedBy && current.ascertainConfirmedBy === confirmedBy) throw new Error('that yes of the user already confirmed a revision. Ask them again.');
+            if (confirmedRef && JSON.stringify(goalFileOf(copy, confirmedRef.goal)?.ascertainedPending) !== confirmedRef.pending) throw new Error(`${confirmedRef.goal}'s proposed revision changed while the user's reply was read. Put its new question to the user.`);
             if (reading) assumed = tickRead(copy, at);
-            else did = applyProjectUpdate(copy, input as Parameters<typeof applyProjectUpdate>[1], at);
+            else did = applyProjectUpdate(copy, input as Parameters<typeof applyProjectUpdate>[1], at, { holdAscertain: !auto });
           } catch (thrown) {
             error = (thrown as Error).message;
             if (thrown instanceof AnswerKnown) carried = thrown;
             return;
           }
+          if (confirmedBy) current.ascertainConfirmedBy = confirmedBy;
           if (did.length || assumed.length || (reading && usesFiles(copy))) current.project = copy;
         });
         // An answer that was asked for again is carried: it counts as used (and stays in the always-read set).
@@ -114,11 +159,15 @@ export function projectUpdateTool(store: TeamStore, identity: Identity = new Ide
       for (const line of goalStatusLines(did)) appendHistory(store.folder(team.id), team.name, `${line}${input.why?.trim() ? ` (${input.why.trim().replace(/\s+/g, ' ').slice(0, 120)})` : ''}`, now());
       const project = saved.project!;
       const queued = Object.keys(project.goalFiles ?? {}).flatMap(id => (goalFileOf(project, id)?.questions ?? []).filter(q => q.status === 'open' || q.status === 'asked').map(q => `${id} ${q.id} ${q.key} [${q.status === 'open' ? 'queued' : 'asked'}]`));
+      const proposed = Object.keys(project.goalFiles ?? {}).flatMap(id => { const pending = goalFileOf(project, id)?.ascertainedPending; return pending && pending.proposedAt === at ? [`${id}: ${pending.question}`] : []; });
+      const waiting = proposed.length
+        ? `A revision of an ascertained directive waits for the user (the team is not on approve-all). Put its question to the user word for word, as a message of its own with nothing before or after it (one message per goal), and end your turn: ${proposed.join(' | ')}. After their yes call ${PROJECT_TOOL} with ascertainPending {goal, decision: confirm}, one goal per call (decision drop if they say no). `
+        : '';
       const long = input.context !== undefined && input.context.trim().length > CONTEXT_ADVISED
         ? `The context is ${input.context.trim().length} characters; about ${CONTEXT_ADVISED} is advised. Keep the detail in the goal specs and the memory. `
         : '';
       return {
-        text: `${did.length ? `Project updated: ${did.join(', ')}. ` : ''}${long}${queued.length ? `Open questions: ${queued.join('; ')}. ` : ''}${store.projectFilePath(team.id)}:\n\n${renderProject(saved)}`,
+        text: `${did.length ? `Project updated: ${did.join(', ')}. ` : ''}${waiting}${long}${queued.length ? `Open questions: ${queued.join('; ')}. ` : ''}${store.projectFilePath(team.id)}:\n\n${renderProject(saved)}`,
       };
     },
   });
