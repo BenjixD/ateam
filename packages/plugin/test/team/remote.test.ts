@@ -238,15 +238,12 @@ describe('what is refused when a member runs on another host', () => {
 });
 
 describe('a task for a member on another host', () => {
-  test('the prompt goes to host B, without a source agent and with "final message" in place of task_update', async () => {
+  test('the prompt goes to host B as the notice alone, without a source agent and without task_update (the final-message rule is in its launch brief)', async () => {
     setup({ retire: 'keep' });
     const { agentId } = await launch({ member: 'r-open' });
     const taskId = await sendTask('r-open', 'Count the files.');
     const sent = b.sends.filter(s => s.agentId === agentId).at(-1)!;
-    expect(sent.text).toContain(`[task ${taskId} from orchestrator]`);
-    expect(sent.text).toContain('Count the files.');
-    expect(sent.text).toContain('final message');
-    expect(sent.text).not.toContain('task_update');
+    expect(sent.text).toBe(`[task ${taskId} from orchestrator] Count the files.`);
     expect(sent.options).toEqual({ activeTurnBehavior: 'queue' });
     expect(h.paseo.sends.filter(s => s.agentId === agentId)).toEqual([]);
   });

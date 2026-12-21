@@ -54,7 +54,7 @@ describe('the wake', () => {
     expect(toOrchestrator()).toHaveLength(1);
     const [{ text, options }] = toOrchestrator();
     expect(text.startsWith('[task T-1 completed by p1] PR 12 opened')).toBe(true);
-    expect(text).toContain('Sent by the plugin');
+    expect(text).toBe('[task T-1 completed by p1] PR 12 opened');
     expect(options).toMatchObject({ activeTurnBehavior: 'queue', sourceAgentId: 'a-p1' });
     expect(await h.service.wakeNow('guess')).toBe('none');
     expect(toOrchestrator()).toHaveLength(1);

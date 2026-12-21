@@ -16,7 +16,7 @@ describe('task_send', () => {
     for (const send of h.paseo.sends) {
       expect(send.options).toMatchObject({ activeTurnBehavior: 'queue', sourceAgentId: 'a-orchestrator', sourceAgentServerId: 'srv_1' });
       expect(send.text).toContain('[commit] pick a number');
-      expect(send.text).toContain('task_update');
+      expect(send.text).not.toContain('task_update');
     }
     expect(h.paseo.sends.map(s => s.agentId).sort()).toEqual(['a-p1', 'a-p2']);
   });

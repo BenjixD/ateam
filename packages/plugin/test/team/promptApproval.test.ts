@@ -112,8 +112,9 @@ describe('progress is visible without inspecting git', () => {
     expect(buildTeamPrompt(input('coder-1', { remoteHost: 'b' }))).not.toContain(PROGRESS_RULE);
   });
 
-  test('every task prompt starts with working', () => {
-    expect(readFileSync(join(plugin, 'server/tasks/notices.ts'), 'utf8')).toContain('First task_update (taskId "${id}", state "working")');
+  test('every task prompt starts with working: the rule is in the member\'s standing prompt, not in each notice', () => {
+    expect(buildTeamPrompt(input('coder-1'))).toContain('The very first thing you do on a task, before reading or planning anything, is task_update with state "working"');
+    expect(readFileSync(join(plugin, 'server/tasks/notices.ts'), 'utf8')).not.toContain('First task_update');
   });
 
   test('the orchestrator answers where-are-we from task state and treats a running, silent agent as working', () => {
