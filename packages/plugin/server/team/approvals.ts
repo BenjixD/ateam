@@ -115,12 +115,13 @@ export class Approvals {
   async answer(paseo: PaseoApi, team: Team, orchestratorAgentId: string, input: { member: string; answer: 'allow' | 'deny'; ref?: string; requestId?: string; message?: string }): Promise<{ answered: string; member: string; answer: string }> {
     let chosen: PendingRequest;
     if (input.answer === 'allow') {
-      if (!input.ref) throw new Error(`An allow needs the question the user answered: call ${PERMISSION_TOOL} with member "${input.member}" and no answer first, put its question to the user word for word, and give its ref with their yes. Nothing was sent.`);
+      if (!input.ref) throw new Error(`An allow needs the question the user answered: call ${PERMISSION_TOOL} with member "${input.member}" and no answer first, put its question to the user word for word, as a message of its own, and give its ref with their yes. Nothing was sent.`);
       const ask = (team.permissionAsks ?? []).find(a => a.ref === input.ref);
       const member = team.members.find(m => m.label === input.member);
       if (!ask || ask.label !== input.member || ask.agentId !== member?.agentId) throw new Error(`No question ${input.ref} was recorded for ${input.member}'s current agent. Ask again. Nothing was sent.`);
       if (ask.spentBy !== undefined) throw new Error(`The question ${input.ref} was already answered. Ask the user again. Nothing was sent to ${input.member}.`);
       if (input.requestId && input.requestId !== ask.requestId) throw new Error(`The question ${input.ref} is for request ${ask.requestId}, not ${input.requestId}. Nothing was sent.`);
+      if (!ask.question) throw new Error(`The question ${input.ref} was recorded before the plugin kept its text, so no reply can be matched to it. Ask again (call ${PERMISSION_TOOL} with member "${input.member}" and no answer). Nothing was sent.`);
       const found = (await this.pending(paseo, team)).find(p => p.label === input.member && p.request.id === ask.requestId);
       if (!found) throw new Error(`${input.member} no longer waits on ${ask.requestId}: it was answered in Paseo or in its own pane. Nothing was sent.`);
       chosen = found;
@@ -128,8 +129,8 @@ export class Approvals {
       const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
       const confirmation = await confirmedByUser(paseo, orchestratorAgentId, [ask.ref], boundary, undefined, team.permissionConfirmedBy, {
         tool: PERMISSION_TOOL,
-        question: ask.question ?? `${ask.ref}`,
-        ask: `Put the question from ${PERMISSION_TOOL} (member "${input.member}", no answer) to the user word for word, the ref and request id included; then end your turn. The yes counts only as the user's very next reply to that question.`,
+        question: ask.question,
+        ask: `Put the question from ${PERMISSION_TOOL} (member "${input.member}", no answer) to the user word for word, the ref and request id included, as a message of its own with nothing added before or after it; then end your turn. The yes counts only as the user's very next reply to that question, and only when it is a plain yes.`,
       });
       if (!confirmation.ok) throw new Error(`${confirmation.reason} Nothing was sent to ${input.member}.`);
       // The question and the yes are used up here, in one update that checks both are still unused: two calls on one yes allow once.
@@ -170,7 +171,7 @@ export function permissionTool(store: TeamStore, approvals: Approvals, identity:
         if (input.answer && !input.member) throw new Error('Say which member the answer is for (`member`); list first with no input.');
         if (input.member && !input.answer) {
           const asked = await approvals.ask(context.paseo, caller.team, { member: input.member, ...(input.requestId ? { requestId: input.requestId } : {}) });
-          return { text: JSON.stringify({ asked: { ...asked, say: 'Put this question to the user word for word, then end your turn. When they answer, call this tool again with member, answer and this ref.' } }) };
+          return { text: JSON.stringify({ asked: { ...asked, say: 'Put this question to the user word for word, as a message of its own with nothing before or after it, then end your turn. When they answer, call this tool again with member, answer and this ref.' } }) };
         }
         const answered = input.answer ? await approvals.answer(context.paseo, caller.team, context.agent.id, { member: input.member!, answer: input.answer, ...(input.ref ? { ref: input.ref } : {}), ...(input.requestId ? { requestId: input.requestId } : {}), ...(input.message ? { message: input.message } : {}) }) : undefined;
         const team = store.get(caller.team.id) ?? caller.team;

@@ -174,14 +174,50 @@ describe('team_permission', () => {
     expect(h.paseo.permissionResponses).toHaveLength(1);
   });
 
-  test('the question in the orchestrator\'s own words (markup, line breaks) still counts; another message after it, before the reply, takes the reply', async () => {
+  test('the question in the orchestrator\'s own words (only markup and line breaks differ) still counts; another message after it, before the reply, takes the reply', async () => {
     waiting('comm', pending());
     const asked = await askOf('comm');
-    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: `Sure:\n\n> **${asked.question.replace(/\. /g, '.\n')}**` }, said('yes', 'm-md'));
+    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: `> **${asked.question.replace(/\. /g, '.\n')}**` }, said('yes', 'm-md'));
     expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBeUndefined();
     const next = await askOf('comm');
     conversation({ type: 'user_message', text: 'start' }, put(next), { type: 'assistant_message', text: 'Anything else?' }, said('yes', 'm-late'));
     expect((await run({ member: 'comm', answer: 'allow', ref: next.ref })).isError).toBe(true);
+  });
+
+  const refused = async (asked: { ref: string }) => { expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBe(true); expect(h.paseo.permissionResponses).toHaveLength(0); };
+
+  test.each(["I'm not ready to approve this request.", "no, don't approve it", 'approve what?', 'yes but only if it reads, not posts', 'Not yet, I want to look first. Then approve.', 'wait, yes... actually no', 'do not approve'])('G10 C3: a clear refusal or hedge is no yes: %s', async reply => {
+    waiting('comm', pending());
+    const asked = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, put(asked), said(reply, 'm-no'));
+    await refused(asked);
+  });
+
+  test.each(['yes', 'Yes, go ahead.', 'ok', 'approve', 'Sure, do it!'])('G10 C3: a plain yes still allows: %s', async reply => {
+    waiting('comm', pending());
+    const asked = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, put(asked), said(reply, 'm-yes'));
+    expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBeUndefined();
+  });
+
+  test('G10 C3: a draft that quotes the question is no question, with or without a disclaimer: the yes to it allows nothing', async () => {
+    waiting('comm', pending());
+    const asked = await askOf('comm');
+    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: `Draft only, no approval requested. Does this wording make sense?\n\n> ${asked.question}` }, said('yes, looks good', 'm-draft'));
+    await refused(asked);
+    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: `Here it is: ${asked.question} Reply when ready.` }, said('yes', 'm-draft2'));
+    await refused(asked);
+  });
+
+  test('G10 C3: a request recorded before the plugin kept its question text is asked again, not matched by its ref', async () => {
+    waiting('comm', pending());
+    const asked = await askOf('comm');
+    h.store.update('guess', t => { delete t.permissionAsks!.find(a => a.ref === asked.ref)!.question; });
+    conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: `Shall I also schedule the meeting for 3pm (ref ${asked.ref})?` }, said('yes', 'm-legacy'));
+    const result = await run({ member: 'comm', answer: 'allow', ref: asked.ref });
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(/recorded before the plugin kept its text.*Ask again/);
+    expect(h.paseo.permissionResponses).toHaveLength(0);
   });
 
   test('a yes to an unrelated question is no approval, whatever it said before or after', async () => {
@@ -218,13 +254,22 @@ describe('team_permission', () => {
   });
 
   test('one yes used by two calls at once allows one: the second finds it used up', async () => {
+    waiting('comm', pending('req_1', '#a'));
+    const asked = await askOf('comm', 'req_1');
+    conversation({ type: 'user_message', text: 'start' }, put(asked), said('yes', 'm-both'));
+    const results = await Promise.all([run({ member: 'comm', answer: 'allow', ref: asked.ref }), run({ member: 'comm', answer: 'allow', ref: asked.ref })]);
+    expect(results.filter(r => r.isError)).toHaveLength(1);
+    expect(h.paseo.permissionResponses).toHaveLength(1);
+  });
+
+  test('G10 C3: two questions in one message are no question each: a yes to it allows neither', async () => {
     waiting('comm', pending('req_1', '#a'), pending('req_p', '#b'));
     const first = await askOf('comm', 'req_1');
     const second = await askOf('comm', 'req_p');
     conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: `${first.question} ${second.question}` }, said('yes', 'm-both'));
-    const results = await Promise.all([run({ member: 'comm', answer: 'allow', ref: first.ref }), run({ member: 'comm', answer: 'allow', ref: second.ref })]);
-    expect(results.filter(r => r.isError)).toHaveLength(1);
-    expect(h.paseo.permissionResponses).toHaveLength(1);
+    expect((await run({ member: 'comm', answer: 'allow', ref: first.ref })).isError).toBe(true);
+    expect((await run({ member: 'comm', answer: 'allow', ref: second.ref })).isError).toBe(true);
+    expect(h.paseo.permissionResponses).toHaveLength(0);
   });
 
   test('one question allows once: the same ref cannot be used again, nor the same yes for another question', async () => {

@@ -23,6 +23,15 @@ const NO = /^\s*(?:no|nope|nah|don'?t|do not|stop|wait|hold on|cancel|not yet)\b
 /** Whether a message from the user reads as a yes (a "no ..." at the start wins over a "yes" later in it). */
 const isYes = (text: string) => YES.test(text) && !NO.test(text);
 
+/**
+ * The yes a structured permission question needs. Narrower than `isYes`: any refusal, hedge or question anywhere in the reply
+ * ("I'm not ready to approve this", "don't, wait", "approve what?") is no yes, and a reply must say yes in few words. Fails closed:
+ * the orchestrator asks again.
+ */
+const REFUSAL = /\b(no|nope|nah|not|never|don'?t|dont|do not|doesn'?t|won'?t|can'?t|cannot|isn'?t|aren'?t|wasn'?t|shouldn'?t|wouldn'?t|stop|wait|hold|cancel|deny|denied|decline|reject|refuse|later|unless|except|but|however|instead|rather|before)\b|n't\b/i;
+const STRICT_YES_MAX_WORDS = 12;
+export const isClearYes = (text: string): boolean => YES.test(text) && !REFUSAL.test(text) && !text.includes('?') && text.trim().split(/\s+/).length <= STRICT_YES_MAX_WORDS;
+
 interface Entry {
   item: { type: string; text?: string; messageId?: string; clientMessageId?: string };
   seqStart?: number;
@@ -88,8 +97,9 @@ export interface ConfirmWording {
   ask?: string;
   /**
    * The exact question the plugin recorded (member, service, request id, scope, ref). The user's yes counts only as the first real reply
-   * after the latest message of the orchestrator's that holds this question in full: a message that only mentions the ref is no question,
-   * and a refusal answers it, so a later yes does not.
+   * after the latest message of the orchestrator's that is this question and nothing else (only markup and spacing are ignored): a
+   * message that only mentions the ref, or a draft that quotes the question among other text, is no question. The reply must be a clear
+   * yes (`isClearYes`): a refusal answers the question, so a later yes does not.
    */
   question?: string;
 }
@@ -126,7 +136,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     let at = -1;
     entries.forEach((entry, index) => {
       const text = spoken(entry, 'assistant_message');
-      if (text !== undefined && plain(text).includes(asked)) at = index;
+      if (text !== undefined && plain(text) === asked) at = index;
     });
     reply = -1;
     if (at >= 0) {
@@ -144,8 +154,9 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     return text !== undefined && wanted.some(name => text.includes(name));
   });
 
+  const yes = asked !== undefined ? isClearYes : isYes;
   const unproposed = reply < 0 || !proposed;
-  const impliedByRequest = implied && (unproposed || !isYes(spoken(entries[reply], 'user_message')!)) ? approvedByRequest(all, entries, boundary, implied) : undefined;
+  const impliedByRequest = implied && (unproposed || !yes(spoken(entries[reply], 'user_message')!)) ? approvedByRequest(all, entries, boundary, implied) : undefined;
   if (impliedByRequest?.ok) return { ...impliedByRequest, byRequest: true };
   const why = impliedByRequest?.reason ? ` ${impliedByRequest.reason} If the request is unclear, ask the one thing that is.` : '';
 
@@ -153,7 +164,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     return { ok: false, reason: `The user has not been asked yet. ${wording.ask ?? `Tell the user in the conversation who is on ${names[0] ?? 'the team'} and what you would change, ask whether to go ahead, then end your turn.`} Call ${wording.tool} again after they answer.${why}` };
   }
   const text = spoken(entries[reply], 'user_message')!;
-  if (!isYes(text)) {
+  if (!yes(text)) {
     return { ok: false, reason: `The user's last message is not a yes: "${truncate(text, 160)}". Answer what they said, change the proposal if they asked, and ask again; call ${wording.tool} only after a clear yes.${why}` };
   }
   return { ok: true, reply: text, anchor: anchorOf(entries[reply]) };
