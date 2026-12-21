@@ -2,7 +2,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { packBlock } from '../../server/team/pack';
+import { PACK_BLOCK_MAX_BYTES, packBlock } from '../../server/team/pack';
+import { PACK_RULES } from '../../server/team/packRules';
 import { HEADER, PACK, PRECEDENCE, read } from './helpers';
 
 const NAMES = ['bug-fix', 'perf-issue', 'refactoring'] as const;
@@ -22,6 +23,30 @@ describe('task playbooks', () => {
     expect(Buffer.byteLength(packBlock('developer', '/Users/someone/.config/opencode/plugins/agent-teams/pack')!, 'utf8')).toBeLessThanOrEqual(1500);
     expect(packBlock('developer', '/Users/someone/.config/opencode/plugins/agent-teams/pack')).toContain('refactoring.md');
     expect(packBlock('developer', null)).not.toContain('refactoring.md');
+  });
+
+  test('the principles pointer is never lost to the new one: at every path length where it fits alone it stays, and the task pointers are added only when they fit too (T-625)', () => {
+    const lines = PACK_RULES.developer.trimEnd().split('\n');
+    const taskLine = lines.find(line => line.includes('bug-fix.md'))!;
+    const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
+    let withTask = 0;
+    let principlesOnly = 0;
+    for (let n = 1; n <= 400; n++) {
+      const dir = `/${'x'.repeat(n)}`;
+      const alone = lines.filter(line => line !== taskLine).map(line => line.split('{pack}').join(dir)).join('\n');
+      const block = packBlock('developer', dir)!;
+      expect(bytes(block), `${n}`).toBeLessThanOrEqual(PACK_BLOCK_MAX_BYTES);
+      expect(block, `${n}`).not.toContain('{pack}');
+      if (bytes(alone) <= PACK_BLOCK_MAX_BYTES) {
+        expect(block, `principles pointer at ${n}`).toContain(`${dir}/playbooks/principles.md`);
+        if (block.includes('bug-fix.md')) withTask++; else principlesOnly++;
+      } else {
+        expect(block, `${n}`).not.toContain('playbooks');
+      }
+      if (block.includes('bug-fix.md')) expect(block).toContain(`${dir}/playbooks/bug-fix.md, perf-issue.md, refactoring.md`);
+    }
+    expect(withTask).toBeGreaterThan(0);
+    expect(principlesOnly).toBeGreaterThan(0);
   });
 
   test('bug fix: reproduce first, evidence for every line, the smallest change, verified on the same surface', () => {

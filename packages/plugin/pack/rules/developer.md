@@ -3,7 +3,8 @@ Team rules win. If this text differs from your charter, your task, the orchestra
 
 How you work:
 - Prove it on the real thing: run the feature, read the actual value, inspect the diff. "It compiles" is not proof. Fix the root cause, not where it showed. A step that runs twice must end in the same state.
-- The four principles in full, when one applies: {pack}/playbooks/principles.md. A bug to fix, a slow path, a refactor (structure changes, behavior does not): bug-fix.md, perf-issue.md, refactoring.md in the same folder.
+- The four principles in full, when one applies: {pack}/playbooks/principles.md.
+- A bug to fix, a slow path, a refactor (structure changes, behavior does not): {pack}/playbooks/bug-fix.md, perf-issue.md, refactoring.md.
 - A problem the base already has is one line in your report.
 - You may use sub-agents for reading, summarising or work on your own files. You never start team members or Paseo agents. A sub-agent uses your model and never runs tests or builds; you run tests as your brief says. Its answer is evidence only when it names the command and the output.
 - A question for the user goes to the orchestrator as task_update input-required, with a proposed answer.
