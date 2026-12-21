@@ -24,21 +24,13 @@ const NO = /^\s*(?:no|nope|nah|don'?t|do not|stop|wait|hold on|cancel|not yet)\b
 const isYes = (text: string) => YES.test(text) && !NO.test(text);
 
 /**
- * The yes a structured permission question needs (D253): the whole reply says yes and nothing else. Every word of it must be a yes or a
- * plain filler around one ("yes", "yes, go ahead", "ok please", "I approve"); anything else in it ("not sure", "let me think", "maybe later",
- * "yes but only reads", "approve what?") is no yes, so an undecided, hedged, conditional or refusing reply never grants. Fails closed: the
- * orchestrator asks again. The ordinary team approval keeps its own, wider `isYes`.
+ * The yes a structured permission question needs (D253): a closed list. After trimming, lowercasing and dropping trailing punctuation
+ * (and commas), the whole reply must be one of these bare affirmatives. Anything else, whatever words it adds ("yes, later", "yes after
+ * lunch", "yes but only reads", "not sure", "approve what?"), is no yes and spends nothing: the orchestrator asks again. The ordinary
+ * team approval keeps its own, wider `isYes`.
  */
-const YES_WORDS = new Set(['yes', 'yep', 'yeah', 'yup', 'y', 'ok', 'okay', 'sure', 'approve', 'approved', 'allow', 'allowed', 'grant', 'granted', 'proceed', 'confirm', 'confirmed', 'lgtm', 'agreed', 'agree', 'fine', 'definitely', 'absolutely', 'certainly', 'correct']);
-const FILLER_WORDS = new Set(['go', 'ahead', 'do', 'it', 'this', 'that', 'please', 'thanks', 'thank', 'you', 'i', 'looks', 'sounds', 'good', 'great', 'ship', 'lets', 'let\u2019s', 'for', 'of', 'course', 'then', 'now', 'the', 'request', 'is', 'are', 'all', 'right', 'with', 'me']);
-const STRICT_YES_MAX_WORDS = 8;
-export const isClearYes = (text: string): boolean => {
-  const words = text.toLowerCase().replace(/['\u2018\u2019]/g, '').replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
-  if (words.length === 0 || words.length > STRICT_YES_MAX_WORDS) return false;
-  if (text.includes('?')) return false;
-  const said = words.some(word => YES_WORDS.has(word)) || /\b(go ahead|looks good|sounds good|do it|ship it|go for it)\b/.test(words.join(' '));
-  return said && words.every(word => YES_WORDS.has(word) || FILLER_WORDS.has(word));
-};
+const BARE_YES = new Set(['yes', 'y', 'yep', 'yeah', 'yup', 'ok', 'okay', 'sure', 'approve', 'approved', 'allow', 'allowed', 'proceed', 'lgtm', 'go ahead', 'do it', 'yes please', 'yes go ahead', 'yes do it', 'ok go ahead', 'okay go ahead', 'sure go ahead', 'i approve', 'approve it']);
+export const isClearYes = (text: string): boolean => BARE_YES.has(text.toLowerCase().trim().replace(/[\s.,!;:]+$/, '').replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' '));
 
 interface Entry {
   item: { type: string; text?: string; messageId?: string; clientMessageId?: string };
