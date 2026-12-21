@@ -52,6 +52,8 @@ export interface StateUpdate {
   member?: { label: string; pr?: string | null; keepOpen?: boolean; note?: string | null };
 }
 
+const OPEN_LISTED = 10;
+
 const empty = (): Records => ({ seq: 0, decisions: [], mergeOrder: [], followUps: [], resolved: [], members: {} });
 
 /** What the orchestrator recorded, per team, in `state.json`. Only a change writes it. */
@@ -103,7 +105,7 @@ export class TeamNotes {
     const close = (list: Array<{ id: string; text: string }>, what: string, ids: string[] | undefined) => {
       for (const wanted of ids ?? []) {
         const at = list.findIndex(item => item.id === wanted || item.text === wanted);
-        if (at < 0) throw new Error(`No open ${what} ${wanted}. Open: ${list.map(item => item.id).join(', ') || 'none'}.`);
+        if (at < 0) throw new Error(`No open ${what} ${wanted}. Open: ${list.slice(-OPEN_LISTED).map(item => item.id).join(', ') || 'none'}${list.length > OPEN_LISTED ? ` (the latest ${OPEN_LISTED} of ${list.length})` : ''}.`);
         const [item] = list.splice(at, 1);
         records.resolved = [...records.resolved, `${item.id}: ${item.text}`].slice(-RESOLVED_KEPT);
         did.push(`${item.id} closed`);
@@ -329,8 +331,11 @@ export class TeamState {
     }
   }
 
-  /** The snapshot as text. With `relativeTo`, times also read "(3m ago)"; STATE.md leaves them out so it only changes when something does. */
-  render(snapshot: Snapshot, relativeTo?: number): string {
+  /**
+   * The snapshot as text. With `relativeTo`, times also read "(3m ago)"; STATE.md leaves them out so it only changes when something does.
+   * `notes: false`: the team's own notes (decisions that do not wait on the user) are a count, not a list; they are a log that is written and read only on request.
+   */
+  render(snapshot: Snapshot, relativeTo?: number, { notes = true }: { notes?: boolean } = {}): string {
     const when = (iso: string) => {
       const minute = iso.slice(0, 16).replace('T', ' ') + 'Z';
       if (relativeTo === undefined) return minute;
@@ -355,7 +360,11 @@ export class TeamState {
       if (m.task?.usage) lines.push(`    ${m.task.id} used: ${m.task.usage}`);
       if (m.usage) lines.push(`    total used: ${m.usage}`);
     }
-    lines.push('', '## Open decisions', ...(snapshot.decisions.length ? snapshot.decisions.map(d => `- ${d.id}${d.needsUser ? ' [needs the user]' : ''}: ${d.text}`) : ['- none']));
+    const shown = notes ? snapshot.decisions : snapshot.decisions.filter(d => d.needsUser);
+    const hidden = snapshot.decisions.length - shown.length;
+    const decisions = shown.map(d => `- ${d.id}${d.needsUser ? ' [needs the user]' : ''}: ${d.text}`);
+    if (hidden) decisions.push(`- ${hidden} ${hidden === 1 ? 'note' : 'notes'} (the team's own record, not shown); pass notes: true to read ${hidden === 1 ? 'it' : 'them'}`);
+    lines.push('', notes ? '## Open decisions' : '## Open decisions and notes', ...(decisions.length ? decisions : ['- none']));
     lines.push('', '## Merge order', snapshot.mergeOrder.length ? snapshot.mergeOrder.map((item, i) => `${i + 1}. ${item}`).join('  ') : 'not set');
     lines.push('', '## Follow-ups', ...(snapshot.followUps.length ? snapshot.followUps.map(f => `- ${f.id}${f.for ? ` [for ${f.for}]` : ''}: ${f.text}`) : ['- none']));
     if (snapshot.resolved.length) lines.push('', `Recently closed: ${snapshot.resolved.join(' | ')}`);

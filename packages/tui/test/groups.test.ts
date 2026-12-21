@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { needsYou, prViews, type GhPr } from '../src/derive';
 import { ROW_WIDTH } from '../src/format';
-import { groupLines, needsGroups, notesGroups, toggled, toggledAll } from '../src/groups';
+import { groupLines, needsGroups, NOTES_SHOWN, notesGroups, toggled, toggledAll } from '../src/groups';
 import { snapshot } from './fixtures';
 
 const decision = (id: string, text: string) => ({ id, text, at: 'x' });
@@ -49,6 +49,32 @@ describe('Team notes: summary rows', () => {
     expect(lines(groups, ['notes:decision'])).toEqual(['▼ 2 decisions', '  D4 the stricter review wins', '  D5 x', '▶ 1 follow-up']);
     expect(notesGroups(snapshot()).map(g => g.key)).toEqual([]);
   });
+  describe('a long log of notes', () => {
+    const long = snapshot({ teamRecords: { decisions: Array.from({ length: 350 }, (_, i) => decision(`D${i + 1}`, `note ${i + 1}`)), followUps: [{ id: 'F1', text: 'one', at: 'x' }, { id: 'F2', text: 'two', at: 'x' }] } });
+    const longGroups = notesGroups(long);
+
+    it('is a count while closed, and open shows only the latest few under a "+N older" row', () => {
+      expect(lines(longGroups)).toEqual(['▶ 350 decisions', '▶ 2 follow-ups']);
+      const open = lines(longGroups, ['notes:decision']);
+      expect(open.slice(0, 2)).toEqual(['▼ 350 decisions', `  ▶ +${350 - NOTES_SHOWN} older`]);
+      expect(open.slice(2, 2 + NOTES_SHOWN)).toEqual(Array.from({ length: NOTES_SHOWN }, (_, i) => `  D${350 - NOTES_SHOWN + i + 1} note ${350 - NOTES_SHOWN + i + 1}`));
+      expect(open).toHaveLength(2 + NOTES_SHOWN + 1);
+      expect(open).not.toContain('  D1 note 1');
+    });
+
+    it('a click on the older row shows the rest, and a second click hides it again; follow-ups stay whole', () => {
+      const all = groupLines(longGroups, new Set(['notes:decision', 'notes:decision:older']));
+      expect(all[1]).toMatchObject({ kind: 'summary', key: 'notes:decision:older', text: `  ▼ +${350 - NOTES_SHOWN} older` });
+      expect(all.filter(line => line.kind === 'item' && line.key === 'notes:decision')).toHaveLength(350);
+      expect(toggled(new Set(['notes:decision', 'notes:decision:older']), 'notes:decision:older').has('notes:decision:older')).toBe(false);
+      expect(lines(longGroups, ['notes:follow-up'])).toEqual(['▶ 350 decisions', '▼ 2 follow-ups', '  F1 one', '  F2 two']);
+    });
+
+    it('a log that fits is listed whole, with no older row', () => {
+      expect(lines(notesGroups(snapshot({ teamRecords: { decisions: Array.from({ length: NOTES_SHOWN }, (_, i) => decision(`D${i}`, 'n')), followUps: [] } })), ['notes:decision'])).toHaveLength(1 + NOTES_SHOWN);
+    });
+  });
+
   it('keeps team records out of Needs you', () => {
     expect(lines(needsGroups(needsYou(s, [])), ['needs:decision', 'needs:follow-up', 'needs:permission']).join(' ')).not.toMatch(/stricter|restart each/);
   });
