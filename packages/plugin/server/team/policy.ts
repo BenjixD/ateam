@@ -57,7 +57,7 @@ export type Verdict =
   | { action: 'deny'; class: RequestClass; reason: string; message: string }
   | { action: 'user'; class: RequestClass; reason: string };
 
-const TEAM_TOOLS: ReadonlySet<string> = new Set([...TASK_TOOL_NAMES, AGENT_CARD_TOOL, LAUNCH_TOOL, APPROVE_TOOL, AMEND_TOOL, TEAM_STATE_TOOL, PROJECT_TOOL, PERMISSION_TOOL, MCP_AUTH_TOOL]);
+export const TEAM_TOOLS: ReadonlySet<string> = new Set([...TASK_TOOL_NAMES, AGENT_CARD_TOOL, LAUNCH_TOOL, APPROVE_TOOL, AMEND_TOOL, TEAM_STATE_TOOL, PROJECT_TOOL, PERMISSION_TOOL, MCP_AUTH_TOOL]);
 
 /** opencode's own tools: any other action name is an MCP tool (`<server>_<tool>`). */
 const OPENCODE_BUILTINS: ReadonlySet<string> = new Set([

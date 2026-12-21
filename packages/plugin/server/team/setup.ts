@@ -5,9 +5,9 @@
 //
 // A setting this cannot apply is an error, so that the member is not started: a member that could post to Slack without
 // the plugin ever seeing the request must not run.
-import type { AgentSessionConfig } from '@getpaseo/protocol/agent-types';
+import type { AgentSessionConfig, ToolPolicy } from '@getpaseo/protocol/agent-types';
 import type { ApprovalMode } from '../model/types';
-import type { PolicyProvider } from './policy';
+import { TEAM_TOOLS, type PolicyProvider } from './policy';
 
 type Options = Record<string, unknown>;
 
@@ -52,6 +52,20 @@ export function approvalSetup(provider: PolicyProvider, config: Pick<AgentSessio
       return { modeId: mode, providerOptions: strict ? { ...options, sandbox_mode: 'read-only' } : options };
     }
   }
+}
+
+/**
+ * The team's own tools, pre-approved at the daemon for an opencode member that is not strict (T-816): Paseo adds an `allow` rule per
+ * tool after the `ask` for everything, so the request never waits for the user while the plugin is stopped (a reload). It is the
+ * set the policy already allows for a member (`team-tool`), nothing else: no shell, edit, read, other MCP server or post. A path
+ * (`external_directory`) cannot be pre-allowed this way: Paseo's opencode options take no per-tool rule beside `permission: "ask"`
+ * and a native tool ref has no path, so those requests stay with the plugin. An existing policy is kept, with these added.
+ */
+export function teamToolPolicy(provider: PolicyProvider, strict: boolean, existing?: ToolPolicy): ToolPolicy | undefined {
+  if (provider !== 'opencode' || strict) return existing;
+  const own = [...TEAM_TOOLS].sort().map(tool => ({ kind: 'mcp' as const, server: 'paseo', tool }));
+  const kept = (existing?.preapproved ?? []).filter(ref => !(ref.kind === 'mcp' && ref.server === 'paseo' && TEAM_TOOLS.has(ref.tool)));
+  return { ...existing, preapproved: [...kept, ...own] };
 }
 
 /** Whether a member needs the strict setup: the orchestrator always (see above), the others when the team's mode is `everywhere`. */

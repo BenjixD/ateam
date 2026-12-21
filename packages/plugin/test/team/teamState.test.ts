@@ -226,11 +226,71 @@ describe('team_state', () => {
     expect(first.text).not.toContain('Recorded');
     const recorded = await run({ decisions: { add: ['which model?'] }, mergeOrder: ['#28'] });
     expect(recorded.text).toMatch(/^Recorded: D1 recorded, merge order set\./);
-    expect(recorded.text).toContain('- D1: which model?');
+    expect(recorded.text).toContain('1 note');
+    expect(recorded.text).not.toContain('which model?');
+    expect((await run({ notes: true })).text).toContain('- D1: which model?');
     expect(timers).toHaveLength(1);
     const refused = await run({}, hookAgent({ id: 'a-coder', metadata: { team: { id: 'Guess', label: 'coder' } } }));
     expect(refused).toMatchObject({ isError: true, text: expect.stringContaining('Only the orchestrator') });
     expect(await run({ decisions: { resolve: ['D7'] } })).toMatchObject({ isError: true, text: expect.stringContaining('No open decision D7') });
+  });
+
+  describe('the notes are written, and read only on request (T-755)', () => {
+    const run = (input: object) => { const tool = teamStateTool(h.store, state, notes); return tool.execute(tool.input.parse(input), context(orchestrator)); };
+    const fill = (count: number) => notes.apply('guess', { decisions: { add: Array.from({ length: count }, (_, i) => `standing note number ${i + 1}`) } });
+
+    test('the default reply has the count and no note body; notes: true lists every one', async () => {
+      fill(350);
+      notes.apply('guess', { decisions: { add: [{ text: 'merge #50 first?', needsUser: true }] }, mergeOrder: ['#28'], followUps: { add: [{ text: 'rebase #27', for: 'coder' }] }, member: { label: 'coder', note: 'keep going' } });
+      const text = (await run({})).text!;
+      expect(text).not.toContain('standing note');
+      expect(text).toContain('- 350 notes (the team\'s own record, not shown); pass notes: true to read them');
+      expect(text).toContain('[needs the user]: merge #50 first?');
+      expect(text).toContain('1. #28');
+      expect(text).toContain('rebase #27');
+      expect(text).toContain('note: keep going');
+      expect(text.split('\n').length).toBeLessThan(40);
+      const all = (await run({ notes: true })).text!;
+      for (let i = 1; i <= 350; i++) expect(all).toContain(`: standing note number ${i}\n`);
+    });
+
+    test('a closed note\'s text is not shown either, in the reply to the close or after it; notes: true still lists it', async () => {
+      fill(2);
+      notes.apply('guess', { followUps: { add: [{ text: 'rebase the old branch' }] } });
+      const closed = await run({ decisions: { resolve: ['D1'] }, followUps: { done: ['F3'] } });
+      const after = await run({});
+      for (const text of [closed.text!, after.text!]) {
+        expect(text).not.toContain('standing note number 1');
+        expect(text).not.toContain('rebase the old branch');
+        expect(text).toContain('Recently closed: D1, F3 (their text is not shown; pass notes: true to read it)');
+      }
+      const all = (await run({ notes: true })).text!;
+      expect(all).toContain('Recently closed: D1: standing note number 1 | F3: rebase the old branch');
+      expect(state.render(await snap())).toContain('Recently closed: D1: standing note number 1');
+    });
+
+    test('the reply does not grow with the notes, and nothing is deleted from the state file', async () => {
+      fill(5);
+      const small = (await run({})).text!.length;
+      fill(500);
+      expect((await run({})).text!.length - small).toBeLessThan(10);
+      expect(notes.read('guess').decisions).toHaveLength(505);
+      expect(JSON.parse(readFileSync(join(h.store.folder('guess'), 'state.json'), 'utf8')).decisions).toHaveLength(505);
+    });
+
+    test('no notes and nothing waiting is "none"; a note alone is a singular count; STATE.md keeps the full record', async () => {
+      expect((await run({})).text).toMatch(/## Open decisions and notes\n- none\n/);
+      fill(1);
+      expect((await run({})).text).toContain('- 1 note (the team\'s own record, not shown); pass notes: true to read it');
+      expect(state.render(await snap())).toContain('- D1: standing note number 1');
+    });
+
+    test('closing a note that is not open names only the latest ids, not hundreds', async () => {
+      fill(300);
+      const error = await run({ decisions: { resolve: ['D999'] } });
+      expect(error).toMatchObject({ isError: true, text: expect.stringContaining('(the latest 10 of 300)') });
+      expect((error as { text: string }).text.length).toBeLessThan(200);
+    });
   });
 
   test('a restart of the daemon loses nothing: a new state reads the same records', async () => {

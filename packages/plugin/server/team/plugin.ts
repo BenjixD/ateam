@@ -14,7 +14,7 @@ import { buildTeamPrompt } from './prompt';
 import type { TeamStore } from './store';
 import type { PolicyProvider } from './policy';
 import { baseProvider, ensureTeamProviders, exactProvider, isOpencode, toTeamProvider } from './providers';
-import { approvalSetup, needsStrictSetup } from './setup';
+import { approvalSetup, needsStrictSetup, teamToolPolicy } from './setup';
 import type { Retirer } from './retire';
 import { readToolsRecord, writeToolsRecord } from '../autostart/watchdog';
 import type { WindowManager } from './windows';
@@ -108,8 +108,10 @@ export class TeamPlugin {
     }
     const charter = this.deps.store.get(this.deps.store.idOf(meta.teamId))?.charter;
     try {
-      const setup = approvalSetup(baseProvider(provider) as PolicyProvider, config, needsStrictSetup(meta.label === ORCHESTRATOR_LABEL, charter?.approval));
-      return { ...config, provider, ...(setup.modeId ? { modeId: setup.modeId } : {}), providerOptions: setup.providerOptions } as CreateRequest['config'];
+      const strict = needsStrictSetup(meta.label === ORCHESTRATOR_LABEL, charter?.approval);
+      const setup = approvalSetup(baseProvider(provider) as PolicyProvider, config, strict);
+      const toolPolicy = teamToolPolicy(baseProvider(provider) as PolicyProvider, strict, config.toolPolicy);
+      return { ...config, provider, ...(setup.modeId ? { modeId: setup.modeId } : {}), providerOptions: setup.providerOptions, ...(toolPolicy ? { toolPolicy } : {}) } as CreateRequest['config'];
     } catch (error) {
       throw new Error(`agent-teams did not start ${meta.label}: ${(error as Error).message}`);
     }
