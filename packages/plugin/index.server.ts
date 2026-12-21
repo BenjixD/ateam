@@ -6,6 +6,9 @@ import { TeamPlugin } from './server/team/plugin';
 import { TeamStore } from './server/team/store';
 import { type LaunchDeps, launchMember, launchMemberTool } from './server/team/launch';
 import { PermissionPolicy } from './server/team/permissions';
+import { scheduleSweepAfterLoad } from './server/team/sweepAfterLoad';
+import { connectDaemonClient } from './server/adopt/connect';
+import { createPaseoApi } from '@getpaseo/client';
 import { Approvals, permissionTool } from './server/team/approvals';
 import { McpSignIn, mcpAuthTool, opencodeCli } from './server/team/mcpSignIn';
 import { Identity } from './server/team/identity';
@@ -152,6 +155,22 @@ export default function contribute(server: PluginServerContext) {
     return retirer.endTeam(paseo, teamId, confirmAlwaysOn ? { confirmAlwaysOn } : {});
   });
 
+  // Requests members raised while this plugin was stopped (a reload) wait for the user: they are decided at the first hook that gives the plugin a client, once per load.
+  let sweptPending = false;
+  const sweepPending = (paseo: Parameters<PermissionPolicy['sweep']>[0]) => {
+    if (sweptPending) return;
+    sweptPending = true;
+    void safely('pending permissions', () => permissions.sweep(paseo, store.list()));
+  };
+  // A reload with nothing else going on gives the plugin no hook, so no client: it connects to the daemon itself and decides what waited.
+  scheduleSweepAfterLoad({
+    connect: async () => {
+      const daemon = await connectDaemonClient(process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws');
+      return { paseo: createPaseoApi(daemon), close: () => daemon.close() };
+    },
+    sweep: paseo => permissions.sweep(paseo, store.list()),
+    log,
+  });
   server.addHook('agent.turn.before', async ({ agent }, { paseo }) => {
     // First, and waited for (the baseline of the agent's tokens is read once): tokens a fast turn makes are not taken for the baseline.
     plugin.onTeamHook(agent);
@@ -162,13 +181,16 @@ export default function contribute(server: PluginServerContext) {
     await safely('wakes', async () => tasks.resumeWakes(paseo));
     // Members on connected hosts are followed again after a restart of this daemon, once any hook gives the plugin a client.
     void safely('remote members', () => watcher.ensure(paseo));
+    sweepPending(paseo);
   });
   server.addHook('agent.turn.after', async ({ agent, outcome, turnId }, { paseo }) => {
+    sweepPending(paseo);
     await safely('wakes', async () => tasks.resumeWakes(paseo));
     await onTurnEnd({ tasks, metrics, retirer, health, compactor, safely }, paseo, agent, outcome.kind, turnId, outcome.kind === 'failed' ? outcome.error.message : undefined);
     touched(paseo, agent);
   });
   server.addHook('agent.permission.before', async ({ agent, request }, { paseo }) => {
+    sweepPending(paseo);
     await safely('agent.permission.before', () => permissions.onPermission(paseo, agent, request));
     touched(paseo, agent);
   });

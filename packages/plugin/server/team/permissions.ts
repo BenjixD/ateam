@@ -5,12 +5,13 @@
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
-import { charterMemberOf, isAdopted, orchestratorMember, type Team } from '../model';
+import { charterMemberOf, isAdopted, orchestratorMember, type ApprovalMode, type Team } from '../model';
 import { resolveRoleKind } from '../model/roleKind';
 import type { NoticeBox } from '../tasks/NoticeBox';
 import { serviceName, readGrantsOf } from './grants';
 import { Identity, type Principal } from './identity';
-import { readTeamMeta } from './meta';
+import { readTeamMeta, teamMetaValue } from './meta';
+import { insideOwnRoots, ownedOnly, ownRoots, peerRoots } from './ownPaths';
 import { commandText, decide, rulesOf, type PolicyProvider, type PolicyClass, type Verdict } from './policy';
 import { MCP_AUTH_TOOL, PERMISSION_TOOL } from './prompt';
 import { baseProvider } from './providers';
@@ -129,7 +130,9 @@ export class PermissionPolicy {
     const team = principal?.team ?? this.deps.store.get(this.deps.store.idOf(meta!.teamId));
     const label = principal?.label ?? meta!.label;
     const policyClass = policyClassOf(team, principal);
-    const verdict = decide(request, { provider: provider as PolicyProvider, policyClass, ...(policyClass === 'communicator' ? { readGrants: readGrantsOf(team, label) } : {}) }, rulesOf(team?.charter));
+    const rules = rulesOf(team?.charter);
+    const decided = decide(request, { provider: provider as PolicyProvider, policyClass, ...(policyClass === 'communicator' ? { readGrants: readGrantsOf(team, label) } : {}) }, rules);
+    const verdict = this.ownDirectory(decided, request, provider, principal, policyClass, rules.approval);
     this.deps.log?.(`${label} (${policyClass}, ${provider}): ${request.name} -> ${verdict.action} (${verdict.class.kind}: ${verdict.reason})`);
 
     const ref = paseo.agents.ref(agent.id);
@@ -141,6 +144,52 @@ export class PermissionPolicy {
       await this.tellOrchestrator(remote?.home ?? paseo, team, label, request, verdict, remote?.host, policyClass === 'communicator' && verdict.class.kind === 'external' && verdict.class.looksRead ? { service: verdict.class.service } : undefined, async () => { await ref.refresh(); return (ref.pendingPermissions ?? []).map(p => p.id); });
     }
     return verdict;
+  }
+
+  /**
+   * After this plugin was loaded again: the requests that members of this machine raised while it was stopped are decided now, as if
+   * they had just come in (a request raised in that time reached no one but the user). A request the policy leaves to the user is told to
+   * the orchestrator again (its notice says to ignore one already answered). Members on other hosts are followed by RemoteWatcher.
+   */
+  async sweep(paseo: PaseoApi, teams: readonly Team[]): Promise<number> {
+    let decided = 0;
+    for (const team of teams) {
+      for (const member of team.members) {
+        if (member.host) continue;
+        try {
+          const ref = paseo.agents.ref(member.agentId);
+          await ref.refresh();
+          for (const request of ref.pendingPermissions ?? []) {
+            await this.onPermission(paseo, { id: member.agentId, metadata: { team: teamMetaValue({ teamId: team.id, label: member.label }) }, provider: member.provider }, request as never);
+            decided++;
+          }
+        } catch (error) {
+          this.deps.log?.(`${member.label}: could not re-check its waiting requests: ${(error as Error).message}`);
+        }
+      }
+    }
+    return decided;
+  }
+
+  /**
+   * The directory boundary of an `external_directory` request (T-875, T-878). In an `everywhere` or `orchestrator-only` team the member's request
+   * is allowed only when every path it names is inside what the team recorded for that member: its own worktree (its roster entry), the team
+   * folder, the repo the charter assigns it, its own folder under the OpenCode temp dir (`memberTempDir`), and not inside another member's or team's
+   * directory (`peerRoots`). A request outside, one that names no path, and one from an agent the roster does not back go to the user, also where the
+   * policy would have allowed every member request (`orchestrator-only`). `approve-all` is the user's own yes and is left alone. A member on another
+   * host always asks: its paths are on a filesystem the plugin cannot resolve, so a link out of its directory cannot be ruled out. Only opencode raises this request; every other request and verdict stays.
+   */
+  private ownDirectory(verdict: Verdict, request: AgentPermissionRequest, provider: string, principal: Principal | undefined, policyClass: string, approval: ApprovalMode): Verdict {
+    if (verdict.action === 'deny' || verdict.class.kind !== 'action' || verdict.class.what !== 'external-directory') return verdict;
+    if (provider !== 'opencode' || policyClass === 'orchestrator' || approval === 'approve-all') return verdict;
+    const asks: Verdict = { action: 'user', class: verdict.class, reason: 'external_directory outside this member\'s own directories' };
+    if (principal?.kind !== 'member') return asks;
+    const { team, member } = principal;
+    if (member.host) return asks;
+    const roots = ownRoots(team, member, this.deps.store.folder(team.id));
+    const peers = peerRoots(this.deps.store.list(), team, member, id => this.deps.store.folder(id));
+    if (!insideOwnRoots(request, roots, peers, ownedOnly(team, member))) return asks;
+    return { action: 'allow', class: verdict.class, reason: 'external_directory inside this member\'s own worktree, the team folder, its repo or its own temp dir' };
   }
 
   /**
