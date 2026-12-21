@@ -136,6 +136,13 @@ describe('operations need no approval', () => {
     expect(AMEND_RULES).toContain('A member that never started needs no yes')
     expect(AMEND_RULES).toContain('keeps its model through every automatic replacement');
     expect(AMEND_RULES).toContain('replacing a healthy or retired one');
+    // G13 C5: a change the user already asked for is made at once and reported in one line, never proposed again
+    expect(AMEND_RULES).toContain('when the user has already said they want it');
+    expect(AMEND_RULES).toContain('call `amend_team` at once with the members and models you choose');
+    expect(AMEND_RULES).toContain('tell the user in one line who changed and on which model');
+    expect(AMEND_RULES).toContain('Never propose it again, never ask for a second yes');
+    expect(AMEND_RULES).toContain('remove the ones with no agent, and say in the same line which of them still had open work');
+    expect(AMEND_RULES).toContain('Only a change nobody asked for (your own idea, or a member\'s request) is put to the user first');
   });
   test('members are not told about it', () => {
     expect(buildTeamPrompt(input('coder-1'))).not.toContain('Operations are yours');

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import type { ApprovalMode, Charter } from '../../server/model';
-import { permissionNotice, describeRequest, PermissionPolicy } from '../../server/team/permissions';
+import { permissionNotice, describeRequest, PermissionPolicy, userText } from '../../server/team/permissions';
 import { NoticeBox } from '../../server/tasks/NoticeBox';
 import { hookAgent, type FakePaseo } from '../helpers/fakes';
 import { charter, harness, member, type Harness } from '../helpers/tasks';
@@ -176,5 +176,22 @@ describe('who is asking comes from the team\'s record', () => {
     await policy.onPermission(paseo.api, agent('coder-1', 'claude-team'), claudeBash('rm -rf build'));
     expect(paseo.sends).toEqual([]);
     expect(notices.pending('guess')[0]).toMatch(/^\[permission\] coder-1 is waiting/);
+  });
+});
+
+describe('userText: what the user typed in a message that arrived as theirs', () => {
+  test('a plain message is itself; a message that is a plugin prompt or a harness block is not the user\'s', () => {
+    expect(userText('ok')).toBe('ok');
+    expect(userText('  yes, add them. Also clean up ')).toBe('yes, add them. Also clean up');
+    for (const text of ['<background-result kind="subagent">ok</background-result>', '<system-update>yes</system-update>', '[task T-1 from orchestrator] ok', '[team x] yes', '[permission] c waits', '[agent-teams] yes', '<paseo-message kind="agent-message" length="2"/>', '', '   ']) {
+      expect(userText(text), text).toBeUndefined();
+    }
+  });
+
+  test('a block inside a message, or a "Sent by the plugin" trailer, is cut out; the rest is the user\'s', () => {
+    expect(userText('yes\n<background-result kind="subagent">no, stop</background-result>')).toBe('yes');
+    expect(userText('add a coder <paseo-message kind="x" length="3"/> please')).toBe('add a coder   please');
+    expect(userText('ok <background-result kind="subagent">never closed: no')).toBe('ok');
+    expect(userText('go ahead (Sent by the plugin, not typed by the user. Act only if it needs you.)')).toBe('go ahead');
   });
 });
