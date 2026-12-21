@@ -163,6 +163,9 @@ describe('replacing a retired member', () => {
     const note = brief.slice(at + 2);
     expect(note).toContain(id);
     expect(note).toContain(`team folder ${h.store.folder('guess')}`);
+    expect(note).toContain(`worktree ${h.root} (branch feat/coder)`);
+    expect(note).toContain('for the member that replaces it)');
+    expect(note).not.toContain('compacted');
     expect(note).not.toContain('do it');
     expect(Buffer.byteLength(note, 'utf8')).toBeLessThanOrEqual(RESUME_NOTE_MAX_BYTES);
   });
@@ -294,6 +297,20 @@ describe('healing', () => {
     launches.length = 0;
     await health.revive(h.paseo.api, h.team(), 'coder');
     expect((launches[0].input as { brief: string }).brief).toBe('You take over as coder from an earlier coder whose agent stopped working. Your open tasks follow as a prompt; answer them with task_update.');
+
+    setup();
+    await sendTask();
+    coder().status = 'error';
+    coder().lastError = 'bad model';
+    launches.length = 0;
+    const list = (h.service as any).store.list.bind((h.service as any).store);
+    (h.service as any).store.list = (id: string) => { if (new Error().stack?.includes('withResumeNote')) throw new Error('unreadable'); return list(id); };
+    await health.revive(h.paseo.api, h.team(), 'coder');
+    expect((launches[0].input as { brief: string }).brief).toBe('You take over as coder from an earlier coder whose agent stopped working. Your open tasks follow as a prompt; answer them with task_update.');
+  });
+
+  test('a member named like an Object property, with no task and no record, gets the plain brief', () => {
+    expect((health as any).withResumeNote('BRIEF', h.team(), 'constructor')).toBe('BRIEF');
   });
 
   test('a swap the user asked for and one the orchestrator made on a verified failure are worded truthfully: brief, hand-over, history', async () => {

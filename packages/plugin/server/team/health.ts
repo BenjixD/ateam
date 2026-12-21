@@ -474,7 +474,7 @@ export class Health {
       const brief = `You take over as ${label} from an earlier ${label} ${byUser ? 'that the user had replaced' : 'that had stopped'}.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} Your open tasks follow as a prompt; answer them with task_update.`;
       let launched: LaunchResult;
       try {
-        launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label) }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
+        launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label, worktree) }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
       } catch (error) {
         this.deps.store.update(team.id, current => { if (current.charter) { markCharterMember(current.charter, label, 'retired', resume); delete charterMemberOf(current.charter, label)!.kept; } });
         throw error;
@@ -554,17 +554,20 @@ export class Health {
   }
 
   /**
-   * The brief with the resume note of the compaction (ids, states, worktree, branch, team folder, PR number: no recorded prose) after it, when the member has
+   * The brief with the resume note (the compaction's, for the member that replaces it: ids, states, the worktree it reuses, branch, team folder, PR number: no
+   * recorded prose) after it, when the member has
    * a task or a record to name. A team with nothing recorded for it, or a note that cannot be built, gets the brief as it was: a swap never fails on the note.
    */
-  private withResumeNote(brief: string, team: Team, label: string): string {
+  private withResumeNote(brief: string, team: Team, label: string, worktree?: WorktreeInfo): string {
     try {
       const records = new TeamNotes(id => this.deps.store.folder(id)).read(team.id);
-      const member = records.members[label];
+      const member = Object.hasOwn(records.members, label) ? records.members[label] : undefined;
       const tasks = this.deps.tasks.store.list(team.id);
       const named = tasks.some(task => teamMeta(task)?.to === label || teamMeta(task)?.from === label);
       if (!named && !member) return brief;
-      const note = resumeNote({ team, label, tasks, records: { decisions: records.decisions, followUps: records.followUps, mergeOrder: records.mergeOrder, member }, folder: this.deps.store.folder(team.id), now: new Date(this.now()) });
+      const old = team.members.find(m => m.label === label);
+      const roster = [...team.members.filter(m => m !== old), { ...old, label, worktree } as RosterMember];
+      const note = resumeNote({ team: { ...team, members: roster }, label, tasks, records: { decisions: records.decisions, followUps: records.followUps, mergeOrder: records.mergeOrder, member }, folder: this.deps.store.folder(team.id), now: new Date(this.now()), occasion: 'for the member that replaces it' });
       return `${brief}\n\n${note}`;
     } catch (error) {
       this.log(`resume note for ${label} skipped: ${(error as Error).message}`);
@@ -605,7 +608,7 @@ export class Health {
     const failures: string[] = [];
     // One attempt, on the model the member has: no automatic path falls back to the provider's default model (D250).
     try {
-      launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label) }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
+      launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label, worktree) }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
     } catch (error) {
       failures.push((error as Error).message);
     }
