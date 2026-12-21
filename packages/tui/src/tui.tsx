@@ -2,6 +2,7 @@
 // a team's orchestrator (the team.json whose orchestrator.sessionId is this session) and nothing in any other.
 import { Plugin } from '@opencode/plugin/tui';
 import { createSignal } from 'solid-js';
+import { approvalFailure, approvalOptions, approvalToast, changeApproval } from './approval';
 import { DEFAULT_ITERM_CLI, openMemberPane, openPr, paneFailure, paneToast, type Actions } from './actions';
 import { needsYou, prViews } from './derive';
 import { needsGroups, notesGroups, toggled, toggledAll } from './groups';
@@ -92,6 +93,21 @@ export default Plugin.define({
         }).then(answer => !!answer),
       );
       if (result) toast(result.ok ? 'Reconnected to Paseo' : `Reconnect failed: ${result.text}`, result.ok ? 'success' : 'error');
+    };
+    const pickApproval = async (sessionID: string) => {
+      const team = core.teamFor(sessionID);
+      if (!team) return toast('This session has no team', 'info');
+      try {
+        const result = await changeApproval({
+          team,
+          select: current => context.ui.dialog.select({ title: 'Permission mode', current: current ?? 'orchestrator-only', options: approvalOptions(current) }),
+          confirm: message => context.ui.dialog.confirm({ title: 'Approve all?', message, label: { confirm: 'Approve all', cancel: 'Cancel' } }).then(answer => !!answer),
+          agentTeamsCli: typeof options.agentTeamsCli === 'string' ? options.agentTeamsCli : undefined,
+        });
+        if (result) toast(approvalToast(result), result.changed ? 'success' : 'info');
+      } catch (error) {
+        toast(approvalFailure(error));
+      }
     };
     const copyId = (sessionID: string) => {
       const copied = context.renderer.copyToClipboardOSC52(sessionID);
@@ -201,6 +217,17 @@ export default Plugin.define({
           },
         },
         {
+          id: 'agent-teams.permission-mode',
+          title: 'Team: change the permission mode',
+          group: 'Team',
+          palette: true,
+          enabled: () => !!session(),
+          run: async () => {
+            const id = session();
+            if (id) await pickApproval(id);
+          },
+        },
+        {
           id: 'agent-teams.copy-session-id',
           title: 'Team: copy session id',
           group: 'Team',
@@ -225,7 +252,7 @@ export default Plugin.define({
       ],
     }));
 
-    const shared = { context, core, version, actions, paseo, reconnect: (id: string) => void reconnect(id), copyId, sections, expanded, toggleGroup, openGoal };
+    const shared = { context, core, version, actions, paseo, reconnect: (id: string) => void reconnect(id), pickApproval: (id: string) => void pickApproval(id), copyId, sections, expanded, toggleGroup, openGoal };
     const releases = [
       context.ui.slot({ append: 'sidebar.content', render: ({ sessionID }) => <SidebarContent {...shared} sessionID={sessionID} /> }),
       ...(sections.footer ? [context.ui.slot({ append: 'sidebar.footer', render: ({ sessionID }) => <SidebarFooter {...shared} sessionID={sessionID} /> })] : []),

@@ -181,6 +181,8 @@ export class PermissionPolicy {
     if (action && (insideActionGrants(team, member.label, request))) return;
     try {
       this.deps.store.update(team.id, current => {
+        // The user switched the team to `everywhere` while this request was being answered: they decide from now on, so nothing is kept in their place.
+        if (current.charter?.approval === 'everywhere') return;
         if (dirs && !insideGrants(request, folderGrantsOf(current, member.label))) applyFolderGrants(current, member, dirs, 'allowed by the plugin for the orchestrator');
         if (action && !insideActionGrants(current, member.label, request)) applyActionGrant(current, member, action, 'allowed by the plugin for the orchestrator');
       });
