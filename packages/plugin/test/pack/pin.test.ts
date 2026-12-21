@@ -6,7 +6,7 @@ import { describe, expect, test } from 'vitest';
 import { HEADER, PACK, packMarkdown, read, REPO, UPSTREAM, walk } from './helpers';
 
 const pin = Object.fromEntries(read(join(UPSTREAM, 'PIN')).split('\n').filter(Boolean).map(line => [line.slice(0, line.indexOf(':')), line.slice(line.indexOf(':') + 1).trim()]));
-const rows = read(join(UPSTREAM, 'UPSTREAM.md')).split('\n').filter(line => line.startsWith('| `packages/plugin/pack/')).map(line => {
+const rows = read(join(UPSTREAM, 'UPSTREAM.md')).split('\n').filter(line => line.startsWith('| `packages/plugin/')).map(line => {
   const [, ours, upstream, size, sha, how] = line.split('|').map(cell => cell.trim());
   return { ours: ours.replace(/`/g, ''), upstream: upstream.replace(/`/g, ''), size: Number(size), sha: sha.replace(/`/g, ''), how };
 });
@@ -48,7 +48,20 @@ describe('the table of UPSTREAM.md', () => {
     for (const row of rows) expect(existsSync(join(REPO, row.ours)), row.ours).toBe(true);
     const derived = packMarkdown().map(file => relative(REPO, file));
     expect(derived.filter(file => !rows.some(row => row.ours === file))).toEqual([]);
-    expect([...new Set(rows.map(row => row.ours))].filter(file => !derived.includes(file))).toEqual([]);
+    expect([...new Set(rows.map(row => row.ours))].filter(file => file.startsWith('packages/plugin/pack/') && !derived.includes(file))).toEqual([]);
+  });
+
+  test('a row for a marked region names ids that are in that file, and every region id in our files has a row', () => {
+    const regionRows = rows.filter(row => row.how.startsWith('region '));
+    expect(regionRows.length).toBeGreaterThan(0);
+    for (const row of regionRows) {
+      const ids = [...read(join(REPO, row.ours)).matchAll(/<!-- pstack:begin ([A-Z0-9 ]+) \(/g)].flatMap(m => m[1].trim().split(' '));
+      expect(ids, row.ours).toContain(row.how.replace('region ', ''));
+    }
+    for (const file of ['packages/plugin/agents/orchestrator.md']) {
+      const ids = [...read(join(REPO, file)).matchAll(/<!-- pstack:begin ([A-Z0-9 ]+) \(/g)].flatMap(m => m[1].trim().split(' '));
+      for (const id of ids) expect(regionRows.some(row => row.ours === file && row.how === `region ${id}`), id).toBe(true);
+    }
   });
 
   test('the snapshot holds only files the table names (and the license)', () => {

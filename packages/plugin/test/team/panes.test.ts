@@ -350,7 +350,7 @@ describe('a remote member\'s snapshot text', () => {
 });
 
 describe('what the follower pane runs, for real', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'follow-'));
+  const dir = mkdtempSync(join(tmpdir(), 'agent-teams-follow-'));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   const bin = (name: string, body: string) => { mkdirSync(join(dir, name), { recursive: true }); writeFileSync(join(dir, name, 'paseo'), `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return join(dir, name); };
   const run = (command: string[], path: string) => spawnSync(command[0]!, command.slice(1), { env: { PATH: `${path}:/usr/bin:/bin`, PAGER: 'cat' }, input: '\n', encoding: 'utf8' });
