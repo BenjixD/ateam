@@ -16,7 +16,7 @@ const calls = (list: string[], name: string) => list.filter(c => c.startsWith(`$
 const world = (sample = IDLE_SAMPLE, owners = '4242\n') => fakeExec((file, args) => {
   if (file === 'ps') return ok(PS);
   if (file === 'lsof') return ok(owners);
-  if (file === 'sample') { writeFileSync(args[args.indexOf('-file') + 1], sample); return ok('Sampling process 4242 for 1 seconds\n'); }
+  if (file === 'sample') { if (args.includes('-file')) writeFileSync(args[args.indexOf('-file') + 1], sample); return ok('Sampling process 4242 for 1 seconds\n'); }
   return undefined;
 });
 const deps = (exec: RunDeps['exec']) => ({ exec, loadavg: () => [8.5, 4.25, 2], cpuCount: () => 8, platform: 'darwin' as const });
@@ -40,8 +40,8 @@ describe('what sample leaves behind', () => {
   test('its report goes to a folder of its own, which is gone again after a good run, a failed one and a throw', async () => {
     const before = leftovers().length;
     await collectEvidence(deps(world().exec), { url: 'http://127.0.0.1:49374' });
-    await collectEvidence(deps(fakeExec((file, args) => (file === 'sample' ? (writeFileSync(args[args.indexOf('-file') + 1], IDLE_SAMPLE), fail(1)) : file === 'lsof' ? ok('4242\n') : undefined)).exec), { url: 'http://127.0.0.1:49374' });
-    await collectEvidence(deps(fakeExec((file, args) => { if (file === 'sample') { writeFileSync(args[args.indexOf('-file') + 1], IDLE_SAMPLE); throw new Error('boom'); } return file === 'lsof' ? ok('4242\n') : undefined; }).exec), { url: 'http://127.0.0.1:49374' });
+    await collectEvidence(deps(fakeExec((file, args) => (file === 'sample' ? (args.includes('-file') && writeFileSync(args[args.indexOf('-file') + 1], IDLE_SAMPLE), fail(1)) : file === 'lsof' ? ok('4242\n') : undefined)).exec), { url: 'http://127.0.0.1:49374' });
+    await collectEvidence(deps(fakeExec((file, args) => { if (file === 'sample') { if (args.includes('-file')) writeFileSync(args[args.indexOf('-file') + 1], IDLE_SAMPLE); throw new Error('boom'); } return file === 'lsof' ? ok('4242\n') : undefined; }).exec), { url: 'http://127.0.0.1:49374' });
     expect(leftovers()).toHaveLength(before);
   });
 
