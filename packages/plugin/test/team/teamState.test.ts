@@ -254,6 +254,21 @@ describe('team_state', () => {
       for (let i = 1; i <= 350; i++) expect(all).toContain(`: standing note number ${i}\n`);
     });
 
+    test('a closed note\'s text is not shown either, in the reply to the close or after it; notes: true still lists it', async () => {
+      fill(2);
+      notes.apply('guess', { followUps: { add: [{ text: 'rebase the old branch' }] } });
+      const closed = await run({ decisions: { resolve: ['D1'] }, followUps: { done: ['F3'] } });
+      const after = await run({});
+      for (const text of [closed.text!, after.text!]) {
+        expect(text).not.toContain('standing note number 1');
+        expect(text).not.toContain('rebase the old branch');
+        expect(text).toContain('Recently closed: D1, F3 (their text is not shown; pass notes: true to read it)');
+      }
+      const all = (await run({ notes: true })).text!;
+      expect(all).toContain('Recently closed: D1: standing note number 1 | F3: rebase the old branch');
+      expect(state.render(await snap())).toContain('Recently closed: D1: standing note number 1');
+    });
+
     test('the reply does not grow with the notes, and nothing is deleted from the state file', async () => {
       fill(5);
       const small = (await run({})).text!.length;

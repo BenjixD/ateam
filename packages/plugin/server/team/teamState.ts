@@ -367,7 +367,10 @@ export class TeamState {
     lines.push('', notes ? '## Open decisions' : '## Open decisions and notes', ...(decisions.length ? decisions : ['- none']));
     lines.push('', '## Merge order', snapshot.mergeOrder.length ? snapshot.mergeOrder.map((item, i) => `${i + 1}. ${item}`).join('  ') : 'not set');
     lines.push('', '## Follow-ups', ...(snapshot.followUps.length ? snapshot.followUps.map(f => `- ${f.id}${f.for ? ` [for ${f.for}]` : ''}: ${f.text}`) : ['- none']));
-    if (snapshot.resolved.length) lines.push('', `Recently closed: ${snapshot.resolved.join(' | ')}`);
+    if (snapshot.resolved.length) {
+      const closedIds = snapshot.resolved.map(entry => entry.split(':')[0]);
+      lines.push('', notes ? `Recently closed: ${snapshot.resolved.join(' | ')}` : `Recently closed: ${closedIds.join(', ')} (their text is not shown; pass notes: true to read it)`);
+    }
     return lines.join('\n') + '\n';
   }
 
