@@ -104,7 +104,7 @@ describe('the real table', () => {
     expect(real.length).toBeGreaterThan(20);
     const fetchFile: FetchFile = async url => ({ status: 200, body: readFileSync(join(folder, 'snapshot', `${url.replace(rawUrl('main', ''), '')}.txt`)) });
     const report = await drift({ rows: real, pin: PIN, fetchFile });
-    expect(report.results.length).toBe(17);
+    expect(report.results.length).toBe(19);
     expect(report.results.filter(result => result.status !== 'unchanged')).toEqual([]);
   });
 });
