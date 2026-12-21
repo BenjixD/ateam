@@ -91,6 +91,10 @@ describe('changing the approval mode of a running team', () => {
     expect(notes.read('guess').decisions).toEqual([]);
   });
 
+  test('an older client\'s request (mode `autopilot`, field `confirmAutopilot`) still parses', () => {
+    expect(setApprovalRpc.input.parse({ project: 'guess', mode: 'autopilot', confirmAutopilot: true })).toMatchObject({ mode: 'autopilot', confirmAutopilot: true });
+  });
+
   test('the mode it already has changes and records nothing', () => {
     const { notes } = setUp('manual');
     expect(setApprovalMode(h.store, notes, 'guess', 'manual')).toMatchObject({ changed: false, from: 'manual', to: 'manual' });

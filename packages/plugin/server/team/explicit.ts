@@ -92,10 +92,17 @@ function namedTemplate(text: string, spec: ExplicitSpec): Explicit {
   return { ok: true };
 }
 
+/** `automatic` is an ordinary word, so only the mode asks for it: `autopilot`, `approve-all`, "automatic mode/approval(s)/permission(s)", "approval/permission(s) ... automatic", and not after a negation. */
+const AUTOMATIC_MODE = /\b(?:autopilot|approve-all|automatic[ -](?:mode|approvals?|permissions?)|(?:approvals?|permissions?)(?: mode)?\s*(?:set to|to|as|:|=|is|are)?\s*automatic)\b/gi;
+function asksForAutomatic(text: string): boolean {
+  for (const hit of text.matchAll(AUTOMATIC_MODE)) if (!NEGATION.test(text.slice(0, hit.index))) return true;
+  return false;
+}
+
 /** Tier 2: a draft whose roles, counts and models are all in the message, and that widens nothing the user did not ask for. */
 function namedMembers(text: string, template: Template): Explicit {
   if (template.members.length === 0 || template.members.length > 6) return fail('the draft has no members, or more than 6');
-  if (template.approval === 'automatic' && !/automatic|autopilot|approve-all/i.test(text)) return fail('the draft sets approval to automatic, which the message does not ask for');
+  if (template.approval === 'automatic' && !asksForAutomatic(text)) return fail('the draft sets approval to automatic, which the message does not ask for');
   if (template.external === 'auto' || template.externalTools.some(tool => !DEFAULT_EXTERNAL_TOOLS.includes(tool)) || Object.keys(template.destinations).length) return fail('the draft lets members post outside the team, which a request cannot grant');
   const groups = new Map<string, TemplateMember[]>();
   // A section id's first word is its role (`reviewer-gpt` is a reviewer): that word, and how many of it, must be in the message.

@@ -19,6 +19,8 @@ export const setApprovalRpc = defineRpc({
     mode: spellingSchema,
     /** The user's yes to automatic, asked for in the modal before the call: automatic is not set without it. */
     confirmAutomatic: z.boolean().optional(),
+    /** The field an older client sends (the mode was `autopilot`): read as `confirmAutomatic`. */
+    confirmAutopilot: z.boolean().optional(),
   }),
   output: z.object({ team: z.string(), from: modeSchema, to: modeSchema, changed: z.boolean() }),
 });
