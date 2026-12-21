@@ -176,7 +176,7 @@ Tool naming differs per provider and the policy reads all of it: `mcp__<server>_
 
 | Provider | Setup | Refused |
 | --- | --- | --- |
-| opencode | `permission: "ask"`, `auto_accept: false`. A default opencode session raises nothing for shell, MCP or edit, and its permission schema cannot name MCP tools, so asking about everything and letting the plugin allow the quiet ones is the only way to see them | |
+| opencode | `permission: "ask"`, `auto_accept: false`. A default opencode session raises nothing for shell, MCP or edit, and its permission schema cannot name MCP tools, so asking about everything and letting the plugin allow the quiet ones is the only way to see them. In a team that is not `everywhere`, a member's session is also created with the `paseo_*` team tools pre-approved (`toolPolicy.preapproved`, which Paseo turns into an allow rule after the `*` ask), so a request raised while the plugin is stopped (a reload) does not fall to the user. A path (`external_directory`) cannot be pre-allowed this way: Paseo's opencode options are strict and take no rule beside `permission: "ask"`. Shell, edits, reads, other MCP servers and every post still ask | |
 | Claude | mode `default` (or `plan`; `acceptEdits` only when the team is not `everywhere`); `ask` rules for `mcp__*`, `Bash(gh *)`, `Bash(*gh pr comment*)`; MCP and Bash entries removed from `allowedTools`; sandbox auto-allow off | `bypassPermissions`, `auto`, `dontAsk` |
 | Codex | mode `auto`; with `everywhere` (and for the orchestrator) `sandbox_mode: read-only` so every write asks | `auto-review`, `full-access`, `approval_policy: never`, `danger-full-access` |
 
