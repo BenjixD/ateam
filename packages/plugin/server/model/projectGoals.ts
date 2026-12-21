@@ -2,6 +2,7 @@
 // glossary). Pure, no file access: the records live in team.json and the files (goals/G<n>.md, project/memory.md) are rendered from
 // them (team/projectFiles.ts). Every rule here counts records, never what the orchestrator meant: the gates are numbers and keys.
 import { ASCERTAIN_KINDS, QUESTION_KEYS } from './types';
+import { parseSpecs } from './specParse';
 import type { AscertainKind, GoalFile, GoalQuestion, MemoryEntry, MemorySection, Project, QuestionCost, QuestionKey } from './types';
 
 export interface GoalOp {
@@ -235,6 +236,13 @@ function setSpec(project: Project, op: GoalOp, at: string, why: string | undefin
   did.push(`${id} spec v${op.version}`);
 }
 
+/** The ids of the criteria a spec has, as the spec parser reads them (inline and table forms): not an id that only appears in other text, such as the directive's quote. */
+function specCriteriaIds(goal: string, text: string | undefined): string[] {
+  const specs = parseSpecs(text);
+  const spec = specs.filter(s => s.goal === goal.toUpperCase()).pop() ?? specs.pop();
+  return (spec?.criteria ?? []).map(c => c.id.toUpperCase());
+}
+
 /** The text of a revision's source: what a reader needs to find it again. */
 const sourceOf = (rev: { kind: AscertainKind; ref?: string }): string => `${rev.kind}${rev.ref ? ` ${rev.ref}` : ''}`;
 
@@ -269,7 +277,7 @@ function ascertain(project: Project, ops: AscertainOp[], at: string, added: stri
     } else if (op.kind === 'criterion') {
       const id = ref?.toUpperCase();
       if (!id || !/^C\d+$/.test(id)) throw new Error(`${what}: a criterion is named by its id (ref: C3).`);
-      if (![...(file.spec?.text ?? '').matchAll(CRITERION)].some(m => `C${m[1]}` === id)) throw new Error(`${what}: ${goal} has no criterion ${id} in its spec.`);
+      if (!specCriteriaIds(goal, file.spec?.text).includes(id)) throw new Error(`${what}: ${goal} has no criterion ${id} in its spec.`);
       ref = id;
     } else if (op.kind === 'research' || op.kind === 'finding') {
       if (!ref) throw new Error(`${what}: a ${op.kind} names where it came from (ref: the member, task or report).`);

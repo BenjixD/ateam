@@ -96,6 +96,23 @@ describe('ascertain', () => {
     expect(goalFileOf(project, 'G1')!.ascertained!.version).toBe(1);
   });
 
+  test('a criterion source is a criterion the spec parser reads: a table row counts, an id that appears only in the directive does not', () => {
+    const table = 'Spec G1 v1 (proposed)\nDirective: "Make it fast". Signal: p95.\nCriteria:\n| id | by | check | text | how |\n| --- | --- | --- | --- | --- |\n| C1 | user | signal | under 1s | dashboard |';
+    const phantom = 'Spec G1 v1 (proposed)\nDirective: "Leave C9 [example] alone". Signal: p95.\nCriteria: C1 [signal; draft] p95 under 1s';
+    const withSpec = (spec: string) => {
+      const project = emptyProject();
+      up(project, { add: [{ kind: 'goal', text: 'Fast pages' }], goal: { id: 'new', spec, version: 1 }, ascertain: [{ ...climb, goal: 'new' }] });
+      return project;
+    };
+    const tableGoal = withSpec(table);
+    expect(up(tableGoal, { ascertain: [{ goal: 'G1', text: 'Refined', kind: 'criterion', ref: 'C1' }] })).toEqual(['G1 ascertained v2 (criterion C1)']);
+    expect(() => up(tableGoal, { ascertain: [{ goal: 'G1', text: 'Refined again', kind: 'criterion', ref: 'C2' }] })).toThrow('no criterion C2');
+    const phantomGoal = withSpec(phantom);
+    expect(() => up(phantomGoal, { ascertain: [{ goal: 'G1', text: 'Refined', kind: 'criterion', ref: 'C9' }] })).toThrow('no criterion C9');
+    expect(goalFileOf(phantomGoal, 'G1')!.ascertained!.version).toBe(1);
+    expect(up(phantomGoal, { ascertain: [{ goal: 'G1', text: 'Refined', kind: 'criterion', ref: 'C1' }] })).toEqual(['G1 ascertained v2 (criterion C1)']);
+  });
+
   test('size limits: 1,500 characters of text, 7 implied concepts of 120 characters, the last 20 versions kept', () => {
     const project = goalWithSpec();
     expect(() => up(project, { ascertain: [{ ...climb, text: 'x'.repeat(LIMITS.ascertained + 1) }] })).toThrow('at most 1500 characters');
