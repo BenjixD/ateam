@@ -512,7 +512,7 @@ export class Retirer {
     if (kept.length === 0) {
       this.deps.store.update(teamId, current => { current.endedAt = this.now().toISOString(); });
       // The orchestrator's session is not a member of the roster (an adopted one is the user's own): its note goes with the team.
-      await this.deps.resumeNotes?.clearTeam(teamId).catch(() => false);
+      if (!(await this.deps.resumeNotes?.clearTeam(teamId).catch(() => false) ?? true)) this.log(`resume notes of ${team.name}: a removal failed; it stays recorded and the periodic sweep tries again`);
       try {
         appendHistory(this.deps.store.folder(teamId), team.name, `team ended: ${outcomes.length} member${outcomes.length === 1 ? '' : 's'} retired${worktreesKept.length ? `; worktrees kept: ${worktreesKept.map(o => o.label).join(', ')}` : ''}.`, this.now());
       } catch (error) {

@@ -36,6 +36,8 @@ import { WindowManager } from './server/team/windows';
 import { Namer, nameForTask } from './server/team/names';
 import { setUpTemplates, templatesDir } from './server/teams/templates';
 
+const NOTE_SWEEP_FIRST_MS = 60_000;
+const NOTE_SWEEP_EVERY_MS = 10 * 60_000;
 const BUDGET_FIRST_CHECK_MS = 60_000;
 const BUDGET_CHECK_MS = 5 * 60_000;
 const GATE_FIRST_MS = 90_000;
@@ -177,7 +179,16 @@ export default function contribute(server: PluginServerContext) {
   const repair = aooActive(always) ? setTimeout(() => void safely('reopen always-on orchestrators', () => repairAfterLoad({ loadedAt })), REPAIR_AFTER_LOAD_MS) : undefined;
   repair?.unref();
 
+  // A resume note whose removal failed (opencode down at the time) is tried again, for a team that has ended as for one that is running.
+  const sweepNotes = () => void safely('resume note sweep', () => resumeNotes.sweep(store.list()));
+  const sweepFirst = setTimeout(sweepNotes, NOTE_SWEEP_FIRST_MS);
+  const sweepEvery = setInterval(sweepNotes, NOTE_SWEEP_EVERY_MS);
+  sweepFirst.unref();
+  sweepEvery.unref();
+
   return () => {
+    clearTimeout(sweepFirst);
+    clearInterval(sweepEvery);
     if (repair) clearTimeout(repair);
     unwatchAoo();
     aoo.stop();

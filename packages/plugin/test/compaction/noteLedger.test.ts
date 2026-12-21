@@ -95,6 +95,41 @@ describe('the note ledger', () => {
     expect(file('t1')).toEqual({ a2: { label: 'tester', session: 'ses_2' }, a3: { label: 'orchestrator', session: 'ses_3' } });
   });
 
+  test('serial: an operation on a session waits for the one before it, and one that fails does not block the next', async () => {
+    const order: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const first = ledger.serial('ses_1', async () => { await gate; order.push('put'); });
+    const failing = ledger.serial('ses_1', async () => { order.push('failing'); throw new Error('x'); }).catch(() => 'failed');
+    const last = ledger.serial('ses_1', async () => { order.push('remove'); });
+    const other = ledger.serial('ses_2', async () => { order.push('other'); });
+    await other;
+    expect(order).toEqual(['other']);
+    release();
+    await Promise.all([first, failing, last]);
+    expect(order).toEqual(['other', 'put', 'failing', 'remove']);
+  });
+
+  test('sweep: the notes of an ended team and of members gone from a live team are retried without waiting for a turn; a team with none is not touched', async () => {
+    ledger.record('ended', 'a1', 'orchestrator', 'ses_o');
+    ledger.record('live', 'a2', 'coder', 'ses_c');
+    ledger.record('live', 'a3', 'tester', 'ses_t');
+    failing.add('ses_o');
+    const teams = [
+      { id: 'ended', endedAt: '2026-12-20T00:00:00Z', members: [] },
+      { id: 'live', members: [{ agentId: 'a3' }] },
+      { id: 'none', members: [] },
+    ];
+    await ledger.sweep(teams);
+    expect(removed).toEqual([['ses_c', 'team-resume']]);
+    expect(file('ended')).toEqual({ a1: { label: 'orchestrator', session: 'ses_o' } });
+    failing.clear();
+    await ledger.sweep(teams);
+    expect(removed).toEqual([['ses_c', 'team-resume'], ['ses_o', 'team-resume']]);
+    expect(file('ended')).toEqual({});
+    expect(file('live')).toEqual({ a3: { label: 'tester', session: 'ses_t' } });
+  });
+
   test('a damaged ledger file is an empty one', async () => {
     mkdirSync(join(root, 't1'));
     writeFileSync(join(root, 't1', 'resume-notes.json'), '{not json');

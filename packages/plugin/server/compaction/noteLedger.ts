@@ -19,6 +19,9 @@ type File = Record<string, Entry>;
 const FILE = 'resume-notes.json';
 
 export class NoteLedger {
+  /** The last operation (a put or a removal) queued on each session's note: the next one waits for it. */
+  private readonly tails = new Map<string, Promise<void>>();
+
   constructor(private readonly deps: NoteLedgerDeps) {}
 
   private read(teamId: string): File {
@@ -29,6 +32,18 @@ export class NoteLedger {
 
   private write(teamId: string, file: File): boolean {
     try { writeFileAtomic(join(this.deps.folder(teamId), FILE), `${JSON.stringify(file)}\n`); return true; } catch (error) { (this.deps.log ?? (() => {}))(`resume note: could not write the ledger (${(error as Error).message})`); return false; }
+  }
+
+  /**
+   * Runs `fn` (the put of a note, or the removal of one) after every earlier operation on that session's note has ended, so that a removal never
+   * overtakes a put that is still on its way (it would find nothing, be counted as done, and the put would then land with no record to remove it).
+   */
+  serial<T>(session: string, fn: () => Promise<T>): Promise<T> {
+    const run = (this.tails.get(session) ?? Promise.resolve()).then(fn);
+    const tail = run.then(() => {}, () => {});
+    this.tails.set(session, tail);
+    void tail.then(() => { if (this.tails.get(session) === tail) this.tails.delete(session); });
+    return run;
   }
 
   /** Written down before the note is put, so that a write that hangs or fails half way is still cleaned up. False when it could not be written: then no note may be put (it could never be taken out). */
@@ -62,7 +77,7 @@ export class NoteLedger {
     for (const [agentId, entry] of Object.entries(file)) {
       if (!pick(agentId, entry)) continue;
       try {
-        await this.deps.remove(entry.session, RESUME_NOTE_KEY);
+        await this.serial(entry.session, () => this.deps.remove(entry.session, RESUME_NOTE_KEY));
         // The file is read again: while the removal was pending another agent may have recorded a note, or this one a newer note, and writing back the
         // snapshot from before would erase it. Only this very entry is dropped, from what is there now; read and write follow with no await between.
         const current = this.read(teamId);
@@ -76,6 +91,17 @@ export class NoteLedger {
       }
     }
     return ok;
+  }
+
+  /**
+   * The retry that does not wait for a turn: every team's ledger is looked at (at the start of the plugin and on a timer). The notes of an ended team
+   * are all taken out; those of a live team, only the ones whose agent is not on its roster any more. A removal that fails stays for the next sweep.
+   */
+  async sweep(teams: Array<{ id: string; endedAt?: string; members: Array<{ agentId: string }> }>): Promise<void> {
+    for (const team of teams) {
+      if (!Object.keys(this.read(team.id)).length) continue;
+      await (team.endedAt ? this.clearTeam(team.id) : this.clearInactive(team.id, new Set(team.members.map(m => m.agentId)))).catch(() => false);
+    }
   }
 
   has(teamId: string, agentId: string): boolean {

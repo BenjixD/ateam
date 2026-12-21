@@ -546,6 +546,30 @@ describe('the resume note', () => {
       expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(false);
     });
 
+    test('a team that ends while the note is still being put: the removal waits for the put, so no note is left in the session', async () => {
+      alwaysOn();
+      wired();
+      const inSession = new Set<string>();
+      let release!: () => void;
+      let began!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const putBegan = new Promise<void>(resolve => { began = resolve; });
+      compactor['deps'].putInstruction = async (session, key) => { began(); await gate; inSession.add(`${session}/${key}`); };
+      const ledger = new NoteLedger({ folder: id => h.store.folder(id), remove: async (session, key) => { inSession.delete(`${session}/${key}`); removed.push([session, key]); }, log: m => logs.push(m) });
+      compactor['deps'].ledger = ledger;
+      const turn = compactor.afterTurn(h.paseo.api, agent(), 'completed');
+      await putBegan;
+      const ending = ledger.clearTeam('guess');
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(removed).toEqual([]);
+      release();
+      await ending;
+      await turn;
+      expect([...inSession]).toEqual([]);
+      expect(removed).toEqual([['ses_a', 'team-resume']]);
+      expect(ledger.has('guess', 'a-coder')).toBe(false);
+    });
+
     test('a ledger that cannot be written: no note is put (it could never be taken out), and the compaction goes on', async () => {
       alwaysOn();
       wire();
