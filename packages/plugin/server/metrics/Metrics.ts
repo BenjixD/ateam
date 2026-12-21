@@ -32,6 +32,7 @@ import { dirname, join } from 'node:path';
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { isTerminalState, teamMeta, type Task } from '../protocol';
+import { teamMetaValue } from '../team/meta';
 import type { TaskService } from '../tasks';
 import type { Identity } from '../team/identity';
 import type { TeamStore } from '../team/store';
@@ -144,7 +145,7 @@ interface Folded {
   /** Per agent id: the last totals read, and of which session. */
   last: Map<string, { session: string; totals: Tokens }>;
   /** Per `<agent id>:<compaction id>`: how its first line said it ended, whether its usage was unread then, what the lines of it hold so far and how many there are. */
-  compactions: Map<string, { status: string | undefined; unread: boolean; paid: Tokens; lines: number }>;
+  compactions: Map<string, { status: string | undefined; unread: boolean; paid: Tokens; lines: number; session?: string; provider?: string; label?: string; at?: string }>;
 }
 
 export interface MetricsDeps {
@@ -216,7 +217,7 @@ function fold(text: string): Folded {
       if (record.trigger === 'compaction') {
         const id = /^(.+):compaction:(msg_[A-Za-z0-9]+)(?::\+\d+)?$/.exec(record.key);
         if (id) {
-          const mine = folded.compactions.get(`${id[1]}:${id[2]}`) ?? { status: record.compaction, unread: record.gap !== undefined, paid: noTokens(), lines: 0 };
+          const mine = folded.compactions.get(`${id[1]}:${id[2]}`) ?? { status: record.compaction, unread: record.gap !== undefined, paid: noTokens(), lines: 0, ...(record.session ? { session: record.session } : {}), provider: record.provider, label: record.label, at: record.at };
           if (record.tokens) mine.paid = addTokens(mine.paid, record.tokens);
           mine.lines++;
           folded.compactions.set(`${id[1]}:${id[2]}`, mine);
@@ -449,6 +450,31 @@ export class Metrics {
       }
       this.reconcile(teamId);
     });
+  }
+
+  /**
+   * Late charges, taken in without a turn: a compaction that timed out (or whose usage was unread when it ended) goes on using the model, and the
+   * only other time its extra usage is read is the next metrics read of that agent's session, which may be hours away (or never, if the agent is gone).
+   * Every compaction of the team from the last day that did not end complete is read again, by its session, and what it holds beyond what its lines
+   * hold becomes a line of its own, so the budget guard and `aoo status` see it whenever they look. Each increment is added once; never throws.
+   */
+  async settleLate(teamId: string): Promise<void> {
+    if (!this.deps.compactionUsage) return;
+    const since = this.now() - 24 * 3_600_000;
+    const groups = new Map<string, { agent: string; session: string; provider: string; label: string; ids: string[] }>();
+    for (const [key, entry] of this.folded(teamId).compactions) {
+      if ((entry.status === 'completed' && !entry.unread) || !entry.session || !entry.provider || !entry.label || Date.parse(entry.at ?? '') < since) continue;
+      const [agent, id] = [key.slice(0, key.lastIndexOf(':msg_')), key.slice(key.lastIndexOf(':msg_') + 1)];
+      const group = groups.get(`${agent}:${entry.session}`) ?? { agent, session: entry.session, provider: entry.provider, label: entry.label, ids: [] };
+      group.ids.push(id);
+      groups.set(`${agent}:${entry.session}`, group);
+    }
+    await Promise.all([...groups.values()].map(group => this.serial(group.agent, async () => {
+      const used = await this.deps.compactionUsage!(group.session, group.ids);
+      if (!used) return;
+      const agent = { id: group.agent, provider: group.provider, metadata: { team: teamMetaValue({ teamId, label: group.label }) } } as unknown as PluginHookAgent;
+      this.topUp(teamId, agent, group.session, used, undefined);
+    })));
   }
 
   /** The model the turn ran on (the session's own, else the charter's) and, for tokens the provider put no price on, what they cost at a rate. */

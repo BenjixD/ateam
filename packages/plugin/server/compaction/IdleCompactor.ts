@@ -17,8 +17,10 @@
 //     last moment, and a member whose status cannot be read is taken as busy (only an agent Paseo no longer has is gone);
 //   * never mid-turn: the compaction is queued (opencode's `delivery: queue` waits for the session to finish what it is doing; it does not know
 //     about the team, which is why the checks above are ours) and is not asked for while an earlier one of the session is running or after a
-//     compaction that is newer than the last model call. What cannot be closed: a task sent in the few milliseconds after the request is
-//     delivered after the compaction (seconds), not mid-turn;
+//     compaction that is newer than the last model call. What cannot be closed by looking beforehand: a status from another host is a snapshot and
+//     a watcher event may be late, so no look reserves the team's idleness. The compaction is therefore watched while it runs, and a turn that begins on
+//     the team meanwhile takes it back (cancelled while queued, interrupted once started, only while it is the session's running compaction; the cost so
+//     far is recorded). A task sent in the few milliseconds after the request is delivered after the compaction (seconds), not mid-turn;
 //   * just before the request, a resume note (resumeNote.ts: intent, progress, state, next step, key files, gotchas, from what the plugin records, no model
 //     turn) is stored as an instruction entry of the session, which the compaction keeps, and taken out again (noteLedger.ts) once read, when no request goes out, when its member retires or the team ends;
 //   * the compaction is a turn in the metrics (trigger `compaction`, counted as autonomous), with its own tokens and cost.
@@ -29,7 +31,7 @@ import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { baseProvider } from '../team/providers';
 import { compactionOf } from '../team/alwaysOn';
 import type { Identity } from '../team/identity';
-import { type Compact, type ContextSource, NotIdleError, type PutInstruction } from './opencodeSession';
+import { type Abort, type Compact, type ContextSource, NotIdleError, type PutInstruction } from './opencodeSession';
 import type { NoteLedger } from './noteLedger';
 import { RESUME_NOTE_KEY } from './resumeNote';
 
@@ -39,6 +41,8 @@ export interface CompactorDeps {
   openTasks: (teamId: string) => Array<{ status: { state: string } }>;
   context: ContextSource;
   compact: Compact;
+  /** Takes a compaction back (cancels it while queued, interrupts it once running) when the team stops being idle while it is watched. */
+  abort: Abort;
   record: (paseo: PaseoApi, agent: PluginHookAgent, compaction: { id: string; model?: string; activeMs?: number; status: 'completed' | 'failed' | 'timeout' }) => Promise<void>;
   /** The team as it is now (read fresh: it can change between the hook and the request): always-on, ended, paused, and who is on it. */
   team: (teamId: string) => Team | undefined;
@@ -132,10 +136,13 @@ export class IdleCompactor {
       id = (await this.deps.compact(session, idle)).id;
       this.deps.requested?.(agent, id);
       log(`compaction: ${found.label} ended a turn with ${before.promptTokens} tokens of context (limit ${at}): compacting session ${session}`);
-      const done = await this.waitFor(session, id);
-      status = !done ? 'timeout' : done.status === 'failed' ? 'failed' : 'completed';
-      model = done?.model;
-      if (status !== 'completed') log(`compaction: ${found.label}: the compaction ${status === 'failed' ? 'failed' : 'did not finish in time'} (its cost so far is recorded)`);
+      // The statuses of other hosts are a snapshot and a watcher event may be late, so no look before the request can reserve the team's idleness:
+      // the compaction is watched as it runs, and a turn that begins on the team meanwhile (seen by the watcher, or in a fresh status) takes it back.
+      const stop = async () => (await this.busy(paseo, teamId, agent.id)) ?? (this.quiet(teamId, seen, agent.id) ? undefined : 'a turn began on the team');
+      const done = await this.waitFor(session, id, stop);
+      status = !done || 'timedOut' in done ? 'timeout' : 'stopped' in done ? 'failed' : done.status === 'failed' ? 'failed' : 'completed';
+      model = done && 'model' in done ? done.model : undefined;
+      if (status !== 'completed') log(`compaction: ${found.label}: the compaction ${done && 'stopped' in done ? `was taken back (${done.stopped})` : status === 'failed' ? 'failed' : 'did not finish in time'} (its cost so far is recorded)`);
       return status === 'completed' ? 'compacted' : 'failed';
     } catch (error) {
       // A request that did not go out (the last look found work, or it failed) leaves no reason for the note to stay.
@@ -237,14 +244,25 @@ export class IdleCompactor {
     return ref.runtimeInfo?.sessionId ?? undefined;
   }
 
-  private async waitFor(session: string, id: string): Promise<{ status: string; model?: string } | undefined> {
+  /** Waits until the compaction `id` ends. `stop` says why the team is no longer idle; then the compaction is taken back (and the abort asked again at the next look if it failed). */
+  private async waitFor(session: string, id: string, stop: () => Promise<string | undefined>): Promise<{ status: string; model?: string } | { stopped: string } | { timedOut: true }> {
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
     const now = this.deps.now ?? Date.now;
     const deadline = now() + (this.deps.waitMs ?? 180_000);
+    const log = this.deps.log ?? (() => {});
     for (;;) {
       const current = (await this.deps.context(session))?.compaction;
       if (current?.id === id && current.status !== 'running') return current;
-      if (now() >= deadline) return undefined;
+      const why = await stop();
+      if (why) {
+        try {
+          await this.deps.abort(session, id, async () => { const latest = (await this.deps.context(session))?.compaction; return latest?.id === id && latest.status === 'running'; });
+          return { stopped: why };
+        } catch (error) {
+          log(`compaction: could not take back the compaction of ${session} (${(error as Error).message}); trying again`);
+        }
+      }
+      if (now() >= deadline) return { timedOut: true };
       await sleep(this.deps.pollMs ?? 2_000);
     }
   }

@@ -70,6 +70,8 @@ export interface BudgetDeps {
   paseo?: string;
   /** Pauses or resumes a schedule through the daemon: the `paseo schedule pause|resume` command refuses a schedule that targets an existing agent ("Schedule not found"), so the guard falls back to this. Default: the daemon at `$PASEO_URL` or `ws://127.0.0.1:6767/ws`. */
   daemonSchedule?: (verb: 'pause' | 'resume', id: string) => Promise<void>;
+  /** Takes in the charges of compactions that ended unfinished and kept using the model, before the day's spend is read (Metrics.settleLate). */
+  settle?: (teamId: string) => Promise<void>;
   now?: () => number;
   log?: (message: string) => void;
 }
@@ -169,6 +171,7 @@ export class BudgetGuard {
   async check(team: Team): Promise<BudgetOutcome> {
     const capUsd = dailyBudgetOf(team);
     const day = localDay(this.now());
+    await this.deps.settle?.(team.id).catch(error => this.deps.log?.(`budget guard: ${team.name}: late compaction charges could not be read (${(error as Error).message})`));
     let metrics = '';
     try { metrics = readFileSync(join(this.deps.store.folder(team.id), METRICS_FILE), 'utf8'); } catch { /* no journal yet: nothing spent */ }
     const spentUsd = spentOn(metrics, day, team.alwaysOn?.since, budgetCountsOf(team));

@@ -1,6 +1,6 @@
 // The two things the idle compactor asks of opencode: the context of a session (its session store) and a compaction (its HTTP API).
 import { describe, expect, test } from 'vitest';
-import { NotIdleError, opencodeCompact, opencodeInstruction, opencodeRemoveInstruction, opencodeContext } from '../../server/compaction';
+import { NotIdleError, opencodeAbort, opencodeCompact, opencodeInstruction, opencodeRemoveInstruction, opencodeContext } from '../../server/compaction';
 
 describe('the context of a session', () => {
   const row = { assistantSeq: 43, promptTokens: 19339, compactionId: 'msg_c', compactionSeq: 53, compactionStatus: 'completed', compactionModel: JSON.stringify({ id: 'deepseek/x', providerID: 'openrouter', variant: 'default' }) };
@@ -144,5 +144,43 @@ describe('removing the entry again', () => {
     await expect(remove('../etc', 'team-resume')).rejects.toThrow('session id');
     await expect(remove('ses_abc', '../x')).rejects.toThrow('instruction key');
     expect(sent).toBe(0);
+  });
+});
+
+describe('taking a compaction back', () => {
+  const base = { opencodePath: '/bin/opencode', exec: async () => ({ code: 0, stdout: 'url: http://127.0.0.1:49374\n', stderr: '', timedOut: false }), serviceFile: () => JSON.stringify({ password: 'pw' }) };
+  const serve = (inbox: unknown, answers: Record<string, number> = {}) => {
+    const calls: string[] = [];
+    const fetcher = (async (url: string, init: RequestInit) => {
+      const call = `${init.method} ${new URL(url).pathname.replace('/api/session/ses_a', '')}`;
+      calls.push(call);
+      return call === 'GET /inbox' ? new Response(JSON.stringify({ data: inbox }), { status: answers[call] ?? 200 }) : new Response('{}', { status: answers[call] ?? 200 });
+    }) as never;
+    return { calls, abort: opencodeAbort({ ...base, fetch: fetcher }) };
+  };
+
+  test('a compaction still in the inbox is cancelled there, and nothing is interrupted', async () => {
+    const { calls, abort } = serve([{ id: 'msg_c1', type: 'compaction' }]);
+    expect(await abort('ses_a', 'msg_c1', async () => true)).toBe('cancelled');
+    expect(calls).toEqual(['GET /inbox', 'DELETE /inbox/msg_c1']);
+  });
+
+  test('one opencode has started is interrupted (without resume), but only while it is the session\'s running compaction', async () => {
+    const running = serve([]);
+    expect(await running.abort('ses_a', 'msg_c1', async () => true)).toBe('interrupted');
+    expect(running.calls).toEqual(['GET /inbox', 'POST /interrupt']);
+    const over = serve([{ id: 'msg_other' }]);
+    expect(await over.abort('ses_a', 'msg_c1', async () => false)).toBe('gone');
+    expect(over.calls).toEqual(['GET /inbox']);
+  });
+
+  test('a refusal is an error with the status; ids that are not opencode ids send nothing', async () => {
+    await expect(serve([{ id: 'msg_c1' }], { 'DELETE /inbox/msg_c1': 500 }).abort('ses_a', 'msg_c1', async () => true)).rejects.toThrow('500');
+    await expect(serve([], { 'POST /interrupt': 409 }).abort('ses_a', 'msg_c1', async () => true)).rejects.toThrow('409');
+    await expect(serve([], { 'GET /inbox': 401 }).abort('ses_a', 'msg_c1', async () => true)).rejects.toThrow('401');
+    const none = serve([]);
+    await expect(none.abort('ses_a', '../x', async () => true)).rejects.toThrow('not an opencode');
+    await expect(none.abort('../x', 'msg_c1', async () => true)).rejects.toThrow('not an opencode');
+    expect(none.calls).toEqual([]);
   });
 });

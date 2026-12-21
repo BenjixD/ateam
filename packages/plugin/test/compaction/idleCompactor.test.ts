@@ -22,6 +22,10 @@ let metrics: Metrics;
 let compactor: IdleCompactor;
 let logs: string[];
 let beforeRequest: (() => void) | undefined;
+/** Runs when opencode has the request, after the guard's last look (what happens in the seconds the compaction takes). */
+let afterRequest: (() => void) | undefined;
+let aborts: Array<[string, string]>;
+let abortFails: number;
 
 const agent = (label = 'coder', provider = 'opencode-team/anthropic/x') => hookAgent({ id: `a-${label}`, provider, metadata: { team: { id: 'Guess', label } } });
 const tokens = (input: number, output = 0, cost = 0, cacheRead = 0): Tokens => ({ input, output, reasoning: 0, cacheRead, cacheWrite: 0, cost });
@@ -53,7 +57,13 @@ function build(options: { finishes?: boolean } = {}) {
         totals = { ...totals, input: totals.input + 700, output: totals.output + 200, cost: totals.cost + 0.25 };
         context = { ...context, compaction: { ...context.compaction!, status: 'completed' } };
       }
+      afterRequest?.();
       return { id: 'msg_c1' };
+    },
+    abort: async (session, id) => {
+      aborts.push([session, id]);
+      if (abortFails-- > 0) throw new Error('opencode answered 500 to the cancel request');
+      return 'cancelled';
     },
     record: (paseo, a, compaction) => metrics.compactionEnded(paseo, a, compaction),
     team: id => h.store.get(id),
@@ -69,6 +79,9 @@ beforeEach(() => {
   clock = Date.now();
   logs = [];
   beforeRequest = undefined;
+  afterRequest = undefined;
+  aborts = [];
+  abortFails = 0;
   compacts = [];
   compactError = undefined;
   totals = tokens(1000, 100, 1);
@@ -248,6 +261,45 @@ describe('when it does not', () => {
     expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
   });
 
+  test('a member on another host that starts a turn after the last look (a status the daemon has not yet seen, a watcher event that is late) has the compaction taken back, not left to overlap it', async () => {
+    alwaysOn();
+    h.store.update('guess', team => { team.members.find(m => m.label === 'other')!.serverId = 'srv_2'; });
+    let status = 'idle';
+    const remote = { agents: { ref: () => ({ refresh: async () => {}, get status() { return status; }, pendingPermissions: [] }) } };
+    compactor['deps'].apiOf = async (paseo, serverId) => (serverId === 'srv_2' ? (remote as never) : paseo);
+    build({ finishes: false });
+    compactor['deps'].apiOf = async (paseo, serverId) => (serverId === 'srv_2' ? (remote as never) : paseo);
+    // The guard saw it idle; the remote turn starts as the request goes out, and only a later status read says so.
+    afterRequest = () => { status = 'running'; };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    expect(compacts).toEqual(['ses_a']);
+    expect(aborts).toEqual([['ses_a', 'msg_c1']]);
+    expect(logs.join('\n')).toContain('was taken back (other is not idle (running))');
+    // What the compaction cost until then is recorded, and it is no turn of the member's.
+    expect(journal().filter(l => l.trigger === 'compaction')).toHaveLength(1);
+    expect(journal()[0]).toMatchObject({ trigger: 'compaction', compaction: 'failed' });
+  });
+
+  test('a turn start only the watcher reports (the daemon\'s status still says idle) takes the compaction back too; an abort that fails is asked again at the next look', async () => {
+    alwaysOn();
+    build({ finishes: false });
+    abortFails = 1;
+    afterRequest = () => compactor.turnBegan({ id: 'a-other', metadata: { team: { id: 'Guess', label: 'other' } } } as never);
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    expect(aborts).toHaveLength(2);
+    expect(logs.join('\n')).toContain('could not take back the compaction');
+    expect(logs.join('\n')).toContain('was taken back (other is in a turn)');
+  });
+
+  test('a compaction that runs long on a team that stays idle is waited for, not taken back', async () => {
+    alwaysOn();
+    build({ finishes: false });
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    expect(logs.join('\n')).toContain('did not finish in time');
+    expect(aborts).toEqual([]);
+    expect(journal().filter(l => l.compaction === 'timeout')).toHaveLength(1);
+  });
+
   test('the member that ended the turn starting its next one while the session is read stops it too', async () => {
     alwaysOn();
     compactor['deps'].context = async () => { compactor.turnBegan(agent()); return context; };
@@ -346,6 +398,51 @@ describe('when opencode does not cooperate', () => {
     expect(logs.join('\n')).toContain('did not finish in time');
     expect(journal()).toHaveLength(1);
     expect(journal()[0]).toMatchObject({ trigger: 'compaction', compaction: 'timeout' });
+  });
+
+  test('late charges are taken in without waiting for a turn of that session: settleLate adds them once, as a line of their own, and only for compactions that did not end complete', async () => {
+    alwaysOn();
+    await turn('t1');
+    build({ finishes: false });
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    await metrics.settleLate('guess');
+    expect(journal().filter(l => l.topUp)).toEqual([]);
+    // The member is idle and stays so; the compaction's model call goes on.
+    used.msg_c1 = tokens(700, 200, 0.25);
+    await metrics.settleLate('guess');
+    await metrics.settleLate('guess');
+    const late = journal().filter(l => l.trigger === 'compaction' && l.topUp);
+    expect(late).toHaveLength(1);
+    expect(late[0]).toMatchObject({ compaction: 'timeout', label: 'coder', agent: 'a-coder', tokens: { input: 700, output: 200, cost: expect.closeTo(0.25) } });
+    expect(spendOf(journal().map(l => JSON.stringify(l)).join('\n')).compactionUsd).toBeCloseTo(0.25);
+    used.msg_c1 = tokens(900, 250, 0.4);
+    await metrics.settleLate('guess');
+    expect(journal().filter(l => l.topUp)).toHaveLength(2);
+    expect(spendOf(journal().map(l => JSON.stringify(l)).join('\n')).compactionUsd).toBeCloseTo(0.4);
+    // The next turn read adds nothing the sweep already added.
+    await turn('t2');
+    expect(journal().filter(l => l.topUp)).toHaveLength(2);
+  });
+
+  test('a compaction that ended complete is never read again by settleLate', async () => {
+    alwaysOn();
+    await turn('t1');
+    build({ finishes: true });
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+    used.msg_c1 = tokens(5000, 500, 3);
+    await metrics.settleLate('guess');
+    expect(journal().filter(l => l.topUp)).toEqual([]);
+  });
+
+  test('a compaction that timed out more than a day ago is let go by settleLate', async () => {
+    alwaysOn();
+    await turn('t1');
+    build({ finishes: false });
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    clock += 25 * 3_600_000;
+    used.msg_c1 = tokens(5000, 500, 3);
+    await metrics.settleLate('guess');
+    expect(journal().filter(l => l.topUp)).toEqual([]);
   });
 
   test('charges that arrive after a timeout are added when the next turn is measured: a line of their own, once, counted in the budget and the compaction figure', async () => {

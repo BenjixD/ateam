@@ -155,3 +155,36 @@ export function opencodeRemoveInstruction(deps: CompactDeps = {}): RemoveInstruc
     if (!response.ok && response.status !== 404) throw new Error(`opencode answered ${response.status} to the removal of the instruction entry`);
   };
 }
+
+const MESSAGE_ID = /^msg_[A-Za-z0-9]+$/;
+
+/**
+ * Takes a compaction back because the team is no longer idle: while it is still queued it is cancelled (it never runs); once opencode has started it, the
+ * session's execution is interrupted (without `resume`, so nothing else queued on the session starts), but only when the session's latest compaction is
+ * the running one, so that no turn of the member's own is ever the one stopped. Resolves with what was done; throws with a reason that holds no secret.
+ */
+export type Abort = (sessionId: string, compactionId: string, running: () => Promise<boolean>) => Promise<'cancelled' | 'interrupted' | 'gone'>;
+
+export function opencodeAbort(deps: CompactDeps = {}): Abort {
+  const service = serviceOf(deps);
+  const doFetch = deps.fetch ?? fetch;
+  const timeoutMs = deps.timeoutMs ?? 30_000;
+  return async (sessionId, compactionId, running) => {
+    if (!SESSION_ID.test(sessionId) || !MESSAGE_ID.test(compactionId)) throw new Error('not an opencode session or compaction id');
+    const { url, headers } = await service();
+    const call = (method: string, path: string) => doFetch(`${url}/api/session/${sessionId}${path}`, { method, headers, signal: AbortSignal.timeout(timeoutMs) });
+    const inbox = await call('GET', '/inbox');
+    if (inbox.ok) {
+      const listed = JSON.stringify(await inbox.json().catch(() => null)).includes(`"${compactionId}"`);
+      if (listed) {
+        const cancelled = await call('DELETE', `/inbox/${compactionId}`);
+        if (!cancelled.ok) throw new Error(`opencode answered ${cancelled.status} to the cancel request`);
+        return 'cancelled';
+      }
+    } else if (inbox.status !== 404) throw new Error(`opencode answered ${inbox.status} to the inbox request`);
+    if (!(await running())) return 'gone';
+    const stopped = await call('POST', '/interrupt');
+    if (!stopped.ok) throw new Error(`opencode answered ${stopped.status} to the interrupt request`);
+    return 'interrupted';
+  };
+}
