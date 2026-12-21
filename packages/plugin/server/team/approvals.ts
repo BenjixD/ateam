@@ -37,7 +37,7 @@ export interface ApprovalsDeps {
   apiOf?: (paseo: PaseoApi, serverId: string) => Promise<PaseoApi>;
   log?: (message: string) => void;
   /** Told when a member's waiting requests were answered here, so that the policy asks about its next read again (`PermissionPolicy.release`). */
-  released?: (teamId: string, label: string) => void;
+  released?: (teamId: string, label: string, requestIds?: string[]) => void;
   /** Whether the service is signed in, in the team's project directory (`McpSignIn.status`, the same context `team_mcp_auth` signs in): an allow of a read says when it is not, so the orchestrator signs it in. */
   serviceStatus?: (service: string, cwd?: string) => Promise<{ connected: boolean } | undefined>;
   /** How long after sending the answers the host is asked, again and again, whether they were taken before they are left as unconfirmed (default 3 s). */
@@ -314,7 +314,7 @@ export class Approvals {
             recorded.sending = recorded.sending.filter(s => !sameTarget(s, t));
             if (!recorded.sending.length) delete recorded.sending;
           });
-          this.deps.released?.(team.id, t.label);
+          this.deps.released?.(team.id, t.label, [t.requestId]);
         }
         ask = (this.deps.store.get(team.id)?.permissionAsks ?? []).find(a => a.ref === refNow) ?? ask;
         if (!ask.undelivered?.length) {
@@ -377,6 +377,7 @@ export class Approvals {
     const stillOwed: Target[] = [];
     const sent: Array<Target & { text: string }> = [];
     const labels = new Set<string>();
+    const answeredIds = new Set<string>();
     const askRef = ask?.ref;
     // Each request is taken off the question's owed list in the store before it is sent, and only the call that took it sends it: an answer reaches a member at most once, however slow another call is. A failed send puts it back.
     const take = (target: Target): boolean => {
@@ -441,6 +442,7 @@ export class Approvals {
           finish(target, false);
           answered.push(target.text);
           labels.add(target.label);
+          answeredIds.add(target.requestId);
         }
         if (open.size === 0 || Date.now() >= until) break;
         await new Promise(resolve => setTimeout(resolve, 100));
@@ -451,7 +453,7 @@ export class Approvals {
       }
     }
     if (retrying && answered.length === 0 && failed.length === 0 && unconfirmed.length === 0) throw new Error(`Nothing is left for the question ${input.ref} to deliver: its answers were sent, or another call is sending them. Nothing was sent by this call. Look at what waits (${PERMISSION_TOOL} with no member) and ask again only if something still does.`);
-    for (const label of labels) this.deps.released?.(team.id, label);
+    for (const label of labels) this.deps.released?.(team.id, label, [...answeredIds]);
     const signIns: string[] = [];
     if (input.answer === 'allow') {
       for (const service of new Set(grants.map(g => g.service))) {
@@ -527,7 +529,7 @@ export class Approvals {
     for (const p of group) {
       await ref.respondToPermission({ requestId: p.request.id, response: input.answer === 'allow' ? allowOf(team, p) : { behavior: 'deny', message: input.message ?? 'The user said no.' } });
     }
-    this.deps.released?.(team.id, input.member);
+    this.deps.released?.(team.id, input.member, group.map(p => p.request.id));
     const signedIn = input.answer === 'allow' && chosen.readService ? await this.deps.serviceStatus?.(chosen.readService, team.directory).catch(() => undefined) : undefined;
     this.deps.log?.(`${input.member}: ${what} ${input.answer === 'allow' ? 'allowed' : 'denied'} through the orchestrator, on the user's word`);
     return { answered: group.map(p => `${p.request.id}: ${describeRequest(p.request)}`), member: input.member, answer: input.answer, ...(input.answer === 'allow' && chosen.readService ? { granted: `read-only ${serviceName(chosen.readService)} access` } : {}), ...(input.answer === 'allow' && dirs ? { granted: `${dirs.join(', ')} and everything under it, for ${input.member}` } : {}), ...(signedIn && !signedIn.connected ? { signIn: `${serviceName(chosen.readService!)} is not signed in: call ${MCP_AUTH_TOOL} (service "${chosen.readService}"), give the user the link, and wait until it is connected.` } : {}) };
