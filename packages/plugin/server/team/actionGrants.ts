@@ -28,18 +28,17 @@ export function allowResponse(request: Pick<AgentPermissionRequest, 'actions'>, 
   return offered ? { behavior: 'allow', selectedActionId: 'always' } : { behavior: 'allow' };
 }
 
-/** Whether `label` was let run this request, for the agent it has now. */
+/** Whether `label` was let run this request. A grant belongs to the member, so it outlives a replaced agent. */
 export function insideActionGrants(team: Team | undefined, label: string, request: AgentPermissionRequest): boolean {
-  const agentId = team?.members.find(m => m.label === label)?.agentId;
   const key = actionKey(request);
-  return key !== '' && (team?.actionGrants ?? []).some(g => g.label === label && g.agentId === agentId && g.tool === request.name && g.key === key);
+  return key !== '' && (team?.actionGrants ?? []).some(g => g.label === label && g.tool === request.name && g.key === key);
 }
 
 /** Records the user's allow of a request for a member (once per tool and command), inside an update of the team record. */
 export function applyActionGrant(team: Team, member: { label: string; agentId: string }, request: AgentPermissionRequest, anchor: string): void {
   const key = actionKey(request);
   if (key === '') return;
-  const kept = (team.actionGrants ?? []).filter(g => !(g.label === member.label && g.agentId === member.agentId && g.tool === request.name && g.key === key));
+  const kept = (team.actionGrants ?? []).filter(g => !(g.label === member.label && g.tool === request.name && g.key === key));
   const grant: ActionGrant = { label: member.label, agentId: member.agentId, tool: request.name, key, grantedAt: new Date().toISOString(), anchor };
   team.actionGrants = [...kept, grant];
 }

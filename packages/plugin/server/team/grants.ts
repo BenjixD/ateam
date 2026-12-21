@@ -8,10 +8,9 @@ export const serviceOf = (server: string): string => server.trim().toLowerCase()
 
 export const serviceName = (service: string): string => (service === 'slack' ? 'Slack' : service === 'atlassian' ? 'Atlassian' : service);
 
-/** The services `label` may read, for the agent it has now. */
+/** The services `label` may read. A grant belongs to the member, so it outlives a replaced agent. */
 export function readGrantsOf(team: Team | undefined, label: string): string[] {
-  const agentId = team?.members.find(m => m.label === label)?.agentId;
-  return (team?.readGrants ?? []).filter(g => g.label === label && g.agentId === agentId).map(g => g.service);
+  return (team?.readGrants ?? []).filter(g => g.label === label).map(g => g.service);
 }
 
 /** Records the user's read grant for a member (once per service), inside an update of the team record. */

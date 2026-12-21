@@ -40,7 +40,7 @@ afterEach(() => {
 
 const agent = (label: string, id = `a-${label}`) => hookAgent({ id, provider: 'opencode-team', metadata: { team: { id: 'Guess', label } } });
 const dir = (patterns: string[], id = 'req_1') => ({ id, provider: 'opencode', name: 'external_directory', kind: 'tool', input: { patterns }, description: `Scope: ${patterns.join(', ')}` }) as never;
-const verdictOf = async (label: string, request: never) => (await policy.onPermission(h.paseo.api, agent(label), request))?.action;
+const verdictOf = async (label: string, request: never, id?: string) => (await policy.onPermission(h.paseo.api, agent(label, id), request))?.action;
 const waiting = (label: string, ...requests: unknown[]) => { (h.paseo.agents.get(`a-${label}`) ?? h.paseo.addAgent(`a-${label}`)).pendingPermissions = requests as never; };
 const conversation = (...entries: Array<{ type: 'user_message' | 'assistant_message'; text: string; messageId?: string }>) => { (h.paseo.agents.get('a-orchestrator') ?? h.paseo.addAgent('a-orchestrator')).timeline = entries; };
 const run = (input: Record<string, unknown>) => {
@@ -97,14 +97,21 @@ describe('what the user allowed is remembered for the member: the folder and eve
     expect(h.paseo.sends).toHaveLength(0);
   });
 
-  test('only that folder, for that member: a sibling, the parent, another member and a replaced agent still ask', async () => {
+  test('only that folder, for that member: a sibling, the parent and another member still ask', async () => {
     await allowFolder(`${other}/deep/*`);
     expect(await verdictOf('coder-1', dir([`${other}/*`]))).toBe('user');
     expect(await verdictOf('coder-1', dir([`${other}/deeper/*`]))).toBe('user');
     expect(await verdictOf('coder-2', dir([`${other}/deep/*`]))).toBe('user');
     expect(await verdictOf('coder-1', dir([`${other}/deep/../*`]))).toBe('user');
+  });
+
+  test('C6: the grant belongs to the member, so a replaced agent repeats the allowed request with no ask', async () => {
+    await allowFolder(`${other}/deep/*`);
+    h.paseo.sends.length = 0;
     h.store.update('guess', t => { t.members.find(m => m.label === 'coder-1')!.agentId = 'a-new-coder-1'; });
-    expect(await verdictOf('coder-1', dir([`${other}/deep/*`]))).toBe('user');
+    expect(await verdictOf('coder-1', dir([`${other}/deep/*`], 'again'), 'a-new-coder-1')).toBe('allow');
+    expect(await verdictOf('coder-1', dir([`${other}/deep/er/x`], 'again2'), 'a-new-coder-1')).toBe('allow');
+    expect(h.paseo.sends).toHaveLength(0);
   });
 
   test('a link out of the granted folder is not under it', async () => {

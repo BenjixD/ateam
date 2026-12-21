@@ -116,11 +116,12 @@ describe('what the user allowed is kept for the member', () => {
     expect(await verdictOf('coder-1', bash('rm -rf x', 'other'))).toBe('user');
   });
 
-  test('a command grant is for that member\'s agent and that tool only', async () => {
+  test('a command grant is for that member and that tool only; a replaced agent keeps it', async () => {
     waiting('coder-1', bash('npm test', 'req_b1'));
     await yes('coder-1', 'req_b1');
     h.store.update('guess', t => { t.members.find(m => m.label === 'coder-1')!.agentId = 'a-new'; });
-    expect(await verdictOf('coder-1', bash('npm test', 'again'))).toBe('user');
+    expect(await verdictOf('coder-1', bash('npm test', 'again'))).toBe('allow');
+    expect(await verdictOf('comm', bash('npm test', 'again2'))).toBe('user');
     expect(h.team().actionGrants).toHaveLength(1);
   });
 

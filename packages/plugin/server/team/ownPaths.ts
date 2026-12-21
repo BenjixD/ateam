@@ -214,10 +214,9 @@ export function insideOwnRoots(request: { input?: unknown; description?: unknown
   });
 }
 
-/** The folders the user let `label` reach (`team_permission`), as the real paths they were granted for, for the agent it has now. */
+/** The folders the user let `label` reach, as the real paths they were granted for. A grant belongs to the member, so it outlives a replaced agent. */
 export function folderGrantsOf(team: Team | undefined, label: string): string[] {
-  const agentId = team?.members.find(m => m.label === label)?.agentId;
-  return (team?.folderGrants ?? []).filter(g => g.label === label && g.agentId === agentId).map(g => g.dir);
+  return (team?.folderGrants ?? []).filter(g => g.label === label).map(g => g.dir);
 }
 
 /** Whether every path the request names is inside a folder the user granted: a grant covers the folder and everything under it, whoever else's it is. */
@@ -240,7 +239,7 @@ export function grantedDirs(request: { input?: unknown; description?: unknown })
 
 /** Records the user's folder grants for a member, inside an update of the team record (once per folder). */
 export function applyFolderGrants(team: Team, member: { label: string; agentId: string }, dirs: readonly string[], anchor: string): void {
-  const kept = (team.folderGrants ?? []).filter(g => !(g.label === member.label && g.agentId === member.agentId && dirs.includes(g.dir)));
+  const kept = (team.folderGrants ?? []).filter(g => !(g.label === member.label && dirs.includes(g.dir)));
   const grantedAt = new Date().toISOString();
   team.folderGrants = [...kept, ...dirs.map((dir): FolderGrant => ({ label: member.label, agentId: member.agentId, dir, grantedAt, anchor }))];
 }
