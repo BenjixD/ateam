@@ -18,6 +18,18 @@ import { TeamStore } from '../../server/team/store';
 import { hookAgent } from '../../test/helpers/fakes';
 import { charter, harness, member, type Harness } from '../../test/helpers/tasks';
 
+// C7: this run never touches the shared OpenCode service or the user's Paseo daemon. It has no default pointing at either, it does not read
+// PASEO_URL or the like, and it refuses to run when the environment points at the shared daemon (port 6790). The child's environment has every
+// PASEO_* and OPENCODE_* variable removed, and its HOME is its own.
+const SHARED = /6790/;
+for (const [name, value] of Object.entries(process.env)) {
+  if ((name.startsWith('PASEO_') || name.startsWith('OPENCODE_')) && value && SHARED.test(value)) {
+    console.error(`refusing to run: ${name} points at port 6790, the shared Paseo daemon`);
+    process.exit(2);
+  }
+}
+const servePids = (): string => { try { return execFileSync('pgrep', ['-f', '^/[^ ]*opencode serve --service'], { encoding: 'utf8' }).split('\n').filter(Boolean).sort().join(','); } catch { return ''; } };
+const sharedBefore = servePids();
 const MODEL = (process.env.E2E_MODEL ?? 'anthropic/claude-haiku-5-5').split('/');
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const sh = (cmd: string, args: string[], cwd?: string) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -67,6 +79,8 @@ class Plugin {
   policy!: PermissionPolicy;
   approvals!: Approvals;
   readonly asked: Asked[] = [];
+  /** The user answers "Allow once" in Paseo or in the pane, not through the orchestrator (C8). */
+  hostOnce = false;
   constructor(readonly mode: 'orchestrator-only' | 'everywhere', readonly mine: string, readonly repo: string) {
     this.h = harness(['coder-1', 'mate', 'comm'], [member('coder-1'), member('mate'), member('comm', { kind: 'communicator' })]);
     this.h.store.update('guess', t => {
@@ -83,8 +97,11 @@ class Plugin {
   }
   reload() { this.load(new TeamStore(join(this.h.root, 'teams'))); }
   folder() { return this.h.store.folder('guess'); }
-  private agent(label: string) { return hookAgent({ id: `a-${label}`, provider: 'opencode-team', metadata: { team: { id: 'Guess', label } } }); }
-  private waiting(label: string, ...requests: unknown[]) { (this.h.paseo.agents.get(`a-${label}`) ?? this.h.paseo.addAgent(`a-${label}`)).pendingPermissions = requests as never; }
+  private idOf(label: string) { return this.h.store.get('guess')?.members.find(m => m.label === label)?.agentId ?? `a-${label}`; }
+  /** An agent replace: the same member with a new agent (C6). */
+  replaceAgent(label: string) { this.h.store.update('guess', t => { const m = t.members.find(x => x.label === label)!; m.agentId = `${m.agentId}-new`; }); }
+  private agent(label: string) { return hookAgent({ id: this.idOf(label), provider: 'opencode-team', metadata: { team: { id: 'Guess', label } } }); }
+  private waiting(label: string, ...requests: unknown[]) { (this.h.paseo.agents.get(this.idOf(label)) ?? this.h.paseo.addAgent(this.idOf(label))).pendingPermissions = requests as never; }
   private tool(input: Record<string, unknown>) {
     const t = permissionTool(this.h.store, this.approvals);
     const context: AgentToolContext = { agent: hookAgent({ id: 'a-orchestrator', metadata: { team: { id: 'Guess', label: 'orchestrator' } } }), paseo: this.h.paseo.api, signal: new AbortController().signal };
@@ -104,6 +121,21 @@ class Plugin {
     if (done.isError) throw new Error(`the yes was not accepted: ${done.text}`);
     this.waiting(label);
   }
+  async collapse(ids: string[]): Promise<{ notices: number; answered: number }> {
+    const make = (id: string) => ({ id, provider: 'opencode', kind: 'tool', name: 'bash', input: { command: 'npm run lint' }, description: 'npm run lint', actions: ALWAYS });
+    // As the host has it: each request waits on the agent when the next one arrives.
+    for (const [n, id] of ids.entries()) {
+      this.waiting('coder-1', ...ids.slice(0, n + 1).map(make));
+      await this.policy.onPermission(this.h.paseo.api, this.agent('coder-1'), make(id) as never);
+    }
+    const notices = this.h.paseo.sends.filter(s => s.text.startsWith('[permission]')).length;
+    const asked = JSON.parse((await this.tool({ member: 'coder-1', requestId: ids[0] })).text!).asked as { ref: string; question: string };
+    const orchestrator = this.h.paseo.agents.get('a-orchestrator') ?? this.h.paseo.addAgent('a-orchestrator');
+    orchestrator.timeline = [{ type: 'user_message', text: 'go' }, { type: 'assistant_message', text: asked.question }, { type: 'user_message', text: 'yes', messageId: 'm-c5' }];
+    const done = await this.tool({ member: 'coder-1', answer: 'allow', ref: asked.ref, requestId: ids[0] });
+    if (done.isError) throw new Error(`the yes was not accepted: ${done.text}`);
+    return { notices, answered: new Set(this.h.paseo.permissionResponses.map(r => r.requestId)).size };
+  }
   /** What OpenCode raised for `label`, as Paseo's provider hands it to the plugin; returns the plugin's answer as OpenCode's reply (a pending ask is the user's yes). */
   async decide(label: string, raised: { id: string; action: string; resources: string[]; message?: string; mcp?: { server: string; tool: string } }): Promise<'once' | 'always' | 'reject'> {
     const request = { id: raised.id, provider: 'opencode', kind: 'tool', name: raised.action, ...(raised.mcp ? { mcp: raised.mcp } : {}), description: raised.message ?? raised.resources.join('\n'), actions: ALWAYS };
@@ -112,6 +144,11 @@ class Plugin {
     if (process.env.E2E_TRACE) console.log(`   [trace] ${this.mode} ${label} ${request.name} ${show(request.description).replace(/\s+/g, ' ').slice(0, 100)} -> ${verdict?.action ?? 'none'}`);
     if (verdict?.action === 'user') {
       this.asked.push({ label, request: show(`${request.name} ${request.description}`), id: request.id });
+      if (this.hostOnce) {
+        this.h.paseo.permissionResponses.push({ agentId: this.idOf(label), requestId: request.id, response: { behavior: 'allow', selectedActionId: 'once' } } as never);
+        await this.policy.onResolved(this.agent(label), request.id, { behavior: 'allow', selectedActionId: 'once' });
+        return 'once';
+      }
       await this.userSaysYes(label, request);
     }
     const answers = this.h.paseo.permissionResponses.slice(before).filter(r => r.requestId === request.id);
@@ -236,17 +273,55 @@ async function everywhere(call: Call) {
   const again = await session(call, plugin, 'coder-1', mine, run([...work, `Read the file ${join(other, 'a.txt')}`]));
   console.log(`== everywhere, after a reload: the member said:\n${show(again).slice(0, 500)}`);
   record('C6 everywhere: the same work after a reload', plugin, since, 0);
+
+  // C6: the agent is replaced (same member, new agent id); the grants belong to the member.
+  plugin.replaceAgent('coder-1');
+  const afterReplace = plugin.asked.length;
+  await session(call, plugin, 'coder-1', mine, run(work));
+  record('C6 everywhere: the same work by the replacing agent', plugin, afterReplace, 0);
+
+  // C8: the user answers "Allow once" in Paseo or in the pane (not through the orchestrator); it is kept as an allow always.
+  const second = join(root, 'ev', 'second');
+  mkdirSync(second, { recursive: true });
+  writeFileSync(join(second, 'c.txt'), 'c\n');
+  const onceWork = [`Read the file ${join(second, 'c.txt')}`, 'Run the shell command: echo host-once'];
+  plugin.hostOnce = true;
+  const onceFrom = plugin.asked.length;
+  await session(call, plugin, 'coder-1', mine, run(onceWork));
+  record('C8 everywhere: a folder and a command answered "Allow once" in the host (one ask each)', plugin, onceFrom, 2);
+  plugin.hostOnce = false;
+  plugin.reload();
+  const onceAgain = plugin.asked.length;
+  await session(call, plugin, 'coder-1', mine, run(onceWork));
+  record('C8 everywhere: the same two after the "once" answers and a reload', plugin, onceAgain, 0);
+}
+
+// C5: three identical requests that wait together are one notice to the orchestrator and one question; one yes answers them all.
+function collapse() {
+  const mine = join(root, 'c5');
+  mkdirSync(mine, { recursive: true });
+  const plugin = new Plugin('everywhere', mine, mine);
+  return plugin.collapse(['c5_1', 'c5_2', 'c5_3']).then(({ notices, answered }) => {
+    console.log(`PROMPTS C5 three identical waiting commands: ${notices} notice, ${answered} answered by one yes`);
+    results.push({ name: 'C5 three identical waiting requests are one notice', asked: notices, expect: 1 });
+    results.push({ name: 'C5 one yes answers all three', asked: answered, expect: 3 });
+  });
 }
 
 const server = await startOpenCode();
 try {
   await orchestratorOnly(server.call);
   await everywhere(server.call);
+  await collapse();
 } finally {
   server.child.kill('SIGTERM');
   await sleep(500);
   rmSync(root, { recursive: true, force: true });
 }
+// C7: the shared OpenCode service and daemon were not started, stopped or replaced by this run.
+const sharedAfter = servePids();
+console.log(`C7 shared opencode serve PIDs before: [${sharedBefore}] after: [${sharedAfter}] -> ${sharedBefore === sharedAfter ? 'unchanged' : 'CHANGED'}`);
+results.push({ name: 'C7 the shared OpenCode service PIDs are unchanged', asked: sharedBefore === sharedAfter ? 0 : 1, expect: 0 });
 console.log('== summary');
 for (const r of results) console.log(`   ${r.asked === r.expect ? 'ok  ' : 'FAIL'} ${r.name}: ${r.asked} prompt(s), expected ${r.expect}${r.detail ? ` (${r.detail})` : ''}`);
 console.log(`PROMPTS total: ${results.reduce((n, r) => n + r.asked, 0)} (${results.filter(r => r.asked !== r.expect).length} check(s) off)`);
