@@ -530,7 +530,7 @@ describe('amend_team', () => {
       expect((await call(remove, reply('F560 is done'), { followUps: [mention] })).isError).toBeUndefined();
     });
 
-    test.each(['Remove retired old-compact with help from coder', 'Remove retired old-compact, coder reviewed it', 'Coder reviewed it; remove old-compact'])('"%s" removes old-compact and not coder', async text => {
+    test.each(['Remove retired old-compact with help from coder', 'Remove retired old-compact, coder reviewed it', 'Coder reviewed it; remove old-compact', 'Once coder merges, remove old-compact', 'When coder is done remove old-compact'])('"%s" removes old-compact and not coder', async text => {
       retire();
       const record = { id: 'F560', text };
       expect((await call([{ op: 'remove', id: 'coder' }], reply('F560 is done'), { followUps: [record] })).isError).toBe(true);
