@@ -131,6 +131,21 @@ describe('launching a member on a connected host', () => {
     expect(b.created[0].cwd).toBe('/b/other');
   });
 
+  test('G9 C6: a member launched before (a replacement of it failed) is retried on the model its old agent ran on, on the host too; the record is cleared once it starts', async () => {
+    setup();
+    h.store.update('guess', team => { charterOf('r-open'); team.charter!.members.find(m => m.label === 'r-open')!.kept = { provider: 'opencode/openai/old-model' }; });
+    await launch({ member: 'r-open' });
+    expect(b.created[0].config.provider).toBe('opencode-team/openai/old-model');
+    expect(rosterOf('r-open')).toMatchObject({ launchedAs: 'opencode/openai/old-model' });
+    expect(charterOf('r-open').kept).toBeUndefined();
+  });
+
+  test('a member launched on a host records the provider string it started on', async () => {
+    setup();
+    await launch({ member: 'r-open' });
+    expect(rosterOf('r-open')).toMatchObject({ launchedAs: 'opencode/anthropic/claude-sonnet-5-5' });
+  });
+
   test('a member with no host is launched here, as before', async () => {
     setup();
     const out = await launch({ member: 'local' });
@@ -347,7 +362,7 @@ describe('approvals for a member whose hooks run on the host', () => {
     expect(h.paseo.permissionResponses).toEqual([]);
   });
 
-  test('a request left to the user is not answered; the orchestrator is told to have the user answer on that host', async () => {
+  test('a request left to the user is not answered; the orchestrator is told to ask the user through team_permission, which reaches that host', async () => {
     setup({ members: [member('r-claude', { host: 'b', cwd: '/b/dir', state: 'planned', provider: 'opencode' })] });
     h.store.update('guess', team => { team.charter!.approval = 'everywhere'; });
     const { agentId } = await launch({ member: 'r-claude' });
@@ -355,7 +370,8 @@ describe('approvals for a member whose hooks run on the host', () => {
     await settle();
     expect(b.permissionResponses).toEqual([]);
     expect(toOrchestrator()).toContain('[permission] r-claude is waiting');
-    expect(toOrchestrator()).toContain('in Paseo on b, where r-claude runs');
+    expect(toOrchestrator()).toContain('the user does not have to open r-claude\'s pane or Paseo on b');
+    expect(toOrchestrator()).toContain('team_permission');
   });
 });
 

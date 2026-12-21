@@ -133,7 +133,8 @@ describe('operations need no approval', () => {
     for (const word of ['replacing a member that is dead, silent or never started', '`opencode models`', 'closest match', 'reloading the plugin', 're-sending work', 'one line']) expect(OPERATIONS_RULES).toContain(word);
     expect(OPERATIONS_RULES).toContain('Ask the user only about scope');
     expect(OPERATIONS_RULES).toContain('posted outside the team');
-    expect(AMEND_RULES).toContain('Bringing back a member that is down needs no yes');
+    expect(AMEND_RULES).toContain('A member that never started needs no yes')
+    expect(AMEND_RULES).toContain('keeps its model through every automatic replacement');
     expect(AMEND_RULES).toContain('replacing a healthy or retired one');
   });
   test('members are not told about it', () => {

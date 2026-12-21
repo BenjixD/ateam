@@ -141,7 +141,7 @@ describe('amend_team', () => {
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  const call = (changes: Change[], conversation: Array<{ type: string; text: string; messageId?: string }>, options: { label?: string; implied?: boolean; why?: string; verify?: string } = {}) => {
+  const call = (changes: Change[], conversation: Array<{ type: string; text: string; messageId?: string }>, options: { label?: string; implied?: boolean; why?: string; verify?: string; unattended?: boolean } = {}) => {
     const tool = amendTeamTool(store, {
       replace: async (_paseo, _team, label, why, origin) => { replaced.push({ label, why, origin }); return { agentId: 'r2', message: `${label} was replaced with a new worker (agent r2).` }; },
       verify: async () => options.verify,
@@ -150,7 +150,7 @@ describe('amend_team', () => {
     const paseo = fakePaseo('srv_1');
     paseo.addAgent('o1').timeline = conversation;
     const label = options.label ?? 'orchestrator';
-    return tool.execute({ changes, ...(options.why ? { why: options.why } : {}) } as never, { agent: hookAgent({ id: label === 'orchestrator' ? 'o1' : 'r1', metadata: { team: { id: 'Big change', label } } }), paseo: paseo.api, signal: new AbortController().signal });
+    return tool.execute({ changes, ...(options.why ? { why: options.why } : {}) } as never, { agent: hookAgent({ id: label === 'orchestrator' ? 'o1' : 'r1', metadata: { team: { id: 'Big change', label, ...(options.unattended ? { unattended: true } : {}) } } }), paseo: paseo.api, signal: new AbortController().signal });
   };
   const charter = () => store.get('big-change')!.charter!;
   const approved = [{ type: 'user_message', text: 'Start solo-review', messageId: 'm-approved' }];
@@ -218,14 +218,41 @@ describe('amend_team', () => {
     const swap: Change = { op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' };
     const failedStart = () => store.update('big-change', t => { t.charter!.members.find(m => m.label === 'coder')!.startFailure = { model: 'openai/bad', reason: 'ProviderModelNotFoundError', at: 'now' }; });
 
-    test('a member whose agent the plugin finds dead is replaced with a new model; recorded, and the user\'s approval is untouched', async () => {
-      const result = await call([swap], approved, { verify: 'its agent is closed', why: 'reviewer stopped' });
-      expect(result.isError).toBeUndefined();
-      expect(replaced).toEqual([{ label: 'reviewer', why: expect.stringContaining('replaced by the orchestrator, recovery verified by the plugin'), origin: 'recovery' }]);
-      expect(replaced[0].why).not.toContain('user');
-      expect(charter().changes!.at(-1)).not.toContain('user');
-      expect(charter().changes!.at(-1)).toContain('recovery verified by the plugin (reviewer: its agent is closed)');
-      expect(charter().approvedBy).toBe('m-approved');
+    test('G9 C6: a replace that names no model or provider keeps what the member ran on: the replacement is not strict, so it is not started on the charter\'s model', async () => {
+      const seen: boolean[] = [];
+      const tool = amendTeamTool(store, {
+        replace: async (_p, _t, label, _why, _origin, modelChanged) => { seen.push(modelChanged); return { agentId: 'r2', message: `${label} replaced` }; },
+        verify: async () => undefined, impliedApproval: async () => true,
+      }, undefined, () => new Date('2026-12-16T10:00:00Z'));
+      const paseo = fakePaseo('srv_1');
+      paseo.addAgent('o1').timeline = [...approved, { type: 'user_message', text: 'Replace the reviewer, same model', messageId: 'm-same' }];
+      const run = (changes: Change[]) => tool.execute({ changes } as never, { agent: hookAgent({ id: 'o1', metadata: { team: { id: 'Big change', label: 'orchestrator' } } }), paseo: paseo.api, signal: new AbortController().signal } as never);
+      await run([{ op: 'replace', id: 'reviewer', role: 'Reviews harder' }]);
+      expect(seen).toEqual([false]);
+      paseo.agents.get('o1')!.timeline = [...approved, { type: 'user_message', text: 'Replace the reviewer with openai/gpt-5.6', messageId: 'm-new' }];
+      await run([{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }]);
+      expect(seen).toEqual([false, true]);
+    });
+
+    test('G9 C6: an unattended team (nobody to say yes) does not move a member that has run to another model either; it can still add one', async () => {
+      const refusal = await call([swap], [], { unattended: true });
+      expect(refusal).toMatchObject({ isError: true, text: expect.stringContaining('only the user can move it to another model') });
+      expect(replaced).toEqual([]);
+      expect(charter().changes).toBeUndefined();
+      expect((await call([{ op: 'add', id: 'helper', role: 'Checks things' }], [], { unattended: true })).isError).toBeUndefined();
+    });
+
+    test('a member that has run is not moved to another model because its agent is dead: that is the user\'s decision (G9 C6)', async () => {
+      refused(await call([swap], approved, { verify: 'its agent is closed', why: 'reviewer stopped' }));
+      expect(replaced).toEqual([]);
+      expect(charter().changes).toBeUndefined();
+    });
+
+    test('a planned member that has run before (a failed replacement kept its model) is not moved by a start failure either', async () => {
+      failedStart();
+      store.update('big-change', t => { t.charter!.members.find(m => m.label === 'coder')!.kept = { provider: 'opencode/openai/old' }; });
+      refused(await call([{ op: 'change', id: 'coder', model: 'openai/gpt-5.6' }], approved));
+      expect(charter().members.find(m => m.label === 'coder')).not.toMatchObject({ model: 'openai/gpt-5.6' });
     });
 
     test('a planned member whose launch failed to start takes another model, once; the failure is consumed', async () => {

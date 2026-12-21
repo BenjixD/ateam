@@ -8,6 +8,7 @@ import { buildCharter, markCharterMember } from '../teams';
 import { amendCharter, type Change, OPS } from '../teams/amend';
 import { basename } from 'node:path';
 import { loadTemplate, templateNames } from '../teams/templates';
+import { membersRefusal, NO_LIST, type AllowedModels } from '../models';
 import { confirmedByUser } from './confirm';
 import { explicitAmendment, explicitRequest } from './explicit';
 import { readTeamMeta } from './meta';
@@ -20,7 +21,7 @@ import type { TeamStore } from './store';
  * The user's yes to a template, recorded: the template becomes the team's charter (every member `planned`, members
  * already on the team `active`), and TEAM.md is rewritten. Only the orchestrator may call it, once per team.
  */
-export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<string>, now: () => Date = () => new Date(), identity: Identity = new Identity({ store }), impliedApproval: () => Promise<boolean> = async () => true) {
+export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<string>, now: () => Date = () => new Date(), identity: Identity = new Identity({ store }), impliedApproval: () => Promise<boolean> = async () => true, allowedModels: () => AllowedModels = () => NO_LIST) {
   return defineAgentTool({
     name: APPROVE_TOOL,
     title: 'Approve the team',
@@ -36,6 +37,8 @@ export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<st
       let approvedBy: string | undefined;
       try {
         const loaded = loadTemplate(template, await templatesDir());
+        const refused = membersRefusal(loaded.template.members, allowedModels());
+        if (refused) return { isError: true, text: `Not approved: ${refused}` };
         // Only a spawned orchestrator can be unattended; an adopted one is the user's own session, and the user is always there.
         if (!(team.orchestrator === undefined && readTeamMeta(agent.metadata)?.unattended)) {
           const names = [...new Set([loaded.template.name, basename(template).replace(/\.md$/i, ''), template])];
@@ -76,10 +79,12 @@ export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<st
 
 export interface AmendDeps {
   /** Replaces a running member's agent with a new one with the charter's settings (Health.replaceNow). */
-  replace: (paseo: PaseoApi, team: Team, label: string, why: string, origin: ReplaceOrigin) => Promise<{ agentId: string; message: string }>;
+  replace: (paseo: PaseoApi, team: Team, label: string, why: string, origin: ReplaceOrigin, modelChanged: boolean) => Promise<{ agentId: string; message: string }>;
   /** Why a member's agent is dead or silent, from the plugin's own look at it (Health.inspect); nothing when it is healthy or unknown. */
   verify?: (paseo: PaseoApi, team: Team, label: string) => Promise<string | undefined>;
   impliedApproval?: () => Promise<boolean>;
+  /** The user's allowed-models list (G9). Default: none, so every model is allowed. */
+  allowedModels?: () => AllowedModels;
 }
 
 /** A change with `provider`, taken from `agent` (its old name) when only that is given. */
@@ -110,6 +115,12 @@ const changeSchema = z.object({
  * planned member whose launch failed to start with the model it has (`change`, to a different model or provider). Retired or healthy
  * members, adds and removes are not covered. Returns the proofs, or nothing when any change is not covered.
  */
+/** A member that is on the roster, or an earlier agent of it ran (retired, or a failed replacement kept its model). */
+const hasRun = (team: Team, label: string): boolean => {
+  const member = team.charter?.members.find(m => m.label === label);
+  return team.members.some(m => m.label === label) || !!member?.kept || !!member?.resume || member?.state === 'retired' || member?.state === 'active';
+};
+
 async function recoveryProof(team: Team, changes: readonly Change[], deps: AmendDeps, paseo: PaseoApi): Promise<string[] | undefined> {
   if (!team.charter) return undefined;
   const proofs: string[] = [];
@@ -119,12 +130,10 @@ async function recoveryProof(team: Team, changes: readonly Change[], deps: Amend
     if (settings.length === 0 || settings.some(([key]) => key !== 'model' && key !== 'provider')) return undefined;
     const member = team.charter.members.find(m => m.label === change.id);
     if (!member) return undefined;
-    if (team.members.some(m => m.label === change.id)) {
-      if (change.op !== 'replace' || member.state !== 'active') return undefined;
-      const reason = await deps.verify?.(paseo, team, change.id);
-      if (!reason) return undefined;
-      proofs.push(`${change.id}: ${reason}`);
-    } else {
+    // A member that has been launched (it is on the roster, or an earlier agent of it ran) keeps its model until the user says otherwise (G9 C6): a dead agent
+    // or a failed replacement of it is no reason to move it. Only a member whose model never started can be moved without the user's yes.
+    if (team.members.some(m => m.label === change.id) || member.kept) return undefined;
+    {
       const failure = member.startFailure;
       if (change.op !== 'change' || member.state !== 'planned' || !failure) return undefined;
       const model = change.model !== undefined ? change.model.trim() || undefined : member.model;
@@ -146,7 +155,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
   return defineAgentTool({
     name: AMEND_TOOL,
     title: 'Amend the team',
-    description: 'Change the approved team: add a member (a communicator, another reviewer), remove one, change one that has not started, or replace one that has an agent with a new agent on a different model (a dead or silent member, or the user wants another model). Existing members, their tasks and worktrees are kept. All the changes of one request go in ONE call. Bringing back a member that is down needs no yes: replace a member whose agent the plugin finds dead or silent, or change the model of a member whose launch failed to start, giving only a new model or provider; the plugin checks it. Everything else (adding or removing a member, replacing a healthy or retired one, changing a role, its checks, who it talks to, its worktree or lifecycle) needs the user: if their own latest message already asks for exactly these changes (names the member or role and each model), call it at once and the plugin reads that message and approves it; otherwise put the change to the user in the conversation (name the members), end your turn, and call this after their yes. It refuses when neither happened, and says why. Then launch_member each added member and give it work.',
+    description: 'Change the approved team: add a member (a communicator, another reviewer), remove one, change one that has not started, or replace one that has an agent with a new agent on a different model (a dead or silent member, or the user wants another model). Existing members, their tasks and worktrees are kept. All the changes of one request go in ONE call. A member that never started needs no yes: change the model of a member whose launch failed to start, with only a new model or provider; the plugin checks that and refuses otherwise. A member that has run keeps its model through every automatic replacement (dead, silent or retired); moving it to another model is the user\'s call, never the plugin\'s or yours. Everything else (adding or removing a member, replacing a healthy or retired one, changing a role, its checks, who it talks to, its worktree or lifecycle) needs the user: if their own latest message already asks for exactly these changes (names the member or role and each model), call it at once and the plugin reads that message and approves it; otherwise put the change to the user in the conversation (name the members), end your turn, and call this after their yes. It refuses when neither happened, and says why. Then launch_member each added member and give it work.',
     input: z.object({
       changes: z.array(changeSchema).min(1).describe('The changes, in order'),
       why: z.string().optional().describe('Why, in a few words: recorded with the change'),
@@ -161,9 +170,17 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
       const rosterOf = (current: Team) => new Set(current.members.map(m => m.label));
       try {
         // A dry run on a copy: nothing is asked of the user, or changed, for a change that cannot be made.
-        amendCharter(structuredClone(team.charter), rosterOf(team), changes as Change[]);
+        const dryRun = structuredClone(team.charter);
+        amendCharter(dryRun, rosterOf(team), changes as Change[]);
+        // Only a new member or a model the caller names is checked: a member that already exists keeps its model through replace, resume and self-heal, until the user changes it.
+        const starting = new Set((changes as Change[]).filter(c => c.op === 'add' || c.model !== undefined || c.provider !== undefined).map(c => c.id));
+        const refused = membersRefusal(dryRun.members.filter(m => starting.has(m.label)), deps.allowedModels?.() ?? NO_LIST);
+        if (refused) return { isError: true, text: `Not amended: ${refused}` };
         const known = new Map(team.charter.members.map(m => [m.label, m.kind] as [string, string | undefined]));
         const unattended = team.orchestrator === undefined && readTeamMeta(agent.metadata)?.unattended;
+        // Nobody is there to say yes: a member that has run is not moved to another model either (D250).
+        const moved = unattended ? (changes as Change[]).find(c => (c.model !== undefined || c.provider !== undefined) && hasRun(team, c.id)) : undefined;
+        if (moved) return { isError: true, text: `Not amended: ${moved.id} has run, so only the user can move it to another model, and this team has no user to ask.` };
         let anchor: string | undefined;
         let byRequest: { reply: string } | undefined;
         const recovery = unattended ? undefined : await recoveryProof(team, changes as Change[], deps, paseo);
@@ -207,7 +224,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
         const swapped: string[] = [];
         for (const label of result.replace) {
           try {
-            const outcome = await deps.replace(paseo, store.get(id)!, label, recovery ? `replaced by the orchestrator, recovery verified by the plugin (${why ?? recovery.join('; ')})` : `swapped at the user's request (${why ?? 'amend_team'})`, recovery ? 'recovery' : 'user');
+            const outcome = await deps.replace(paseo, store.get(id)!, label, recovery ? `replaced by the orchestrator, recovery verified by the plugin (${why ?? recovery.join('; ')})` : `swapped at the user's request (${why ?? 'amend_team'})`, recovery ? 'recovery' : 'user', (changes as Change[]).some(c => c.id === label && (c.model !== undefined || c.provider !== undefined)));
             swapped.push(outcome.message);
           } catch (error) {
             swapped.push(`${label} could not be replaced: ${(error as Error).message}`);

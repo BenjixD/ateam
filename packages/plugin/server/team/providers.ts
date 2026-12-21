@@ -25,6 +25,9 @@ export const ORCHESTRATION_TOOLS: readonly string[] = [
 
 export const teamProviderId = (base: TeamBase) => `${base}${TEAM_SUFFIX}`;
 
+/** A provider string that names its model (`opencode/anthropic/claude-sonnet-5-5`, `claude/claude-sonnet-4-6`). A bare `codex` does not: a launcher would pick one. */
+export const exactProvider = (provider: unknown): provider is string => typeof provider === 'string' && /^[^/\s]+\/[^/\s]\S*$/.test(provider.trim());
+
 /** `opencode`, `opencode-team` and `opencode/anthropic/claude-opus-5-5` are all opencode; anything else is returned as it is. */
 export function baseProvider(provider: string): string {
   const head = provider.split('/')[0];

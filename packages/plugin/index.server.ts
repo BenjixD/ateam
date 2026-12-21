@@ -6,8 +6,10 @@ import { TeamPlugin } from './server/team/plugin';
 import { TeamStore } from './server/team/store';
 import { type LaunchDeps, launchMember, launchMemberTool } from './server/team/launch';
 import { PermissionPolicy } from './server/team/permissions';
+import { Approvals, permissionTool } from './server/team/approvals';
 import { Identity } from './server/team/identity';
 import { agentCardTool, taskTools } from './server/team/taskTools';
+import { readAllowedModels } from './server/models';
 import { amendTeamTool, approveTeamTool } from './server/team/tools';
 import { endTeamRpc, endTeamTool, resumeMemberTool, retireMemberTool } from './server/team/retireTools';
 import { Retirer } from './server/team/retire';
@@ -54,6 +56,8 @@ export default function contribute(server: PluginServerContext) {
     log(`settings are invalid (${state.error}); using the defaults`);
     return defaults;
   };
+  // The user's allowed-models list (G9), read each time so an edit applies at once; none: every model is allowed.
+  const allowedModels = () => readAllowedModels(process.env);
   const folder = async () => templatesDir(process.env, (await read()).templatesFolder);
 
   const store = new TeamStore();
@@ -80,15 +84,16 @@ export default function contribute(server: PluginServerContext) {
     for (const ms of LATE_CHARGE_CHECKS_MS) setTimeout(() => void safely('late compaction charges', () => metrics.settleLate(teamId)), ms).unref();
   };
   const compactor = new IdleCompactor({ identity, openTasks: teamId => tasks.store.list(teamId), context: opencodeContext(), compact: opencodeCompact(), abort: opencodeAbort(), record: async (paseo, agent, compaction) => { await metrics.compactionEnded(paseo, agent, compaction); settleLater(compaction.team?.id ?? identity.lookup(agent)?.team.id, compaction.status); }, team: teamId => store.get(teamId), apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), requested: (agent, id, pending) => metrics.compactionRequested(agent.id, id, { ...pending, provider: agent.provider }), log });
-  state = new TeamState({ store, tasks, notes, metrics, notices, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
+  const approvals = new Approvals({ store, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
+  state = new TeamState({ store, tasks, notes, metrics, notices, allowedModels, pendingPermissions: (paseo, team) => approvals.needsYou(paseo, team), apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
   const touched = (paseo: Parameters<TeamState['touch']>[0], agent: { id?: string; metadata?: unknown }) => { aooEnsure(); const meta = readTeamMeta(agent.metadata as never); if (meta) state.touch(paseo, store.idOf(meta.teamId)); if (agent.id) plugin.onTeamHook({ id: agent.id, metadata: agent.metadata }); };
   const permissions = new PermissionPolicy({ store, identity, notices, log });
   const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
   const watcher = new RemoteWatcher({ store, tasks, hosts, permissions, turns: { began: agent => compactor.turnBegan(agent), ended: agent => compactor.turnEnded(agent) }, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log });
   const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };
-  const launchDeps: LaunchDeps = { store, tasks, remote, templatesDir: folder, identity, health: { revive: (paseo, team, label) => health.revive(paseo, team, label) } };
+  const launchDeps: LaunchDeps = { store, tasks, remote, templatesDir: folder, allowedModels, identity, health: { revive: (paseo, team, label) => health.revive(paseo, team, label) } };
   const panes = new Panes({ store, windows, remoteText: async (paseo, _team, member, host) => remoteTranscript(await hosts.apiFor(paseo, member.serverId), member, host), log });
-  health = new Health({ teller, store, tasks, windows, panes, remote, launch: (paseo, team, input, options) => launchMember(paseo, launchDeps, team, input, options), busy: (teamId, label) => retirer.isBusy(teamId, label), log });
+  health = new Health({ allowedModels, teller, store, tasks, windows, panes, remote, launch: (paseo, team, input, options) => launchMember(paseo, launchDeps, team, input, options), busy: (teamId, label) => retirer.isBusy(teamId, label), log });
   retirer = new Retirer({ store, tasks, windows, panes, remote, namer, health, notes, log });
   const dryRun = async () => (await read()).dryRun;
   const plugin = new TeamPlugin({
@@ -97,8 +102,9 @@ export default function contribute(server: PluginServerContext) {
     windows,
     retirer,
     templatesDir: folder,
+    allowedModels,
     memberTools: () => [...taskTools(tasks), tellUserTool(identity, teller, { folder: id => store.folder(id) })].map(tool => withDryRun(tool, dryRun)),
-    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval), amendTeamTool(store, { replace: (paseo, team, label, why, origin) => health.replaceNow(paseo, team, label, why, { strictModel: true, origin }), verify: async (paseo, team, label) => { const entry = team.members.find(m => m.label === label); return entry ? (await health.inspect(paseo, team.id, entry))?.reason : undefined; }, impliedApproval: async () => (await read()).impliedApproval }, identity), launchMemberTool(launchDeps), agentCardTool(tasks), teamStateTool(store, state, notes, identity), projectUpdateTool(store, identity), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
+    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval, allowedModels), amendTeamTool(store, { replace: (paseo, team, label, why, origin, modelChanged) => health.replaceNow(paseo, team, label, why, { strictModel: modelChanged, origin }), verify: async (paseo, team, label) => { const entry = team.members.find(m => m.label === label); return entry ? (await health.inspect(paseo, team.id, entry))?.reason : undefined; }, impliedApproval: async () => (await read()).impliedApproval, allowedModels }, identity), launchMemberTool(launchDeps), agentCardTool(tasks), teamStateTool(store, state, notes, identity), permissionTool(store, approvals, identity), projectUpdateTool(store, identity), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
     log,
   });
 

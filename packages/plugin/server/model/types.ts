@@ -25,6 +25,8 @@ export interface ResumeInfo {
   agentId: string;
   branch?: string;
   retiredAt: string;
+  /** What its agent ran on (`RosterMember.launchedAs`). */
+  launchedAs?: string;
   /** The last task message, one sentence. */
   summary?: string;
 }
@@ -77,6 +79,12 @@ export interface CharterMember {
   paneSessionId?: string;
   /** Set when a launch of this planned member failed to start (its model or provider was refused): the plugin's own record, which lets amend_team change the model without the user. */
   startFailure?: StartFailure;
+  /**
+   * Set while a replacement of an existing member is in flight or has failed: the provider string (`opencode/<model>`) its previous agent really ran on (absent when Paseo no longer says: the charter's).
+   * It marks the member as one that already exists (never refused by the allowed-models list, which is for new members) and is what a retry starts on
+   * until the user changes the model; cleared by a start that works and by an amend that changes its model or provider.
+   */
+  kept?: { provider?: string };
   /** Set once retired. */
   resume?: ResumeInfo;
   /** Its worktree, once launched in one (kept after it retired: the branch comes back on resume). The member's `worktree` is only the wish. */
@@ -116,6 +124,21 @@ export interface Charter {
 }
 
 /** A Paseo agent on the team, with or without a charter entry. The orchestrator is one too. */
+/** One permission question the plugin recorded for the user: which member's request it is for, and the message that used it up. */
+export interface PermissionAsk {
+  /** Unpredictable; the question put to the user holds it, and the user's yes must answer a question that does. */
+  ref: string;
+  label: string;
+  agentId: string;
+  requestId: string;
+  service?: string;
+  /** The exact question put to the user (member, service, request id, scope, ref): the yes counts only as the first real reply after a message that holds it in full. */
+  question?: string;
+  askedAt: string;
+  /** The id of the user's message whose yes was used up on this question. */
+  spentBy?: string;
+}
+
 export interface RosterMember {
   label: string;
   serverId: string;
@@ -124,6 +147,8 @@ export interface RosterMember {
   role?: string;
   roleKind?: RoleKind;
   model?: string;
+  /** The provider string (`opencode/<model>`) its agent was started on: what a replacement of it starts on, whatever the charter says now. */
+  launchedAs?: string;
   /** The iTerm pane showing it; opencode members only. */
   paneSessionId?: string;
   /** Its own worktree, when it was launched with one. */
@@ -315,6 +340,10 @@ export interface Team {
   project?: Project;
   /** The id of the user's message that last confirmed a brief the plugin found unrelated (`launch_member` with `unrelated: true`): one yes confirms once. */
   briefConfirmedBy?: string;
+  /** The id of the user's message that last let `team_permission` allow a member's waiting request: one yes allows once. */
+  permissionConfirmedBy?: string;
+  /** What the orchestrator put to the user through `team_permission` (member, no answer): an allow is accepted only for one of these, by its `ref`, once. */
+  permissionAsks?: PermissionAsk[];
   createdAt: string;
   /** Set when the team was wound down (`end_team`). */
   endedAt?: string;
