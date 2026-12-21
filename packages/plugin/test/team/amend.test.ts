@@ -537,9 +537,23 @@ describe('amend_team', () => {
       expect(ids(charter())).toContain('coder');
     });
 
-    test.each(['Remove the idle old-compact.', 'old-compact must retire', 'Remove retired old-compact once its PR merged'])('"%s" still removes old-compact', async text => {
+    test.each(['Remove the idle old-compact.', 'Remove retired old-compact once its PR merged'])('"%s" still removes old-compact', async text => {
       retire();
       expect((await call(remove, reply('F560 is done'), { followUps: [{ id: 'F560', text }] })).isError).toBeUndefined();
+    });
+
+    test.each(['Coder should remove retired old-compact from the charter', 'Coder, remove retired old-compact from the charter'])('"%s" removes old-compact and not the coder doing it', async text => {
+      retire();
+      expect((await call([{ op: 'remove', id: 'coder' }], reply('F560 is done'), { followUps: [{ id: 'F560', text }] })).isError).toBe(true);
+      expect(ids(charter())).toContain('coder');
+    });
+
+    test('a follow-up that records a model binds the swap to it', async () => {
+      retire();
+      const record = { id: 'F560', text: 'Replace old-compact with anthropic/claude-sonnet-5-5' };
+      const swap = (model: string) => call([{ op: 'replace', id: 'old-compact', model }], reply('F560 is done'), { followUps: [record] });
+      expect((await swap('anthropic/claude-opus-4-5')).isError).toBe(true);
+      expect((await swap('anthropic/claude-sonnet-5-5')).isError).toBeUndefined();
     });
 
     test('a follow-up that lists members after its verb removes each of them', async () => {

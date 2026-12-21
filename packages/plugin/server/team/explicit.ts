@@ -342,7 +342,7 @@ function offersObject(sentence: string, name: string): boolean {
 const TARGET_FILLER = new Set(['the', 'a', 'an', 'member', 'members', 'agent', 'agents', 'worker', 'workers', 'and', 'also', 'both', 'to', 'be', 'should', 'must', 'can', 'will', 'needs', 'need']);
 const TARGET_STATE = new Set(['retired', 'old', 'dead', 'idle', 'stale', 'unused', 'stuck']);
 const TARGET_END = new Set(['from', 'after', 'once', 'when', 'if', 'while', 'until', 'before', 'unless', 'because', 'since', 'as', 'with', 'in', 'on', 'for', 'by', 'then', 'now', 'today']);
-/** The members a recorded follow-up acts on: the ones listed right after its verb (or right before it, "old-compact must retire"), and none that only appear later ("with help from coder", "after coder finishes"). */
+/** The members a recorded follow-up acts on: the ones listed right after its verb, and none that only appear later ("with help from coder", "after coder finishes"). */
 function recordedTargets(sentence: string, verb: RegExp, known: ReadonlyMap<string, string | undefined>): Set<string> {
   const match = new RegExp(verb.source, verb.flags.replace('g', '')).exec(sentence);
   const targets = new Set<string>();
@@ -361,8 +361,6 @@ function recordedTargets(sentence: string, verb: RegExp, known: ReadonlyMap<stri
   // Where the list stops must be plain ("... from the charter"): anything else (", coder reviewed it") leaves it unclear who is meant.
   if (!ended) return targets;
   for (const word of object) if (ids.has(word)) targets.add([...known.keys()].find(label => label.toLowerCase() === word)!);
-  const before = words(sentence.slice(0, match.index));
-  if (before.length && plain(before)) for (const word of before) if (ids.has(word)) targets.add([...known.keys()].find(label => label.toLowerCase() === word)!);
   return targets;
 }
 
@@ -372,7 +370,9 @@ export function offerCovers(changes: readonly Change[], said: readonly string[],
   for (const change of changes) {
     const word = roleWord(change.id);
     const verb = change.op === 'add' ? OFFER_ID : change.op === 'remove' ? REMOVE_VERB : change.op === 'replace' || change.model !== undefined || change.provider !== undefined ? SWAP_VERB : /./;
-    const actsOn = (sentence: string) => context.recorded ? recordedTargets(sentence, verb, known).has(change.id) : idPattern(change.id).test(sentence) && affirmed(sentence, verb);
+    // A model the follow-up records binds the swap: a different one is the user's call again.
+    const modelRecorded = !context.recorded || !change.model || modelNamed(said.join('\n'), change.model) === undefined;
+    const actsOn = (sentence: string) => modelRecorded && (context.recorded ? recordedTargets(sentence, verb, known).has(change.id) : idPattern(change.id).test(sentence) && affirmed(sentence, verb));
     const byId = sentences.some(sentence => change.op === 'add' ? offersId(sentence, change.id) : actsOn(sentence));
     // Moving a member that has run to another model, replacing it and removing it are the user's own call; any other change to an existing member needs the offer to name it.
     // Consent to a proposal is consent to all of it, and a yes carries what the user said with it: an exclusion anywhere in either ("Keep coder-2." in the next sentence, "yes, but not coder-2") fails the removal, never just the sentence that offered it.
