@@ -251,6 +251,7 @@ export class Retirer {
       const resume: ResumeInfo = {
         serverId: entry.serverId,
         agentId: entry.agentId,
+        ...(entry.launchedAs ? { launchedAs: entry.launchedAs } : {}),
         ...(worktree ? { branch: worktree.branch } : {}),
         retiredAt: this.now().toISOString(),
         ...(options.summary ? { summary: options.summary } : {}),
@@ -383,7 +384,7 @@ export class Retirer {
     this.busy.add(key);
     try {
       this.forget(key);
-      const resume: ResumeInfo = { serverId: entry.serverId, agentId: entry.agentId, ...(entry.worktree ? { branch: entry.worktree.branch } : {}), retiredAt: this.now().toISOString() };
+      const resume: ResumeInfo = { serverId: entry.serverId, agentId: entry.agentId, ...(entry.launchedAs ? { launchedAs: entry.launchedAs } : {}), ...(entry.worktree ? { branch: entry.worktree.branch } : {}), retiredAt: this.now().toISOString() };
       this.markRetired(teamId, meta.label, resume);
       const open = this.deps.tasks.openTasksOf(teamId, meta.label).map(task => task.id);
       const removal = entry.worktree ? await this.removeWorktreeOf(paseo, team, meta.label, entry.worktree) : undefined;

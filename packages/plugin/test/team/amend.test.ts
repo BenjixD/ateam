@@ -218,14 +218,17 @@ describe('amend_team', () => {
     const swap: Change = { op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' };
     const failedStart = () => store.update('big-change', t => { t.charter!.members.find(m => m.label === 'coder')!.startFailure = { model: 'openai/bad', reason: 'ProviderModelNotFoundError', at: 'now' }; });
 
-    test('a member whose agent the plugin finds dead is replaced with a new model; recorded, and the user\'s approval is untouched', async () => {
-      const result = await call([swap], approved, { verify: 'its agent is closed', why: 'reviewer stopped' });
-      expect(result.isError).toBeUndefined();
-      expect(replaced).toEqual([{ label: 'reviewer', why: expect.stringContaining('replaced by the orchestrator, recovery verified by the plugin'), origin: 'recovery' }]);
-      expect(replaced[0].why).not.toContain('user');
-      expect(charter().changes!.at(-1)).not.toContain('user');
-      expect(charter().changes!.at(-1)).toContain('recovery verified by the plugin (reviewer: its agent is closed)');
-      expect(charter().approvedBy).toBe('m-approved');
+    test('a member that has run is not moved to another model because its agent is dead: that is the user\'s decision (G9 C6)', async () => {
+      refused(await call([swap], approved, { verify: 'its agent is closed', why: 'reviewer stopped' }));
+      expect(replaced).toEqual([]);
+      expect(charter().changes).toBeUndefined();
+    });
+
+    test('a planned member that has run before (a failed replacement kept its model) is not moved by a start failure either', async () => {
+      failedStart();
+      store.update('big-change', t => { t.charter!.members.find(m => m.label === 'coder')!.kept = { provider: 'opencode/openai/old' }; });
+      refused(await call([{ op: 'change', id: 'coder', model: 'openai/gpt-5.6' }], approved));
+      expect(charter().members.find(m => m.label === 'coder')).not.toMatchObject({ model: 'openai/gpt-5.6' });
     });
 
     test('a planned member whose launch failed to start takes another model, once; the failure is consumed', async () => {

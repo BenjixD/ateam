@@ -143,6 +143,7 @@ export class TeamPlugin {
       serverId: team.serverId,
       agentId: agent.id,
       provider: baseProvider(agent.provider),
+      ...(agent.provider.includes('/') ? { launchedAs: agent.provider } : {}),
       ...(worktree ? { worktree } : {}),
       addedAt: this.now(),
     };

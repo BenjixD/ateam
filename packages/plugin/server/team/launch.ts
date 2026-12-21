@@ -248,12 +248,13 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
   if (host.serverId === (await remote.hosts.selfId(paseo))) throw new Error(`${hostName} is this machine's own daemon: leave host out to run ${planned.label} here.`);
   const api = await remote.hosts.apiFor(paseo, host.serverId);
 
-  const provider = await withModel(api, memberProvider(planned, orchestratorProvider));
+  // A member launched before (its replacement failed and is tried again) keeps what its previous agent ran on here too.
+  const provider = await withModel(api, planned.kept?.provider ?? memberProvider(planned, orchestratorProvider));
   if (!options.existing && !planned.kept) assertAllowed(deps, provider, planned.label);
   const meta: TeamMeta = { teamId: team.id, label: planned.label };
   const config = await remoteConfig(api, host.label, provider, team, meta);
   const roster = (agentId: string): RosterMember => ({
-    label: planned.label, serverId: host.serverId, agentId, provider: baseProvider(provider), host: host.label, cwd,
+    label: planned.label, serverId: host.serverId, agentId, provider: baseProvider(provider), launchedAs: provider, host: host.label, cwd,
     role: planned.role, ...(planned.kind ? { roleKind: planned.kind } : {}), ...(planned.model ? { model: planned.model } : {}),
     addedAt: (deps.now?.() ?? new Date()).toISOString(),
   });
@@ -277,6 +278,7 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
     throw error;
   }
   recordMember(deps.store, team.id, member);
+  if (planned.kept) deps.store.update(team.id, current => { const m = current.charter?.members.find(c => c.label === planned.label); if (m) delete m.kept; });
 
   const prompt = [
     buildTeamPrompt({ meta: { ...meta, teamId: team.name }, team: deps.store.get(team.id), teamFile: deps.store.teamFilePath(team.id), templatesDir: (await deps.templatesDir?.()) ?? '', remoteHost: host.label }),

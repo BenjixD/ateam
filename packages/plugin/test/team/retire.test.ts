@@ -129,6 +129,14 @@ describe('automatic retire', () => {
     expect(h.store.teamFilePath('guess') && readFileSync(h.store.teamFilePath('guess'), 'utf8')).toContain('coder: retired');
   });
 
+  test('G9 C6: the resume record keeps what the member\'s agent ran on, for a replacement of a retired member whose agent is gone', async () => {
+    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.launchedAs = 'opencode/anthropic/claude-sonnet-4-6'; });
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await giveAndComplete('coder');
+    await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
+    expect(charterOf('coder').resume).toMatchObject({ launchedAs: 'opencode/anthropic/claude-sonnet-4-6' });
+  });
+
   test('a retire that had to keep its worktree is the one retire the orchestrator is told about', async () => {
     const wt = worktreeOf('coder');
     commitFile(wt.path, 'a.txt', true);

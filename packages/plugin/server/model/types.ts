@@ -25,6 +25,8 @@ export interface ResumeInfo {
   agentId: string;
   branch?: string;
   retiredAt: string;
+  /** What its agent ran on (`RosterMember.launchedAs`). */
+  launchedAs?: string;
   /** The last task message, one sentence. */
   summary?: string;
 }
@@ -130,6 +132,8 @@ export interface RosterMember {
   role?: string;
   roleKind?: RoleKind;
   model?: string;
+  /** The provider string (`opencode/<model>`) its agent was started on: what a replacement of it starts on, whatever the charter says now. */
+  launchedAs?: string;
   /** The iTerm pane showing it; opencode members only. */
   paneSessionId?: string;
   /** Its own worktree, when it was launched with one. */

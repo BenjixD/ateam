@@ -124,12 +124,10 @@ async function recoveryProof(team: Team, changes: readonly Change[], deps: Amend
     if (settings.length === 0 || settings.some(([key]) => key !== 'model' && key !== 'provider')) return undefined;
     const member = team.charter.members.find(m => m.label === change.id);
     if (!member) return undefined;
-    if (team.members.some(m => m.label === change.id)) {
-      if (change.op !== 'replace' || member.state !== 'active') return undefined;
-      const reason = await deps.verify?.(paseo, team, change.id);
-      if (!reason) return undefined;
-      proofs.push(`${change.id}: ${reason}`);
-    } else {
+    // A member that has been launched (it is on the roster, or an earlier agent of it ran) keeps its model until the user says otherwise (G9 C6): a dead agent
+    // or a failed replacement of it is no reason to move it. Only a member whose model never started can be moved without the user's yes.
+    if (team.members.some(m => m.label === change.id) || member.kept) return undefined;
+    {
       const failure = member.startFailure;
       if (change.op !== 'change' || member.state !== 'planned' || !failure) return undefined;
       const model = change.model !== undefined ? change.model.trim() || undefined : member.model;
