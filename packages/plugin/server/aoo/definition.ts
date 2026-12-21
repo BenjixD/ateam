@@ -13,8 +13,8 @@ export type Step =
   | { type: 'launchd' }
   /** Turns the PR gate on: a model-free check that tells the inbox when a pull request changed (needs `gh`). */
   | { type: 'gate'; gate: 'pr' }
-  /** Marks the team (`--team`) always-on: daily budget, retire keep, external ask. */
-  | { type: 'always-on'; budget?: number; budgetCounts?: 'autonomous' | 'all' }
+  /** Marks the team (`--team`) always-on: daily budget, retire keep, external ask. `compact: false` opts out of compaction at idle; `compactAt` is the context size (tokens) above which it happens (default 60000). */
+  | { type: 'always-on'; budget?: number; budgetCounts?: 'autonomous' | 'all'; compact?: boolean; compactAt?: number }
   /** Writes `file` in the team's folder from `json` (a setting is `"{{name}}"`); a file that is already there is left as it is. */
   | { type: 'team-file'; file: string; json: unknown }
   /** Copies `file` of the definition into the user's templates folder, so `team start <name>` finds it. */
@@ -78,7 +78,9 @@ export function parseDefinition(raw: unknown, dir: string, source: Definition['s
       case 'always-on':
         if (s.budget !== undefined && !(typeof s.budget === 'number' && s.budget > 0)) return `${at}: "budget" must be a number of dollars above 0`;
         if (s.budgetCounts !== undefined && s.budgetCounts !== 'autonomous' && s.budgetCounts !== 'all') return `${at}: "budgetCounts" is autonomous or all`;
-        steps.push({ type: 'always-on', ...(s.budget !== undefined ? { budget: s.budget as number } : {}), ...(s.budgetCounts ? { budgetCounts: s.budgetCounts as 'autonomous' | 'all' } : {}) });
+        if (s.compact !== undefined && typeof s.compact !== 'boolean') return `${at}: "compact" is true or false`;
+        if (s.compactAt !== undefined && !(typeof s.compactAt === 'number' && Number.isFinite(s.compactAt) && s.compactAt > 0)) return `${at}: "compactAt" must be a number of tokens above 0`;
+        steps.push({ type: 'always-on', ...(s.budget !== undefined ? { budget: s.budget as number } : {}), ...(s.budgetCounts ? { budgetCounts: s.budgetCounts as 'autonomous' | 'all' } : {}), ...(s.compact !== undefined ? { compact: s.compact as boolean } : {}), ...(s.compactAt !== undefined ? { compactAt: s.compactAt as number } : {}) });
         break;
       case 'team-file':
         if (typeof s.file !== 'string' || !FILE.test(s.file) || RESERVED.has(s.file)) return `${at}: "file" must be a plain file name that is not one of the plugin's own (${[...RESERVED].slice(0, 4).join(', ')}, ...)`;

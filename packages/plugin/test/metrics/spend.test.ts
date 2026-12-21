@@ -1,6 +1,6 @@
 // G7 C4: what the turns cost split by what started them, priced from tokens for a provider that reports none, and a provider limit.
 import { describe, expect, test } from 'vitest';
-import { countedUsd, describeSpend, spendOf } from '../../server/metrics/spend';
+import { countedUsd, describeCompactions, describeSpend, spendOf } from '../../server/metrics/spend';
 import { classifyTurn } from '../../server/metrics/trigger';
 import { lacksCost, parseRates, priceTokens, rateFor } from '../../server/metrics/pricing';
 import { providerLimit } from '../../server/team/providerFault';
@@ -47,6 +47,21 @@ describe('spendOf', () => {
     expect(describeSpend(figures)).toBe('autonomous $2.00, asked $0.00 (lower bound: 3 turns without a price (reviewer-gpt, coder))');
   });
 
+  test('compactions are autonomous dollars and are also shown on their own, failed ones counted (their calls are paid for)', () => {
+    const t = text(
+      line({ trigger: 'compaction', compaction: 'completed', tokens: tok(0.25) }),
+      line({ trigger: 'compaction', compaction: 'timeout', tokens: tok(0.5) }),
+      line({ trigger: 'compaction', compaction: 'failed', tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 } }),
+      line({ trigger: 'user', tokens: tok(2) }),
+    );
+    const figures = spendOf(t, {});
+    expect(figures).toMatchObject({ autonomousUsd: 0.75, askedUsd: 2, compactionUsd: 0.75, compactions: 3, compactionsFailed: 2 });
+    expect(countedUsd(figures, 'autonomous')).toBeCloseTo(0.75);
+    expect(countedUsd(figures, 'all')).toBeCloseTo(2.75);
+    expect(describeSpend(figures)).toBe('autonomous $0.75, asked $2.00 (3 idle compactions cost $0.75, in the autonomous figure; 2 failed or timed out)');
+    expect(describeSpend(spendOf(text(line({ trigger: 'user', tokens: tok(1) })), {}))).not.toContain('compaction');
+  });
+
   test('an estimated cost counts, is marked as an estimate, and a reported cost wins', () => {
     const t = text(line({ trigger: 'user', tokens: tok(0, 1000), estCost: 3 }), line({ trigger: 'user', tokens: tok(1), estCost: 99 }));
     const figures = spendOf(t, {});
@@ -56,6 +71,16 @@ describe('spendOf', () => {
 
   test('torn lines and other kinds are skipped', () => {
     expect(spendOf(text('{"k":"baseline"}', line({ trigger: 'schedule', tokens: tok(1) }), '{"k":"turn","key":"x","at'), {}).turns).toBe(1);
+  });
+});
+
+describe('compaction top-ups', () => {
+  test('a charge that arrived after a timeout adds dollars and is not another compaction; the compaction line says so', () => {
+    const t = text(line({ trigger: 'compaction', compaction: 'timeout', tokens: tok(0) }), line({ trigger: 'compaction', compaction: 'timeout', topUp: true, tokens: tok(0.25) }));
+    const figures = spendOf(t, {});
+    expect(figures).toMatchObject({ compactions: 1, compactionsFailed: 1, compactionUsd: 0.25, autonomousUsd: 0.25 });
+    expect(describeCompactions(figures)).toBe('1 idle compaction, $0.25, in the autonomous figure; 1 failed or timed out (charges that arrive after are added)');
+    expect(describeCompactions(spendOf('', {}))).toBeUndefined();
   });
 });
 
