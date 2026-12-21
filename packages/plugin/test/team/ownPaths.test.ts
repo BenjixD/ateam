@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { ApprovalMode } from '../../server/model';
 import { PermissionPolicy } from '../../server/team/permissions';
-import { insideOwnRoots, memberTempDir, requestPaths } from '../../server/team/ownPaths';
+import { insideOwnRoots, memberTempDir, memberTempRoot, requestPaths } from '../../server/team/ownPaths';
 import { scheduleSweepAfterLoad, sweepOverDaemon } from '../../server/team/sweepAfterLoad';
 import { hookAgent } from '../helpers/fakes';
 import { charter, harness, member, type Harness } from '../helpers/tasks';
@@ -202,15 +202,69 @@ describe('external_directory inside a member\'s own roots is answered without th
     expect((await asks('coder-1', bash)).verdict).toMatchObject({ action: 'allow', reason: expect.stringContaining('orchestrator-only') });
   });
 
-  test('a member on another host is matched, as written, against the directory its roster entry records', async () => {
+  test('a member on another host always asks, in every mode but approve-all: a link out of its directory cannot be ruled out from here', async () => {
+    for (const mode of ['orchestrator-only', 'everywhere'] as const) {
+      h.cleanup();
+      rmSync(base, { recursive: true, force: true });
+      setUp(mode);
+      h.store.update('guess', team => { Object.assign(team.members.find(m => m.label === 'coder-1')!, { host: 'mac-mini', cwd: '/srv/work/coder-1/' }); });
+      for (const path of ['/srv/work/coder-1/src/*', '/srv/work/coder-1/link/*', '/srv/work/coder-2/*', `${wt1}/*`]) {
+        expect((await asks('coder-1', dir([path]))).verdict?.action, `${mode} ${path}`).toBe('user');
+      }
+    }
     h.cleanup();
     rmSync(base, { recursive: true, force: true });
-    setUp('orchestrator-only');
+    setUp('approve-all');
     h.store.update('guess', team => { Object.assign(team.members.find(m => m.label === 'coder-1')!, { host: 'mac-mini', cwd: '/srv/work/coder-1/' }); });
-    expect((await asks('coder-1', dir(['/srv/work/coder-1/src/*']))).verdict?.action).toBe('allow');
-    expect((await asks('coder-1', dir(['/srv/work/coder-2/*']))).verdict?.action).toBe('user');
-    expect((await asks('coder-1', dir(['/srv/work/coder-1/../coder-2/*']))).verdict?.action).toBe('user');
-    expect((await asks('coder-1', dir([`${wt1}/*`]))).verdict?.action).toBe('user');
+    expect((await asks('coder-1', dir(['/srv/work/coder-1/link/*']))).verdict?.action).toBe('allow');
+  });
+
+  test('the member\'s temp dir is no root when a link on the way leads elsewhere: itself, its team\'s folder, or the shared folders above', async () => {
+    const tmp = realpathSync(tmpdir());
+    const mine = memberTempDir('guess', 'coder-1', tmp);
+    rmSync(join(tmp, 'opencode', 'agent-teams', 'guess'), { recursive: true, force: true });
+    mkdirSync(join(tmp, 'opencode', 'agent-teams', 'guess'), { recursive: true });
+    symlinkSync(other, mine);
+    expect((await asks('coder-1', dir([`${mine}/*`]))).verdict?.action).toBe('user');
+    expect((await asks('coder-1', dir([`${other}/*`]))).verdict?.action).toBe('user');
+    rmSync(join(tmp, 'opencode', 'agent-teams', 'guess'), { recursive: true, force: true });
+    symlinkSync(other, join(tmp, 'opencode', 'agent-teams', 'guess'));
+    expect((await asks('coder-1', dir([`${mine}/*`]))).verdict?.action).toBe('user');
+    expect((await asks('coder-1', dir([`${other}/*`]))).verdict?.action).toBe('user');
+    rmSync(join(tmp, 'opencode', 'agent-teams', 'guess'), { force: true });
+  });
+
+  test('the member\'s temp root is exactly where its name says: a linked temp folder, an odd team id or label, and a dangling link are no root', () => {
+    const fakeTmp = join(base, 'faketmp');
+    mkdirSync(join(fakeTmp, 'real'), { recursive: true });
+    expect(memberTempRoot('t', 'coder-1', fakeTmp)).toBe(join(fakeTmp, 'opencode', 'agent-teams', 't', 'coder-1'));
+    rmSync(join(fakeTmp, 'opencode'), { recursive: true, force: true });
+    symlinkSync(join(fakeTmp, 'real'), join(fakeTmp, 'opencode'));
+    expect(memberTempRoot('t', 'coder-1', fakeTmp)).toBeUndefined();
+    rmSync(join(fakeTmp, 'opencode'));
+    symlinkSync(join(base, 'missing'), join(fakeTmp, 'opencode'));
+    expect(memberTempRoot('t', 'coder-1', fakeTmp)).toBeUndefined();
+    rmSync(join(fakeTmp, 'opencode'));
+    for (const [teamId, label] of [['..', 'coder-1'], ['t', '..'], ['t', 'a/b'], ['', 'x'], ['t', '.']]) expect(memberTempRoot(teamId!, label!, fakeTmp)).toBeUndefined();
+    expect(memberTempRoot('t', 'coder-1', join(base, 'no', 'such', 'tmp'))).toBe(join(base, 'no', 'such', 'tmp', 'opencode', 'agent-teams', 't', 'coder-1'));
+  });
+
+  test('a path that cannot be resolved asks: a link that points nowhere, a link loop, and one whose target is outside', async () => {
+    symlinkSync(join(base, 'does-not-exist'), join(wt1, 'dangling'));
+    symlinkSync(join(wt1, 'loop2'), join(wt1, 'loop1'));
+    symlinkSync(join(wt1, 'loop1'), join(wt1, 'loop2'));
+    for (const path of [`${wt1}/dangling`, `${wt1}/dangling/*`, `${wt1}/dangling/deeper/file`, `${wt1}/loop1/*`, `${wt1}/not-yet/new.ts`]) {
+      const verdict = (await asks('coder-1', dir([path]))).verdict?.action;
+      expect(verdict, path).toBe(path.includes('not-yet') ? 'allow' : 'user');
+    }
+  });
+
+  test('a link whose target appears later does not turn a path under it into an owned one', async () => {
+    const later = join(base, 'later');
+    symlinkSync(later, join(wt1, 'soon'));
+    expect((await asks('coder-1', dir([`${wt1}/soon/*`]))).verdict?.action).toBe('user');
+    mkdirSync(later);
+    expect((await asks('coder-1', dir([`${wt1}/soon/*`]))).verdict?.action).toBe('user');
   });
 });
 

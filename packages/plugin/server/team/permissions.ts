@@ -177,7 +177,7 @@ export class PermissionPolicy {
    * folder, the repo the charter assigns it, its own folder under the OpenCode temp dir (`memberTempDir`), and not inside another member's or team's
    * directory (`peerRoots`). A request outside, one that names no path, and one from an agent the roster does not back go to the user, also where the
    * policy would have allowed every member request (`orchestrator-only`). `approve-all` is the user's own yes and is left alone. A member on another
-   * host is matched, as written, against the directory its roster entry records. Only opencode raises this request; every other request and verdict stays.
+   * host always asks: its paths are on a filesystem the plugin cannot resolve, so a link out of its directory cannot be ruled out. Only opencode raises this request; every other request and verdict stays.
    */
   private ownDirectory(verdict: Verdict, request: AgentPermissionRequest, provider: string, principal: Principal | undefined, policyClass: string, approval: ApprovalMode): Verdict {
     if (verdict.action === 'deny' || verdict.class.kind !== 'action' || verdict.class.what !== 'external-directory') return verdict;
@@ -185,10 +185,10 @@ export class PermissionPolicy {
     const asks: Verdict = { action: 'user', class: verdict.class, reason: 'external_directory outside this member\'s own directories' };
     if (principal?.kind !== 'member') return asks;
     const { team, member } = principal;
-    const lexical = Boolean(member.host);
-    const roots = lexical ? (member.cwd?.startsWith('/') ? [member.cwd.replace(/\/+$/, '')] : []) : ownRoots(team, member, this.deps.store.folder(team.id));
-    const peers = lexical ? [] : peerRoots(this.deps.store.list(), team, member, id => this.deps.store.folder(id));
-    if (!insideOwnRoots(request, roots, peers, lexical)) return asks;
+    if (member.host) return asks;
+    const roots = ownRoots(team, member, this.deps.store.folder(team.id));
+    const peers = peerRoots(this.deps.store.list(), team, member, id => this.deps.store.folder(id));
+    if (!insideOwnRoots(request, roots, peers)) return asks;
     return { action: 'allow', class: verdict.class, reason: 'external_directory inside this member\'s own worktree, the team folder, its repo or its own temp dir' };
   }
 

@@ -2,26 +2,66 @@
 // charter assigns it and the OpenCode temp dir (where a reviewer checks a pull request out). Everything is read from what the plugin
 // recorded about the agent (its roster entry, the team, the charter), never from what the request or the agent says about itself.
 // A path counts only when every path the request names is inside one of those roots: a `..` segment, a pattern that is not a plain
-// directory, a path the request does not name, or a symlink out of a root all mean "ask".
+// directory, a path the request does not name, a symlink out of a root, and a path that cannot be resolved all mean "ask".
+import { lstatSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { charterMemberOf, type RosterMember, type Team } from '../model';
 import { expandHome } from '../shared';
-import { realish } from '../adopt/dirs';
 
 const inside = (path: string, root: string) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
+
+/**
+ * The real path of `path`, symlinks included, or undefined when it cannot be told (fail closed). A path that does not exist yet is its nearest
+ * existing parent's real path plus the rest, but a link that points nowhere, a loop or an unreadable folder is not resolved: unlike a missing
+ * name, it may lead out of a root once its target exists.
+ */
+export function resolveClosed(path: string): string | undefined {
+  const abs = resolve(path);
+  try {
+    return realpathSync(abs);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
+  }
+  try {
+    lstatSync(abs);
+    return undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
+  }
+  const parent = dirname(abs);
+  if (parent === abs) return undefined;
+  const real = resolveClosed(parent);
+  return real === undefined ? undefined : join(real, basename(abs));
+}
+
+const plainName = (name: string) => name !== '' && name !== '.' && name !== '..' && !name.includes('/') && !name.includes('\\');
 
 /** The directory the OpenCode temp folder keeps for one member of one team: the only part of it that is the member's (the folder itself is shared by every agent). */
 export const memberTempDir = (teamId: string, label: string, tmp: string = tmpdir()): string => join(tmp, 'opencode', 'agent-teams', teamId, label);
 
-/** The directories `member` of `team` owns on this machine, real paths where they exist. `folder` is the team's folder (the store's). */
+/**
+ * The member's own folder under the OpenCode temp dir as a real path, or undefined: only when it is exactly where its name says, under the real
+ * temp folder. A link anywhere on the way (the shared `opencode` folder, `agent-teams`, the team's, the member's own) that leads elsewhere makes
+ * it no root, and so does a team id or label that is not one plain name.
+ */
+export function memberTempRoot(teamId: string, label: string, tmp: string = tmpdir()): string | undefined {
+  if (!plainName(teamId) || !plainName(label)) return undefined;
+  const base = resolveClosed(tmp);
+  if (base === undefined) return undefined;
+  const expected = memberTempDir(teamId, label, base);
+  return resolveClosed(expected) === expected ? expected : undefined;
+}
+
+/** The directories `member` of `team` owns on this machine, as real paths; one that cannot be resolved is left out (nothing is then owned there). `folder` is the team's folder (the store's). */
 export function ownRoots(team: Team, member: RosterMember, folder: string, tmp: string = tmpdir()): string[] {
   const charterMember = charterMemberOf(team.charter, member.label);
   const repo = charterMember?.repo ?? team.charter?.repo;
-  const roots = [member.worktree?.path, folder, repo ? expandHome(repo) : undefined, memberTempDir(team.id, member.label, tmp)]
+  const roots = [member.worktree?.path, folder, repo ? expandHome(repo) : undefined]
     .filter((root): root is string => typeof root === 'string' && root.startsWith('/'))
-    .map(root => realish(root));
-  return [...new Set(roots)];
+    .map(root => resolveClosed(root));
+  roots.push(memberTempRoot(team.id, member.label, tmp));
+  return [...new Set(roots.filter((root): root is string => root !== undefined))];
 }
 
 /**
@@ -35,7 +75,8 @@ export function peerRoots(teams: readonly Team[], team: Team, member: RosterMemb
     for (const m of other.members) if (!(other.id === team.id && m.label === member.label)) roots.push(m.worktree?.path);
     for (const c of other.charter?.members ?? []) if (!(other.id === team.id && c.label === member.label)) roots.push(c.checkout?.path);
   }
-  return [...new Set(roots.filter((root): root is string => typeof root === 'string' && root.startsWith('/')).map(root => realish(root)))];
+  const named = roots.filter((root): root is string => typeof root === 'string' && root.startsWith('/'));
+  return [...new Set(named.flatMap(root => [resolve(root), resolveClosed(root)]).filter((root): root is string => root !== undefined))];
 }
 
 /** The directory a permission pattern names (`/dir/*` and `/dir/**` mean `/dir`), or undefined when it is not one plain absolute path. */
@@ -59,18 +100,13 @@ export function requestPaths(request: { input?: unknown; description?: unknown }
 /**
  * Whether a request names at least one path and every one is inside one of `roots` and not inside a peer's directory: a path under a
  * peer root counts only when a root of the member is itself inside that peer root (its own worktree nested there).
- * `lexical`: the paths are on another machine, so they are compared as written (no real paths), `..` already refused.
  */
-export function insideOwnRoots(request: { input?: unknown; description?: unknown }, roots: readonly string[], peers: readonly string[] = [], lexical = false): boolean {
+export function insideOwnRoots(request: { input?: unknown; description?: unknown }, roots: readonly string[], peers: readonly string[] = []): boolean {
   const paths = requestPaths(request);
   if (!paths || roots.length === 0) return false;
   return paths.every(path => {
-    let real: string;
-    try {
-      real = lexical ? path : realish(path);
-    } catch {
-      return false;
-    }
+    const real = resolveClosed(path);
+    if (real === undefined) return false;
     const mine = roots.filter(root => inside(real, root));
     if (mine.length === 0) return false;
     return peers.every(peer => !inside(real, peer) || mine.some(root => inside(root, peer)));
