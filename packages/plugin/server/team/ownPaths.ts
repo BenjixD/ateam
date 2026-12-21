@@ -68,6 +68,14 @@ export function memberTempRoot(teamId: string, label: string, tmp: string = tmpd
 const memberTempRoots = (teamId: string, label: string, tmp?: string): string[] =>
   tempBases(tmp).map(base => memberTempRoot(teamId, label, base)).filter((root): root is string => root !== undefined);
 
+/**
+ * The folder a reviewer makes its checkouts of a pull request in (`<temp>/opencode/rc`) of each temp folder, as a real path, where it is exactly where its name
+ * says. Nothing else of `<temp>/opencode` is granted: not the folder itself, not `agent-teams/` (the members' own folders, which `peerRoots` keeps the owner's), not other scratch.
+ */
+export function reviewCheckoutRoots(tmp?: string): string[] {
+  return tempBases(tmp).map(base => join(base, 'opencode', 'rc')).filter(dir => resolveClosed(dir) === dir);
+}
+
 const ABSOLUTE_PATH = /(?:~|\/)[^\s,;:()'"`]*/g;
 
 /**
@@ -114,7 +122,7 @@ export function ownRoots(team: Team, member: RosterMember, folder: string, tmp?:
   const roots = [member.worktree?.path, folder, ...repoPathsOf(team, member)]
     .filter((root): root is string => typeof root === 'string' && root.startsWith('/'))
     .map(root => resolveClosed(root));
-  roots.push(...memberTempRoots(team.id, member.label, tmp), ...worktreeHomes(repoPathsOf(team, member)));
+  roots.push(...memberTempRoots(team.id, member.label, tmp), ...reviewCheckoutRoots(tmp), ...worktreeHomes(repoPathsOf(team, member)));
   return [...new Set(roots.filter((root): root is string => root !== undefined))];
 }
 
