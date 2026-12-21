@@ -153,7 +153,6 @@ export class TaskStore {
     return join(this.projectDir(teamId), 'a2a-log.md');
   }
 
-  /** The team's event log. */
   events(teamId: string): EventLog {
     let log = this.logs.get(teamId);
     if (!log) {

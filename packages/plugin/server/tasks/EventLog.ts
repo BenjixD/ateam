@@ -27,11 +27,9 @@ export interface TaskEventData {
   status: { state: TaskState; timestamp: string };
   from: string;
   to: string;
-  /** Who made this change. */
   by: string;
   /** First line of the message this change added, cut to ~120 chars. */
   summary?: string;
-  /** artifactIds and names added by this change. */
   artifacts?: Array<{ artifactId: string; name?: string }>;
 }
 

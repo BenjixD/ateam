@@ -1,11 +1,11 @@
-// The phase 1a stop-rule tally (goals-engineering design 10.3 and the adversary's round 2): after about 10 specs, fall back to the
+// The phase 1a stop-rule tally: after about 10 specs, fall back to the
 // checklist plus the coverage line (B0) if the specs are not worth reading, or if they do harm. Pure: data.ts loads the inputs.
 import { canBlock, hasSignal, parseSpecs, unitsOf, type ParsedSpec } from './spec';
 import { PR30_ROUNDS, type PrRounds, type Reaction, type SpecAcceptance } from './audit';
 
 interface Thresholds { minSpecs: number; minReaction: number; minBlocking: number; maxUnverifiable: number; maxRejected: number; baselineRounds: number }
 
-/** The thresholds are judgement defaults set before running, not derived (design 10.3). */
+/** The thresholds are judgement defaults set before running, not derived. */
 export const THRESHOLDS: Thresholds = {
   /** Specs to collect before the rule is applied. */
   minSpecs: 10,

@@ -1,5 +1,5 @@
 // The prompts the plugin queues for a member about its tasks. The task text rides in them, so the member needs no
-// task_list to start work (design 6.2). How to answer (task_update, the one-sentence result) is in the member's standing prompt
+// task_list to start work. How to answer (task_update, the one-sentence result) is in the member's standing prompt
 // (`memberPrompt`), not repeated in every notice; the `[task ...]` prefix is what tells a notice from the user's words.
 import { isInterruptedState, isTerminalState, messageText, type Task, teamMeta, toTaskStateName } from '../protocol';
 import { firstLine } from '../shared/text';

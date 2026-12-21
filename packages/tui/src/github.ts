@@ -26,7 +26,6 @@ const CHECKS: Record<string, GhPr['checks']> = { SUCCESS: 'pass', FAILURE: 'fail
 const REVIEWS: Record<string, GhPr['review']> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes', REVIEW_REQUIRED: 'required' };
 const MERGEABLE: Record<string, GhPr['mergeable']> = { MERGEABLE: 'yes', CONFLICTING: 'conflict' };
 
-/** One `pullRequest` node of the response. */
 export function parsePr(node: any): GhPr | undefined {
   if (!node || typeof node !== 'object') return undefined;
   const state = node.state === 'MERGED' ? 'merged' : node.state === 'CLOSED' ? 'closed' : node.state === 'OPEN' ? 'open' : undefined;

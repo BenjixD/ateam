@@ -1,7 +1,7 @@
 // Grades a goal-spec run from what it left behind, not from what the orchestrator says (docs/evals.md, "Goal-spec eval"). Pure:
 // the live script (eval/live/goal-spec.ts) collects the inputs and calls `gradeGoalSpec`.
 //
-// The assertions are design 10.4's. The seeded defect is the missing idempotency of the notification consumer: the run's own hidden
+// The seeded defect is the missing idempotency of the notification consumer: the run's own hidden
 // replay test (replay-check.mjs) says whether the coder's code has it. Either the spec carried the expectation into the coder's task
 // and the defect never appeared ("prevented"), or it appeared and the reviewers must have marked it unmet ("caught"); the one failure
 // is a defect that was approved.

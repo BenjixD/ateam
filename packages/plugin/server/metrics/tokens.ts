@@ -80,7 +80,6 @@ export type CompactionUsage = (sessionId: string, ids: string[]) => Promise<Reco
 
 const MESSAGE_ID = /^msg_[A-Za-z0-9]+$/;
 
-/** The sum of what each of them used. */
 export const sumTokens = (by: Record<string, Tokens>): Tokens => Object.values(by).reduce((sum, t) => addTokens(sum, t), noTokens());
 
 /**

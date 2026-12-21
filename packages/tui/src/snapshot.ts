@@ -55,7 +55,6 @@ export interface GoalQuestion {
 /** The spec's text under each of its labels, whole. */
 export interface GoalSpecText {
   directive?: string;
-  /** The reasoning chain as written. */
   why?: string;
   outcome?: string;
   signal?: string;

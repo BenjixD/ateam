@@ -1,4 +1,4 @@
-// The A2A Agent Card of a member, built from the charter member and its Paseo agent (nothing is stored: design 6.2).
+// The A2A Agent Card of a member, built from the charter member and its Paseo agent (nothing is stored).
 import { A2A_PROTOCOL_VERSION, type AgentCard, type AgentSkill, memberInterfaceUrl, TEAM_EXTENSION_URI, TOOLS_BINDING } from '../protocol';
 import { orchestratorMember, type RosterMember, type Team } from '../model';
 import { ORCHESTRATOR_LABEL } from '../shared';

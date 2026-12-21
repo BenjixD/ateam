@@ -1,4 +1,4 @@
-// The review task each arm gets (design 10.6). The arms differ only in what the reviewer is told; the PR is the same.
+// The review task each arm gets. The arms differ only in what the reviewer is told; the PR is the same.
 //   B0          the checklist only (what a reviewer role has without a spec)
 //   S1          B0 + the goal spec: the directive, the criteria with by, quote and check, and the Criteria table with red to green
 //   S1+anchor   S1 + the coder's own per-criterion report (what the design says the reviewer must not get, to measure the anchoring)

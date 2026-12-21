@@ -6,7 +6,6 @@ export const STUCK_AFTER_MS = 10 * 60_000;
 export const STALE_AFTER_MS = 2 * 60_000;
 export const WARN_SPEND = 0.8;
 
-/** What one GitHub poll learned about a tracked PR. */
 export interface GhPr {
   state: 'open' | 'merged' | 'closed';
   draft: boolean;

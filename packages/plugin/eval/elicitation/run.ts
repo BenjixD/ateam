@@ -1,4 +1,4 @@
-// Elicitation eval (G5 C1): simulated users with a hidden intent run a multi-turn elicitation against the orchestrator's real goal rules,
+// Elicitation eval: simulated users with a hidden intent run a multi-turn elicitation against the orchestrator's real goal rules,
 // through the real `project_update` operations. Direct model calls through OpenRouter, no Paseo and no team: about $1.3 per arm.
 // See docs/evals.md "Elicitation eval".
 //   npm run eval:elicitation -- [--arms current,norules,asknone,askall] [--scenarios <file|dir>] [--only a,b] [--repeat 2] [--persona scenario|ok|ignores|absent]

@@ -3,7 +3,7 @@
 //
 // Trigger: what started a turn. `user` typed it; `task` is a prompt the plugin or another agent sent (a task, an update, a note);
 // `schedule` a Paseo schedule fired; `event` something nobody typed started it (a change-request subscription, a gate, a heartbeat);
-// `plugin-restart` the plugin restarted or replaced the agent and sent its work again; `compaction` the plugin compacted the session at idle (G7);
+// `plugin-restart` the plugin restarted or replaced the agent and sent its work again; `compaction` the plugin compacted the session at idle;
 // `unknown` the plugin could not tell.
 // A `task` turn carries `origin`: whether the chain of tasks behind it began with a turn nobody asked for (`autonomous`) or one the user typed (`asked`, also when absent); a task turn from an autonomous root counts as autonomous, so a schedule cannot fan out unbudgeted work through its tasks.
 // Autonomous = what runs with nobody asking: schedule, event, plugin-restart, compaction (and unknown, which is counted so that a turn the plugin
@@ -38,7 +38,7 @@ interface SpendFigures {
   untaggedUsd: number;
   /** Of the dollars above: how much is an estimate from tokens at a rate the user gave. */
   estimatedUsd: number;
-  /** Of the autonomous dollars: what the idle compactions cost (G7), and how many ran and how many of those failed or timed out (their calls are paid for all the same). */
+  /** Of the autonomous dollars: what the idle compactions cost, and how many ran and how many of those failed or timed out (their calls are paid for all the same). */
   compactionUsd: number;
   compactions: number;
   compactionsFailed: number;

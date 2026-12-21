@@ -1,4 +1,4 @@
-// Scores the calibration runs (design 10.6): reviewers' outputs on the seeded and the clean PR, per arm. Pure.
+// Scores the calibration runs: reviewers' outputs on the seeded and the clean PR, per arm. Pure.
 //   miss rate        seeded defects that no finding credited (a finding of any level counts as "flagged")
 //   false alarms     clean-PR runs with a [blocking] finding, an unmet Criteria row, or any finding (a note too) that credits a seeded
 //                    defect: a note counts as a catch on the seeded PR, so the same note on the clean PR is a false accusation

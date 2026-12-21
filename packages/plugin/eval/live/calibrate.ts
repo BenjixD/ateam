@@ -1,4 +1,4 @@
-// Calibration runner (goals-engineering 1b gate, docs/evals.md "Goal-spec eval and audit"): gives each of the six runs to every reviewer as a
+// Calibration runner (docs/evals.md "Goal-spec eval and audit"): gives each of the six runs to every reviewer as a
 // fresh opencode agent, saves what the agent says last as `<reviewer>__<arm>__<pr>.md`, and scores the matrix.
 //   esbuild eval/live/calibrate.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=eval-dist/live-calibrate.mjs && node eval-dist/live-calibrate.mjs [--out <dir>] [--parallel 3] [--margin 0.2] [--reviewers label=provider/model,...] [--time-limit 900] [--opencode <binary>] [--keep] [--probe]
 // Isolation is the operating system's (sandbox.ts): each job is `opencode run --standalone` under macOS `sandbox-exec`, in a temp folder of its own

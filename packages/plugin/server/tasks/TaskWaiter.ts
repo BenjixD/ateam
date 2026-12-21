@@ -22,7 +22,6 @@ interface TaskWaiterDeps {
   cursors?: CursorStore;
 }
 
-/** What one task_wait call watches. */
 interface Watch {
   caller: Caller;
   returnWhen: 'any' | 'all';

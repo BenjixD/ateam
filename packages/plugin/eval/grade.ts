@@ -82,7 +82,6 @@ interface GradeContext {
   expectedPlayers: number;
   orchestrator?: AgentRun;
   players: AgentRun[];
-  /** Messages the orchestrator sent to players. */
   sent: SentMessage[];
   /** The orchestrator's tool calls after its first launch_member. */
   afterLaunch: ReturnType<typeof toolCalls>;
