@@ -527,10 +527,12 @@ describe('a member that runs and runs is flagged after 30 minutes, never touched
 describe('a provider that refuses the turns (G7 C4)', () => {
   const LIMIT = 'Workspace monthly budget of $10000.00 exceeded';
   let told: Array<{ title: string; text?: string; kind?: string }>;
+  let logs: string[];
   const sweep = async () => { timers.filter(t => !t.canceled).pop()!.fn(); await new Promise(resolve => setTimeout(resolve, 30)); };
   beforeEach(() => {
     told = [];
-    setup({ teller: { tell: async entry => { told.push(entry as never); return undefined as never; } } });
+    logs = [];
+    setup({ log: message => logs.push(message), teller: { tell: async entry => { told.push(entry as never); return undefined as never; } } });
   });
 
   test('an agent in error on a budget or quota is not restarted every minute: one back-off, one inbox entry, one note to the orchestrator', async () => {
@@ -544,7 +546,7 @@ describe('a provider that refuses the turns (G7 C4)', () => {
     expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({ kind: 'notice', title: 'coder cannot run: provider budget or quota' });
     expect(told[0].text).toContain(LIMIT);
-    expect(h.service.drainNotes({ team: h.team(), label: 'orchestrator' } as never).join('\n')).toContain('coder cannot run');
+    expect(notes()).toContain('coder cannot run');
     // The next look is when the back-off ends, not in a minute.
     expect(timers.filter(t => !t.canceled).pop()!.ms).toBeGreaterThan(29 * 60_000);
   });
@@ -594,8 +596,137 @@ describe('a provider that refuses the turns (G7 C4)', () => {
     expect(told[0]).toMatchObject({ title: 'coder cannot run: its model is unavailable' });
     expect(told[0].text).not.toMatch(/budget|quota/i);
     expect(told[0].text).toContain('switch the member');
-    expect(h.service.drainNotes({ team: h.team(), label: 'orchestrator' } as never).join('\n')).toContain('coder cannot run');
+    expect(notes()).toContain('coder cannot run');
     expect(timers.filter(t => !t.canceled).pop()!.ms).toBeGreaterThan(29 * 60_000);
+  });
+
+  describe('a provider that does not accept the account or key (OpenRouter "User not found")', () => {
+    const AUTH = '{"error":{"message":"User not found.","code":401}}';
+    const agent = { id: 'a-coder', metadata: { team: { id: 'Guess', label: 'coder' } } } as never;
+    const orchestratorSends = () => h.paseo.sends.filter(send => send.agentId === 'a-orchestrator');
+    const orchestratorNotes = () => notes();
+
+    test('a failed turn tells the user and the orchestrator at once, with a title that names the sign-in', async () => {
+      await sendTask();
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
+      expect(told).toHaveLength(1);
+      expect(told[0]).toMatchObject({ kind: 'notice', title: 'coder cannot run: provider sign-in or account error' });
+      expect(told[0].text).toContain('User not found');
+      expect(told[0].text).toMatch(/Sign in to the provider again or fix its API key/);
+      expect(told[0].text).not.toMatch(/budget|quota/i);
+      const note = orchestratorNotes();
+      expect(note).toContain('coder cannot run: its model provider does not accept the account or key');
+      expect(note).toContain('the user gets an inbox notice');
+    });
+
+    test('the orchestrator is prompted at once (not only left a note), once, and a repeat prompts nothing', async () => {
+      await sendTask();
+      const before = orchestratorSends().length;
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
+      const sent = orchestratorSends().slice(before);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].text).toContain('coder cannot run: its model provider does not accept the account or key');
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
+      expect(orchestratorSends().slice(before)).toHaveLength(1);
+    });
+
+    test('a send to the orchestrator that hangs does not hold back the inbox notice', async () => {
+      await sendTask();
+      const release: Array<() => void> = [];
+      const original = h.service.notifyOrchestrator.bind(h.service);
+      h.service.notifyOrchestrator = () => new Promise<void>(resolve => { release.push(resolve); });
+      try {
+        const turn = health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
+        await new Promise(resolve => setTimeout(resolve, 20));
+        expect(told).toHaveLength(1);
+        release.forEach(fn => fn());
+        await turn;
+      } finally {
+        h.service.notifyOrchestrator = original;
+      }
+    });
+
+    test('an orchestrator send that fails does not stop the inbox notice, and the failure is logged', async () => {
+      await sendTask();
+      h.service.notifyOrchestrator = async () => { throw new Error('daemon gone'); };
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
+      expect(told).toHaveLength(1);
+      expect(logs.join('\n')).toContain('could not tell the orchestrator about the provider fault: daemon gone');
+    });
+
+    test('a credential the error echoes does not reach the inbox, the orchestrator or the log', async () => {
+      await sendTask();
+      const secret = 'sk-or-v1-0123456789abcdef0123456789abcdef';
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: `401 Unauthorized: Incorrect API key provided: ${secret}. Authorization: Bearer ${secret}` });
+      expect(told).toHaveLength(1);
+      const everything = [JSON.stringify(told), notes(), logs.join('\n')].join('\n');
+      expect(everything).not.toContain(secret);
+      expect(everything).toContain('[redacted]');
+    });
+
+    test('once per member and kind: failed turns that repeat tell nobody again, and the member is not restarted', async () => {
+      await sendTask();
+      for (let i = 0; i < 5; i++) await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
+      coder().status = 'error';
+      coder().lastError = AUTH;
+      health.watch(h.paseo.api, 'guess');
+      for (let i = 0; i < 3; i++) await sweep();
+      expect(told).toHaveLength(1);
+      expect(launches).toEqual([]);
+      expect(h.paseo.calls.reload).toEqual([]);
+      expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'blocked' });
+    });
+
+    test('an agent found in error with the text (no turn event seen) is told once too', async () => {
+      await sendTask();
+      coder().status = 'error';
+      coder().lastError = 'Unauthorized: invalid API key';
+      health.watch(h.paseo.api, 'guess');
+      for (let i = 0; i < 4; i++) await sweep();
+      expect(told).toHaveLength(1);
+      expect(told[0].title).toBe('coder cannot run: provider sign-in or account error');
+      expect(launches).toEqual([]);
+    });
+
+    test('a different kind of fault on the same member is told once as well; the first kind is not told again', async () => {
+      await sendTask();
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: LIMIT });
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: LIMIT });
+      expect(told.map(entry => entry.title)).toEqual(['coder cannot run: provider sign-in or account error', 'coder cannot run: provider budget or quota']);
+    });
+
+    test('another member with the same error is told on its own', async () => {
+      await sendTask();
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
+      await health.turnEnded(h.paseo.api, { id: 'a-other', metadata: { team: { id: 'Guess', label: 'reviewer' } } } as never, { kind: 'failed', message: AUTH });
+      expect(told.map(entry => entry.title)).toEqual(['coder cannot run: provider sign-in or account error', 'reviewer cannot run: provider sign-in or account error']);
+    });
+
+    test('after a completed turn the sign-in is fixed: a later failure is a new outage and is told again', async () => {
+      await sendTask();
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
+      await health.turnEnded(h.paseo.api, agent, { kind: 'completed' });
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
+      expect(told).toHaveLength(2);
+    });
+
+    test('a failed turn that is no provider fault, and a canceled turn, tell nobody', async () => {
+      await sendTask();
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: 'socket closed' });
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: 'model not found: foo' });
+      await health.turnEnded(h.paseo.api, agent, { kind: 'canceled', message: AUTH });
+      expect(told).toEqual([]);
+    });
+
+    test('the orchestrator failing on it is told to the user only (no note to itself)', async () => {
+      await sendTask();
+      await health.turnEnded(h.paseo.api, { id: 'a-orch', metadata: { team: { id: 'Guess', label: 'orchestrator' } } } as never, { kind: 'failed', message: AUTH });
+      expect(told).toHaveLength(1);
+      expect(told[0].title).toBe('orchestrator cannot run: provider sign-in or account error');
+      expect(orchestratorNotes()).not.toContain('cannot run');
+    });
   });
 
   test('a member whose model came back (a completed turn) starts counting again', async () => {

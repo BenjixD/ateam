@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { countedUsd, describeCompactions, describeSpend, spendOf } from '../../server/metrics/spend';
 import { classifyTurn } from '../../server/metrics/trigger';
 import { lacksCost, parseRates, priceTokens, rateFor } from '../../server/metrics/pricing';
-import { providerLimit } from '../../server/team/providerFault';
+import { providerAuth, providerFault, providerLimit } from '../../server/team/providerFault';
 
 const DAY = '2026-12-17';
 const tok = (cost: number, input = 10) => ({ input, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost });
@@ -131,5 +131,29 @@ describe('providerLimit', () => {
     expect(providerLimit('model not found: foo')).toBeUndefined();
     expect(providerLimit('socket closed')).toBeUndefined();
     expect(providerLimit(undefined)).toBeUndefined();
+  });
+});
+
+describe('providerAuth and providerFault', () => {
+  test('names a refused account, key or sign-in', () => {
+    for (const text of ['User not found.', '{"error":{"message":"User not found.","code":401}}', '401 Unauthorized', 'Invalid API key', 'invalid x-api-key', 'Incorrect API key provided: sk-...', 'Authentication failed', 'No auth credentials found', 'The API key is expired', 'OAuth token expired', 'Your account has been suspended', '403 Forbidden', 'You are not logged in'])
+      expect(providerAuth(text)).toBeDefined();
+  });
+  test('leaves other failures alone', () => {
+    for (const text of ['socket closed', 'model not found: foo', 'Cannot reach OpenCode v2 server', 'ECONNRESET', 'tool call failed: file not found', 'Model unavailable: x', 'port 4010 is busy', undefined, ''])
+      expect(providerAuth(text)).toBeUndefined();
+  });
+  test('a limit wins over a sign-in problem; each carries its kind', () => {
+    expect(providerFault('429 Too Many Requests')?.kind).toBe('limit');
+    expect(providerFault('401 and a monthly budget exceeded')?.kind).toBe('limit');
+    expect(providerFault('User not found')).toEqual({ kind: 'auth', message: 'User not found' });
+    expect(providerFault('socket closed')).toBeUndefined();
+  });
+  test('masks a key the error echoes, and the 401 in a stack line is no sign-in error', () => {
+    const fault = providerFault('401 Unauthorized: Incorrect API key provided: sk-or-v1-0123456789abcdef0123456789abcdef');
+    expect(fault?.kind).toBe('auth');
+    expect(fault?.message).not.toContain('0123456789abcdef');
+    expect(providerAuth('at run (/app/server.js:401:12)')).toBeUndefined();
+    expect(providerAuth('at run (/app/server.js:12:401)')).toBeUndefined();
   });
 });
