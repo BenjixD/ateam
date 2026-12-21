@@ -9,7 +9,7 @@ import { orchestratorMember } from '../model';
 import { resolveRoleKind } from '../model/roleKind';
 import { readGrantsOf, serviceName, serviceOf } from './grants';
 import { failed, Identity, orchestratorCaller } from './identity';
-import { rulesOf } from './policy';
+import { readsOpen as readsOpenFor, rulesOf } from './policy';
 import { MCP_AUTH_TOOL } from './prompt';
 import type { TeamStore } from './store';
 
@@ -172,7 +172,7 @@ export function mcpAuthTool(store: TeamStore, signIn: McpSignIn, identity: Ident
           return { text: JSON.stringify(found ? { service, server: found.server, state: found.connected ? 'connected' : 'not connected', status: found.status } : { service, state: 'no server configured' }) };
         }
         const { team } = caller;
-        const readsOpen = rulesOf(team.charter).approval !== 'manual' && (team.charter?.members ?? []).some(m => resolveRoleKind(m.kind, m.label, m.role) === 'communicator');
+        const readsOpen = readsOpenFor(rulesOf(team.charter), service) && (team.charter?.members ?? []).some(m => resolveRoleKind(m.kind, m.label, m.role) === 'communicator');
         if (!readsOpen && !team.members.some(m => readGrantsOf(team, m.label).includes(service))) {
           throw new Error(`No member of this team was let read ${serviceName(service)} yet, so nothing is signed in: ask the user, and call team_permission with their yes first. Nothing was started.`);
         }

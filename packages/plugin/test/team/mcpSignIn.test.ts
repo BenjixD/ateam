@@ -184,12 +184,19 @@ describe('team_mcp_auth', () => {
     expect(JSON.parse((await run(cli, { service: 'slack' })).text!)).toMatchObject({ service: 'slack', state: 'waiting' });
   });
 
-  test('F566: where a communicator reads without the user, the sign-in needs no grant; manual still does', async () => {
-    const withCharter = (approval: 'supervised' | 'manual') => h.store.update('guess', team => { team.charter = { ...charter([member('comm', { kind: 'communicator' as const })]), approval }; });
+  test('F566: where a communicator reads without the user, the sign-in needs no grant; manual, another service and a service the charter leaves out still do', async () => {
+    const withCharter = (approval: 'supervised' | 'manual', externalTools = ['slack', 'atlassian']) => h.store.update('guess', team => { team.charter = { ...charter([member('comm', { kind: 'communicator' as const })]), approval, externalTools }; });
+    const refuses = async (service: string) => {
+      const fake = fakeCli();
+      expect(await run(fake.cli, { service })).toMatchObject({ isError: true, text: expect.stringContaining('Nothing was started') });
+      expect(fake.state.auths).toEqual([]);
+    };
     withCharter('manual');
-    const refused = fakeCli();
-    expect(await run(refused.cli, { service: 'slack' })).toMatchObject({ isError: true, text: expect.stringContaining('Nothing was started') });
-    expect(refused.state.auths).toEqual([]);
+    await refuses('slack');
+    withCharter('supervised');
+    await refuses('iterm-mcp');
+    withCharter('supervised', ['atlassian']);
+    await refuses('slack');
     withCharter('supervised');
     expect(JSON.parse((await run(fakeCli().cli, { service: 'slack' })).text!)).toMatchObject({ service: 'slack', state: 'waiting' });
   });

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { classify, classifyForMember, decide, DEFAULT_RULES, isExternalRead, isKnownRead, mcpIdentity, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyClass, type PolicyRules } from '../../server/team/policy';
+import { classify, classifyForMember, decide, DEFAULT_RULES, isExternalRead, isKnownRead, mcpIdentity, readsOpen, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyClass, type PolicyRules } from '../../server/team/policy';
 import { isGhWrite, isProcessListing, isReadOnlyShell } from '../../server/team/shellCommands';
 import type { ApprovalMode, Charter } from '../../server/model';
 
@@ -469,6 +469,15 @@ describe('a read the user let a member do (G10)', () => {
       expect(decide(slack(name), communicator, rules).action).toBe('user');
     }
     expect(decide({ name: 'bash', kind: 'tool', input: { command: 'gh pr comment 1 -b hi' } }, communicator, rules).action).toBe('user');
+  });
+
+  test('F566: readsOpen is for a service with known reads that the charter lists, outside manual', () => {
+    expect(readsOpen(DEFAULT_RULES, 'slack')).toBe(true);
+    expect(readsOpen({ ...DEFAULT_RULES, approval: 'autopilot' }, 'atlassian')).toBe(true);
+    expect(readsOpen(MANUAL, 'slack')).toBe(false);
+    expect(readsOpen(DEFAULT_RULES, 'iterm-mcp')).toBe(false);
+    expect(readsOpen(DEFAULT_RULES, 'constructor')).toBe(false);
+    expect(readsOpen({ ...DEFAULT_RULES, externalTools: ['atlassian'] }, 'slack')).toBe(false);
   });
 
   test('F566: manual still asks for a read, and only the communicator reads: a member is denied, the orchestrator asks', () => {

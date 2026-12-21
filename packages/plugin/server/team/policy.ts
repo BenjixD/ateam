@@ -128,6 +128,10 @@ export const KNOWN_READS: Readonly<Record<string, ReadonlySet<string>>> = {
   atlassian: new Set(['getjiraissue', 'searchjiraissuesusingjql', 'searchconfluence', 'getconfluencecontent', 'listjiraissuecomments', 'atlassianuserinfo', 'getaccessibleatlassianresources']),
 };
 
+/** Whether a communicator reads this service with no grant and no user: it has known reads, the charter lists it as external, and the mode is not manual. */
+export const readsOpen = (rules: PolicyRules, service: string): boolean =>
+  rules.approval !== 'manual' && Object.hasOwn(KNOWN_READS, service) && matchesExternal(rules.externalTools, { server: service, tool: '' });
+
 export const isKnownRead = (service: string, tool: string): boolean => KNOWN_READS[service]?.has(tool.toLowerCase()) ?? false;
 
 /** Matches the server broadly (a substring, either way of naming it) so that a differently registered name still counts: it fails closed. */
@@ -240,7 +244,7 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       if (who.policyClass === 'orchestrator') return user('the orchestrator\'s posts always go to the user');
       if (who.policyClass === 'member') return deny('only the communicator may use external tools', EXTERNAL_DENIED(`${cls.server} ${cls.tool}`.trim()));
       if (cls.looksRead && who.readGrants?.includes(cls.service)) return allow('the user let this member read this service');
-      if (cls.looksRead && rules.approval !== 'manual') return allow(`read-only: a known read of ${cls.service} is routine, so it is not the user's to answer (${rules.approval})`);
+      if (cls.looksRead && readsOpen(rules, cls.service)) return allow(`read-only: a known read of ${cls.service} is routine, so it is not the user's to answer (${rules.approval})`);
       return { ...communicatorPosts(rules, cls.services), class: cls };
     case 'gh-write':
       if (who.policyClass === 'orchestrator') return user('the orchestrator\'s posts always go to the user');
