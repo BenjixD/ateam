@@ -221,6 +221,36 @@ describe('what it will not advise', () => {
     expect(commands).toContain("git branch -D 'f/level'");
   });
 
+  test('a live worktree whose path has a newline is read exactly (not missing, not prunable), gets no prune advice, and its remove command is quoted', () => {
+    const path = worktree('two\nlines', 'f/nl'); push(path, 'f/nl');
+    const result = audit({ repo, base: 'origin/main', now: NOW });
+    expect(rowOf(result, path)).toMatchObject({ dirty: 'clean', prunable: false, bucket: 'safe' });
+    const text = format(result);
+    expect(text).not.toContain('git worktree prune');
+    expect(text).toContain(`git worktree remove ${shellQuote(path)}`);
+    expect(text.split('## Worktrees')[1].split('\n\n')[0].split('\n')).toHaveLength(3);
+  });
+
+  test('a missing folder git does not call prunable is for a person to look at, not for a repository-wide prune; plain porcelain with a quoted path is not trusted', () => {
+    expect(bucketOf({ dirty: 'missing', merged: true, remote: 'pushed', recent: false, prunable: false })).toBe('review');
+    const list = parseWorktrees('worktree /m\nHEAD a\nbranch refs/heads/main\n\nworktree "/w/two\\nlines"\nHEAD b\ndetached\n');
+    expect(list[1]).toMatchObject({ quoted: true, detached: true });
+    const nul = parseWorktrees('worktree /m\0HEAD a\0branch refs/heads/main\0\0worktree /w/two\nlines\0HEAD b\0detached\0locked why\0\0');
+    expect(nul.map(w => [w.path, w.quoted, w.locked])).toEqual([['/m', false, false], ['/w/two\nlines', false, true]]);
+  });
+
+  test('a branch is named by its full ref minus refs/heads/, so a tag of the same name does not change the branch or its command', () => {
+    sh(repo, 'branch', 'collision', 'main'); sh(repo, 'tag', 'collision', 'main'); sh(repo, 'branch', 'heads/odd', 'main');
+    const checked = worktree('checked', 'dup'); sh(repo, 'tag', 'dup', 'main');
+    const result = audit({ repo, base: 'origin/main', now: NOW });
+    expect(result.branches.map(b => b.name).sort()).toEqual(['collision', 'heads/odd']);
+    expect(rowOf(result, checked).branch).toBe('dup');
+    const commands = format(result).split('## Commands')[1];
+    expect(commands).toContain("git branch -d 'collision'");
+    expect(commands).toContain("git branch -d 'heads/odd'");
+    expect(commands).not.toContain('refs/heads');
+  });
+
   test('a path or a branch with a dollar, backticks, a quote or a newline is printed as text a shell reads back unchanged', () => {
     const names = ["a$(touch${IFS}/tmp/PWNED)", 'b`id`', "c'd\"e", 'f g\nh', '$HOME'];
     for (const name of names) {

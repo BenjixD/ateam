@@ -44,19 +44,26 @@ export const shellQuote = text => `'${String(text).replace(/'/g, `'\\''`)}'`;
 
 const tryRun = (exec, command, args, cwd) => { try { return exec(command, args, cwd); } catch { return undefined; } };
 
-/** `git worktree list --porcelain`, one entry per worktree; the first is the main checkout. */
+/**
+ * `git worktree list --porcelain -z`, one entry per worktree; the first is the main checkout. With `-z` every field ends in NUL and an entry in a second
+ * NUL, so a path is exact (a newline or a quote in it is not escaped by git). Plain porcelain text is read too, but git quotes an unusual path there:
+ * such an entry is marked `quoted` and its path is not trusted.
+ */
 export function parseWorktrees(porcelain) {
+  const nul = porcelain.includes('\0');
+  const records = nul
+    ? porcelain.split('\0\0').map(block => block.split('\0').filter(Boolean))
+    : porcelain.split(/\n\n+/).map(block => block.split('\n').filter(Boolean));
   const out = [];
-  for (const block of porcelain.split(/\n\n+/)) {
-    const lines = block.split('\n').filter(Boolean);
+  for (const lines of records) {
     if (!lines.length || !lines[0].startsWith('worktree ')) continue;
-    const entry = { path: lines[0].slice('worktree '.length), head: '', branch: null, detached: false, prunable: false, locked: false, bare: false };
+    const entry = { path: lines[0].slice('worktree '.length), head: '', branch: null, detached: false, prunable: false, locked: false, bare: false, quoted: !nul && lines[0].startsWith('worktree "') };
     for (const line of lines.slice(1)) {
       if (line.startsWith('HEAD ')) entry.head = line.slice(5);
       else if (line.startsWith('branch ')) entry.branch = line.slice(7).replace(/^refs\/heads\//, '');
       else if (line === 'detached') entry.detached = true;
       else if (line === 'bare') entry.bare = true;
-      else if (line.startsWith('prunable')) entry.prunable = true;
+      else if (line === 'prunable' || line.startsWith('prunable ')) entry.prunable = true;
       else if (line === 'locked' || line.startsWith('locked ')) entry.locked = true;
     }
     out.push(entry);
@@ -110,9 +117,9 @@ export function loadPulls(repo, exec = run) {
 }
 
 /** What to do with a worktree, as advice: `hold-*` keep it (a locked one too), `verify-*` ask first, `safe` can be removed, `prunable` is a folder that is gone, `review` is for a person to look at (a state that could not be read is one). */
-export function bucketOf({ dirty, pr, merged, remote, owner, recent, locked = false }) {
+export function bucketOf({ dirty, pr, merged, remote, owner, recent, locked = false, prunable = true }) {
   if (locked) return 'hold-locked';
-  if (dirty === 'missing') return 'prunable';
+  if (dirty === 'missing') return prunable ? 'prunable' : 'review';
   if (dirty === 'unknown') return 'review';
   if (dirty.startsWith('wip:')) return 'hold-wip';
   if (pr && (pr.state === 'open' || pr.state === 'draft')) return 'hold-open-pr';
@@ -141,19 +148,21 @@ export function findBase(repo, given, execute = run) {
 export function audit({ repo, base, now = Date.now(), exec: execute = run, pulls = new Map(), owners = new Map(), lastUsed = () => undefined, exists = existsSync, list = readdirSync }) {
   const exec = readOnly(execute);
   const git = (...args) => exec('git', args, repo);
-  const worktrees = parseWorktrees(git('worktree', 'list', '--porcelain'));
+  const listed = tryRun(exec, 'git', ['worktree', 'list', '--porcelain', '-z'], repo);
+  // An old git without `-z`: the plain text is read, and a path it quotes is not trusted.
+  const worktrees = parseWorktrees(listed ?? git('worktree', 'list', '--porcelain'));
   const main = worktrees[0]?.path;
   const isAncestor = head => tryRun(exec, 'git', ['merge-base', '--is-ancestor', head, base], repo) !== undefined;
 
   const rows = worktrees.slice(1).map(wt => {
     const at = path => tryRun(exec, 'git', ['-C', wt.path, ...path]);
-    const missing = !exists(wt.path);
+    const missing = wt.quoted ? false : !exists(wt.path);
     const size = missing ? 0 : kb(tryRun(exec, 'du', ['-sk', wt.path]));
     const head = wt.head || at(['rev-parse', 'HEAD'])?.trim() || '';
     const stamp = Number(at(['log', '-1', '--format=%ct', 'HEAD'])?.trim()) * 1000;
     const ageDays = Number.isFinite(stamp) && stamp > 0 ? Math.max(0, Math.floor((now - stamp) / DAY)) : undefined;
     const merged = head ? isAncestor(head) : false;
-    const status = missing ? undefined : at(['status', '--porcelain']);
+    const status = missing || wt.quoted ? undefined : at(['status', '--porcelain']);
     const porcelain = (status ?? '').split('\n').filter(Boolean);
     const tracked = porcelain.filter(line => !line.startsWith('??')).length;
     // A status that failed is `unknown`, never `clean`: uncertainty must not become advice to delete.
@@ -162,22 +171,22 @@ export function audit({ repo, base, now = Date.now(), exec: execute = run, pulls
     let remote = 'detached';
     if (branch) {
       const remoteHead = tryRun(exec, 'git', ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`], repo)?.trim();
-      remote = !remoteHead ? 'no-remote' : remoteHead === head ? 'pushed' : `ahead${(at(['rev-list', '--count', `origin/${branch}..HEAD`]) ?? '?').trim()}`;
+      remote = !remoteHead ? 'no-remote' : remoteHead === head ? 'pushed' : `ahead${(at(['rev-list', '--count', `refs/remotes/origin/${branch}..HEAD`]) ?? '?').trim()}`;
     }
     const pr = branch ? pulls.get(branch) : undefined;
     const owner = owners.get(wt.path);
     const used = lastUsed(wt.path);
     const recent = used !== undefined && now - used <= RECENT_DAYS * DAY;
     return {
-      path: wt.path, branch, sizeKb: size, ageDays, merged, dirty, remote, locked: wt.locked, prunable: !wt.locked && (wt.prunable || missing),
+      path: wt.path, branch, sizeKb: size, ageDays, merged, dirty, remote, locked: wt.locked, prunable: !wt.locked && wt.prunable,
       pr: pr ? `#${pr.number}/${pr.state}` : '-', owner: owner ? `${owner.team}/${owner.label}${owner.ended ? ' (team ended)' : ''}` : '-',
-      lastUsed: used ? new Date(used).toISOString().slice(0, 10) : '-', bucket: bucketOf({ dirty, pr, merged, remote, owner, recent, locked: wt.locked }),
+      lastUsed: used ? new Date(used).toISOString().slice(0, 10) : '-', bucket: bucketOf({ dirty, pr, merged, remote, owner, recent, locked: wt.locked, prunable: wt.prunable }),
     };
   }).sort((a, b) => b.sizeKb - a.sizeKb);
 
   const checkedOut = new Set(worktrees.map(wt => wt.branch).filter(Boolean));
-  const branches = (tryRun(exec, 'git', ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads'], repo) ?? '').split('\n').filter(Boolean)
-    .map(line => line.split(' ')).filter(([name]) => !checkedOut.has(name))
+  const branches = (tryRun(exec, 'git', ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'], repo) ?? '').split('\n').filter(Boolean)
+    .map(line => line.split(' ')).map(([ref, sha]) => [ref.replace(/^refs\/heads\//, ''), sha]).filter(([name]) => !checkedOut.has(name))
     .map(([name, sha]) => {
       const pr = pulls.get(name);
       const merged = isAncestor(sha);
@@ -204,6 +213,8 @@ export function audit({ repo, base, now = Date.now(), exec: execute = run, pulls
   return { base, main, rows, branches, orphans };
 }
 
+/** A path as one line of a table: control characters (a newline in a folder name) written out; the commands and `--json` keep the exact text. */
+const show = text => String(text).replace(/[\u0000-\u001f\u007f]/g, c => (c === '\n' ? '\\n' : `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`));
 const pad = (text, width) => String(text).padEnd(width);
 const table = (head, body) => {
   const widths = head.map((title, i) => Math.max(title.length, ...body.map(row => String(row[i]).length)));
@@ -216,16 +227,16 @@ export function format(result) {
   const out = [`# base: ${base} (read-only: nothing below was run; deleting is for a person)`, ''];
   out.push(`## Worktrees (${rows.length})`);
   out.push(rows.length ? table(['SIZE', 'AGE', 'MERGED', 'DIRTY', 'REMOTE', 'PR', 'OWNER', 'LAST_SESSION', 'BUCKET', 'WORKTREE'],
-    rows.map(r => [human(r.sizeKb), r.ageDays === undefined ? '?' : `${r.ageDays}d`, r.merged ? 'YES' : 'no', r.dirty, r.remote, r.pr, r.owner, r.lastUsed, r.bucket, r.path])) : '(none)');
+    rows.map(r => [human(r.sizeKb), r.ageDays === undefined ? '?' : `${r.ageDays}d`, r.merged ? 'YES' : 'no', r.dirty, r.remote, r.pr, r.owner, r.lastUsed, r.bucket, show(r.path)])) : '(none)');
   const totals = {};
   for (const r of rows) totals[r.bucket] = (totals[r.bucket] ?? 0) + r.sizeKb;
   out.push('', `Size by bucket: ${Object.entries(totals).map(([bucket, size]) => `${bucket} ${human(size)}`).join(', ') || '-'}`);
 
   out.push('', `## Local branches no worktree has (${branches.length})`);
-  out.push(branches.length ? table(['STATE', 'PR', 'REMOTE', 'BUCKET', 'BRANCH'], branches.map(b => [b.state, b.pr, b.remote, b.bucket, b.name])) : '(none)');
+  out.push(branches.length ? table(['STATE', 'PR', 'REMOTE', 'BUCKET', 'BRANCH'], branches.map(b => [b.state, b.pr, b.remote, b.bucket, show(b.name)])) : '(none)');
 
   out.push('', `## Checkouts git does not list (${orphans.length})`);
-  out.push(orphans.length ? table(['SIZE', 'PATH'], orphans.map(o => [human(o.sizeKb), o.path])) : '(none)');
+  out.push(orphans.length ? table(['SIZE', 'PATH'], orphans.map(o => [human(o.sizeKb), show(o.path)])) : '(none)');
 
   const commands = [
     ...rows.filter(r => r.bucket === 'safe').map(r => `git worktree remove ${shellQuote(r.path)}`),
