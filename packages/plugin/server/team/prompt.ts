@@ -15,6 +15,8 @@ export const PROJECT_TOOL = 'project_update';
 export const RETIRE_TOOL = 'retire_member';
 /** The orchestrator's tool that carries the user's yes or no to a member waiting on a permission request (approvals.ts). */
 export const PERMISSION_TOOL = 'team_permission';
+/** The orchestrator's tool that signs an MCP service in (`opencode mcp auth`), for a member's read the user said yes to (mcpSignIn.ts). */
+export const MCP_AUTH_TOOL = 'team_mcp_auth';
 export const RESUME_TOOL = 'resume_member';
 export const END_TOOL = 'end_team';
 

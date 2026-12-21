@@ -3,9 +3,10 @@
 // is, so the whole table is testable without Paseo. The hook (permissions.ts) applies the verdict.
 import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
 import { DEFAULT_EXTERNAL_TOOLS, grantedServices, serverServices } from '../model/destinations';
+import { serviceOf } from './grants';
 import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
-import { AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, PERMISSION_TOOL, PROJECT_TOOL } from './prompt';
+import { AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PROJECT_TOOL } from './prompt';
 import { TEAM_STATE_TOOL } from './teamState';
 import { isGhWrite, isReadOnlyShell } from './shellCommands';
 
@@ -40,8 +41,8 @@ export type RequestClass =
   | { kind: 'team-tool'; tool: string }
   /** A plan, a question or a mode switch: the user's to answer, never auto-allowed. */
   | { kind: 'interaction' }
-  /** A tool of an external MCP server (Slack, Atlassian). `read` when it matches `externalRead`. */
-  | { kind: 'external'; server: string; tool: string; read: boolean; services: DestinationService[] }
+  /** A tool of an external MCP server (Slack, Atlassian). `read` when it matches `externalRead` (always allowed); `looksRead` when its name only looks (a read the user may grant per member and service). */
+  | { kind: 'external'; server: string; tool: string; read: boolean; looksRead: boolean; service: string; services: DestinationService[] }
   /** A shell command that posts to GitHub (a comment, a review, an issue, an API write). */
   | { kind: 'gh-write' }
   /** A request the provider only raises because the plugin made it ask (opencode's reads): never the user's business. */
@@ -56,7 +57,7 @@ export type Verdict =
   | { action: 'deny'; class: RequestClass; reason: string; message: string }
   | { action: 'user'; class: RequestClass; reason: string };
 
-const TEAM_TOOLS: ReadonlySet<string> = new Set([...TASK_TOOL_NAMES, AGENT_CARD_TOOL, LAUNCH_TOOL, APPROVE_TOOL, AMEND_TOOL, TEAM_STATE_TOOL, PROJECT_TOOL, PERMISSION_TOOL]);
+const TEAM_TOOLS: ReadonlySet<string> = new Set([...TASK_TOOL_NAMES, AGENT_CARD_TOOL, LAUNCH_TOOL, APPROVE_TOOL, AMEND_TOOL, TEAM_STATE_TOOL, PROJECT_TOOL, PERMISSION_TOOL, MCP_AUTH_TOOL]);
 
 /** opencode's own tools: any other action name is an MCP tool (`<server>_<tool>`). */
 const OPENCODE_BUILTINS: ReadonlySet<string> = new Set([
@@ -94,6 +95,13 @@ export function mcpIdentity(request: Pick<PolicyRequest, 'name' | 'mcp'>, provid
   return cut > 0 ? { server: name, tool: name.slice(cut + 1) } : { server: name, tool: name };
 }
 
+/** The MCP server's own name. opencode packs it into the tool name (`slack_slack_read_channel`), so it is what comes before the first underscore. */
+export function exactServer(request: Pick<PolicyRequest, 'name' | 'mcp'>, provider: PolicyProvider, identity: { server: string }): string {
+  if (request.mcp) return request.mcp.server;
+  if (provider === 'opencode') return request.name.split('_')[0] ?? identity.server;
+  return identity.server;
+}
+
 /** The team tool a request is for, from its MCP identity or the packed names `paseo_<tool>`, `mcp__paseo__<tool>` and `paseo.<tool>`. */
 export function teamToolOf(request: Pick<PolicyRequest, 'name' | 'mcp'>): string | undefined {
   if (request.mcp) return request.mcp.server === 'paseo' && TEAM_TOOLS.has(request.mcp.tool) ? request.mcp.tool : undefined;
@@ -108,6 +116,18 @@ export function isExternalRead(globs: readonly string[], request: Pick<PolicyReq
   const names = [identity.tool, request.name, `${identity.server}_${identity.tool}`];
   return globs.some(glob => names.some(name => globToRegExp(glob.trim()).test(name)));
 }
+
+/**
+ * The tools of an outside service that are known to only read (Slack, Atlassian), kept here by hand. A tool name cannot tell that a call
+ * is safe, so a name that is not listed (a new tool, a tool of another server, a generic runner such as `executeRead`) is a post:
+ * it asks every time, whatever the user let the member read. A listed read is still the user's to allow (once per member and service).
+ */
+export const KNOWN_READS: Readonly<Record<string, ReadonlySet<string>>> = {
+  slack: new Set(['slack_read_channel', 'slack_read_thread', 'slack_read_user_profile', 'slack_read_canvas', 'slack_read_file', 'slack_read_list', 'slack_read_list_comments', 'slack_search_channels', 'slack_search_public', 'slack_search_public_and_private', 'slack_search_users', 'slack_list_channel_members', 'slack_list_user_channels', 'slack_get_reactions']),
+  atlassian: new Set(['getjiraissue', 'searchjiraissuesusingjql', 'searchconfluence', 'getconfluencecontent', 'listjiraissuecomments', 'atlassianuserinfo', 'getaccessibleatlassianresources']),
+};
+
+export const isKnownRead = (service: string, tool: string): boolean => KNOWN_READS[service]?.has(tool.toLowerCase()) ?? false;
 
 /** Matches the server broadly (a substring, either way of naming it) so that a differently registered name still counts: it fails closed. */
 const matchesExternal = (externalTools: readonly string[], identity: { server: string; tool: string }) =>
@@ -148,7 +168,8 @@ export function classify(request: PolicyRequest, provider: PolicyProvider, rules
   if (request.kind === 'plan' || request.kind === 'question' || request.kind === 'mode') return { kind: 'interaction' };
   const identity = mcpIdentity(request, provider);
   if (identity && matchesExternal(rules.externalTools, identity)) {
-    return { kind: 'external', ...identity, read: isExternalRead(rules.externalRead, request, identity), services: serverServices(identity.server) };
+    const service = serviceOf(exactServer(request, provider, identity));
+    return { kind: 'external', ...identity, read: isExternalRead(rules.externalRead, request, identity), looksRead: isKnownRead(service, identity.tool), service, services: serverServices(identity.server) };
   }
   if (isGhWrite(commandText(request))) return { kind: 'gh-write' };
   if (identity && /^iterm-mcp$/i.test(identity.server) && ITERM_READ_TOOLS.has(identity.tool)) return { kind: 'safe-read', what: 'iterm' };
@@ -183,7 +204,7 @@ function communicatorPosts(rules: PolicyRules, services: readonly DestinationSer
 }
 
 /** The table of design 6.3: what happens to one request. */
-export function decide(request: PolicyRequest, who: { provider: PolicyProvider; policyClass: PolicyClass }, rules: PolicyRules): Verdict {
+export function decide(request: PolicyRequest, who: { provider: PolicyProvider; policyClass: PolicyClass; /** The services the user let this member read (`team_permission`). */ readGrants?: readonly string[] }, rules: PolicyRules): Verdict {
   const found = classify(request, who.provider, rules);
   // The safe list is the orchestrator's: it is the user's own session, whose own permission settings decide the rest. For a member a read-only command is an action like any other.
   const cls: RequestClass = found.kind === 'safe-read' && who.policyClass !== 'orchestrator' ? { kind: 'action', what: found.what === 'iterm' ? 'mcp' : 'shell' } : found;
@@ -204,6 +225,7 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       if (cls.read) return allow('matches external-read');
       if (who.policyClass === 'orchestrator') return user('the orchestrator\'s posts always go to the user');
       if (who.policyClass === 'member') return deny('only the communicator may use external tools', EXTERNAL_DENIED(`${cls.server} ${cls.tool}`.trim()));
+      if (cls.looksRead && who.readGrants?.includes(cls.service)) return allow('the user let this member read this service');
       return { ...communicatorPosts(rules, cls.services), class: cls };
     case 'gh-write':
       if (who.policyClass === 'orchestrator') return user('the orchestrator\'s posts always go to the user');

@@ -124,6 +124,16 @@ export interface Charter {
 }
 
 /** A Paseo agent on the team, with or without a charter entry. The orchestrator is one too. */
+export interface ReadGrant {
+  label: string;
+  agentId: string;
+  /** the MCP server's own name, lower case (`slack`, `atlassian`; grants.ts: `serviceOf`). */
+  service: string;
+  grantedAt: string;
+  /** The id of the user's message that granted it. */
+  anchor: string;
+}
+
 /** One permission question the plugin recorded for the user: which member's request it is for, and the message that used it up. */
 export interface PermissionAsk {
   /** Unpredictable; the question put to the user holds it, and the user's yes must answer a question that does. */
@@ -132,6 +142,8 @@ export interface PermissionAsk {
   agentId: string;
   requestId: string;
   service?: string;
+  /** Set when the question is for a read-only grant of that service (every read of it that waits): the answer then applies to the whole group and the grant is saved. */
+  read?: boolean;
   /** The exact question put to the user (member, service, request id, scope, ref): the yes counts only as the first real reply after a message that holds it in full. */
   question?: string;
   askedAt: string;
@@ -338,6 +350,11 @@ export interface Team {
   briefConfirmedBy?: string;
   /** The id of the user's message that last let `team_permission` allow a member's waiting request: one yes allows once. */
   permissionConfirmedBy?: string;
+  /**
+   * What the user let a communicator read, from the orchestrator's conversation (`team_permission`): one entry per member and service.
+   * Read-only: posting is never in it. Kept for the member's agent, so a restart and a resume keep it and a replacement starts without.
+   */
+  readGrants?: ReadGrant[];
   /** What the orchestrator put to the user through `team_permission` (member, no answer): an allow is accepted only for one of these, by its `ref`, once. */
   permissionAsks?: PermissionAsk[];
   createdAt: string;
