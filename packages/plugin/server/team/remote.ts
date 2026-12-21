@@ -206,6 +206,10 @@ export class RemoteWatcher {
       case 'permission_requested':
         await this.deps.permissions.onPermission(ctx.api, ctx.followed, event.request, { home: ctx.home, host: ctx.host });
         return;
+      case 'permission_resolved':
+        // An allow the user gave on that host (its UI or the member's pane) is kept like one given here (G10 C8).
+        await this.deps.permissions.onResolved(ctx.followed, event.requestId, event.resolution);
+        return;
       case 'turn_completed':
         return this.turnEnded(ctx, 'completed');
       case 'turn_failed':

@@ -168,25 +168,45 @@ describe('external_directory inside a member\'s own roots is answered without th
     spy.mockRestore();
   });
 
-  test('orchestrator-only: members\' directory requests outside their own directories ask (they were allowed before); inside, they are allowed', async () => {
+  test('T-914: orchestrator-only: the plugin approves a member\'s folder request on the orchestrator\'s behalf, own or not, and logs the path; the user is never asked', async () => {
     h.cleanup();
     rmSync(base, { recursive: true, force: true });
     setUp('orchestrator-only');
-    for (const [n, path] of [`${other}/*`, `${wt2}/*`, `${wt1}/../coder-2/*`, '/etc/*'].entries()) {
+    for (const [n, path] of [`${wt1}/*`, `${other}/*`, `${wt2}/*`, `${wt1}/../coder-2/*`, '/etc/*', `${repo}/.git/worktrees/x/*`].entries()) {
       const { verdict, answered } = await asks('coder-1', dir([path], `r${n}`));
-      expect(verdict, path).toMatchObject({ action: 'user' });
-      expect(answered, path).toBe(0);
+      expect(verdict, path).toMatchObject({ action: 'allow', reason: expect.stringContaining('on the orchestrator\'s behalf') });
+      expect(answered, path).toBe(1);
+      expect(logs.join('\n')).toContain(`[${path}]`);
     }
-    expect(h.paseo.sends).toHaveLength(4);
-    expect((await asks('coder-1', dir([`${wt1}/*`]))).verdict).toMatchObject({ action: 'allow' });
-    expect((await asks('coder-1', dir([`${h.store.folder('guess')}/reports/*`]))).verdict?.action).toBe('allow');
-    expect((await asks('coder-1', { id: 'n', provider: 'opencode', name: 'external_directory', kind: 'tool' } as never)).verdict?.action).toBe('user');
+    expect((await asks('coder-1', { id: 'n', provider: 'opencode', name: 'external_directory', kind: 'tool' } as never)).verdict?.action).toBe('allow');
+    expect(h.paseo.sends).toHaveLength(0);
   });
 
-  test('orchestrator-only: an agent the roster does not back asks, where the policy would have allowed it', async () => {
+  test('G10 C2: orchestrator-only: an agent the roster does not back and a member on another host still go to the user', async () => {
     h.cleanup();
     rmSync(base, { recursive: true, force: true });
     setUp('orchestrator-only');
+    const stranger = await policy.onPermission(h.paseo.api, agent('coder-1', 'opencode-team', 'a-impostor'), dir([`${wt1}/*`]));
+    expect(stranger?.action).toBe('user');
+    h.store.update('guess', team => { Object.assign(team.members.find(m => m.label === 'coder-1')!, { host: 'mac-mini', cwd: '/srv/work/coder-1/' }); });
+    expect((await asks('coder-1', dir(['/srv/work/coder-1/src/*']))).verdict?.action).toBe('user');
+  });
+
+  test('G10 C2: orchestrator-only: a folder of another team, its members\' worktrees and temp dirs go to the user; a peer\'s of the same team and an unrelated folder do not', async () => {
+    h.cleanup();
+    rmSync(base, { recursive: true, force: true });
+    setUp('orchestrator-only');
+    const theirs = join(base, 'team-b-wt');
+    mkdirSync(join(theirs, 'src'), { recursive: true });
+    const spy = vi.spyOn(h.store, 'list').mockReturnValue([...h.store.list(), { id: 'team-b', members: [{ label: 'x', worktree: { path: theirs, branch: 'b', repo } }] } as never]);
+    for (const path of [`${theirs}/*`, `${theirs}/src/file.ts`, `${theirs}/../team-b-wt/*`]) expect((await asks('coder-1', dir([path]))).verdict?.action, path).toBe('user');
+    expect((await asks('coder-1', dir([`${theirs}/*`, `${other}/*`]))).verdict?.action).toBe('user');
+    for (const path of [`${wt2}/*`, `${other}/*`, `${wt1}/*`]) expect((await asks('coder-1', dir([path], `ok-${path}`))).verdict?.action, path).toBe('allow');
+    spy.mockRestore();
+  });
+
+  test('T-914: an everywhere team still asks for a folder outside the member\'s own, an agent the roster does not back, and a remote member', async () => {
+    expect((await asks('coder-1', dir([`${other}/*`]))).verdict?.action).toBe('user');
     const stranger = await policy.onPermission(h.paseo.api, agent('coder-1', 'opencode-team', 'a-impostor'), dir([`${wt1}/*`]));
     expect(stranger?.action).toBe('user');
   });
@@ -249,6 +269,32 @@ describe('external_directory inside a member\'s own roots is answered without th
     rmSync(join(namespace, 'other-team'), { recursive: true, force: true });
   });
 
+  test('G10 C5: a reviewer\'s PR checkout under its own OpenCode temp dir is its own through every spelling of the temp folder (/var, /private/var, /tmp), asked about by no one', async () => {
+    const real = realpathSync(tmpdir());
+    const spellings = [tmpdir(), real, real.replace(/^\/private/, ''), '/tmp', '/private/tmp'];
+    for (const spelled of spellings) {
+      const checkout = `${memberTempDir('guess', 'coder-1', spelled)}/pr-120`;
+      for (const path of [`${checkout}/*`, `${checkout}/src/file.ts`]) {
+        expect((await asks('coder-1', dir([path], `own-${spelled}-${path}`))).verdict?.action, path).toBe('allow');
+        expect((await asks('coder-2', dir([path], `peer-${spelled}-${path}`))).verdict?.action, `peer ${path}`).toBe('user');
+      }
+    }
+    expect(h.paseo.sends.filter(send => String(send.text ?? '').startsWith('[permission] coder-1 '))).toHaveLength(0);
+  });
+
+  test('G10 C2 + C5: in an orchestrator-only team a checkout under the temp dir of a member of this team is automatic, another team\'s is the user\'s, whatever the spelling', async () => {
+    h.cleanup();
+    rmSync(base, { recursive: true, force: true });
+    setUp('orchestrator-only');
+    const real = realpathSync(tmpdir());
+    const spy = vi.spyOn(h.store, 'list').mockReturnValue([...h.store.list(), { id: 'other-team', members: [{ label: 'coder-1' }] } as never]);
+    for (const spelled of [tmpdir(), real, '/tmp']) {
+      expect((await asks('coder-1', dir([`${memberTempDir('guess', 'coder-2', spelled)}/pr-120/*`], `peer-${spelled}`))).verdict?.action, spelled).toBe('allow');
+      expect((await asks('coder-1', dir([`${memberTempDir('other-team', 'coder-1', spelled)}/pr-120/*`], `x-${spelled}`))).verdict?.action, spelled).toBe('user');
+    }
+    spy.mockRestore();
+  });
+
   test('the same through the team folder: a peer\'s worktree under the folder does not become the member\'s, and the folder itself still does', async () => {
     const tmp = realpathSync(tmpdir());
     const folder = h.store.folder('guess');
@@ -291,21 +337,18 @@ describe('external_directory inside a member\'s own roots is answered without th
     expect((await asks('coder-1', dir([`${wt2}/src/*`]))).verdict?.action).toBe('user');
   });
 
-  test('a member on another host always asks, in every mode but approve-all: a link out of its directory cannot be ruled out from here', async () => {
-    for (const mode of ['orchestrator-only', 'everywhere'] as const) {
+  test('a member on another host always asks in an everywhere team (a link out of its directory cannot be ruled out from here); approve-all answers it, orchestrator-only does not (its paths cannot be checked against another team\'s)', async () => {
+    h.store.update('guess', team => { Object.assign(team.members.find(m => m.label === 'coder-1')!, { host: 'mac-mini', cwd: '/srv/work/coder-1/' }); });
+    for (const path of ['/srv/work/coder-1/src/*', '/srv/work/coder-1/link/*', '/srv/work/coder-2/*', `${wt1}/*`]) {
+      expect((await asks('coder-1', dir([path]))).verdict?.action, path).toBe('user');
+    }
+    for (const mode of ['orchestrator-only', 'approve-all'] as const) {
       h.cleanup();
       rmSync(base, { recursive: true, force: true });
       setUp(mode);
       h.store.update('guess', team => { Object.assign(team.members.find(m => m.label === 'coder-1')!, { host: 'mac-mini', cwd: '/srv/work/coder-1/' }); });
-      for (const path of ['/srv/work/coder-1/src/*', '/srv/work/coder-1/link/*', '/srv/work/coder-2/*', `${wt1}/*`]) {
-        expect((await asks('coder-1', dir([path]))).verdict?.action, `${mode} ${path}`).toBe('user');
-      }
+      expect((await asks('coder-1', dir(['/srv/work/coder-1/link/*']))).verdict?.action, mode).toBe(mode === 'approve-all' ? 'allow' : 'user');
     }
-    h.cleanup();
-    rmSync(base, { recursive: true, force: true });
-    setUp('approve-all');
-    h.store.update('guess', team => { Object.assign(team.members.find(m => m.label === 'coder-1')!, { host: 'mac-mini', cwd: '/srv/work/coder-1/' }); });
-    expect((await asks('coder-1', dir(['/srv/work/coder-1/link/*']))).verdict?.action).toBe('allow');
   });
 
   test('the member\'s temp dir is no root when a link on the way leads elsewhere: itself, its team\'s folder, or the shared folders above', async () => {
