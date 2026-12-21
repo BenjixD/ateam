@@ -345,7 +345,7 @@ describe('approvals for a member whose hooks run on the host', () => {
     expect(h.paseo.permissionResponses).toEqual([]);
   });
 
-  test('a request left to the user is not answered; the orchestrator is told to have the user answer on that host', async () => {
+  test('a request left to the user is not answered; the orchestrator is told to ask the user through team_permission, which reaches that host', async () => {
     setup({ members: [member('r-claude', { host: 'b', cwd: '/b/dir', state: 'planned', provider: 'opencode' })] });
     h.store.update('guess', team => { team.charter!.approval = 'everywhere'; });
     const { agentId } = await launch({ member: 'r-claude' });
@@ -353,7 +353,8 @@ describe('approvals for a member whose hooks run on the host', () => {
     await settle();
     expect(b.permissionResponses).toEqual([]);
     expect(toOrchestrator()).toContain('[permission] r-claude is waiting');
-    expect(toOrchestrator()).toContain('in Paseo on b, where r-claude runs');
+    expect(toOrchestrator()).toContain('the user does not have to open r-claude\'s pane or Paseo on b');
+    expect(toOrchestrator()).toContain('team_permission');
   });
 });
 

@@ -151,8 +151,10 @@ export interface HungDeps {
   now: () => number;
   census?: typeof census;
   run?: Run;
-  /** Told once per turn: the member, and the line. */
-  tell: (who: { label: string; teamId: string }, line: string) => void | Promise<void>;
+  /** Told once per turn: the member, the turn and the line. */
+  tell: (who: { label: string; teamId: string; agentId: string; turnStartedAt: number }, line: string) => void | Promise<void>;
+  /** What was told about a member no longer holds (a new turn began, it was forgotten, or `ended`): a reader of the record stops showing it. */
+  cleared?: (teamId: string, label: string) => void;
   log?: (message: string) => void;
   afterMs?: number;
 }
@@ -186,6 +188,7 @@ export class HungWatch {
     if (!state.running || state.turnStartedAt === undefined) return 'none';
     if (now - state.turnStartedAt < (this.deps.afterMs ?? HUNG_AFTER_MS)) {
       this.told.delete(id);
+      this.deps.cleared?.(who.teamId, who.label);
       return 'none';
     }
     const turn = `${who.agentId}|${state.turnStartedAt}`;
@@ -208,7 +211,7 @@ export class HungWatch {
         return 'none';
       }
       this.deps.log?.(line);
-      await this.deps.tell({ label: who.label, teamId: who.teamId }, line);
+      await this.deps.tell({ label: who.label, teamId: who.teamId, agentId: who.agentId, turnStartedAt: state.turnStartedAt }, line);
       return 'told';
     } catch (error) {
       release();
@@ -216,8 +219,14 @@ export class HungWatch {
     }
   }
 
+  /** The member's turn is over (it is idle, closed or gone): what was told about it is cleared; a new turn is told on its own. */
+  ended(teamId: string, label: string): void {
+    this.deps.cleared?.(teamId, label);
+  }
+
   /** The member is gone (retired, replaced, team ended). */
   forget(teamId: string, label: string): void {
     this.told.delete(`${teamId}/${label}`);
+    this.deps.cleared?.(teamId, label);
   }
 }

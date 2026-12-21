@@ -100,7 +100,7 @@ The **Today** column gives the names the code uses, and the older words that sto
 | --- | --- | --- | --- |
 | **Permission policy** | How the plugin answers the permission requests of a team's agents: allow, deny, or leave to the user. Set by the approval mode and the external-posting settings. | Formerly "approval policy", "approvals" | Not team approval. |
 | **Approval mode** | The team setting that decides who must answer action requests (shell, edit, other MCP tools): `approve-all`, `orchestrator-only` (default) or `everywhere`. | `approval` | |
-| **Permission prompt** | A request the plugin leaves to the user. The orchestrator is told with a `[permission]` notice. | | |
+| **Permission prompt** | A request the plugin leaves to the user. The orchestrator is told with a `[permission]` notice, asks the user, and carries their yes or no with `team_permission`. | | |
 | **External posting** | Anything that reaches outside the team: a tool of a server in `externalTools`, or a `gh` write. Only the communicator may, and where `destinations` allows. | `external`, `externalTools`, `externalRead`, `destinations` | |
 
 ## Places

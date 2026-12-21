@@ -91,7 +91,7 @@ describe('telling the orchestrator what is left to the user', () => {
     expect(paseo.sends).toHaveLength(1);
     expect(paseo.sends[0]).toMatchObject({ agentId: 'a-orchestrator', options: { activeTurnBehavior: 'queue' } });
     expect(paseo.sends[0].text).toMatch(/^\[permission\] coder-1 is waiting for the user's yes or no: Bash: rm -rf build/);
-    expect(paseo.sends[0].text).toContain('You cannot answer it for them');
+    expect(paseo.sends[0].text).toContain('Never answer for them');
   });
 
   test('the orchestrator\'s own requests are not announced to itself, and allowed or denied ones are not announced', async () => {
