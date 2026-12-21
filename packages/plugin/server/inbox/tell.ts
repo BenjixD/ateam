@@ -1,5 +1,5 @@
 // "Tell the user": one inbox entry and one notification, for something an always-on team found that the user should know. A run
-// that finds nothing new says NO_REPLY and writes nothing: no entry, no notification, and the caller's turn ends.
+// that finds nothing new tells nothing and ends its turn with no text; a call that says NO_REPLY anyway writes nothing: no entry, no notification.
 import { Inbox, type InboxEntry, type InboxInput } from './Inbox';
 import { notify, type NotifyDeps, type NotifyResult } from './notify';
 

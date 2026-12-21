@@ -5,6 +5,7 @@ import { sleep } from '../shared';
 import { repairClaim } from '../reload/claim';
 import { runCommand, type Exec } from './exec';
 import { describeStatus, installAutostart, statusAutostart, uninstallAutostart, type InstallEnv } from './install';
+import { collectEvidence } from './evidence';
 import { fileLogger, logFile } from './log';
 import { httpAnswers, liveOrchestrators, runAutostart } from './run';
 import { alwaysOnTeams, fileMemory, WATCH_LIMITS, type AttachResult } from './watchdog';
@@ -81,6 +82,7 @@ export async function runAutostartCommand(action: AutostartAction, options: { dr
         attach: attachVia(exec, which('node', env) ?? process.execPath, context.bundle, env),
         memory: fileMemory(env),
         claim: repairClaim(),
+        evidence: target => collectEvidence({ exec }, target),
         paseo: paseo ?? 'paseo', opencode: opencode ?? 'opencode',
       });
       return { code: outcome.ok ? 0 : 1 };

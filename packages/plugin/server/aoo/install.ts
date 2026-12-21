@@ -7,9 +7,11 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { launchAgentsDir, plistPath } from '../autostart/plist';
 import type { Team } from '../model/types';
+import { membersRefusal, modelRefusal, readAllowedModels } from '../models';
 import { writeFileAtomic } from '../shared';
 import { isAlwaysOn, markAlwaysOn, unmarkAlwaysOn } from '../team/alwaysOn';
 import { TeamStore } from '../team/store';
+import { parseTemplate } from '../teams/format';
 import { templatesDir } from '../teams/templates';
 import { type Definition, findDefinitions, resolveChain, type Step, stepKey } from './definition';
 import { loadRegistry } from './legacy';
@@ -167,6 +169,12 @@ function plan(def: Definition, entry: Installed | undefined, args: InstallArgs, 
       }
       case 'template': {
         const from = join(def.dir, step.file);
+        const parsed = parseTemplate(readFileSync(from, 'utf8')).template;
+        if (parsed) {
+          const allowed = readAllowedModels(ctx.env);
+          const refused = membersRefusal(parsed.members, allowed) ?? modelRefusal(parsed.orchestratorModel, allowed, 'the orchestrator');
+          if (refused) return `${def.name} is not installed: its template ${step.file} uses a model the allowed-models list refuses. ${refused}`;
+        }
         const to = join(templatesDir(ctx.env), step.file);
         const text = readFileSync(from, 'utf8');
         if (existsSync(to)) {

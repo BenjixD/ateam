@@ -164,6 +164,14 @@ describe('agent.create.after: no pane opens for a member (the user opens one by 
     expect(paseo.agents.get('w1')!.setMetadataCalls).toEqual([]);
   });
 
+  test('G9 C6: the roster keeps the provider string the agent started on (with its model), so a replacement of it can start on the same one', async () => {
+    await plugin.onCreateAfter(member('w1', 'opencode/anthropic/claude-sonnet-4-6', 'coder-1'), paseo.api);
+    await plugin.onCreateAfter(member('w2', 'opencode', 'coder-2'), paseo.api);
+    const roster = store.get('big-change')!.members;
+    expect(roster.find(m => m.label === 'coder-1')).toMatchObject({ provider: 'opencode', launchedAs: 'opencode/anthropic/claude-sonnet-4-6' });
+    expect(roster.find(m => m.label === 'coder-2')!.launchedAs).toBeUndefined();
+  });
+
   test('an agent on the team provider counts as its base provider in the roster', async () => {
     await plugin.onCreateAfter(member('w1', 'opencode-team', 'coder-1'), paseo.api);
     await plugin.onCreateAfter(member('w2', 'claude-team', 'helper'), paseo.api);
