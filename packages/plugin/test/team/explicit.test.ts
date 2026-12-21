@@ -79,12 +79,7 @@ describe('an explicit request, roles and models named (Tier 2)', () => {
   test('a draft cannot widen what the team may do', () => {
     expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\n', 'approval: automatic\n'))).toMatchObject({ ok: false, reason: expect.stringContaining('automatic') });
     const auto = (text: string) => byDraft(text, draft('## reviewer x2\nrole: R\n', 'approval: automatic\n'));
-    expect(auto('Start two reviewers; the build runs automatic checks')).toMatchObject({ ok: false });
-    expect(auto('Start two reviewers, not automatic approval')).toMatchObject({ ok: false });
-    for (const mention of ['Start two reviewers to write a guide on automatic approval', 'Start two reviewers to study how teams review and use automatic approval', 'Start two reviewers, then describe how others use automatic approval',  'Start two reviewers to check whether other teams use automatic approval', 'Start two reviewers using automatic approval notes',  'Start two reviewers with automatic approval notes', 'Start two reviewers, a review in automatic mode', 'Start two reviewers as automatic approval testers', 'Start two reviewers to evaluate automatic approval', 'Start two reviewers about automatic mode', 'Start two reviewers; autopilot is the topic']) expect(auto(mention)).toMatchObject({ ok: false });
-    expect(auto('Start two reviewers; automatic approval is a bad fit here, so use manual mode')).toMatchObject({ ok: false });
-    for (const refusal of ['Start two reviewers; automatic approval must stay off', 'Start two reviewers. Automatic mode is not allowed', 'Start two reviewers, autopilot never']) expect(auto(refusal)).toMatchObject({ ok: false });
-    for (const ask of ['. Use automatic approval', '; use automatic mode', '. Please set autopilot', '. And use approve-all', '. Approvals set to automatic']) expect(auto(`Start two reviewers ${ask}`)).toMatchObject({ ok: true });
+    for (const text of ['Start two reviewers; the build runs automatic checks', 'Start two reviewers. Use automatic approval', 'Start two reviewers and use autopilot', 'Start two reviewers, not automatic approval', 'Start two reviewers to write a guide on automatic approval', 'Start two reviewers. Approvals set to automatic']) expect(auto(text)).toMatchObject({ ok: false });
     expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\n', 'approval: supervised\nexternal: auto\n'))).toMatchObject({ ok: false });
     expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\nhost: elsewhere\ncwd: /x\n'))).toMatchObject({ ok: false });
   });

@@ -92,23 +92,11 @@ function namedTemplate(text: string, spec: ExplicitSpec): Explicit {
   return { ok: true };
 }
 
-/** `automatic` is an ordinary word and the highest permission, so only an instruction to use the mode asks for it: a sentence that starts with "use/set" before `automatic approval|mode|permissions`, `autopilot` or `approve-all`, or "approvals/permissions (set) to automatic"; not when another mode is named, nor before or after a negation. A mere mention ("to evaluate automatic approval") goes to the user's confirmation. */
-const REFUSED_AFTER = /^[^.\n]{0,40}\b(?:off|disabled?|forbidden|prohibited|not allowed|not wanted|never|no)\b/i;
-const CLAUSE_START = String.raw`(?:^|[.!;:\n]\s*)(?:(?:and|then|please)\s+)*`;
-const AUTOMATIC_MODE = new RegExp(String.raw`${CLAUSE_START}(?:(?:use|set)\s+(?:the\s+)?(?:automatic[ -](?:mode|approvals?|permissions?)|autopilot|approve-all)|(?:the\s+)?(?:approvals?|permissions?)(?: mode)?\s*(?:set to|to|as|:|=)\s*automatic)\b`, 'gi');
-function asksForAutomatic(text: string): boolean {
-  if (/\b(?:manual|supervised)\b/i.test(text)) return false;
-  for (const hit of text.matchAll(AUTOMATIC_MODE)) {
-    if (NEGATION.test(text.slice(0, hit.index)) || REFUSED_AFTER.test(text.slice(hit.index + hit[0].length))) continue;
-    return true;
-  }
-  return false;
-}
-
 /** Tier 2: a draft whose roles, counts and models are all in the message, and that widens nothing the user did not ask for. */
 function namedMembers(text: string, template: Template): Explicit {
   if (template.members.length === 0 || template.members.length > 6) return fail('the draft has no members, or more than 6');
-  if (template.approval === 'automatic' && !asksForAutomatic(text)) return fail('the draft sets approval to automatic, which the message does not ask for');
+  // Automatic is the highest permission, and no wording of a message reliably scopes it to this team: a draft that sets it is always confirmed by the user.
+  if (template.approval === 'automatic') return fail('the draft sets approval to automatic, which only the user\'s confirmation can grant');
   if (template.external === 'auto' || template.externalTools.some(tool => !DEFAULT_EXTERNAL_TOOLS.includes(tool)) || Object.keys(template.destinations).length) return fail('the draft lets members post outside the team, which a request cannot grant');
   const groups = new Map<string, TemplateMember[]>();
   // A section id's first word is its role (`reviewer-gpt` is a reviewer): that word, and how many of it, must be in the message.
