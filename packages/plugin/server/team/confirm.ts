@@ -79,9 +79,6 @@ export function mentioned(text: string, labels: readonly string[]): string[] {
   return found;
 }
 
-/** Whether a message of the orchestrator's asks something: a question mark outside a quotation (\"...\", `...`, a `>` line) counts, one inside a quoted question does not. */
-const asksSomething = (text: string | undefined): boolean => text !== undefined && text.replace(/^\s*>.*$/gm, ' ').replace(/"[^"\n]*"|`[^`\n]*`|\u201c[^\u201d\n]*\u201d/g, ' ').includes('?');
-
 interface Entry {
   item: { type: string; text?: string; messageId?: string; clientMessageId?: string };
   seqStart?: number;
@@ -205,9 +202,8 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     if (at >= 0) {
       for (let index = at + 1; index < entries.length; index++) {
         if (wording.reads) {
-          // Any later reply while the requests wait: the first that reads as a yes or a no answers; a remark or a question in between does not.
-          // The orchestrator asking something else in between (a message with a question mark) is a new question: a yes after it answers that one.
-          if (asksSomething(spoken(entries[index]!, 'assistant_message'))) break;
+          // Any later reply while the requests wait: the first that reads as a yes or a no answers; a remark in between does not, and neither does anything the
+          // orchestrator said or asked in between (T-954): the question stays open until the user answers it, and the user's clear yes is that answer.
           const text = spoken(entries[index]!, 'user_message');
           if (text === undefined) continue;
           if (wording.reads(text) === 'other') { if (reply < 0) reply = index; continue; }

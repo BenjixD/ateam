@@ -195,11 +195,11 @@ describe('C3: what counts as the later yes while the requests wait', () => {
     expect(h.paseo.permissionResponses.length).toBe(1);
   });
 
-  test('a new question of the orchestrator\'s (a different one, with a question mark) is not answered by a yes to the old one', async () => {
+  test('T-954: a question of the orchestrator\'s in between does not close the open question: the yes after it allows', async () => {
     const asked = await askedOnce();
     conversation({ type: 'user_message', text: 'go' }, ask(asked.question), ask('Should I also remove the old worktree?'), said('yes', 'm-other'));
-    expect(await answer(asked)).toBe(true);
-    expect(h.paseo.permissionResponses).toEqual([]);
+    expect(await answer(asked)).toBeUndefined();
+    expect(h.paseo.permissionResponses.length).toBe(1);
   });
 
   test('a remark first, then a no: it stays a no (the clear yes and "approve all" are accepted in the tests above)', async () => {

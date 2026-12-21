@@ -113,8 +113,14 @@ export class PermissionPolicy {
   private readonly asked = new Map<string, { request: AgentPermissionRequest; teamId: string; label: string }>();
 
   /** The user answered what `label` waited on (or it was answered elsewhere): its next read of a service, or request, is asked again, and told again. */
-  release(teamId: string, label: string): void {
+  release(teamId: string, label: string, requestIds?: string[]): void {
     for (const key of [...this.readAsks.keys()]) if (key.startsWith(`${teamId}:${label}:`)) this.readAsks.delete(key);
+    this.forget(teamId, label, requestIds);
+  }
+
+  /** What was answered is no longer waiting: the notice kept for the user's own orchestrator session goes (the sidebar and task_wait read them), the ones of requests that still wait stay. */
+  private forget(teamId: string, label: string, requestIds?: string[]): void {
+    this.deps.notices?.remove(teamId, text => text.startsWith(`[permission] ${label} is waiting`) && (!requestIds || requestIds.some(id => text.includes(`Request id: ${id}.`))));
   }
 
   constructor(private readonly deps: PermissionDeps) {
@@ -190,6 +196,7 @@ export class PermissionPolicy {
     const asked = this.asked.get(key);
     if (!asked) return false;
     this.asked.delete(key);
+    this.forget(asked.teamId, asked.label, [requestId]);
     if (resolution.behavior !== 'allow') return false;
     const { request, label } = asked;
     const team = this.deps.store.get(asked.teamId);

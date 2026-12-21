@@ -43,6 +43,13 @@ export class NoticeBox {
     if (!list.includes(text)) this.write(teamId, [...list, text]);
   }
 
+  /** Drops the pending notices for which `drop` is true (what they told is settled). */
+  remove(teamId: string, drop: (text: string) => boolean): void {
+    const list = this.read(teamId);
+    const kept = list.filter(text => !drop(text));
+    if (kept.length !== list.length) this.write(teamId, kept);
+  }
+
   pending(teamId: string): string[] {
     return [...this.read(teamId)];
   }

@@ -354,7 +354,7 @@ describe('team_permission', () => {
     expect(h.paseo.permissionResponses).toHaveLength(1);
   });
 
-  test('the question in the orchestrator\'s own words (only markup and line breaks differ) still counts; another message after it, before the reply, takes the reply', async () => {
+  test('the question in the orchestrator\'s own words (only markup and line breaks differ) still counts; another message of the orchestrator\'s after it, before the reply, does not take the reply (T-954)', async () => {
     waiting('comm', pending());
     const asked = await askOf('comm');
     conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: `> **${asked.question.replace(/\. /g, '.\n')}**` }, said('yes', 'm-md'));
@@ -362,7 +362,7 @@ describe('team_permission', () => {
     waiting('comm', pending('req_2'));
     const next = await askOf('comm');
     conversation({ type: 'user_message', text: 'start' }, put(next), { type: 'assistant_message', text: 'Anything else?' }, said('yes', 'm-late'));
-    expect((await run({ member: 'comm', answer: 'allow', ref: next.ref })).isError).toBe(true);
+    expect((await run({ member: 'comm', answer: 'allow', ref: next.ref })).isError).toBeUndefined();
   });
 
   test('T-914: the user talks first and the orchestrator answers without asking anything: a plain yes after that exchange still allows; a reply before a new question of the orchestrator\'s does too, one after it does not', async () => {
@@ -440,10 +440,10 @@ describe('team_permission', () => {
     expect(h.paseo.permissionResponses).toHaveLength(0);
   });
 
-  test('a yes to an unrelated question, or to a question that does not hold the ref, is no approval', async () => {
+  test('a yes to a question that does not hold the ref is no approval (T-954: a question of the orchestrator\'s in between does not matter)', async () => {
     waiting('comm', pending());
     const asked = await askOf('comm');
-    conversation({ type: 'user_message', text: 'start' }, put(asked), { type: 'assistant_message', text: 'Unrelated: shall I also schedule the meeting for 3pm?' }, said('yes', 'm-unrelated'));
+    conversation({ type: 'user_message', text: 'start' }, put(asked), { type: 'assistant_message', text: 'Unrelated: shall I also schedule the meeting for 3pm?' }, said('wait, what?', 'm-unrelated'));
     expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBe(true);
     conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: 'comm wants Slack read access (req_1). Allow it?' }, said('yes', 'm-guess'));
     expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBe(true);
