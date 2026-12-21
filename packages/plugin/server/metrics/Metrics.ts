@@ -136,7 +136,19 @@ interface UnrecordedRecord {
   tokens?: Tokens;
 }
 
-type Record_ = TurnRecord | BaselineRecord | UnrecordedRecord;
+/** A compaction the plugin has asked for and not yet recorded: written when the request is accepted, so a plugin that stops before the end is written can still charge it (see `settleLate`). */
+interface PendingRecord {
+  k: 'pending';
+  /** `<agent id>:compaction:<message id>`: the key of the line that will record it. */
+  key: string;
+  label: string;
+  agent: string;
+  provider: string;
+  at: string;
+  session: string;
+}
+
+type Record_ = TurnRecord | BaselineRecord | UnrecordedRecord | PendingRecord;
 
 interface Folded {
   keys: Set<string>;
@@ -145,7 +157,7 @@ interface Folded {
   /** Per agent id: the last totals read, and of which session. */
   last: Map<string, { session: string; totals: Tokens }>;
   /** Per `<agent id>:<compaction id>`: how its first line said it ended, whether its usage was unread then, what the lines of it hold so far and how many there are. */
-  compactions: Map<string, { status: string | undefined; unread: boolean; paid: Tokens; lines: number; session?: string; model?: string; provider?: string; label?: string; at?: string }>;
+  compactions: Map<string, { status: string | undefined; unread: boolean; pending?: boolean; paid: Tokens; lines: number; session?: string; model?: string; provider?: string; label?: string; at?: string }>;
 }
 
 export interface MetricsDeps {
@@ -212,12 +224,16 @@ function fold(text: string): Folded {
       if (record.totals && record.session) folded.last.set(record.agent, { session: record.session, totals: record.totals });
       else folded.last.delete(record.agent);
       folded.agents.set(record.label, mine);
+    } else if (record?.k === 'pending' && typeof record.key === 'string' && typeof record.session === 'string') {
+      const id = /^(.+):compaction:(msg_[A-Za-z0-9]+)$/.exec(record.key);
+      if (id && !folded.compactions.has(`${id[1]}:${id[2]}`)) folded.compactions.set(`${id[1]}:${id[2]}`, { status: undefined, unread: true, pending: true, paid: noTokens(), lines: 0, session: record.session, provider: record.provider, label: record.label, at: record.at });
     } else if (record?.k === 'turn' && typeof record.key === 'string' && Array.isArray(record.tasks) && !folded.keys.has(record.key)) {
       folded.keys.add(record.key);
       if (record.trigger === 'compaction') {
         const id = /^(.+):compaction:(msg_[A-Za-z0-9]+)(?::\+\d+)?$/.exec(record.key);
         if (id) {
           const mine = folded.compactions.get(`${id[1]}:${id[2]}`) ?? { status: record.compaction, unread: record.gap !== undefined, paid: noTokens(), lines: 0, ...(record.session ? { session: record.session } : {}), provider: record.provider, label: record.label, at: record.at };
+          if (mine.pending && !record.topUp) { mine.pending = false; mine.status = record.compaction; mine.unread = record.gap !== undefined; }
           if (record.tokens) mine.paid = addTokens(mine.paid, record.tokens);
           if (record.session && !mine.session) mine.session = record.session;
           if (record.model && !mine.model) mine.model = record.model;
@@ -257,6 +273,8 @@ export class Metrics {
   private readonly started = new Map<string, Started>();
   /** The compactions the plugin asked for, by agent: from the request on, their usage is theirs (also those in the journal, see `compactionsOf`). */
   private readonly asked = new Map<string, Set<string>>();
+  /** The compactions this process asked for whose end it has not recorded yet (`<agent id>:<message id>`): it records them itself, so settlement leaves them be. */
+  private readonly waiting = new Set<string>();
   private readonly chains = new Map<string, Promise<void>>();
   /** The tasks whose event this process knows is in the log. */
   private readonly announced = new Set<string>();
@@ -337,10 +355,18 @@ export class Metrics {
   }
 
   /** The plugin asked for the compaction `id` of the agent's session: from now on its usage is its own, kept out of the totals every turn is measured by. */
-  compactionRequested(agentId: string, id: string): void {
+  compactionRequested(agentId: string, id: string, pending?: { teamId: string; label: string; provider: string; session: string }): void {
     const ids = this.asked.get(agentId) ?? new Set<string>();
     ids.add(id);
     this.asked.set(agentId, ids);
+    if (!pending) return;
+    // Written at once, before the wait: the cost of a request that was accepted is owed even if this process stops before its end is recorded.
+    this.waiting.add(`${agentId}:${id}`);
+    try {
+      this.append(pending.teamId, { k: 'pending', key: `${agentId}:compaction:${id}`, label: pending.label, agent: agentId, provider: pending.provider, at: new Date(this.now()).toISOString(), session: pending.session });
+    } catch (error) {
+      this.log(`metrics: could not note the compaction of ${pending.label} as pending: ${(error as Error).message}`);
+    }
   }
 
   /** The ids of the compactions the plugin asked for on the agent's session: this process's requests and the ones in the journal. */
@@ -359,7 +385,7 @@ export class Metrics {
   private topUp(teamId: string, agent: PluginHookAgent, session: string, used: Record<string, CompactionTokens>, model: string | undefined): void {
     for (const [id, usage] of Object.entries(used)) {
       const mine = this.folded(teamId).compactions.get(`${agent.id}:${id}`);
-      if (!mine || (mine.status === 'completed' && !mine.unread)) continue;
+      if (!mine || (mine.status === 'completed' && !mine.unread) || (mine.pending && this.waiting.has(`${agent.id}:${id}`))) continue;
       const more = tokensSince(usage, mine.paid);
       if (tokenTotal(more) === 0 && !(more.cost > 0)) continue;
       // Attributed as the request was (its label is on its first line), not as the roster says now: the member may have been replaced since.
@@ -381,7 +407,7 @@ export class Metrics {
     // The team and label the request was made for, as the compactor knew them: the member may have been replaced while it ran (then the roster no longer knows this agent).
     const found = this.deps.identity.lookup(agent);
     const known = compaction.team ?? (found ? { id: found.team.id, label: found.label } : undefined);
-    if (!known) return Promise.resolve();
+    if (!known) { this.waiting.delete(`${agent.id}:${compaction.id}`); return Promise.resolve(); }
     const { id: teamId, label } = known;
     this.compactionRequested(agent.id, compaction.id);
     return this.serial(agent.id, async () => {
@@ -401,6 +427,9 @@ export class Metrics {
         this.append(teamId, record);
       } catch (error) {
         this.log(`metrics: could not record the compaction of ${label}: ${(error as Error).message}`);
+      } finally {
+        // Recorded (or not, and then its pending entry is settled like any other): the late-charge settlement may take it from here.
+        this.waiting.delete(`${agent.id}:${compaction.id}`);
       }
     });
   }

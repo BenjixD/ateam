@@ -37,6 +37,7 @@ import { Namer, nameForTask } from './server/team/names';
 import { setUpTemplates, templatesDir } from './server/teams/templates';
 
 const LATE_CHARGE_CHECKS_MS = [2 * 60_000, 10 * 60_000];
+const STARTUP_SETTLE_MS = 30_000;
 const BUDGET_FIRST_CHECK_MS = 60_000;
 const BUDGET_CHECK_MS = 5 * 60_000;
 const GATE_FIRST_MS = 90_000;
@@ -78,7 +79,7 @@ export default function contribute(server: PluginServerContext) {
     if (!teamId) return;
     for (const ms of LATE_CHARGE_CHECKS_MS) setTimeout(() => void safely('late compaction charges', () => metrics.settleLate(teamId)), ms).unref();
   };
-  const compactor = new IdleCompactor({ identity, openTasks: teamId => tasks.store.list(teamId), context: opencodeContext(), compact: opencodeCompact(), abort: opencodeAbort(), record: async (paseo, agent, compaction) => { await metrics.compactionEnded(paseo, agent, compaction); settleLater(compaction.team?.id ?? identity.lookup(agent)?.team.id, compaction.status); }, team: teamId => store.get(teamId), apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), requested: (agent, id) => metrics.compactionRequested(agent.id, id), log });
+  const compactor = new IdleCompactor({ identity, openTasks: teamId => tasks.store.list(teamId), context: opencodeContext(), compact: opencodeCompact(), abort: opencodeAbort(), record: async (paseo, agent, compaction) => { await metrics.compactionEnded(paseo, agent, compaction); settleLater(compaction.team?.id ?? identity.lookup(agent)?.team.id, compaction.status); }, team: teamId => store.get(teamId), apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), requested: (agent, id, pending) => metrics.compactionRequested(agent.id, id, { ...pending, provider: agent.provider }), log });
   state = new TeamState({ store, tasks, notes, metrics, notices, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
   const touched = (paseo: Parameters<TeamState['touch']>[0], agent: { id?: string; metadata?: unknown }) => { aooEnsure(); const meta = readTeamMeta(agent.metadata as never); if (meta) state.touch(paseo, store.idOf(meta.teamId)); if (agent.id) plugin.onTeamHook({ id: agent.id, metadata: agent.metadata }); };
   const permissions = new PermissionPolicy({ store, identity, notices, log });
@@ -163,6 +164,8 @@ export default function contribute(server: PluginServerContext) {
 
   // The always-on support is idle until something always-on exists (a definition installed with `agent-teams aoo install`, or a team marked
   // with `aoo enable`): then the daily budget guard and, once the PR gate is installed, the gate run on a timer; with none there is no timer.
+  // A compaction asked for before this process started and not recorded (the plugin stopped meanwhile) is charged once its session can be read.
+  setTimeout(() => { for (const team of store.list()) void safely('late compaction charges', () => metrics.settleLate(team.id)); }, STARTUP_SETTLE_MS).unref();
   const budget = new BudgetGuard({ teller, store, log, settle: teamId => metrics.settleLate(teamId) });
   const always = { store };
   const aoo = new AooRuntime({
