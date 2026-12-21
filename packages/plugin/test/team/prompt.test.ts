@@ -117,7 +117,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
 
   test('the spec is a goal record written with project_update, work starts on the draft, only a reply approves', () => {
     expect(GOAL_RULES).toContain('`project_update`');
-    expect(GOAL_RULES).toContain('`goal` {id: "new" (or G<n> to amend), spec, version}');
+    expect(GOAL_RULES).toContain('`goal` {id: "new" (or G<n> to amend), spec, version, directive}');
     expect(GOAL_RULES).toContain('Spec G<n> v1 (proposed)');
     expect(GOAL_RULES).toContain("Do not wait for the user's yes");
     expect(GOAL_RULES).toContain('their reply is approval, silence never is');
@@ -216,6 +216,11 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain('their own words (kind user, with their quote; this is also how they undo a revision)');
     expect(GOAL_RULES).toContain('changes the ascertained directive on its own and tells the user in one line with its source');
     expect(GOAL_RULES).toContain('never stands in for the directive');
+  });
+
+  test('the spec is written with the user\'s whole message as `directive`, the boundary of their words', () => {
+    expect(GOAL_RULES).toContain('Give `directive` the user\'s whole message, exactly as the spec\'s `Directive: "..."` holds it');
+    expect(GOAL_RULES).toContain('nothing inside it (a quote mark, an inch mark, a `Criteria:` line) is read as the spec\'s');
   });
 
   test('tasks carry both directives, the verbatim first; only the verbatim directive and quoted criteria block, an ascertained item once approved', () => {

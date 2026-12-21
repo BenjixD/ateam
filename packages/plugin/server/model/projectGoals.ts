@@ -2,13 +2,15 @@
 // glossary). Pure, no file access: the records live in team.json and the files (goals/G<n>.md, project/memory.md) are rendered from
 // them (team/projectFiles.ts). Every rule here counts records, never what the orchestrator meant: the gates are numbers and keys.
 import { ASCERTAIN_KINDS, QUESTION_KEYS } from './types';
-import { parseSpecs } from './specParse';
-import type { AscertainKind, GoalFile, GoalQuestion, MemoryEntry, MemorySection, Project, QuestionCost, QuestionKey } from './types';
+import { directiveSpan, parseSpecs } from './specParse';
+import type { AscertainKind, GoalFile, GoalSpec, GoalQuestion, MemoryEntry, MemorySection, Project, QuestionCost, QuestionKey } from './types';
 
 export interface GoalOp {
   id: string;
   spec: string;
   version: number;
+  /** The user's whole message, exactly as the spec's `Directive: "..."` holds it. */
+  directive?: string;
 }
 /** A revision of a goal's ascertained directive. `kind` says what moved it and `ref` which one (see `AscertainedRevision`). */
 export interface AscertainOp {
@@ -221,24 +223,34 @@ export function tickRead(project: Project, at: string): string[] {
 
 const CRITERION = /\bC(\d+)\s*\[/g;
 
+/** The directive the writer gives must be the spec's own `Directive: "..."`, character for character (and so can be found by its text, not by its quote marks). */
+function checkedDirective(id: string, spec: string, directive: string): string {
+  if (directive.trim() === '') throw new Error(`goal ${id} directive: it is empty.`);
+  if (directiveSpan(spec, directive) === undefined) {
+    throw new Error(`goal ${id} directive: the spec must hold it exactly as given, after \`Directive:\` and inside one pair of quotes (Directive: "<the user's whole message>").`);
+  }
+  return directive;
+}
+
 function setSpec(project: Project, op: GoalOp, at: string, why: string | undefined, added: string[], did: string[]): void {
   const id = goalRef(project, op.id, added, 'goal');
   const text = cap(op.spec, `goal ${id} spec`, LIMITS.spec);
   const criteria = new Set([...text.matchAll(CRITERION)].map(m => m[1]));
   if (criteria.size > LIMITS.criteria) throw new Error(`goal ${id} spec: at most ${LIMITS.criteria} criteria (it has ${criteria.size}).`);
+  const directive = op.directive === undefined ? undefined : checkedDirective(id, text, op.directive);
   const file = fileFor(project, id);
   const current = file.spec?.version ?? 0;
   if (!Number.isInteger(op.version) || op.version !== current + 1) {
     throw new Error(`goal ${id}: the version must be ${current + 1} (the spec is at v${current}${file.spec ? `, hash ${specHash(file.spec.text)}` : ', none yet'}). Send it again with version ${current + 1}.`);
   }
   const note = (why ?? 'spec set').trim().replace(/\s+/g, ' ').slice(0, 100);
-  file.spec = { text, version: op.version, updatedAt: at, log: [...(file.spec?.log ?? []), `v${op.version} (${today(at)}): ${note}`].slice(-50) };
+  file.spec = { text, ...(directive === undefined ? {} : { directive }), version: op.version, updatedAt: at, log: [...(file.spec?.log ?? []), `v${op.version} (${today(at)}): ${note}`].slice(-50) };
   did.push(`${id} spec v${op.version}`);
 }
 
 /** The ids of the criteria a spec has, as the spec parser reads them (inline and table forms): not an id that only appears in other text, such as the directive's quote. */
-function specCriteriaIds(goal: string, text: string | undefined): string[] {
-  const specs = parseSpecs(text);
+function specCriteriaIds(goal: string, stored: GoalSpec | undefined): string[] {
+  const specs = parseSpecs(stored?.text, stored?.directive);
   const spec = specs.filter(s => s.goal === goal.toUpperCase()).pop() ?? specs.pop();
   return (spec?.criteria ?? []).map(c => c.id.toUpperCase());
 }
@@ -277,7 +289,8 @@ function ascertain(project: Project, ops: AscertainOp[], at: string, added: stri
     } else if (op.kind === 'criterion') {
       const id = ref?.toUpperCase();
       if (!id || !/^C\d+$/.test(id)) throw new Error(`${what}: a criterion is named by its id (ref: C3).`);
-      if (!specCriteriaIds(goal, file.spec?.text).includes(id)) throw new Error(`${what}: ${goal} has no criterion ${id} in its spec.`);
+      if (file.spec && file.spec.directive === undefined) throw new Error(`${what}: ${goal}'s spec was written without \`directive\`, so its criteria cannot be told from the user's words; amend the spec with it first.`);
+      if (!specCriteriaIds(goal, file.spec).includes(id)) throw new Error(`${what}: ${goal} has no criterion ${id} in its spec.`);
       ref = id;
     } else if (op.kind === 'research' || op.kind === 'finding') {
       if (!ref) throw new Error(`${what}: a ${op.kind} names where it came from (ref: the member, task or report).`);

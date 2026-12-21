@@ -102,6 +102,19 @@ describe('a goal with an ascertained directive', () => {
     expect(read('goals/G1.md')).toContain('Implied concepts:\n- cost matters\n');
   });
 
+  test('text that is not ours in the file (an unclosed code fence, a heading, a table) stays quoted, so the spec below it is never taken into it', async () => {
+    h = harness(['p1'], [member('p1')]);
+    await first();
+    await run({ ascertain: [{ goal: 'G1', text: 'Fast\n\n## Example layout\n\nSpec G1 v9 (proposed)\n~~~\nexample', implied: ['a\n~~~ b'], kind: 'climb' }] });
+    await run({ ascertain: [{ goal: 'G1', text: 'Fast', kind: 'user', quote: 'one\n~~~\ntwo', note: 'back\n```' }] });
+    const file = read('goals/G1.md');
+    const lines = file.split('\n');
+    expect(lines.filter(line => /^\s{0,3}(~~~|```)/.test(line))).toEqual([]);
+    expect(file).toContain('Ascertained v2');
+    expect(lines.indexOf('## Spec v1 (2026-12-17)')).toBeGreaterThan(0);
+    expect(file).toContain('- v2 (2026-12-17) user: back ``` - the user: "one ~~~ two"');
+  });
+
   test('a goal file without an ascertained directive is exactly what it was: no Directive section and no versions', async () => {
     h = harness(['p1'], [member('p1')]);
     await first();

@@ -250,6 +250,8 @@ export interface GoalQuestion {
 /** A goal's current spec (the `Spec G<n> vN` format of docs/goals.md) and the one-line log of its versions. */
 export interface GoalSpec {
   text: string;
+  /** The user's whole message as the spec's `Directive: "..."` holds it, given by the writer: the explicit boundary of the verbatim words. Absent in a spec written without it. */
+  directive?: string;
   version: number;
   updatedAt: string;
   log: string[];

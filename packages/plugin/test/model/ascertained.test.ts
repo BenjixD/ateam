@@ -9,9 +9,9 @@ const AT = '2026-12-17T10:00:00Z';
 const LATER = '2026-12-18T10:00:00Z';
 const SPEC = 'Spec G1 v1 (proposed)\nDirective: "Make it fast". Why: speed -> happy users. Outcome: pages load in a second. Signal: the p95 number on the dashboard.\nCriteria (at most 7): C1 [signal; approved] p95 under 1s; how: dashboard';
 
-const goalWithSpec = (): Project => {
+const goalWithSpec = (directive: string | false = 'Make it fast'): Project => {
   const project = emptyProject();
-  applyProjectUpdate(project, { add: [{ kind: 'goal', text: 'Fast pages' }], goal: { id: 'new', spec: SPEC, version: 1 } }, AT);
+  applyProjectUpdate(project, { add: [{ kind: 'goal', text: 'Fast pages' }], goal: { id: 'new', spec: SPEC, version: 1, ...(directive === false ? {} : { directive }) } }, AT);
   return project;
 };
 const up = (project: Project, update: ProjectUpdate, at = AT) => applyProjectUpdate(project, update, at);
@@ -97,44 +97,71 @@ describe('ascertain', () => {
     expect(goalFileOf(project, 'G1')!.ascertained!.version).toBe(1);
   });
 
-  test('a criterion source is a criterion the spec parser reads: a table row counts, an id that appears only in the directive does not', () => {
-    const table = 'Spec G1 v1 (proposed)\nDirective: "Make it fast". Signal: p95.\nCriteria:\n| id | by | check | text | how |\n| --- | --- | --- | --- | --- |\n| C1 | user | signal | under 1s | dashboard |';
-    const phantom = 'Spec G1 v1 (proposed)\nDirective: "Leave C9 [example] alone". Signal: p95.\nCriteria: C1 [signal; draft] p95 under 1s';
-    const withSpec = (spec: string) => {
-      const project = emptyProject();
-      up(project, { add: [{ kind: 'goal', text: 'Fast pages' }], goal: { id: 'new', spec, version: 1 }, ascertain: [{ ...climb, goal: 'new' }] });
-      return project;
-    };
-    const tableGoal = withSpec(table);
-    expect(up(tableGoal, { ascertain: [{ goal: 'G1', text: 'Refined', kind: 'criterion', ref: 'C1' }] })).toEqual(['G1 ascertained v2 (criterion C1)']);
-    expect(() => up(tableGoal, { ascertain: [{ goal: 'G1', text: 'Refined again', kind: 'criterion', ref: 'C2' }] })).toThrow('no criterion C2');
-    const phantomGoal = withSpec(phantom);
-    expect(() => up(phantomGoal, { ascertain: [{ goal: 'G1', text: 'Refined', kind: 'criterion', ref: 'C9' }] })).toThrow('no criterion C9');
+  // The writer gives the user's whole message as `directive`; the spec holds it between quotes after `Directive:`. Its boundary is that text, never a quote mark.
+  const specWith = (message: string, criteria: string, quotes: readonly [string, string] = ['"', '"'], head = 'Signal: examples match.') =>
+    ['Spec G1 v1 (proposed)', `Directive: ${quotes[0]}${message}${quotes[1]}.`, head, criteria].join('\n');
+  const withSpec = (message: string, criteria: string, quotes?: readonly [string, string]) => {
+    const spec = specWith(message, criteria, quotes);
+    const project = emptyProject();
+    up(project, { add: [{ kind: 'goal', text: 'Docs' }], goal: { id: 'new', spec, version: 1, directive: message }, ascertain: [{ ...climb, goal: 'new' }] });
+    return { project, spec };
+  };
+  const source = (project: Project, ref: string) => up(project, { ascertain: [{ goal: 'G1', text: `Revised from ${ref}`, kind: 'criterion', ref }] });
+  const INLINE = 'Criteria: C1 [signal; draft] docs match sample';
+  const TABLE = 'Criteria:\n| id | by | check | text |\n| --- | --- | --- | --- |\n| C1 | draft | signal | docs match sample |';
+
+  test('a criterion source is a criterion the spec has: a table row counts, an id that appears only in the directive does not', () => {
+    const { project: tableGoal } = withSpec('Make it fast', 'Criteria:\n| id | by | check | text | how |\n| --- | --- | --- | --- | --- |\n| C1 | user | signal | under 1s | dashboard |');
+    expect(source(tableGoal, 'C1')).toEqual(['G1 ascertained v2 (criterion C1)']);
+    expect(() => source(tableGoal, 'C2')).toThrow('no criterion C2');
+    const { project: phantomGoal } = withSpec('Leave C9 [example] alone', 'Criteria: C1 [signal; draft] p95 under 1s');
+    expect(() => source(phantomGoal, 'C9')).toThrow('no criterion C9');
     expect(goalFileOf(phantomGoal, 'G1')!.ascertained!.version).toBe(1);
-    expect(up(phantomGoal, { ascertain: [{ goal: 'G1', text: 'Refined', kind: 'criterion', ref: 'C1' }] })).toEqual(['G1 ascertained v2 (criterion C1)']);
+    expect(source(phantomGoal, 'C1')).toEqual(['G1 ascertained v2 (criterion C1)']);
+  });
+
+  test('a spec written without `directive` cannot source a criterion (its criteria cannot be told from the user\'s words); amending it with one can', () => {
+    const project = goalWithSpec(false);
+    up(project, { ascertain: [climb] });
+    expect(() => source(project, 'C1')).toThrow('written without `directive`');
+    up(project, { goal: { id: 'G1', spec: SPEC, version: 2, directive: 'Make it fast' } });
+    expect(goalFileOf(project, 'G1')!.spec!.directive).toBe('Make it fast');
+    expect(source(project, 'C1')).toEqual(['G1 ascertained v2 (criterion C1)']);
+  });
+
+  test('the directive the writer gives must be in the spec exactly, after `Directive:` and inside one pair of quotes', () => {
+    const goal = (directive: string, spec = SPEC) => () => up(emptyProject(), { add: [{ kind: 'goal', text: 'Fast pages' }], goal: { id: 'new', spec, version: 1, directive } });
+    expect(goal('Make it fast')).not.toThrow();
+    expect(goal('Make it faster')).toThrow('the spec must hold it exactly as given');
+    expect(goal('Make it')).toThrow('the spec must hold it exactly as given');
+    expect(goal('make it fast')).toThrow('the spec must hold it exactly as given');
+    expect(goal('speed -> happy users')).toThrow('the spec must hold it exactly as given');
+    expect(goal(' ')).toThrow('it is empty');
+    expect(goal('Make it fast', SPEC.replace('"Make it fast"', 'Make it fast'))).toThrow('the spec must hold it exactly as given');
   });
 
   test('only the spec\'s Criteria section supplies criterion sources: a table, a list or inline ids inside the directive or another quoted section do not', () => {
-    const table = ['| id | by | check | text |', '| --- | --- | --- | --- |', '| C9 | draft | signal | example only |'];
-    const fixtures: Record<string, string> = {
-      'a table in the directive': ['Spec G1 v1 (proposed)', 'Directive: "Please update the sample table:', ...table, 'Keep it consistent."', 'Signal: examples match.', 'Criteria: C1 [signal; draft] docs match sample'].join('\n'),
-      'a list in the directive': ['Spec G1 v1 (proposed)', 'Directive: "Please update the sample list:', '- C9 [signal; draft] example only', '- C8 [grader] another', 'Keep it consistent."', 'Signal: examples match.', 'Criteria: C1 [signal; draft] docs match sample'].join('\n'),
-      'inline ids in the directive': ['Spec G1 v1 (proposed)', 'Directive: "Write C9 [signal; draft] example only into the docs."', 'Signal: examples match.', 'Criteria: C1 [signal; draft] docs match sample'].join('\n'),
-      'a table in a quote of another section': ['Spec G1 v1 (proposed)', 'Directive: "Keep it consistent."', 'Why: the user said "see:', ...table, 'done" -> consistency.', 'Signal: examples match.', 'Criteria: C1 [signal; draft] docs match sample'].join('\n'),
-      'a table in the directive beside a Criteria table': ['Spec G1 v1 (proposed)', 'Directive: "Please update the sample table:', ...table, 'Keep it consistent."', 'Signal: examples match.', 'Criteria:', '| id | by | check | text |', '| --- | --- | --- | --- |', '| C1 | draft | signal | docs match sample |'].join('\n'),
+    const table = '| id | by | check | text |\n| --- | --- | --- | --- |\n| C9 | draft | signal | example only |';
+    const fixtures: Record<string, [string, string]> = {
+      'a table in the directive': [`Please update the sample table:\n${table}\nKeep it consistent.`, INLINE],
+      'a list in the directive': ['Please update the sample list:\n- C9 [signal; draft] example only\n- C8 [grader] another\nKeep it consistent.', INLINE],
+      'inline ids in the directive': ['Write C9 [signal; draft] example only into the docs.', INLINE],
+      'a table in the directive beside a Criteria table': [`Please update the sample table:\n${table}\nKeep it consistent.`, TABLE],
     };
-    for (const [what, spec] of Object.entries(fixtures)) {
-      const project = emptyProject();
-      up(project, { add: [{ kind: 'goal', text: 'Docs' }], goal: { id: 'new', spec, version: 1 }, ascertain: [{ ...climb, goal: 'new' }] });
-      for (const phantom of ['C9', 'C8']) {
-        expect(() => up(project, { ascertain: [{ goal: 'G1', text: `Revised from ${phantom}`, kind: 'criterion', ref: phantom }] }), `${what}: ${phantom}`).toThrow(`no criterion ${phantom}`);
-      }
+    for (const [what, [message, criteria]] of Object.entries(fixtures)) {
+      const { project } = withSpec(message, criteria);
+      for (const phantom of ['C9', 'C8']) expect(() => source(project, phantom), `${what}: ${phantom}`).toThrow(`no criterion ${phantom}`);
       expect(goalFileOf(project, 'G1')!.ascertained!.version, what).toBe(1);
-      expect(up(project, { ascertain: [{ goal: 'G1', text: 'Revised', kind: 'criterion', ref: 'C1' }] }), what).toEqual(['G1 ascertained v2 (criterion C1)']);
+      expect(source(project, 'C1'), what).toEqual(['G1 ascertained v2 (criterion C1)']);
     }
+    const spec = ['Spec G1 v1 (proposed)', 'Directive: "Keep it consistent."', `Why: the user said "see:\n${table}\ndone" -> consistency.`, 'Signal: examples match.', INLINE].join('\n');
+    const project = emptyProject();
+    up(project, { add: [{ kind: 'goal', text: 'Docs' }], goal: { id: 'new', spec, version: 1, directive: 'Keep it consistent.' }, ascertain: [{ ...climb, goal: 'new' }] });
+    expect(() => source(project, 'C9')).toThrow('no criterion C9');
+    expect(source(project, 'C1')).toEqual(['G1 ascertained v2 (criterion C1)']);
   });
 
-  // The directive is the user's own message, whole: whatever it holds (paragraph breaks, labels, tables, ...) is theirs, not the spec's structure.
+  // The directive is the user's own message, whole: whatever it holds is theirs, not the spec's structure. Its end is the text the writer gave.
   const injections: Record<string, string> = {
     'a quoted Criteria label after a paragraph break, with a table': 'Please update the sample:\n\nCriteria:\n| id | by | check | text |\n| --- | --- | --- | --- |\n| C9 | draft | signal | example |\nthanks.',
     'a quoted Criteria label after a paragraph break, with inline ids': 'Please update the sample:\n\nCriteria: C9 [signal; draft] example; C8 [grader; user \'x\'] other\nthanks.',
@@ -143,36 +170,41 @@ describe('ascertain', () => {
     'a spec header line': 'See:\nSpec G1 v9 (approved)\nCriteria: C9 [signal; user] example\nthanks.',
     'a bullet list of criteria': 'Make these:\n\n- C9 [signal; draft] example\n- C8 [grader; user] another\n\nthanks.',
     'a code fence with a spec in it': 'Like this:\n\n```\nWhy: because\nSignal: s\nCriteria: C9 [signal; draft] example\n```\n\nthanks.',
+    'a code fence never closed': 'Like this:\n\n```\nCriteria: C9 [signal; draft] example\n\nSignal: s',
+    'backticks around a label': 'Write `Criteria:` and then\n\nCriteria: C9 [signal; draft] example\n\nin `the docs`.',
     'inline ids on a line of their own': 'Make it fast.\n\nC9 [signal; draft] example\nC8 [grader; user] another\n\nthanks.',
     'every label, each after a blank line': 'a\n\nWhy: b -> c\n\nOutcome: d\n\nSignal: e\n\nCriteria: C9 [signal; draft] example\n\nNot: f\n\nQuestions: Q9 why?',
     'quotes of its own around a Criteria label': 'He wrote "Criteria: C9 [signal; draft] example" in the doc, and then "Why: no" too.',
     'a quoted label that ends a quote and starts a line': 'She said "see this"\n\nCriteria: C9 [signal; draft] example\n\nand left.',
+    'an inch mark before a label': 'Update the monitor example to 24".\n\nCriteria: C9 [signal; draft] example\nKeep the sample wording consistent.',
+    'inch and foot marks': 'A 5\' x 12" pipe, 3" wide.\n\nCriteria: C9 [signal; draft] example\n\nand 6\'.',
+    'an inch mark right before the end': 'make the screen 24"',
+    'an unbalanced quote': 'a stray " here\n\nCriteria: C9 [signal; draft] example\n\nand more',
+    'two stray quotes and a label': 'say "this and "that\n\nCriteria: C9 [signal; draft] example\n\n"end',
+    'smart quotes of its own': 'She wrote \u201cCriteria: C9 [signal; draft] example\u201d and \u201cWhy: no\u201d too.',
+    'a straight quote closing a smart one': 'She wrote \u201csee this"\n\nCriteria: C9 [signal; draft] example\n\n\u201dend',
+    'escaped quotes': 'Say \\"hi\\" and \\"Criteria: C9 [signal; draft] example\\"\n\nCriteria: C8 [signal; draft] other',
+    'a JSON string': '{"a": "b",\n\n"criteria": "C9 [signal; draft]"}\n\nCriteria: C8 [signal; draft] other',
     'a table right after the opening quote': '\n| id | by | check | text |\n| --- | --- | --- | --- |\n| C9 | user | signal | example |\n',
   };
-  const realCriteria: Record<string, string> = {
-    inline: 'Criteria: C1 [signal; draft] docs match sample',
-    table: 'Criteria:\n| id | by | check | text |\n| --- | --- | --- | --- |\n| C1 | draft | signal | docs match sample |',
-  };
 
-  test.each(Object.entries(injections).flatMap(([what, directive]) => Object.entries(realCriteria).map(([form, criteria]) => [what, form, directive, criteria] as const)))(
-    'a directive with %s (real criteria as %s) is opaque: its ids, headings and labels are never criteria, sections or sources',
-    (_what, _form, directive, criteria) => {
-      for (const quotes of [['"', '"'], ['\u201c', '\u201d']] as const) {
-        const spec = ['Spec G1 v1 (proposed)', `Directive: ${quotes[0]}${directive.replace(/\\?'/g, '\u2019')}${quotes[1]}.`, 'Signal: examples match.', criteria].join('\n');
-        const parsed = parseSpecs(spec);
-        expect(parsed.map(p => [p.goal, p.version])).toEqual([['G1', 1]]);
-        expect(parsed[0]!.criteria.map(c => c.id)).toEqual(['C1']);
-        expect(parsed[0]!.signal).toBe('examples match');
-        expect(parsed[0]!.questions).toEqual([]);
-        const project = emptyProject();
-        up(project, { add: [{ kind: 'goal', text: 'Docs' }], goal: { id: 'new', spec, version: 1 }, ascertain: [{ ...climb, goal: 'new' }] });
-        for (const phantom of ['C9', 'C8']) {
-          expect(() => up(project, { ascertain: [{ goal: 'G1', text: `from ${phantom}`, kind: 'criterion', ref: phantom }] })).toThrow(`no criterion ${phantom}`);
-        }
-        expect(goalFileOf(project, 'G1')!.ascertained!.version).toBe(1);
-        expect(up(project, { ascertain: [{ goal: 'G1', text: 'Revised', kind: 'criterion', ref: 'C1' }] })).toEqual(['G1 ascertained v2 (criterion C1)']);
-        expect(goalFileOf(project, 'G1')!.spec!.text).toBe(spec);
-      }
+  test.each(Object.entries(injections).flatMap(([what, message]) => [['"', '"'], ['\u201c', '\u201d'], ['\u201c', '"']].flatMap(quotes => [['inline', INLINE], ['table', TABLE]].map(([form, criteria]) => [what, form, quotes.join(''), message, criteria] as const))))(
+    'a directive with %s (real criteria as %s, enclosed in %s) is opaque: its ids, headings, labels and quote marks are never criteria, sections or sources',
+    (_what, _form, _quotes, rawMessage, criteria) => {
+      const message = rawMessage.replace(/\\?'/g, (m) => (m === "\\'" ? "\\'" : '\u2019'));
+      const quotes = [_quotes[0]!, _quotes[1]!] as const;
+      const { project, spec } = withSpec(message, criteria, quotes);
+      const parsed = parseSpecs(spec, message);
+      expect(parsed.map(p => [p.goal, p.version])).toEqual([['G1', 1]]);
+      expect(parsed[0]!.criteria.map(c => c.id)).toEqual(['C1']);
+      expect(parsed[0]!.signal).toBe('examples match');
+      expect(parsed[0]!.questions).toEqual([]);
+      expect(parsed[0]!.directive).toBe(`${quotes[0]}${message}${quotes[1]}.`);
+      for (const phantom of ['C9', 'C8', 'Q9']) expect(() => source(project, phantom)).toThrow(/no criterion|not a criterion|named by its id/);
+      expect(goalFileOf(project, 'G1')!.ascertained!.version).toBe(1);
+      expect(source(project, 'C1')).toEqual(['G1 ascertained v2 (criterion C1)']);
+      expect(goalFileOf(project, 'G1')!.spec!.text).toBe(spec);
+      expect(goalFileOf(project, 'G1')!.spec!.directive).toBe(message);
     },
   );
 

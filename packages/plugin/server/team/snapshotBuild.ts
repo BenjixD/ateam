@@ -103,7 +103,7 @@ const goalOf = (team: Team, goal: ProjectItem): SnapshotGoal => {
   const project = team.project!;
   const spec = goalFileOf(project, goal.id)?.spec;
   const ascertained = goalFileOf(project, goal.id)?.ascertained;
-  const parsed = spec ? parseSpecs(spec.text).filter(s => s.goal.toLowerCase() === goal.id.toLowerCase()).pop() : undefined;
+  const parsed = spec ? parseSpecs(spec.text, spec.directive).filter(s => s.goal.toLowerCase() === goal.id.toLowerCase()).pop() : undefined;
   const state = parsed?.status?.toLowerCase();
   return {
     id: goal.id,

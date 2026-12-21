@@ -27,21 +27,25 @@ const questionLine = (q: GoalQuestion): string => {
   ].join('\n');
 };
 
-const revisionLine = (r: AscertainedRevision): string => `- v${r.version} (${day(r.at)}) ${r.kind}${r.ref ? ` ${r.ref}` : ''}: ${r.note}${r.quote ? ` - the user: "${r.quote}"` : ''}`;
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+/** Text that is not ours (the user's words, a member's finding) inside the file: its later lines are quoted, so an unclosed code fence or a heading in it ends with it and never takes the spec below with it. */
+const quoted = (text: string): string => text.replace(/\r?\n/g, '\n> ');
+
+const revisionLine = (r: AscertainedRevision): string => `- v${r.version} (${day(r.at)}) ${r.kind}${r.ref ? ` ${r.ref}` : ''}: ${oneLine(r.note)}${r.quote ? ` - the user: "${oneLine(r.quote)}"` : ''}`;
 
 /** The verbatim directive as the goal's spec holds it, beside the ascertained one. Only a goal that has an ascertained directive shows either. */
 function directiveLines(project: Project, id: string): string[] {
   const ascertained = goalFileOf(project, id)?.ascertained;
   if (!ascertained) return [];
   const spec = goalFileOf(project, id)?.spec;
-  const verbatim = spec ? parseSpecs(spec.text).filter(s => s.goal === id.toUpperCase()).pop()?.directive : undefined;
+  const verbatim = spec ? parseSpecs(spec.text, spec.directive).filter(s => s.goal === id.toUpperCase()).pop()?.directive : undefined;
   return [
     '## Directive',
     '',
-    `Verbatim (the user's words, never changed by a revision): ${verbatim ?? 'not in the spec yet'}`,
+    `Verbatim (the user's words, never changed by a revision): ${verbatim === undefined ? 'not in the spec yet' : quoted(verbatim)}`,
     '',
-    `Ascertained v${ascertained.version} (${day(ascertained.updatedAt)}): ${ascertained.text}`,
-    ...(ascertained.implied.length ? ['', 'Implied concepts:', ...ascertained.implied.map(item => `- ${item}`)] : []),
+    `Ascertained v${ascertained.version} (${day(ascertained.updatedAt)}): ${quoted(ascertained.text)}`,
+    ...(ascertained.implied.length ? ['', 'Implied concepts:', ...ascertained.implied.map(item => `- ${oneLine(item)}`)] : []),
     '',
   ];
 }

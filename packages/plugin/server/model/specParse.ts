@@ -83,10 +83,15 @@ const OPENERS = /[\s([{>:;,-]/;
  * quotes opened inside the message back to its own level and is followed by a label or the end; an opening quote follows a space or
  * a bracket, a closing one a word. A message whose quotes do not pair falls back to the first quote followed by a label.
  */
-function directiveSpan(body: string): { open: number; close: number } | undefined {
+export function directiveSpan(body: string, explicit?: string): { open: number; close: number } | undefined {
   const label = body.match(/Directives?\s*:\**\s*/i);
   if (!label) return undefined;
   const open = label.index! + label[0].length;
+  if (explicit !== undefined) {
+    // The writer gave the user's message: it is found by its text, never by its quote marks.
+    const end = open + 1 + explicit.length;
+    return /["\u201c]/.test(body[open] ?? '') && body.startsWith(explicit, open + 1) && /["\u201d]/.test(body[end] ?? '') ? { open, close: end } : undefined;
+  }
   if (!/["\u201c]/.test(body[open] ?? '')) return undefined;
   let depth = 1;
   let first: number | undefined;
@@ -103,9 +108,12 @@ function directiveSpan(body: string): { open: number; close: number } | undefine
   return first === undefined ? undefined : { open, close: first };
 }
 
+/** The directive the writer gave, where the spec holds it; else the best guess from the quote marks (a spec written without it). */
+const spanOf = (body: string, explicit?: string) => directiveSpan(body, explicit) ?? directiveSpan(body);
+
 /** The body with the directive's inside blanked (newlines kept, so every position stays): what is left is the spec's own structure. */
-function withoutDirective(body: string): string {
-  const span = directiveSpan(body);
+function withoutDirective(body: string, explicit?: string): string {
+  const span = spanOf(body, explicit);
   return span ? body.slice(0, span.open + 1) + body.slice(span.open + 1, span.close).replace(/[^\n]/g, '\u0001') + body.slice(span.close) : body;
 }
 
@@ -117,7 +125,7 @@ const AFTER_DIRECTIVE = /(?:^|[\s.;·|*-])\**(?:Why|Outcome|Signal|Criteria)\**(
  * directive. The directive is the user's own message, whole (docs/goals.md), so it may hold blank lines: until a `Why:`, `Outcome:`,
  * `Signal:` or `Criteria` label has been read, a blank line does not end the section.
  */
-export function specSections(text: string): Array<{ header: RegExpMatchArray; body: string }> {
+export function specSections(text: string, explicit?: string): Array<{ header: RegExpMatchArray; body: string }> {
   const lines = text.split(/\r?\n/);
   const out: Array<{ header: RegExpMatchArray; body: string }> = [];
   for (let index = 0; index < lines.length; index++) {
@@ -125,12 +133,12 @@ export function specSections(text: string): Array<{ header: RegExpMatchArray; bo
     if (!header) continue;
     const body = [lines[index]!.slice(header[0].length)];
     const tail = lines.slice(index).join('\n').slice(header[0].length);
-    const span = directiveSpan(tail);
+    const span = spanOf(tail, explicit);
     const forcedUntil = span && tail.slice(0, span.open).split('\n').length <= 2 ? index + tail.slice(0, span.close).split('\n').length - 1 : index;
     for (;;) {
       if (index < forcedUntil) { body.push(lines[++index]!); continue; }
       let next = index + 1;
-      if (next < lines.length && lines[next]!.trim() === '' && !AFTER_DIRECTIVE.test(withoutDirective(body.join('\n')))) {
+      if (next < lines.length && lines[next]!.trim() === '' && !AFTER_DIRECTIVE.test(withoutDirective(body.join('\n'), explicit))) {
         while (next < lines.length && lines[next]!.trim() === '') next++;
       }
       const line = lines[next];
@@ -146,9 +154,9 @@ export function specSections(text: string): Array<{ header: RegExpMatchArray; bo
  * `masked`, and a directive that holds a blank line blanked whole, up to the label that starts a later line: the directive is the user's message, which may hold blank
  * lines and quotes inside quotes, so its quote marks cannot be paired; what follows the directive is read as before.
  */
-function maskedDirective(body: string): string {
-  const span = directiveSpan(body);
-  if (span) return withoutDirective(body).slice(0, span.close + 1) + masked(body.slice(span.close + 1));
+function maskedDirective(body: string, explicit?: string): string {
+  const span = spanOf(body, explicit);
+  if (span) return withoutDirective(body, explicit).slice(0, span.close + 1) + masked(body.slice(span.close + 1));
   const start = body.search(/Directives?\s*:/i);
   const end = body.search(/\n[ \t>*-]*\**(?:Why|Outcome|Signal|Criteria)\b/i);
   if (start < 0 || end < start) return masked(body);
@@ -158,8 +166,8 @@ function maskedDirective(body: string): string {
 }
 
 /** The body cut at its labels (`Signal:`, `Criteria (at most 7):` ...), found outside quotes. */
-function fields(body: string): Map<string, string> {
-  const hidden = maskedDirective(body);
+function fields(body: string, explicit?: string): Map<string, string> {
+  const hidden = maskedDirective(body, explicit);
   const found = [...hidden.matchAll(new RegExp(`(?:^|[\\s.;·|*-])\\**(${LABELS})\\**(?:\\s*\\([^)\\n]*\\))?\\s*:\\**`, 'gi'))];
   const out = new Map<string, string>();
   found.forEach((match, i) => {
@@ -254,9 +262,9 @@ export function markOf(text: string): 'met' | 'unmet' | 'partial' | undefined {
   return word === 'met' ? 'met' : word === 'unmet' || word === 'not met' ? 'unmet' : word ? 'partial' : undefined;
 }
 
-export function parseSpec(section: { header: RegExpMatchArray; body: string }): ParsedSpec {
+export function parseSpec(section: { header: RegExpMatchArray; body: string }, explicit?: string): ParsedSpec {
   const { header, body } = section;
-  const f = fields(body);
+  const f = fields(body, explicit);
   const directiveText = f.get('directive') ?? '';
   const directiveQuotes = quotesIn(directiveText);
   const status = (header[3] ?? body.match(new RegExp(`^\\s*[\\[(]\\s*(${STATUSES.join('|')})\\s*[\\])]`, 'i'))?.[1])?.toLowerCase();
@@ -289,9 +297,9 @@ export function parseSpec(section: { header: RegExpMatchArray; body: string }): 
   };
 }
 
-/** Every spec section in `text` (a project context). Text with no spec gives an empty list. */
-export function parseSpecs(text: string | undefined): ParsedSpec[] {
-  return text ? specSections(text).map(parseSpec) : [];
+/** Every spec section in `text` (a project context). Text with no spec gives an empty list. `directive` is the user's message the spec's writer gave: its boundary is then exact. */
+export function parseSpecs(text: string | undefined, directive?: string): ParsedSpec[] {
+  return text ? specSections(text, directive).map(section => parseSpec(section, directive)) : [];
 }
 
 /**
