@@ -118,7 +118,7 @@ describe('main', () => {
   const snapshotOf = (dir: string) => Object.fromEntries(listing(dir).map(path => [path, readFileSync(path, 'utf8')]));
 
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'agent-teams-drift-'));
+    root = mkdtempSync(join(tmpdir(), 'agent-teams-measure-'));
     mkdirSync(join(root, 'docs/upstream/pstack'), { recursive: true });
     writeFileSync(join(root, 'docs/upstream/pstack/UPSTREAM.md'), table);
     writeFileSync(join(root, 'docs/upstream/pstack/PIN'), `repo: cursor/plugins\nsha: ${PIN}\n`);
