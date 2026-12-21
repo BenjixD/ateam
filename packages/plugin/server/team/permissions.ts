@@ -117,9 +117,7 @@ export class PermissionPolicy {
 
   /** The user answered what `label` waited on (or it was answered elsewhere): its next read of a service, or request, is asked again, and told again. */
   release(teamId: string, label: string, requestIds?: string[]): void {
-    this.forget(teamId, label, requestIds, true);
-    for (const [key, ids] of [...this.readAsks]) {
-      if (!key.startsWith(`${teamId}:${label}:`) || (requestIds && !requestIds.some(id => ids.has(id)))) continue;
+    for (const key of this.forget(teamId, label, requestIds)) {
       this.readAsks.delete(key);
       this.resolvedIn.delete(key);
     }
@@ -127,12 +125,13 @@ export class PermissionPolicy {
 
   /**
    * What was answered is no longer waiting: the notice kept for the user's own orchestrator session goes (the sidebar and task_wait read them), the ones of requests that
-   * still wait stay. A notice covers a group (the reads of one service, or equivalent requests): it goes when the whole group is answered (`whole`: the user's answer
-   * covers it all), not when the host resolved only one of them.
+   * still wait stay. A notice covers a group (the reads of one service, or equivalent requests): it goes when every request of the group is answered (counted across
+   * the answers: the user's, or the host's), not when only some of them were. No ids: all of the member's. Returns the groups (by key) that are answered.
    */
-  private forget(teamId: string, label: string, requestIds?: string[], whole = false): void {
+  private forget(teamId: string, label: string, requestIds?: string[]): string[] {
     const mine = `${teamId}:${label}:`;
     const gone: Array<(text: string) => boolean> = [];
+    const done: string[] = [];
     let grouped = false;
     for (const [key, ids] of this.readAsks) {
       if (!key.startsWith(mine) || (requestIds && !requestIds.some(id => ids.has(id)))) continue;
@@ -140,7 +139,8 @@ export class PermissionPolicy {
       const resolved = this.resolvedIn.get(key) ?? new Set<string>();
       for (const id of requestIds ?? ids) resolved.add(id);
       this.resolvedIn.set(key, resolved);
-      if (!whole && [...ids].some(id => !resolved.has(id))) continue;
+      if ([...ids].some(id => !resolved.has(id))) continue;
+      done.push(key);
       if (key.endsWith(':read')) {
         const prefix = `[permission] ${label} is waiting for the user's yes or no: read-only ${serviceName(key.slice(mine.length, -':read'.length))} access `;
         gone.push(text => text.startsWith(prefix));
@@ -149,6 +149,7 @@ export class PermissionPolicy {
       }
     }
     this.deps.notices?.remove(teamId, text => text.startsWith(`[permission] ${label} is waiting`) && (gone.some(match => match(text)) || (!grouped && (!requestIds || requestIds.some(id => text.includes(`Request id: ${id}.`))))));
+    return done;
   }
 
   constructor(private readonly deps: PermissionDeps) {

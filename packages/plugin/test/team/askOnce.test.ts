@@ -169,6 +169,18 @@ describe('T-954 (review): two recorded questions, a no that is repeated, a group
     expect(held()).toBe(0);
   });
 
+  test('a partly delivered answer for a group of reads leaves its notice; the answer for the rest removes it', async () => {
+    const read = (id: string) => ({ id, provider: 'opencode', name: 'slack_slack_read_channel', kind: 'tool', mcp: { server: 'slack', tool: 'slack_read_channel' }, title: 'Read #eng' }) as never;
+    const comm = hookAgent({ id: 'a-comm', provider: 'opencode-team', metadata: { team: { id: 'Guess', label: 'comm' } } });
+    await policy.onPermission(h.paseo.api, comm, read('r1'));
+    await policy.onPermission(h.paseo.api, comm, read('r2'));
+    const held = () => notices.pending('guess').filter(n => n.startsWith('[permission]')).length;
+    policy.release('guess', 'comm', ['r1']);
+    expect(held()).toBe(1);
+    policy.release('guess', 'comm', ['r2']);
+    expect(held()).toBe(0);
+  });
+
   test('a group of reads: the notice, which names no request id, is gone once the host or the user answered', async () => {
     const read = (id: string) => ({ id, provider: 'opencode', name: 'slack_slack_read_channel', kind: 'tool', mcp: { server: 'slack', tool: 'slack_read_channel' }, title: 'Read #eng' }) as never;
     const comm = hookAgent({ id: 'a-comm', provider: 'opencode-team', metadata: { team: { id: 'Guess', label: 'comm' } } });
