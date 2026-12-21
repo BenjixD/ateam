@@ -161,11 +161,11 @@ describe('followUpsAnswered', () => {
   const records = [{ id: 'F560', text: 'Remove retired c10-compact' }, { id: 'F561', text: 'Add a communicator' }];
   const ids = (reply: string) => followUpsAnswered(reply, records).map(record => record.id);
 
-  test.each([['F560 is done', ['F560']], ['f560 is done', ['F560']], ['yes F560', ['F560']], ['ok F560 and F561', ['F560', 'F561']], ['F560 done.', ['F560']]])('"%s" answers %j', (reply, expected) => {
+  test.each([['F560 is done', ['F560']], ['f560 is done', ['F560']], ['yes F560', ['F560']], ['ok F560 and F561', ['F560', 'F561']], ['F560 done.', ['F560']], ['F560 and F561 are done', ['F560', 'F561']], ['Yes, F560 is now done', ['F560']]])('"%s" answers %j', (reply, expected) => {
     expect(ids(reply)).toEqual(expected);
   });
 
-  test.each(['F999 is done', 'F560 is done and F999', 'is it done?', 'F560', "F560 isn't done", 'no F560', "F560 is done, but don't", 'F560 is done. ' + 'x'.repeat(200), 'Skip F560, ok', 'hold off on F560, ok', "I won't do F560 yet, fine", 'Leave F560 for later, ok', 'ok, ignore F560', "F560 can't be done, ok", 'F560 is undone, ok', 'ok F560 except the removal', 'F560 is done but only after the merge', 'Is F560 done?', 'F560 is done?', 'is F560 done', 'Has F560 been done, ok'])('"%s" answers nothing', reply => {
+  test.each(['F999 is done', 'F560 is done and F999', 'is it done?', 'F560', "F560 isn't done", 'no F560', "F560 is done, but don't", 'F560 is done. ' + 'x'.repeat(200), 'Skip F560, ok', 'hold off on F560, ok', "I won't do F560 yet, fine", 'Leave F560 for later, ok', 'ok, ignore F560', "F560 can't be done, ok", 'F560 is undone, ok', 'ok F560 except the removal', 'F560 is done but only after the merge', 'Is F560 done?', 'F560 is done?', 'is F560 done', 'Has F560 been done, ok', 'F560, is it done', 'F560 is done？', 'F560 is it done, ok', 'ok, F560 is not done'])('"%s" answers nothing', reply => {
     expect(ids(reply)).toEqual([]);
   });
 

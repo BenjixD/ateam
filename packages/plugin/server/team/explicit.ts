@@ -156,6 +156,8 @@ export interface AmendContext {
   ran?: ReadonlySet<string>;
   /** Members already added on the strength of this same message, by role: a yes or a request covers a role's members once, however many calls carry them. */
   priorAdds?: ReadonlyMap<string, number>;
+  /** The text offered is a follow-up the orchestrator recorded: a member is removed or swapped only when it is what the follow-up acts on, not one it merely mentions ("after coder finishes"). */
+  recorded?: boolean;
 }
 
 /**
@@ -337,13 +339,16 @@ function offersObject(sentence: string, name: string): boolean {
  * so, or by the user's own words in `reply` (`explicitAmendment`: named, or a class such as "the members which aren't running"). A yes to
  * an offer to add members therefore never covers removing or replacing one.
  */
+const AFTERWARDS = /\b(?:after|once|when|whenever|if|while|until|before|unless|because|since|then)\b/i;
+
 export function offerCovers(changes: readonly Change[], said: readonly string[], reply: string, known: ReadonlyMap<string, string | undefined>, context: AmendContext = {}): boolean {
   const sentences = said.flatMap(sentencesOf);
   const adds = new Map<string, number>(context.priorAdds);
   for (const change of changes) {
     const word = roleWord(change.id);
     const verb = change.op === 'add' ? OFFER_ID : change.op === 'remove' ? REMOVE_VERB : change.op === 'replace' || change.model !== undefined || change.provider !== undefined ? SWAP_VERB : /./;
-    const byId = sentences.some(sentence => change.op === 'add' ? offersId(sentence, change.id) : idPattern(change.id).test(sentence) && affirmed(sentence, verb));
+    const actsOn = (sentence: string) => (context.recorded ? sentence.split(AFTERWARDS) : [sentence]).some(clause => idPattern(change.id).test(clause) && affirmed(clause, verb));
+    const byId = sentences.some(sentence => change.op === 'add' ? offersId(sentence, change.id) : actsOn(sentence));
     // Moving a member that has run to another model, replacing it and removing it are the user's own call; any other change to an existing member needs the offer to name it.
     // Consent to a proposal is consent to all of it, and a yes carries what the user said with it: an exclusion anywhere in either ("Keep coder-2." in the next sentence, "yes, but not coder-2") fails the removal, never just the sentence that offered it.
     if (change.op !== 'add' && takenOut(`${said.join('\n')}\n${reply}`, change.id, known.get(change.id))) return false;
@@ -365,7 +370,7 @@ export interface FollowUpRecord { id: string; text: string }
 const FOLLOW_UP_REF = /(?<![\w-])f(\d+)(?![\w-])/gi;
 const FOLLOW_UP_YES = /\b(?:done|yes|yep|yeah|ok|okay|approved?|agreed?|go ahead|do it|confirm(?:ed)?|fine|sure|proceed|go for it)\b/i;
 // A positive reply says nothing but these: any other word ("skip", "later", "can't", "ignore") may take the yes back, so the reply is no yes.
-const FOLLOW_UP_WORDS = new Set(['done', 'yes', 'yep', 'yeah', 'ok', 'okay', 'approved', 'approve', 'agreed', 'agree', 'confirmed', 'confirm', 'fine', 'sure', 'proceed', 'go', 'ahead', 'do', 'it', 'for', 'is', 'are', 'was', 'now', 'please', 'and', 'thanks', 'thank', 'you', 'all', 'the', 'that', 'this', 'good', 'great', 'completed', 'finished', 'those', 'both', 'with']);
+const FOLLOW_UP_WORDS = new Set(['done', 'yes', 'yep', 'yeah', 'ok', 'okay', 'approved', 'approve', 'agreed', 'agree', 'confirmed', 'confirm', 'fine', 'sure', 'proceed', 'go', 'ahead', 'do', 'it', 'for', 'now', 'please', 'and', 'thanks', 'thank', 'you', 'all', 'the', 'that', 'this', 'good', 'great', 'completed', 'finished', 'those', 'both', 'with']);
 
 /**
  * The follow-ups the user's reply says yes to ("F560 is done", "yes F560", "ok, F560 and F561"): the reply names each by its id, every id it
@@ -377,7 +382,9 @@ export const namesFollowUp = (reply: string): boolean => new RegExp(FOLLOW_UP_RE
 
 // A question ("Is F560 done?") asks and does not answer.
 const ASKS = /^\W*(?:is|are|was|were|did|does|has|have|can|could|will|would|should|shall|what|when|why|how|which|who)\b/i;
-const positive = (reply: string): boolean => !reply.includes('?') && !ASKS.test(reply) && reply.replace(FOLLOW_UP_REF, ' ').toLowerCase().split(/[^a-z']+/).filter(Boolean).every(word => FOLLOW_UP_WORDS.has(word));
+// "is", "are" and "was" only in "F560 is done": right after the id and before the word that completes it, never as a question ("F560, is it done").
+const COMPLETED = /(?<![\w-])f\d+(?:(?:\s*,\s*|\s+and\s+|\s+)f\d+)*\s+(?:is|are|was|were)\s+(?:now\s+)?(?=(?:done|completed|finished|approved|confirmed|fine|good|ok|okay)(?![\w'-]))/gi;
+const positive = (reply: string): boolean => !/[?？¿]/.test(reply) && !ASKS.test(reply) && reply.replace(COMPLETED, match => match.replace(/\s+(?:is|are|was|were)\s+(?:now\s+)?$/i, ' ')).replace(FOLLOW_UP_REF, ' ').toLowerCase().split(/[^a-z']+/).filter(Boolean).every(word => FOLLOW_UP_WORDS.has(word));
 
 export function followUpsAnswered(reply: string, records: readonly FollowUpRecord[]): FollowUpRecord[] {
   const ids = [...new Set([...reply.matchAll(FOLLOW_UP_REF)].map(match => `F${match[1]}`))];

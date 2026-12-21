@@ -522,6 +522,20 @@ describe('amend_team', () => {
       expect(ids(charter())).not.toContain('reviewer-a');
     });
 
+    test('a follow-up that only mentions a member does not remove it: the member must be what it acts on', async () => {
+      retire();
+      const mention = { id: 'F560', text: 'Remove retired old-compact after coder finishes the review' };
+      expect((await call([{ op: 'remove', id: 'coder' }], reply('F560 is done'), { followUps: [mention] })).isError).toBe(true);
+      expect(ids(charter())).toContain('coder');
+      expect((await call(remove, reply('F560 is done'), { followUps: [mention] })).isError).toBeUndefined();
+    });
+
+    test.each(['F560, is it done', 'F560 is done？'])('"%s" is a question too', async text => {
+      retire();
+      expect((await call(remove, reply(text), { followUps: [F560] })).isError).toBe(true);
+      expect(ids(charter())).toContain('old-compact');
+    });
+
     test.each(['Is F560 done?', 'F560 is done?'])('"%s" is a question about the follow-up, not a yes', async text => {
       retire();
       expect((await call(remove, reply(text), { followUps: [F560] })).isError).toBe(true);
