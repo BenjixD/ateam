@@ -144,6 +144,12 @@ describe('install', () => {
     expect(readFileSync(join(root, 'cfg', 'agent-teams', 'templates', 'pr-review-team.md'), 'utf8')).toBe(source);
   });
 
+  test('the pr-review rules tell the orchestrator that a turn with nothing new ends with no text, never NO_REPLY (G7 C10: the user read it in the session)', () => {
+    const rules = parseTemplate(readFileSync(join(builtinDefinitionsDir(env)!, 'pr-review', 'pr-review-team.md'), 'utf8')).template!.rules;
+    expect(rules).toMatch(/ends with no text at all: no final message, never NO_REPLY/);
+    expect(rules).not.toMatch(/ends with exactly NO_REPLY|answered NO_REPLY/);
+  });
+
   test('the pr-review definition is light: a Haiku 5.5 communicator, the orchestrator told to run on Sonnet 5.5, the GPT reviewer on openrouter gpt-6.2-sol (no direct openai/ model)', async () => {
     const dir = join(builtinDefinitionsDir(env)!, 'pr-review');
     const parsed = parseTemplate(readFileSync(join(dir, 'pr-review-team.md'), 'utf8'));

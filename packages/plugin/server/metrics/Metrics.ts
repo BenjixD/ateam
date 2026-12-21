@@ -41,7 +41,7 @@ import { charterMemberOf } from '../model';
 import type { TaskOrigin } from '../protocol';
 import { DEFAULT_RATES, lacksCost, priceTokens, type RatesSource, rateFor } from './pricing';
 import { isAutonomous, type Trigger } from './spend';
-import { addTokens, type CompactionUsage, noTokens, sumTokens, type TokenSource, type Tokens, tokensSince } from './tokens';
+import { addTokens, type CompactionTokens, type CompactionUsage, noTokens, sumTokens, type TokenSource, type Tokens, tokensSince } from './tokens';
 import { classifyTurn, type TurnPrompt } from './trigger';
 
 export interface Usage {
@@ -356,16 +356,18 @@ export class Metrics {
    * until it stops, and every turn is measured without what its message holds now. So whatever it holds beyond what its lines hold is added as
    * a line of its own (`topUp`), each increment once: the budget and the compaction figure see all of it, whenever it arrived.
    */
-  private topUp(teamId: string, agent: PluginHookAgent, session: string, used: Record<string, Tokens>, model: string | undefined): void {
+  private topUp(teamId: string, agent: PluginHookAgent, session: string, used: Record<string, CompactionTokens>, model: string | undefined): void {
     for (const [id, usage] of Object.entries(used)) {
       const mine = this.folded(teamId).compactions.get(`${agent.id}:${id}`);
       if (!mine || (mine.status === 'completed' && !mine.unread)) continue;
       const more = tokensSince(usage, mine.paid);
       if (tokenTotal(more) === 0 && !(more.cost > 0)) continue;
-      const label = this.deps.identity.lookup(agent)?.label ?? agent.id;
+      // Attributed as the request was (its label is on its first line), not as the roster says now: the member may have been replaced since.
+      const label = mine.label ?? this.deps.identity.lookup(agent)?.label ?? agent.id;
       const record: TurnRecord = { k: 'turn', key: `${agent.id}:compaction:${id}:+${mine.lines}`, label, agent: agent.id, provider: agent.provider, at: new Date(this.now()).toISOString(), tasks: [], toolCalls: 0, trigger: 'compaction', topUp: true, session, tokens: more, ...(mine.status ? { compaction: mine.status as never } : {}) };
-      // Priced as the compaction itself was: on the model it ran on (recorded on its first line), not the one the member runs on now.
-      this.price(record, mine.model ?? model ?? this.modelOf(teamId, label));
+      // Priced as the compaction itself was: on the model its own message names (it may appear only after the request timed out), else the one noted
+      // on its first line, not the one the member runs on now.
+      this.price(record, usage.model ?? mine.model ?? model ?? this.modelOf(teamId, label));
       this.append(teamId, record);
     }
   }
@@ -375,10 +377,12 @@ export class Metrics {
    * compaction used, read by its id. The session totals no turn is measured by hold that usage (`read`), so it is in this one figure and
    * in no turn's, whether a turn ran around it or not, and the baseline is not touched. Never throws.
    */
-  compactionEnded(paseo: PaseoApi, agent: PluginHookAgent, compaction: { id: string; model?: string; session?: string; activeMs?: number; status?: 'completed' | 'failed' | 'timeout' }): Promise<void> {
+  compactionEnded(paseo: PaseoApi, agent: PluginHookAgent, compaction: { id: string; model?: string; session?: string; team?: { id: string; label: string }; activeMs?: number; status?: 'completed' | 'failed' | 'timeout' }): Promise<void> {
+    // The team and label the request was made for, as the compactor knew them: the member may have been replaced while it ran (then the roster no longer knows this agent).
     const found = this.deps.identity.lookup(agent);
-    if (!found) return Promise.resolve();
-    const { teamId, label } = { teamId: found.team.id, label: found.label };
+    const known = compaction.team ?? (found ? { id: found.team.id, label: found.label } : undefined);
+    if (!known) return Promise.resolve();
+    const { id: teamId, label } = known;
     this.compactionRequested(agent.id, compaction.id);
     return this.serial(agent.id, async () => {
       try {
@@ -387,12 +391,13 @@ export class Metrics {
         const reading = await this.read(paseo, agent, teamId);
         // The session the request went to, as the compactor knew it: the agent may have lost its runtime session since (then it is not asked of the agent again).
         const session = compaction.session ?? reading.session;
-        const own = session && this.deps.compactionUsage ? (await this.deps.compactionUsage(session, [compaction.id]))?.[compaction.id] : undefined;
+        const read = session && this.deps.compactionUsage ? (await this.deps.compactionUsage(session, [compaction.id]))?.[compaction.id] : undefined;
+        const { model: ownModel, ...own } = read ?? ({} as CompactionTokens);
         const record: TurnRecord = { k: 'turn', key, label, agent: agent.id, provider: agent.provider, at: new Date(this.now()).toISOString(), tasks: [], toolCalls: 0, trigger: 'compaction', ...(compaction.status ? { compaction: compaction.status } : {}), ...(compaction.activeMs !== undefined ? { activeMs: compaction.activeMs } : {}) };
         if (session) record.session = session;
-        if (own) record.tokens = own;
+        if (read) record.tokens = own as Tokens;
         else record.gap = session ? 'unread' : (reading.gap ?? 'unread');
-        this.price(record, compaction.model ?? reading.model ?? this.modelOf(teamId, label));
+        this.price(record, ownModel ?? compaction.model ?? reading.model ?? this.modelOf(teamId, label));
         this.append(teamId, record);
       } catch (error) {
         this.log(`metrics: could not record the compaction of ${label}: ${(error as Error).message}`);

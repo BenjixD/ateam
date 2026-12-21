@@ -74,7 +74,9 @@ export function opencodeTokens(options: { database?: () => string; run?: (databa
 }
 
 /** What each of the compaction messages `ids` of a session used so far (its own tokens and cost), by id; undefined when it cannot be read. An id with no message is zero. */
-export type CompactionUsage = (sessionId: string, ids: string[]) => Promise<Record<string, Tokens> | undefined>;
+/** The tokens of a compaction message, and the model it ran on as its own row says (known only once the compaction has started, so it may be read long after the request). */
+export type CompactionTokens = Tokens & { model?: string };
+export type CompactionUsage = (sessionId: string, ids: string[]) => Promise<Record<string, CompactionTokens> | undefined>;
 
 const MESSAGE_ID = /^msg_[A-Za-z0-9]+$/;
 
@@ -92,12 +94,12 @@ export function opencodeCompactionUsage(options: { database?: () => string; run?
     if (ids.length === 0) return {};
     const num = (path: string) => `coalesce(json_extract(data,'${path}'),0)`;
     const query = `select id, ${num('$.tokens.input')} as input, ${num('$.tokens.output')} as output, ${num('$.tokens.reasoning')} as reasoning, `
-      + `${num('$.tokens.cache.read')} as cacheRead, ${num('$.tokens.cache.write')} as cacheWrite, ${num('$.cost')} as cost `
+      + `${num('$.tokens.cache.read')} as cacheRead, ${num('$.tokens.cache.write')} as cacheWrite, ${num('$.cost')} as cost, json_extract(data,'$.model') as model `
       + `from session_message where session_id='${sessionId}' and type='compaction' and id in (${ids.map(id => `'${id}'`).join(',')})`;
     try {
       const rows = JSON.parse(await run((options.database ?? (() => opencodeDatabase()))(), query) || '[]') as Array<Record<string, number | string>>;
-      const by: Record<string, Tokens> = Object.fromEntries(ids.map(id => [id, noTokens()]));
-      for (const row of rows) by[String(row.id)] = { input: Number(row.input), output: Number(row.output), reasoning: Number(row.reasoning), cacheRead: Number(row.cacheRead), cacheWrite: Number(row.cacheWrite), cost: Number(row.cost) };
+      const by: Record<string, CompactionTokens> = Object.fromEntries(ids.map(id => [id, noTokens()]));
+      for (const row of rows) by[String(row.id)] = { input: Number(row.input), output: Number(row.output), reasoning: Number(row.reasoning), cacheRead: Number(row.cacheRead), cacheWrite: Number(row.cacheWrite), cost: Number(row.cost), ...(modelName(row.model) ? { model: modelName(row.model) } : {}) };
       return by;
     } catch {
       return undefined;
