@@ -120,6 +120,22 @@ describe('tell_user', () => {
     expect(w.notifications.calls).toHaveLength(2);
   });
 
+  test('a blank call with a terminal attached is no notice: an always-on orchestrator is told nothing was delivered, a normal team is as before (G7 C10, #91 round 4)', async () => {
+    const w = world();
+    markTerminalAttached(w.folder);
+    for (const input of [{ title: '  ', text: '' }, { title: '' }, { title: ' ', text: '\n' }]) {
+      const text = (await call(w, input)).text;
+      expect(text).not.toMatch(/Shown to the user|Told the user/);
+      expect(text).toMatch(/Nothing to tell/);
+      expect(text).toContain(NOTHING_DELIVERED);
+    }
+    expect(w.inbox.list()).toEqual([]);
+    expect((await call(w, { title: 'PR 12: a check failed' })).text).toMatch(/^Shown to the user in the attached terminal/);
+    const normal = world(null);
+    markTerminalAttached(normal.folder);
+    expect((await call(normal, { title: '  ' })).text).toMatch(/^Shown to the user in the attached terminal/);
+  });
+
   test('a marker whose process is gone does not count as a terminal', async () => {
     const w = world();
     markTerminalAttached(w.folder, 2_147_483_000);

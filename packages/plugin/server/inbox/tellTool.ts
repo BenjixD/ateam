@@ -45,7 +45,9 @@ export function tellUserTool(identity: Identity, teller: Pick<Teller, 'tell'>, t
       const who = principal.team;
       const endTurn = principal.kind === 'orchestrator' && who.alwaysOn ? ` ${STATE_IT}` : '';
       // The orchestrator's own call is on the screen of the terminal attached to it: that is the delivery. A member's is not.
-      if (principal.kind === 'orchestrator' && terminal && !isNoReply(input.title) && !isNoReply(input.text) && (terminal.attached ?? isTerminalAttached)(terminal.folder(who.id))) {
+      // A blank call tells nobody anything, attached or not: an always-on orchestrator gets the same "nothing delivered" result as without a terminal.
+      const blank = who.alwaysOn && !input.title.trim() && !input.text?.trim();
+      if (principal.kind === 'orchestrator' && terminal && !blank && !isNoReply(input.title) && !isNoReply(input.text) && (terminal.attached ?? isTerminalAttached)(terminal.folder(who.id))) {
         return { text: `Shown to the user in the attached terminal: no inbox entry or notification written.${endTurn}` };
       }
       const result = await teller.tell({ team: who.id, name: who.name, kind: input.kind ?? 'notice', title: input.title, text: input.text, url: input.url });
