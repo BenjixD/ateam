@@ -75,6 +75,16 @@ export interface GoalAscertained {
   revisions: Array<{ version: number; at: string; kind: string; ref?: string; quote?: string; note: string }>;
 }
 
+/** A proposed revision of the ascertained directive, waiting for the user's yes. */
+export interface GoalAscertainedPending {
+  text: string;
+  implied: string[];
+  kind: string;
+  ref?: string;
+  quote?: string;
+  at: string;
+}
+
 export interface Goal {
   id: string;
   title: string;
@@ -82,6 +92,8 @@ export interface Goal {
   /** The version of the goal's spec and whether it is approved or proposed; absent when it has no spec. */
   spec?: { version: number; state?: 'approved' | 'proposed' } & GoalSpecText;
   ascertained?: GoalAscertained;
+  /** A revision that waits for the user's yes; not in force. */
+  ascertainedPending?: GoalAscertainedPending;
   criteria: GoalCriterion[];
   questions: GoalQuestion[];
 }
@@ -150,6 +162,7 @@ export function adaptGoal(goal: SnapshotGoal): Goal {
     status: goal.status === 'done' ? 'done' : 'active',
     spec: goal.specVersion === undefined ? undefined : { version: goal.specVersion, state: goal.specState, ...goal.spec },
     ascertained: goal.ascertained && { version: goal.ascertained.version, text: goal.ascertained.text, implied: goal.ascertained.implied ?? [], revisions: goal.ascertained.revisions ?? [] },
+    ascertainedPending: goal.ascertainedPending && { text: goal.ascertainedPending.text, implied: goal.ascertainedPending.implied ?? [], kind: goal.ascertainedPending.kind, ref: goal.ascertainedPending.ref, quote: goal.ascertainedPending.quote, at: goal.ascertainedPending.at },
     criteria: (goal.criteria ?? []).map(criterion => ({ id: criterion.id, text: criterion.text, kind: criterion.kind, by: criterion.by, status: criterion.status, how: criterion.how, quote: criterion.quote })),
     questions: (goal.questions ?? []).map(question => ({ id: question.id, key: question.key, text: question.text, proposed: question.proposed, status: question.status, answer: question.answer })),
   };

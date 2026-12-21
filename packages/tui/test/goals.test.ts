@@ -111,6 +111,20 @@ describe('Goals: the dialog a click opens', () => {
     expect(headings).toContain('Directive');
     expect(goal(g6).ascertained).toBeUndefined();
   });
+  it('a revision waiting for the user shows apart, as not in force, with its source; a first draft that waits shows too', () => {
+    const waiting = { text: 'Goals beside the team, read-only', implied: ['no editing'], kind: 'user', quote: 'just a view', at: '2026-12-18T10:00:00.000Z' };
+    const withVersion = goalDetail(goal({ ...g6, ascertained: { version: 1, text: 'Goals beside the team', implied: [], revisions: [{ version: 1, at: '2026-12-17T08:00:00.000Z', kind: 'climb', note: 'first draft' }] }, ascertainedPending: waiting }));
+    const text = withVersion.map(l => l.text);
+    expect(withVersion.filter(l => l.kind === 'heading').map(l => l.text)).toContain('Ascertained directive: waiting for your yes (not in force)');
+    expect(text).toContain('Goals beside the team, read-only');
+    expect(text).toContain('   implies: no editing');
+    expect(text).toContain('proposed 2026-12-18 from user (user: just a view)');
+    expect(text).toContain('Directive (ascertained v1)');
+    const first = goalDetail(goal({ ...g6, ascertainedPending: { ...waiting, kind: 'climb', quote: undefined } }));
+    expect(first.filter(l => l.kind === 'heading').map(l => l.text)).toEqual(expect.arrayContaining(['Directive', 'Ascertained directive: waiting for your yes (not in force)']));
+    expect(first.map(l => l.text)).toContain('proposed 2026-12-18 from climb');
+    expect(goalDetail(goal(g6)).map(l => l.text).join('\n')).not.toContain('waiting for your yes');
+  });
   it('lists every criterion in full with its kind, by and status, and its how and the user\'s words under it', () => {
     const text = lines.map(l => l.text);
     expect(text).toContain('C1 [human, user, met] member rows with state and stuck alert, and a long tail of words that cannot fit in a sidebar row at all');

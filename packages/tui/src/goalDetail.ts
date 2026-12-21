@@ -33,13 +33,22 @@ function directiveSections(goal: Goal, section: (heading: string, body: DetailLi
   const verbatim = goal.spec?.directive;
   const ascertained = goal.ascertained;
   const words: DetailLine[] = verbatim ? [{ kind: 'text', text: verbatim }] : [];
-  if (!ascertained) return section('Directive', words);
+  const pending = goal.ascertainedPending;
+  const waiting: DetailLine[] = pending
+    ? section("Ascertained directive: waiting for your yes (not in force)", [
+      { kind: 'text', text: pending.text },
+      ...pending.implied.map<DetailLine>(item => ({ kind: 'muted', text: `   implies: ${item}` })),
+      { kind: 'muted', text: `proposed ${day(pending.at)} from ${pending.kind}${pending.ref ? ` ${pending.ref}` : ''}${pending.quote ? ` (user: ${pending.quote})` : ''}` },
+    ])
+    : [];
+  if (!ascertained) return [...section('Directive', words), ...waiting];
   const implied: DetailLine[] = ascertained.implied.map(item => ({ kind: 'muted', text: `   implies: ${item}` }));
   const versions: DetailLine[] = ascertained.revisions.map(r => ({ kind: 'muted', text: `v${r.version} ${day(r.at)} ${r.kind}${r.ref ? ` ${r.ref}` : ''}: ${r.note}${r.quote ? ` (user: ${r.quote})` : ''}` }));
   return [
     ...section('Directive (verbatim)', words),
     ...section(`Directive (ascertained v${ascertained.version})`, [{ kind: 'text', text: ascertained.text }, ...implied]),
     ...section('Ascertained versions', versions),
+    ...waiting,
   ];
 }
 

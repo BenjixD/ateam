@@ -103,6 +103,7 @@ const goalOf = (team: Team, goal: ProjectItem): SnapshotGoal => {
   const project = team.project!;
   const spec = goalFileOf(project, goal.id)?.spec;
   const ascertained = goalFileOf(project, goal.id)?.ascertained;
+  const pending = goalFileOf(project, goal.id)?.ascertainedPending;
   const parsed = spec ? parseSpecs(spec.text, spec.directive).filter(s => s.goal.toLowerCase() === goal.id.toLowerCase()).pop() : undefined;
   const state = parsed?.status?.toLowerCase();
   return {
@@ -116,6 +117,7 @@ const goalOf = (team: Team, goal: ProjectItem): SnapshotGoal => {
     criteria: (parsed?.criteria ?? []).map(c => ({ id: c.id, ...(c.check ? { kind: c.check } : {}), by: c.by, text: c.text, ...(c.how ? { how: c.how } : {}), ...(c.quote ? { quote: c.quote } : {}), ...(c.mark ? { status: c.mark } : {}) })),
     ...(parsed ? { spec: specOf(parsed) } : {}),
     ...(ascertained ? { ascertained: { version: ascertained.version, text: ascertained.text, ...(ascertained.implied.length ? { implied: ascertained.implied } : {}), revisions: ascertained.revisions.map(r => ({ version: r.version, at: r.at, kind: r.kind, ...(r.ref ? { ref: r.ref } : {}), ...(r.quote ? { quote: r.quote } : {}), note: r.note })) } } : {}),
+    ...(pending ? { ascertainedPending: { text: pending.text, ...(pending.implied?.length ? { implied: pending.implied } : {}), kind: pending.kind, ...(pending.ref ? { ref: pending.ref } : {}), ...(pending.quote ? { quote: pending.quote } : {}), at: pending.proposedAt } } : {}),
     questions: (goalFileOf(project, goal.id)?.questions ?? []).map(q => ({
       id: q.id, key: q.key, text: q.text, proposed: q.proposed, status: q.status,
       ...(q.status === 'answered' && q.answer && !q.forgotten ? { answer: q.answer } : {}),

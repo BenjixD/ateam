@@ -114,6 +114,18 @@ export interface SnapshotAscertainedRevision {
   note: string;
 }
 
+/** A proposed revision of the ascertained directive, waiting for the user. */
+export interface SnapshotGoalAscertainedPending {
+  text: string;
+  implied?: string[];
+  /** `climb`, `answer`, `research`, `finding`, `criterion` or `user`. */
+  kind: string;
+  ref?: string;
+  quote?: string;
+  /** When it was proposed (ISO UTC). */
+  at: string;
+}
+
 /** What the team has learned the user means, beside the directive (`spec.directive`, which a revision never changes). */
 export interface SnapshotGoalAscertained {
   version: number;
@@ -142,6 +154,8 @@ export interface SnapshotGoal {
   criteria: SnapshotCriterion[];
   /** The spec's sections, for the goal's dialog; absent when it has no spec. */
   spec?: SnapshotGoalSpec;
+  /** A revision of the ascertained directive that waits for the user's yes (the team is not on approve-all); it is not in force. */
+  ascertainedPending?: SnapshotGoalAscertainedPending;
   /** The ascertained directive; absent until the goal has one (a spec written before it, or by hand, has none). */
   ascertained?: SnapshotGoalAscertained;
   /** The goal's whole question queue, in order; empty when it has none. */

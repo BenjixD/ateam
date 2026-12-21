@@ -68,6 +68,7 @@ beforeEach(() => {
             { version: 3, at: '2026-12-17T09:30:00.000Z', kind: 'user', quote: 'a click opens it', note: 'undo' },
           ],
         },
+        ascertainedPending: { text: 'Goals beside the team, read-only', implied: ['no editing'], kind: 'user', ref: 'Q3', quote: 'just a view', proposedAt: '2026-12-17T09:45:00.000Z' },
         questions: [
           { id: 'Q1', key: 'other', qid: 'other:a', text: 'Can a failed run lose work?', proposed: 'No', cost: 'high', needAt: 'T-12', status: 'asked', createdAt: '2026-12-17T08:00:00.000Z' },
           { id: 'Q2', key: 'other', qid: 'other:b', text: 'Who uses it?', proposed: 'Us', cost: 'low', status: 'open', createdAt: '2026-12-17T08:00:00.000Z' },
@@ -252,7 +253,9 @@ describe('snapshot.json: what it holds', () => {
       ],
     });
     expect(goals[0]!.spec!.directive).toBe('"Show me goals\n\nand a popup for each" then: "in the dialog"');
+    expect(goals[0]!.ascertainedPending).toEqual({ text: 'Goals beside the team, read-only', implied: ['no editing'], kind: 'user', ref: 'Q3', quote: 'just a view', at: '2026-12-17T09:45:00.000Z' });
     expect(goals[1]!.ascertained).toBeUndefined();
+    expect(goals[1]!.ascertainedPending).toBeUndefined();
   });
 
   test('goals: the spec\'s sections and the question queue are there for the goal\'s dialog (C6)', async () => {

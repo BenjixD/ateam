@@ -76,6 +76,7 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
           { "version": 3, "at": "2026-12-17T09:30:00.000Z", "kind": "user", "quote": "each one opens to its spec", "note": "the click opens the whole spec" }
         ]
       },
+      "ascertainedPending": { "text": "A read-only list of goals in the sidebar", "implied": ["no editing"], "kind": "user", "ref": "Q1", "quote": "just a view", "at": "2026-12-17T09:45:00.000Z" },
       "questions": [{ "id": "Q1", "key": "scale", "text": "How many goals?", "proposed": "about ten", "status": "answered", "answer": "about ten" }]
     },
     { "id": "G2", "text": "Clean up the panes", "title": "Clean up the panes", "status": "done", "doneAt": "2026-12-16T10:00:00.000Z", "criteria": [], "questions": [] }
@@ -191,6 +192,13 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 | `goals[].ascertained.revisions[].ref` | string, optional | The question (`Q2`), criterion (`C3`), member, task or report it came from. |
 | `goals[].ascertained.revisions[].quote` | string, optional | `user`: their own words. |
 | `goals[].ascertained.revisions[].note` | string | What changed, in a few words. |
+| `goals[].ascertainedPending` | object, optional | A revision of the ascertained directive that waits for the user's yes (the team is not on approve-all); it is not in force. Absent when none waits. |
+| `goals[].ascertainedPending.text` | string | The proposed ascertained directive. |
+| `goals[].ascertainedPending.implied` | array of string, optional | The concepts it lists; absent when none. |
+| `goals[].ascertainedPending.kind` | string | The source: `climb`, `answer`, `research`, `finding`, `criterion` or `user`. |
+| `goals[].ascertainedPending.ref` | string, optional | The question, criterion, member, task or report it came from. |
+| `goals[].ascertainedPending.quote` | string, optional | `user`: their own words. |
+| `goals[].ascertainedPending.at` | string | When it was proposed (ISO UTC). |
 | `goals[].questions` | array | The goal's whole question queue in order, whatever each one's status; empty when it has none. |
 | `goals[].questions[].id` | string | `Q<n>` within the goal. |
 | `goals[].questions[].key` | string | The question's key (`scale`, `other`, ...). |

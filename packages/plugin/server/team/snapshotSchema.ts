@@ -90,6 +90,11 @@ export const snapshotSchema = z.strictObject({
         version: z.number().int().positive(), at: iso, kind: z.string(), ref: z.string().optional(), quote: z.string().optional(), note: z.string(),
       })),
     }).optional(),
+    ascertainedPending: z.strictObject({
+      text: z.string(),
+      implied: z.array(z.string()).optional(),
+      kind: z.string(), ref: z.string().optional(), quote: z.string().optional(), at: iso,
+    }).optional(),
     questions: z.array(z.strictObject({
       id: z.string(), key: z.string(), text: z.string(), proposed: z.string(),
       status: z.enum(['open', 'asked', 'answered', 'assumed', 'dropped']), answer: z.string().optional(),
