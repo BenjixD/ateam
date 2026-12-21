@@ -158,6 +158,19 @@ export interface SnapshotBudget {
   goal: string;
 }
 
+/** An always-on team's spend for the local day against its daily budget: the same numbers as `agent-teams aoo status` and the metrics ledger. */
+export interface SnapshotToday {
+  /** The local day, YYYY-MM-DD. */
+  day: string;
+  /** What the daily budget counts of that day, in dollars (`counts` says which turns). */
+  usd: number;
+  /** The team's daily budget, in dollars. */
+  budgetUsd: number;
+  counts: 'all' | 'autonomous';
+  /** True when some turns of the day have no price, so `usd` is a lower bound. */
+  lowerBound?: boolean;
+}
+
 export interface SnapshotFile {
   schema: typeof SNAPSHOT_SCHEMA;
   generatedAt: string;
@@ -175,6 +188,8 @@ export interface SnapshotFile {
     totalUsd?: number;
     /** The cap a goal records, when one does. */
     budget?: SnapshotBudget;
+    /** Only an always-on team: today's counted spend against its daily budget. */
+    today?: SnapshotToday;
   };
 }
 
