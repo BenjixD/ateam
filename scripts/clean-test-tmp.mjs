@@ -17,8 +17,8 @@ import { fileURLToPath } from 'node:url';
 const MKDTEMP = '[A-Za-z0-9]{6}';
 /** The prefixes the plugin and tui tests pass to mkdtemp (test/shared/testTmp.test.ts checks that none is missing). */
 export const TEST_PREFIXES = [
-  ...['adopt', 'agent', 'amend', 'aoo', 'aoo-cmd', 'aoo-install', 'autostart', 'autostart-home', 'autostart-run', 'autostart-state', 'brief', 'budget', 'command',
-    'explicit', 'flow', 'follow', 'gate', 'grade', 'identity', 'identity-flow', 'inbox', 'launch', 'lock', 'measure', 'oc', 'own', 'plugin', 'proceed', 'reload', 'replace',
+  ...['adopt', 'agent', 'amend', 'aoo', 'aoo-cmd', 'aoo-hung', 'aoo-install', 'autostart', 'autostart-home', 'autostart-run', 'autostart-state', 'brief', 'budget', 'command',
+    'evidence', 'explicit', 'flow', 'follow', 'gate', 'grade', 'hung', 'identity', 'identity-flow', 'inbox', 'launch', 'lock', 'measure', 'models', 'oc', 'own', 'plugin', 'proceed', 'reload', 'replace',
     'retire', 'routing', 'setup', 'skills', 'store', 'tasks', 'tell', 'tell-fail', 'templates', 'tools', 'tui-install', 'wake', 'watchdog', 'watchdog-e2e', 'wt']
     .map(name => `agent-teams-${name}-`),
   'at-tui-', 'paseo-dot-',
