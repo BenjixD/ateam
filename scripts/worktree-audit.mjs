@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Read-only audit of a repository's git worktrees, branches and stray checkouts. It never deletes, removes, prunes, fetches or writes anything:
-// it prints a table, a bucket for each worktree, and the commands a person could run. Deleting stays a human step.
+// Read-only audit of a repository's git worktrees, branches and stray checkouts. It never deletes, removes, prunes, fetches or writes anything
+// (git runs with `--no-optional-locks`, so even the index is left alone, and without lazy fetching): it prints a table, a bucket for each
+// worktree, and the commands a person could run, shell-quoted. Deleting stays a human step, and nothing locked, unreadable or unpushed gets a command.
 //
 //   node scripts/worktree-audit.mjs [-b|--base <ref>] [--json] [--teams-dir <dir>] [--db <opencode.db>] [repo-path]
 //
@@ -24,7 +25,22 @@ const DAY = 86_400_000;
 export const RECENT_DAYS = 4;
 
 /** Runs a command and returns its stdout; throws when it fails. */
-export const run = (command, args, cwd) => execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
+export const run = (command, args, cwd) => execFileSync(command, args, {
+  cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024,
+  env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' },
+});
+
+/** Every git command goes out as `git --no-optional-locks -c core.fsmonitor=false ...`: a plain `git status` rewrites a stale index and takes `index.lock`. */
+export const READ_ONLY_GIT = ['--no-optional-locks', '-c', 'core.fsmonitor=false'];
+export const readOnly = exec => {
+  if (exec.readOnly) return exec;
+  const wrapped = (command, args, cwd) => exec(command, command === 'git' ? [...READ_ONLY_GIT, ...args] : args, cwd);
+  wrapped.readOnly = true;
+  return wrapped;
+};
+
+/** A word for a shell: single quotes, so that `$(...)`, backticks and `"` in a path or a branch name are text. */
+export const shellQuote = text => `'${String(text).replace(/'/g, `'\\''`)}'`;
 
 const tryRun = (exec, command, args, cwd) => { try { return exec(command, args, cwd); } catch { return undefined; } };
 
@@ -34,13 +50,14 @@ export function parseWorktrees(porcelain) {
   for (const block of porcelain.split(/\n\n+/)) {
     const lines = block.split('\n').filter(Boolean);
     if (!lines.length || !lines[0].startsWith('worktree ')) continue;
-    const entry = { path: lines[0].slice('worktree '.length), head: '', branch: null, detached: false, prunable: false, bare: false };
+    const entry = { path: lines[0].slice('worktree '.length), head: '', branch: null, detached: false, prunable: false, locked: false, bare: false };
     for (const line of lines.slice(1)) {
       if (line.startsWith('HEAD ')) entry.head = line.slice(5);
       else if (line.startsWith('branch ')) entry.branch = line.slice(7).replace(/^refs\/heads\//, '');
       else if (line === 'detached') entry.detached = true;
       else if (line === 'bare') entry.bare = true;
       else if (line.startsWith('prunable')) entry.prunable = true;
+      else if (line === 'locked' || line.startsWith('locked ')) entry.locked = true;
     }
     out.push(entry);
   }
@@ -92,8 +109,11 @@ export function loadPulls(repo, exec = run) {
   return pulls;
 }
 
-/** What to do with a worktree, as advice: `hold-*` keep it, `verify-*` ask first, `safe` can be removed, `review` is for a person to look at. */
-export function bucketOf({ dirty, pr, merged, remote, owner, recent }) {
+/** What to do with a worktree, as advice: `hold-*` keep it (a locked one too), `verify-*` ask first, `safe` can be removed, `prunable` is a folder that is gone, `review` is for a person to look at (a state that could not be read is one). */
+export function bucketOf({ dirty, pr, merged, remote, owner, recent, locked = false }) {
+  if (locked) return 'hold-locked';
+  if (dirty === 'missing') return 'prunable';
+  if (dirty === 'unknown') return 'review';
   if (dirty.startsWith('wip:')) return 'hold-wip';
   if (pr && (pr.state === 'open' || pr.state === 'draft')) return 'hold-open-pr';
   if (owner && !owner.ended) return 'hold-owned';
@@ -106,7 +126,8 @@ export function bucketOf({ dirty, pr, merged, remote, owner, recent }) {
 const kb = text => { const n = Number.parseInt(String(text ?? '').split(/\s/)[0], 10); return Number.isFinite(n) ? n : 0; };
 export const human = sizeKb => sizeKb >= 1024 * 1024 ? `${(sizeKb / 1024 / 1024).toFixed(1)}G` : sizeKb >= 1024 ? `${Math.round(sizeKb / 1024)}M` : `${sizeKb}K`;
 
-export function findBase(repo, given, exec = run) {
+export function findBase(repo, given, execute = run) {
+  const exec = readOnly(execute);
   const has = ref => tryRun(exec, 'git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], repo) !== undefined;
   if (given) return has(given) ? given : undefined;
   const head = tryRun(exec, 'git', ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], repo)?.trim();
@@ -117,7 +138,8 @@ export function findBase(repo, given, exec = run) {
  * The audit: one row per worktree (not the main checkout), the local branches no worktree has, and the folders next to the worktrees that
  * hold a checkout git does not list. Every command goes through `deps.run`, and only git, gh, sqlite3 (read-only) and du are run.
  */
-export function audit({ repo, base, now = Date.now(), exec = run, pulls = new Map(), owners = new Map(), lastUsed = () => undefined, exists = existsSync, list = readdirSync }) {
+export function audit({ repo, base, now = Date.now(), exec: execute = run, pulls = new Map(), owners = new Map(), lastUsed = () => undefined, exists = existsSync, list = readdirSync }) {
+  const exec = readOnly(execute);
   const git = (...args) => exec('git', args, repo);
   const worktrees = parseWorktrees(git('worktree', 'list', '--porcelain'));
   const main = worktrees[0]?.path;
@@ -131,9 +153,11 @@ export function audit({ repo, base, now = Date.now(), exec = run, pulls = new Ma
     const stamp = Number(at(['log', '-1', '--format=%ct', 'HEAD'])?.trim()) * 1000;
     const ageDays = Number.isFinite(stamp) && stamp > 0 ? Math.max(0, Math.floor((now - stamp) / DAY)) : undefined;
     const merged = head ? isAncestor(head) : false;
-    const porcelain = (at(['status', '--porcelain']) ?? '').split('\n').filter(Boolean);
+    const status = missing ? undefined : at(['status', '--porcelain']);
+    const porcelain = (status ?? '').split('\n').filter(Boolean);
     const tracked = porcelain.filter(line => !line.startsWith('??')).length;
-    const dirty = missing ? 'missing' : !porcelain.length ? 'clean' : tracked ? `wip:${tracked}` : `scratch:${porcelain.length}`;
+    // A status that failed is `unknown`, never `clean`: uncertainty must not become advice to delete.
+    const dirty = missing ? 'missing' : status === undefined ? 'unknown' : !porcelain.length ? 'clean' : tracked ? `wip:${tracked}` : `scratch:${porcelain.length}`;
     const branch = wt.branch;
     let remote = 'detached';
     if (branch) {
@@ -145,9 +169,9 @@ export function audit({ repo, base, now = Date.now(), exec = run, pulls = new Ma
     const used = lastUsed(wt.path);
     const recent = used !== undefined && now - used <= RECENT_DAYS * DAY;
     return {
-      path: wt.path, branch, sizeKb: size, ageDays, merged, dirty, remote, prunable: wt.prunable || missing,
+      path: wt.path, branch, sizeKb: size, ageDays, merged, dirty, remote, locked: wt.locked, prunable: !wt.locked && (wt.prunable || missing),
       pr: pr ? `#${pr.number}/${pr.state}` : '-', owner: owner ? `${owner.team}/${owner.label}${owner.ended ? ' (team ended)' : ''}` : '-',
-      lastUsed: used ? new Date(used).toISOString().slice(0, 10) : '-', bucket: bucketOf({ dirty, pr, merged, remote, owner, recent }),
+      lastUsed: used ? new Date(used).toISOString().slice(0, 10) : '-', bucket: bucketOf({ dirty, pr, merged, remote, owner, recent, locked: wt.locked }),
     };
   }).sort((a, b) => b.sizeKb - a.sizeKb);
 
@@ -157,10 +181,13 @@ export function audit({ repo, base, now = Date.now(), exec = run, pulls = new Ma
     .map(([name, sha]) => {
       const pr = pulls.get(name);
       const merged = isAncestor(sha);
-      const onRemote = tryRun(exec, 'git', ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${name}`], repo) !== undefined;
+      // An origin ref is proof of a push only when it is the local tip itself: a ref one commit behind leaves that commit nowhere else.
+      const remoteSha = tryRun(exec, 'git', ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${name}`], repo)?.trim();
+      const onRemote = remoteSha !== undefined && remoteSha === sha;
+      const remote = !remoteSha ? 'local-only' : onRemote ? 'on-origin' : 'differs-from-origin';
       const state = merged ? 'merged' : pr ? pr.state : 'unmerged';
       const bucket = merged || (pr && (pr.state === 'merged' || pr.state === 'closed') && onRemote) ? 'safe' : pr && (pr.state === 'open' || pr.state === 'draft') ? 'hold-open-pr' : 'review';
-      return { name, state, pr: pr ? `#${pr.number}/${pr.state}` : '-', remote: onRemote ? 'on-origin' : 'local-only', bucket };
+      return { name, state, pr: pr ? `#${pr.number}/${pr.state}` : '-', remote, bucket };
     });
 
   const known = new Set(worktrees.map(wt => resolve(wt.path)));
@@ -201,19 +228,19 @@ export function format(result) {
   out.push(orphans.length ? table(['SIZE', 'PATH'], orphans.map(o => [human(o.sizeKb), o.path])) : '(none)');
 
   const commands = [
-    ...rows.filter(r => r.bucket === 'safe').map(r => `git worktree remove ${JSON.stringify(r.path)}`),
+    ...rows.filter(r => r.bucket === 'safe').map(r => `git worktree remove ${shellQuote(r.path)}`),
     ...(rows.some(r => r.prunable) ? ['git worktree prune'] : []),
-    ...branches.filter(b => b.bucket === 'safe').map(b => `git branch ${b.state === 'merged' ? '-d' : '-D'} ${JSON.stringify(b.name)}`),
+    ...branches.filter(b => b.bucket === 'safe').map(b => `git branch ${b.state === 'merged' ? '-d' : '-D'} ${shellQuote(b.name)}`),
   ];
-  out.push('', '## Commands a person could run (none was run; `hold-*` and `verify-*` rows are left out)');
+  out.push('', '## Commands a person could run (none was run; `hold-*`, `verify-*` and `review` rows are left out)');
   out.push(commands.length ? commands.join('\n') : '(nothing is marked safe)');
-  out.push('', 'The bucket is advice, not permission: `hold-wip` has tracked edits that are lost with the folder, `hold-owned` is a live member\'s worktree, `verify-recent-session`',
-    `had an opencode session in the last ${RECENT_DAYS} days. A folder git does not list is for a person to look at, not to delete blind.`);
+  out.push('', 'The bucket is advice, not permission: `hold-wip` has tracked edits that are lost with the folder, `hold-owned` is a live member\'s worktree, `hold-locked` is locked by git (unlock is for a person), `verify-recent-session`',
+    `had an opencode session in the last ${RECENT_DAYS} days, 'review' is unpushed, unread or unclear. A folder git does not list is for a person to look at, not to delete blind. A branch is 'safe' only when merged into the base or when its tip is the one on origin (not fetched here).`);
   return out.join('\n');
 }
 
 export function main(argv, deps = {}) {
-  const exec = deps.exec ?? run;
+  const exec = readOnly(deps.exec ?? run);
   const write = deps.write ?? (text => process.stdout.write(`${text}\n`));
   const fail = deps.fail ?? (text => process.stderr.write(`${text}\n`));
   const env = deps.env ?? process.env;

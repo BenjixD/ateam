@@ -1,10 +1,10 @@
 // R8: scripts/worktree-audit.mjs reads a repository's worktrees, branches and stray checkouts and changes nothing.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { audit, bucketOf, findBase, format, loadOwners, loadPulls, loadSessions, main, parseWorktrees, run, type AuditResult, type Exec } from '../../../../scripts/worktree-audit.mjs';
+import { audit, bucketOf, findBase, format, loadOwners, loadPulls, loadSessions, main, parseWorktrees, READ_ONLY_GIT, run, shellQuote, type AuditResult, type Exec } from '../../../../scripts/worktree-audit.mjs';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -121,8 +121,10 @@ describe('it changes nothing', () => {
     expect(calls.length).toBeGreaterThan(20);
     const readOnlyGit = new Set(['rev-parse', 'worktree', 'status', 'log', 'merge-base', 'rev-list', 'for-each-ref', 'symbolic-ref']);
     for (const [command, ...args] of calls) {
-      const git = args[0] === '-C' ? args.slice(2) : args;
       if (command === 'git') {
+        expect(args.slice(0, READ_ONLY_GIT.length), args.join(' ')).toEqual(READ_ONLY_GIT);
+        const rest = args.slice(READ_ONLY_GIT.length);
+        const git = rest[0] === '-C' ? rest.slice(2) : rest;
         expect(readOnlyGit.has(git[0]), git.join(' ')).toBe(true);
         if (git[0] === 'worktree') expect(git.slice(0, 3)).toEqual(['worktree', 'list', '--porcelain']);
       } else expect(['du']).toContain(command);
@@ -134,12 +136,104 @@ describe('it changes nothing', () => {
     const s = scene();
     const text = format(audit({ repo, base: 'origin/main', now: NOW, pulls: s.pulls, owners: s.owners, lastUsed: s.lastUsed }));
     const commands = text.split('## Commands')[1].split('\n').filter(line => line.startsWith('git '));
-    expect(commands).toContain(`git worktree remove ${JSON.stringify(s.paths.merged)}`);
-    expect(commands).toContain(`git worktree remove ${JSON.stringify(s.paths.squashed)}`);
-    expect(commands).toContain('git branch -d "old-merged"');
+    expect(commands).toContain(`git worktree remove ${shellQuote(s.paths.merged)}`);
+    expect(commands).toContain(`git worktree remove ${shellQuote(s.paths.squashed)}`);
+    expect(commands).toContain("git branch -d 'old-merged'");
     for (const path of [s.paths.wip, s.paths.open, s.paths.owned, s.paths.fresh, s.paths.ahead, s.paths.closed]) expect(commands.join('\n')).not.toContain(path);
     expect(commands.join('\n')).not.toMatch(/--force| -f |rm -rf/);
     expect(commands.join('\n')).not.toContain(join(root, 'wt', 'stray'));
+  });
+});
+
+describe('it does not even touch the index', () => {
+  const indexOf = (path: string) => readFileSync(join(sh(path, 'rev-parse', '--absolute-git-dir').trim(), 'index'));
+
+  test('a worktree whose stat data is stale (a file touched, nothing changed) keeps the same index bytes; a plain `git status` does rewrite it', () => {
+    const path = worktree('stale', 'f/stale');
+    const stale = (seconds: number) => { const at = new Date(Date.now() + seconds * 1000); utimesSync(join(path, 'a.txt'), at, at); };
+    stale(5);
+    const plain = indexOf(path);
+    sh(path, 'status', '--porcelain');
+    expect(indexOf(path).equals(plain), 'the control: plain git status refreshes the index').toBe(false);
+    stale(20);
+    const before = indexOf(path);
+    const result = audit({ repo, base: 'origin/main', now: NOW });
+    expect(rowOf(result, path).dirty).toBe('clean');
+    expect(indexOf(path).equals(before)).toBe(true);
+    expect(main([repo, '-b', 'origin/main'], { write: () => {}, fail: () => {}, pulls: new Map(), owners: new Map(), lastUsed: () => undefined })).toBe(0);
+    expect(indexOf(path).equals(before)).toBe(true);
+  });
+
+  test('every git command carries --no-optional-locks, whichever way the audit is called; the default exec sets GIT_OPTIONAL_LOCKS=0 and no lazy fetch', () => {
+    worktree('one', 'f/one'); worktree('two', 'f/two');
+    const calls: string[][] = [];
+    audit({ repo, base: 'origin/main', exec: (command, args, cwd) => { calls.push([command, ...args]); return run(command, args, cwd); } });
+    findBase(repo, undefined, (command, args) => { calls.push([command, ...args]); return 'x'; });
+    const gits = calls.filter(call => call[0] === 'git');
+    expect(gits.length).toBeGreaterThan(8);
+    for (const call of gits) expect(call.slice(1, 4), call.join(' ')).toEqual(READ_ONLY_GIT);
+    expect(readFileSync(join(__dirname, '../../../../scripts/worktree-audit.mjs'), 'utf8')).toMatch(/GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1'/);
+  });
+});
+
+describe('what it will not advise', () => {
+  test('a locked worktree is held, clean or not, and when its folder was moved aside it is not pruned or removed either', () => {
+    const clean = worktree('lockedclean', 'f/lc'); sh(repo, 'worktree', 'lock', '--reason', 'on a usb stick', clean);
+    const moved = worktree('lockedmoved', 'f/lm'); sh(repo, 'worktree', 'lock', moved); renameSync(moved, `${moved}-aside`);
+    const gone = worktree('gone', 'f/gone'); rmSync(gone, { recursive: true });
+    const result = audit({ repo, base: 'origin/main', now: NOW });
+    expect(rowOf(result, clean)).toMatchObject({ locked: true, bucket: 'hold-locked', prunable: false });
+    expect(rowOf(result, moved)).toMatchObject({ locked: true, dirty: 'missing', bucket: 'hold-locked', prunable: false });
+    expect(rowOf(result, gone)).toMatchObject({ locked: false, dirty: 'missing', bucket: 'prunable', prunable: true });
+    const text = format(result);
+    const commands = text.split('## Commands')[1].split('\n').filter(line => line.startsWith('git '));
+    expect(commands).toEqual(['git worktree prune']);
+    expect(text).not.toContain(`remove '${clean}'`);
+    rmSync(gone, { recursive: true, force: true });
+    sh(repo, 'worktree', 'prune');
+    expect(format(audit({ repo, base: 'origin/main', now: NOW })).split('## Commands')[1]).not.toContain('git worktree prune');
+  });
+
+  test('a status that fails is `unknown`, not `clean`, and gets no command, however merged the worktree looks', () => {
+    const path = worktree('unread', 'f/unread'); push(path, 'f/unread');
+    const exec: Exec = (command, args, cwd) => {
+      if (command === 'git' && args.includes('status')) throw new Error('index is damaged');
+      return run(command, args, cwd);
+    };
+    const result = audit({ repo, base: 'origin/main', now: NOW, exec });
+    expect(rowOf(result, path)).toMatchObject({ merged: true, dirty: 'unknown', bucket: 'review' });
+    expect(format(result)).not.toContain(path + "'");
+    expect(audit({ repo, base: 'origin/main', now: NOW })).toBeTruthy();
+    expect(rowOf(audit({ repo, base: 'origin/main', now: NOW }), path).bucket).toBe('safe');
+  });
+
+  test('a branch with no worktree whose origin ref is one commit behind is not safe, whatever its PR says; one whose tip is on origin is', () => {
+    sh(repo, 'checkout', '-qb', 'f/behind'); commit(repo, 'b.txt', '1'); sh(repo, 'push', '-q', 'origin', 'f/behind'); commit(repo, 'b.txt', '2');
+    sh(repo, 'checkout', '-qb', 'f/level', 'main'); commit(repo, 'c.txt', '1'); sh(repo, 'push', '-q', 'origin', 'f/level');
+    sh(repo, 'checkout', '-q', 'main');
+    const pulls = new Map([['f/behind', { number: 8, state: 'closed' }], ['f/level', { number: 9, state: 'closed' }]]);
+    const result = audit({ repo, base: 'origin/main', now: NOW, pulls });
+    const branch = (name: string) => result.branches.find(b => b.name === name)!;
+    expect(branch('f/behind')).toMatchObject({ remote: 'differs-from-origin', bucket: 'review' });
+    expect(branch('f/level')).toMatchObject({ remote: 'on-origin', bucket: 'safe' });
+    const commands = format(result).split('## Commands')[1];
+    expect(commands).not.toContain('f/behind');
+    expect(commands).toContain("git branch -D 'f/level'");
+  });
+
+  test('a path or a branch with a dollar, backticks, a quote or a newline is printed as text a shell reads back unchanged', () => {
+    const names = ["a$(touch${IFS}/tmp/PWNED)", 'b`id`', "c'd\"e", 'f g\nh', '$HOME'];
+    for (const name of names) {
+      const out = execFileSync('sh', ['-c', `printf '%s' ${shellQuote(name)}`], { encoding: 'utf8' });
+      expect(out).toBe(name);
+    }
+    const path = worktree('odd $(x) `y` it\'s', 'f/odd'); push(path, 'f/odd');
+    sh(repo, 'branch', 'p$(touch${IFS}/tmp/PWNED)', 'main');
+    const text = format(audit({ repo, base: 'origin/main', now: NOW }));
+    const commands = text.split('## Commands')[1].split('\n').filter(line => line.startsWith('git '));
+    expect(commands).toContain(`git worktree remove ${shellQuote(path)}`);
+    expect(commands).toContain("git branch -d 'p$(touch${IFS}/tmp/PWNED)'");
+    expect(commands.join('\n')).not.toMatch(/"/);
   });
 });
 
@@ -201,9 +295,9 @@ describe('where the owner, the last use and the PR state come from', () => {
 });
 
 describe('the pieces', () => {
-  test('parseWorktrees reads detached, branch and prunable entries', () => {
-    const list = parseWorktrees('worktree /m\nHEAD aaa\nbranch refs/heads/main\n\nworktree /d\nHEAD bbb\ndetached\n\nworktree /p\nHEAD ccc\nbranch refs/heads/x\nprunable gitdir file points to non-existent location\n');
-    expect(list.map(w => [w.path, w.branch, w.detached, w.prunable])).toEqual([['/m', 'main', false, false], ['/d', null, true, false], ['/p', 'x', false, true]]);
+  test('parseWorktrees reads detached, branch, locked (with or without a reason) and prunable entries', () => {
+    const list = parseWorktrees('worktree /m\nHEAD aaa\nbranch refs/heads/main\n\nworktree /d\nHEAD bbb\ndetached\n\nworktree /p\nHEAD ccc\nbranch refs/heads/x\nprunable gitdir file points to non-existent location\n\nworktree /l\nHEAD ddd\ndetached\nlocked\n\nworktree /r\nHEAD eee\ndetached\nlocked on a stick\n');
+    expect(list.map(w => [w.path, w.branch, w.detached, w.prunable, w.locked])).toEqual([['/m', 'main', false, false, false], ['/d', null, true, false, false], ['/p', 'x', false, true, false], ['/l', null, true, false, true], ['/r', null, true, false, true]]);
   });
 
   test('bucketOf: tracked edits and an open PR hold before anything else; unpushed work is never safe unless it is merged into the base', () => {
@@ -216,5 +310,9 @@ describe('the pieces', () => {
     expect(bucketOf({ ...base, pr: { number: 1, state: 'merged' } })).toBe('safe');
     expect(bucketOf({ ...base, remote: 'ahead2', pr: { number: 1, state: 'closed' } })).toBe('review');
     expect(bucketOf({ ...base, dirty: 'scratch:3' })).toBe('review');
+    expect(bucketOf({ ...base, merged: true, locked: true })).toBe('hold-locked');
+    expect(bucketOf({ ...base, merged: true, dirty: 'unknown' })).toBe('review');
+    expect(bucketOf({ ...base, merged: true, dirty: 'missing' })).toBe('prunable');
+    expect(bucketOf({ ...base, merged: true, dirty: 'missing', locked: true })).toBe('hold-locked');
   });
 });

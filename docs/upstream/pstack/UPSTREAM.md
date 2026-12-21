@@ -63,5 +63,5 @@ Not text for members, so not in the table (the table and the snapshot are for `p
 `pstack/skills/poteto-mode/scripts/worktree-audit.sh` (6317 bytes, sha256 `06be04b38346ded24ce761d373726f98cd9b9737f20ec98214e88b5f08f521b8`, read at the pin) and of the audit step of its playbook
 `worktree-cleanup.md` (2920 bytes, sha256 `2d4d3dcc9e4ddff4770c5f2a254c7915e6bbed968861cfa0c3c45bd04f99b3a5`). Taken: the read-only audit, its columns (size, age, merged, dirty, remote, PR) and its buckets, and
 the rule that the bucket is advice and nothing is deleted by the script. Changed: the owner comes from our `team.json` and the last use from opencode's
-session store (not Cursor transcripts); `MERGED` is not fetched (read-only); unpushed work is never `safe` unless merged; local branches and
+session store (not Cursor transcripts); `MERGED` is not fetched (read-only); unpushed work is never `safe` unless merged (a branch's origin ref counts only when it is the local tip), a locked worktree is held, an unreadable one is `review`, git runs with `--no-optional-locks`, and printed commands are shell-quoted; local branches and
 checkouts git does not list are reported. Left out: every deletion, the simulator and cache clean-up, and the sub-agent fan-out over transcripts.
