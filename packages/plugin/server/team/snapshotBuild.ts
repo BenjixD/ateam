@@ -136,6 +136,8 @@ export interface SnapshotSources {
   tasksOf: (label: string) => Task[];
   /** The PR the orchestrator recorded for a member. */
   recordedPr: (label: string) => string | undefined;
+  /** Whether a PR may be listed (it is open): absent, every PR is. */
+  prShown?: (url: string) => boolean;
   /** The notices still waiting for the orchestrator. */
   notices: string[];
   usageOf: (label: string) => AgentUsage | undefined;
@@ -206,7 +208,7 @@ export function buildSnapshotFile(from: SnapshotSources): SnapshotFile {
     generatedAt: view.at,
     team: { id: team.id, name: team.name, ...(team.orchestrator?.sessionId ? { orchestratorSessionId: team.orchestrator.sessionId } : {}) },
     members,
-    trackedPRs: trackedPrs(labels.map(label => prLinks(label, from.recordedPr(label), from.tasksOf(label)))),
+    trackedPRs: trackedPrs(labels.map(label => prLinks(label, from.recordedPr(label), from.tasksOf(label)))).filter(pr => from.prShown?.(pr.url) ?? true),
     needsYou: {
       permissions,
       decisions: view.decisions.filter(d => d.needsUser).map(decisionOf),

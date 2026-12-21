@@ -14,8 +14,9 @@ import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared';
 import type { TaskService } from '../tasks';
 import { describeUsage, type Metrics } from '../metrics';
 import type { TeamStore } from './store';
-import { buildSnapshotFile, FOR_USER, PR_URL } from './snapshotBuild';
+import { buildSnapshotFile, FOR_USER, PR_URL, prLinks } from './snapshotBuild';
 import { SNAPSHOT_FILE, type SnapshotFile } from './snapshotFile';
+import type { PrStates } from './prStates';
 
 export const TEAM_STATE_TOOL = 'team_state';
 
@@ -29,6 +30,8 @@ export interface FollowUp { id: string; text: string; for?: string; at: string }
 export interface MemberNotes {
   /** A PR the orchestrator recorded; else the latest PR URL in the member's tasks is shown. */
   pr?: string;
+  /** When the orchestrator cleared the PR (`pr: null`): the PRs the member's tasks named before it are not shown again; one a task names after it is. */
+  prClearedAt?: string;
   /** The member stays open whatever the charter says, until this is cleared or the orchestrator retires it. */
   keepOpen?: boolean;
   note?: string;
@@ -134,7 +137,15 @@ export class TeamNotes {
       const { label, pr, keepOpen, note } = update.member;
       if (!validMember(label)) throw new Error(`${label} is not a member of this team.`);
       const notes: MemberNotes = { ...(records.members[label] ?? {}) };
-      if (pr !== undefined) pr === null || pr === '' ? delete notes.pr : (notes.pr = pr);
+      if (pr !== undefined) {
+        if (pr === null || pr === '') {
+          delete notes.pr;
+          notes.prClearedAt = at;
+        } else {
+          notes.pr = pr;
+          delete notes.prClearedAt;
+        }
+      }
       if (keepOpen !== undefined) keepOpen ? (notes.keepOpen = true) : delete notes.keepOpen;
       if (note !== undefined) note === null || note === '' ? delete notes.note : (notes.note = note);
       if (Object.keys(notes).length) records.members[label] = notes;
@@ -193,6 +204,8 @@ export interface TeamStateDeps {
   pendingPermissions?: (paseo: PaseoApi, team: Team) => Promise<Array<{ member: string; text: string }>>;
   /** The user's allowed-models list (G9): a member on a model off it is flagged. Absent: none. */
   allowedModels?: () => AllowedModels;
+  /** Whether a PR is open (cached `gh`): a PR that is not known to be open is not shown as a member's. Absent: every PR is shown. */
+  prStates?: Pick<PrStates, 'isOpen' | 'refresh'>;
   /** The API that reaches a member's agent (a member on a connected host is reached through that host). Default: the daemon's own. */
   apiOf?: (paseo: PaseoApi, serverId: string) => Promise<PaseoApi>;
   now?: () => number;
@@ -240,6 +253,8 @@ export class TeamState {
     for (const member of team.charter?.members ?? []) labels.add(member.label);
     for (const member of team.members) if (member.label !== ORCHESTRATOR_LABEL) labels.add(member.label);
     const events = this.deps.tasks.store.events(team.id).entries();
+    // One batched question for every PR the members' records name; what could not be answered in time is hidden below.
+    await this.deps.prStates?.refresh([...labels].flatMap(label => prLinks(label, records.members[label]?.pr, this.tasksSince(team.id, label, records.members[label])).map(link => link.url)));
     const members = await Promise.all([...labels].map(label => this.memberView(paseo, team, label, records.members[label], events)));
     return {
       team: team.name,
@@ -261,7 +276,8 @@ export class TeamState {
     const open = tasks.filter(task => !isTerminalState(task.status.state));
     const rank = (task: Task) => (task.status.state === 'TASK_STATE_WORKING' ? 0 : task.status.state === 'TASK_STATE_SUBMITTED' ? 2 : 1);
     const current = [...open].sort((a, b) => rank(a) - rank(b))[0] ?? tasks[0];
-    const pr = notes?.pr ?? this.prOf(tasks);
+    const named = notes?.pr ?? this.prOf(this.tasksSince(team.id, label, notes));
+    const pr = named && (this.deps.prStates?.isOpen(named) ?? true) ? named : undefined;
     const agent = roster ? await this.statusOf(paseo, roster) : { status: undefined, updatedAt: undefined };
     let activity = Math.max(roster ? this.deps.tasks.lastActivityAt(roster.agentId) ?? 0 : 0, Date.parse(agent.updatedAt ?? '') || 0);
     for (let i = events.length - 1; i >= 0; i--) {
@@ -300,6 +316,13 @@ export class TeamState {
   private summaryOf(task: Task): string | undefined {
     const text = messageText(task.history?.[0]);
     return text ? firstLine(text) : undefined;
+  }
+
+  /** A member's tasks, newest first; after `pr: null` only those the member touched since. */
+  private tasksSince(teamId: string, label: string, notes: MemberNotes | undefined): Task[] {
+    const tasks = this.deps.tasks.store.list(teamId, { to: label });
+    const cleared = Date.parse(notes?.prClearedAt ?? '');
+    return Number.isNaN(cleared) ? tasks : tasks.filter(task => Date.parse(task.status.timestamp ?? '') > cleared);
   }
 
   /** The newest PR URL in the member's tasks: an artifact first, else the text of a task's messages. */
@@ -394,8 +417,9 @@ export class TeamState {
     return buildSnapshotFile({
       team,
       view,
-      tasksOf: label => this.deps.tasks.store.list(team.id, { to: label }),
+      tasksOf: label => this.tasksSince(team.id, label, records.members[label]),
       recordedPr: label => records.members[label]?.pr,
+      prShown: url => this.deps.prStates?.isOpen(url) ?? true,
       notices: this.deps.notices?.pending(team.id) ?? [],
       usageOf: label => this.deps.metrics?.agent(team.id, label),
       pendingPermissions,

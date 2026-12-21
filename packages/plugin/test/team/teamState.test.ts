@@ -79,7 +79,7 @@ describe('what the orchestrator records', () => {
   test('keepOpen false and null clear what was set', () => {
     notes.apply('guess', { member: { label: 'coder', pr: PR, keepOpen: true, note: 'x' } });
     notes.apply('guess', { member: { label: 'coder', pr: null, keepOpen: false, note: null } });
-    expect(notes.read('guess').members).toEqual({});
+    expect(notes.read('guess').members).toEqual({ coder: { prClearedAt: expect.any(String) } });
   });
 });
 
@@ -636,5 +636,87 @@ describe('the wait cursor', () => {
       cursors.set('guess', 'orchestrator', 3);
       expect(cursors.get('guess', 'orchestrator')).toBe(7);
     });
+  });
+});
+
+describe('a member\'s current PR (T-910)', () => {
+  const NEW = 'https://github.com/o/r/pull/130';
+  let open: Set<string>;
+  let asked: string[];
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+  beforeEach(() => {
+    open = new Set();
+    asked = [];
+    state = new TeamState({ store: h.store, tasks: h.service, notes, now: () => clock, prStates: { isOpen: url => open.has(url), refresh: async urls => { asked.push(...urls); } }, schedule: () => () => {} });
+  });
+
+  const report = async (url: string) => {
+    const [{ taskId }] = (await h.call('orchestrator', 'task_send', { to: 'coder', message: 'Build it' })).json;
+    h.service.turnBefore({ id: 'a-coder', metadata: { team: { id: 'Guess', label: 'coder' } } });
+    await h.call('coder', 'task_update', { taskId, state: 'working', message: 'on it', artifacts: [{ name: 'pr', url }] });
+    return taskId as string;
+  };
+  const listed = async () => state.fileOf(h.team(), await snap()).trackedPRs.map(pr => pr.url);
+
+  test('a merged or closed PR is not shown as the member\'s, in team_state, STATE.md or the snapshot file; an open one is', async () => {
+    await report(PR);
+    expect((await view('coder')).pr).toBeUndefined();
+    expect(state.render(await snap())).not.toContain('PR https');
+    expect(await listed()).toEqual([]);
+    open.add(PR);
+    expect((await view('coder')).pr).toBe(PR);
+    expect(state.render(await snap())).toContain(`PR ${PR}`);
+    expect(await listed()).toEqual([PR]);
+    open.delete(PR);
+    expect((await view('coder')).pr).toBeUndefined();
+  });
+
+  test('a PR the orchestrator recorded is hidden once it is merged, and a state that is not known hides it too', async () => {
+    notes.apply('guess', { member: { label: 'coder', pr: 'https://github.com/o/r/pull/99' } });
+    expect((await view('coder')).pr).toBeUndefined();
+    open.add('https://github.com/o/r/pull/99');
+    expect((await view('coder')).pr).toBe('https://github.com/o/r/pull/99');
+    open.clear();
+    expect((await view('coder')).pr).toBeUndefined();
+  });
+
+  test('every PR the records name is asked for in one refresh, before anything is shown', async () => {
+    await report(PR);
+    notes.apply('guess', { member: { label: 'reviewer', pr: 'https://github.com/o/r/pull/7' } });
+    await snap();
+    expect(asked.sort()).toEqual([PR, 'https://github.com/o/r/pull/7'].sort());
+  });
+
+  test('pr: null sticks: the PR named in the member\'s earlier tasks does not come back, after a restart either; a PR a task names later shows', async () => {
+    open.add(PR);
+    open.add(NEW);
+    await report(PR);
+    expect((await view('coder')).pr).toBe(PR);
+    await sleep(5);
+    clock = Date.now();
+    notes.apply('guess', { member: { label: 'coder', pr: null } });
+    expect((await view('coder')).pr).toBeUndefined();
+    expect(await listed()).toEqual([]);
+    expect(state.render(await snap())).not.toContain('PR https');
+    notes = new TeamNotes(id => h.store.folder(id), () => new Date(clock).toISOString());
+    state = new TeamState({ store: h.store, tasks: h.service, notes, now: () => clock, prStates: { isOpen: url => open.has(url), refresh: async () => {} }, schedule: () => () => {} });
+    expect((await view('coder')).pr).toBeUndefined();
+    await sleep(5);
+    await report(NEW);
+    expect((await view('coder')).pr).toBe(NEW);
+    expect(await listed()).toEqual([NEW]);
+  });
+
+  test('recording a PR again ends the clearing', async () => {
+    open.add(PR);
+    await report(PR);
+    await sleep(5);
+    clock = Date.now();
+    notes.apply('guess', { member: { label: 'coder', pr: null } });
+    expect((await view('coder')).pr).toBeUndefined();
+    notes.apply('guess', { member: { label: 'coder', pr: PR } });
+    expect((await view('coder')).pr).toBe(PR);
+    expect(notes.read('guess').members.coder).toEqual({ pr: PR });
   });
 });
