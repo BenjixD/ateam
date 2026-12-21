@@ -139,6 +139,23 @@ describe('what the user allowed is kept for the member', () => {
     expect(responses().filter(r => r.startsWith('req_p'))).toEqual([]);
   });
 
+  test('G10 C5: three identical waiting requests are one notice and one question, and one yes answers all three; a different command stays its own', async () => {
+    const told = () => h.paseo.sends.filter(s => s.agentId === 'a-orchestrator' && s.text.startsWith('[permission]')).length;
+    const three = [bash('npm test', 'r1'), bash('npm test', 'r2'), bash('npm test', 'r3')];
+    waiting('coder-1', ...three);
+    for (const request of three) await verdictOf('coder-1', request);
+    expect(told()).toBe(1);
+    waiting('coder-1', ...three, bash('npm run lint', 'r4'));
+    await verdictOf('coder-1', bash('npm run lint', 'r4'));
+    expect(told()).toBe(2);
+    waiting('coder-1', ...three);
+    const asked = JSON.parse((await run({ member: 'coder-1', requestId: 'r1' })).text!).asked as { ref: string; question: string };
+    expect(asked.question).toContain('3 identical requests wait');
+    conversation({ type: 'user_message', text: 'go' }, { type: 'assistant_message', text: asked.question }, { type: 'user_message', text: 'yes', messageId: 'm-3' });
+    expect((await run({ member: 'coder-1', answer: 'allow', ref: asked.ref, requestId: 'r1' })).isError).toBeUndefined();
+    expect(responses().map(r => r.split(':')[0])).toEqual(['r1', 'r2', 'r3']);
+  });
+
   test('a no is not kept: the same request asks again', async () => {
     waiting('coder-1', bash('npm test', 'req_b1'));
     await run({ member: 'coder-1', answer: 'deny', requestId: 'req_b1' });

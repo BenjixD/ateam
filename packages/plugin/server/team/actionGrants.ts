@@ -4,6 +4,7 @@
 // (outside posts ask every time, C4): only a request the policy classed as an `action`.
 import type { AgentPermissionRequest, AgentPermissionResponse } from '@getpaseo/protocol/agent-types';
 import type { ActionGrant, Team } from '../model';
+import { grantedDirs } from './ownPaths';
 import { commandText, type RequestClass } from './policy';
 
 /** What a request runs, normalised: its command text with the white space folded, or its title. Empty: the request names nothing a grant could match. */
@@ -17,6 +18,17 @@ export function grantableAction(cls: RequestClass, request: AgentPermissionReque
 
 /** Whether an allow of this class is kept (by the plugin and the provider): everything but a post, which asks every time (C4), and a plan, question or mode change. */
 export const persistsAllow = (cls: RequestClass): boolean => (cls.kind === 'external' ? cls.read || cls.looksRead : cls.kind !== 'gh-write' && cls.kind !== 'interaction');
+
+/**
+ * What makes two waiting requests of one member one decision (C5): the same tool and the same normalised command, or the same real folders. A post, a
+ * GitHub write, a plan or question (which ask each time, C4) and a request that names nothing are each their own.
+ */
+export function equivalenceKey(request: AgentPermissionRequest, cls: RequestClass): string {
+  if (!persistsAllow(cls)) return `id:${request.id}`;
+  const folders = request.name === 'external_directory' ? grantedDirs(request) : undefined;
+  const what = folders ? [...folders].sort().join('|') : actionKey(request);
+  return what ? `${request.name}:${what}` : `id:${request.id}`;
+}
 
 /**
  * The allow sent to the host. With `always` (`persistsAllow`) and when the provider offers an always action

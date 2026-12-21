@@ -9,7 +9,7 @@ import { charterMemberOf, isAdopted, orchestratorMember, type ApprovalMode, type
 import { resolveRoleKind } from '../model/roleKind';
 import type { NoticeBox } from '../tasks/NoticeBox';
 import { serviceName, readGrantsOf } from './grants';
-import { allowResponse, grantableAction, insideActionGrants, persistsAllow } from './actionGrants';
+import { allowResponse, equivalenceKey, grantableAction, insideActionGrants, persistsAllow } from './actionGrants';
 import { Identity, type Principal } from './identity';
 import { readTeamMeta, teamMetaValue } from './meta';
 import { folderGrantsOf, insideGrants, insideOwnRoots, otherTeamRoots, ownedOnly, ownRoots, namedPaths, peerRoots, repoPathsOf, touchesRoots, worktreeHomes, type HomeNames } from './ownPaths';
@@ -101,15 +101,12 @@ export interface PermissionDeps {
 }
 
 export class PermissionPolicy {
-  /** Requests the orchestrator was already told about: Paseo can fire the hook twice for one request. */
-  private readonly told = new Set<string>();
-
-  /** For a read ask (one per member and service): the requests it was told for. It is told again when none of them waits any more (answered in Paseo or in the member's pane). */
+  /** For one decision (a member's reads of a service, or its equivalent requests: C5): the requests it was told for. It is told again when none of them waits any more (answered in Paseo or in the member's pane). Paseo can fire the hook twice for one request. */
   private readonly readAsks = new Map<string, Set<string>>();
 
   private readonly identity: Identity;
 
-  /** The user answered what `label` waited on (or it was answered elsewhere): its next read of a service is asked again, and told again. */
+  /** The user answered what `label` waited on (or it was answered elsewhere): its next read of a service, or request, is asked again, and told again. */
   release(teamId: string, label: string): void {
     for (const key of [...this.readAsks.keys()]) if (key.startsWith(`${teamId}:${label}:`)) this.readAsks.delete(key);
   }
@@ -217,18 +214,13 @@ export class PermissionPolicy {
       this.deps.log?.(`${label}: left to the user, but the team has no orchestrator to tell`);
       return;
     }
-    const key = read ? readAskKey(team.id, label, read.service) : `${team.id}:${request.id}`;
-    if (read) {
-      const known = this.readAsks.get(key) ?? new Set<string>();
-      if (known.has(request.id)) return;
-      const stillWaiting = await live?.().then(ids => [...known].some(id => id !== request.id && ids.includes(id)), () => known.size > 0) ?? known.size > 0;
-      known.add(request.id);
-      this.readAsks.set(key, known);
-      if (stillWaiting) return;
-    } else {
-      if (this.told.has(key)) return;
-      this.told.add(key);
-    }
+    const key = read ? readAskKey(team.id, label, read.service) : `${team.id}:${label}:${equivalenceKey(request, verdict.class)}`;
+    const known = this.readAsks.get(key) ?? new Set<string>();
+    if (known.has(request.id)) return;
+    const stillWaiting = await live?.().then(ids => [...known].some(id => id !== request.id && ids.includes(id)), () => known.size > 0) ?? known.size > 0;
+    known.add(request.id);
+    this.readAsks.set(key, known);
+    if (stillWaiting) return;
     const notice = permissionNotice(label, request, verdict, host, read);
     if (isAdopted(team)) {
       if (this.deps.notices) this.deps.notices.add(team.id, notice);

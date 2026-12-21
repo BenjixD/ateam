@@ -88,7 +88,7 @@ describe('what the user allowed is remembered for the member: the folder and eve
   test('the question says what the yes covers; after it, the same folder, a subfolder and a deeper one are not asked again', async () => {
     expect(await verdictOf('coder-1', dir([`${other}/*`]))).toBe('user');
     const { asked, result } = await allowFolder(`${other}/*`);
-    expect(asked.question).toContain('Scope: this folder and everything under it, for coder-1 for the rest of its session.');
+    expect(asked.question).toContain('Scope: this folder and everything under it, for coder-1, always (saved for it');
     expect(result.isError).toBeUndefined();
     expect(JSON.parse(result.text!).answered.answered).toHaveLength(1);
     expect(folderGrantsOf(h.team(), 'coder-1')).toEqual([other]);
