@@ -70,7 +70,31 @@ export interface OpenedPane {
   opened: boolean;
   /** The member's agent is closed: its last session is shown as text, and nothing was restarted. */
   readOnly: boolean;
+  /** What the pane is when it is not the live session (a snapshot of a member on another host): one line for the user. */
+  note?: string;
 }
+
+/** What the user is told after a click that opened something: the plugin's note, or that the member is closed; nothing for a live pane. */
+export const paneToast = (label: string, shown: OpenedPane): string | undefined => shown.note ?? (shown.readOnly ? `${label} is closed: showing its last session, read only` : undefined);
+
+/**
+ * The reason in a failure, as plain text: the daemon's RPC wrapper ("agent-teams: Request failed: ... requestType=plugin.rpc.invoke.request
+ * code=handler_error"), the shell's "Command failed: ..." echo and a missing CLI never reach the user as they are.
+ */
+export function plainReason(raw: string): string {
+  if (/ENOENT|not found/i.test(raw) && /agent-teams/.test(raw) && !/Request failed/.test(raw)) return 'the `agent-teams` command was not found: install it with `node dist/agent-teams.mjs agent install` in the agent-teams repo';
+  const lines = raw.split('\n').map(line => line.trim()).filter(line => line && !/^Command failed:/i.test(line));
+  const line = (lines.length ? lines[lines.length - 1]! : '')
+    .replace(/^(?:error:\s*)?agent-teams:\s*/i, '')
+    .replace(/^Request failed:\s*/i, '')
+    .replace(/\s*requestType=\S+.*$/i, '')
+    .replace(/\s*code=\S+\s*$/i, '')
+    .trim();
+  return line.replace(/[.\s]+$/, '') || 'the plugin gave no reason: run `agent-teams team pane <team> <member>` in a terminal to see why';
+}
+
+/** What the user is told when a click opened nothing: the plugin's one-line reason, in plain words. */
+export const paneFailure = (label: string, error: unknown): string => `Could not open ${label}'s pane: ${plainReason(error instanceof Error ? error.message : String(error))}.`;
 
 /**
  * A click on a member, whatever its state (running, idle, closed, retired): its pane, in front. The pane the snapshot names is
@@ -91,7 +115,7 @@ export async function openMemberPane(team: string, label: string, paneId: string
   const stdout = await run(options.agentTeamsCli ?? 'agent-teams', ['team', 'pane', team, label, '--json']);
   try {
     const parsed = JSON.parse(stdout.trim().split('\n').pop() ?? '') as Partial<OpenedPane>;
-    return { opened: parsed.opened !== false, readOnly: parsed.readOnly === true };
+    return { opened: parsed.opened !== false, readOnly: parsed.readOnly === true, ...(typeof parsed.note === 'string' && parsed.note ? { note: parsed.note } : {}) };
   } catch {
     return { opened: true, readOnly: false };
   }

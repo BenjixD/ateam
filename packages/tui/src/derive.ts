@@ -97,16 +97,49 @@ export function needsYou(snapshot: Snapshot, prs: PrView[]): Need[] {
   return [...listed, ...ready];
 }
 
+const cents = (value: number): string => `$${value.toFixed(2)}`;
+const whole = (value: number): string => (Number.isInteger(value) ? `$${value}` : cents(value));
+
 export interface SpendView {
   text: string;
   bar?: string;
+  /** A second, quieter line: an always-on team's lifetime total. */
+  detail?: string;
   fraction?: number;
   level: 'ok' | 'warn' | 'over';
 }
 
-export function spendView(snapshot: Snapshot): SpendView | undefined {
+/** The local day of `now`, YYYY-MM-DD: the form the plugin writes `today.day` in. */
+const dayOf = (ms: number): string => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/**
+ * What an always-on team spent today. The snapshot is written when something happens, so one that was last written yesterday
+ * still holds yesterday's figure: past midnight that is not today's, and nothing has been spent since (any turn rewrites it).
+ */
+const todayOf = (spend: NonNullable<Snapshot['spend']>, now: number): { day: string; usd: number; budget: number; lowerBound: boolean } | undefined => {
+  const today = spend.today;
+  if (!today) return undefined;
+  return today.day === dayOf(now) ? today : { day: dayOf(now), usd: 0, budget: today.budget, lowerBound: false };
+};
+
+export function spendView(snapshot: Snapshot, now: number = Date.now()): SpendView | undefined {
   const spend = snapshot.spend;
   if (!spend) return undefined;
+  const today = todayOf(spend, now);
+  if (today) {
+    const fraction = today.budget > 0 ? today.usd / today.budget : 0;
+    return {
+      text: `Today ${today.lowerBound ? '≥' : ''}${cents(today.usd)} / ${whole(today.budget)}`,
+      bar: `${bar(fraction, 10)} ${Math.round(fraction * 100)}%`,
+      ...(spend.total === undefined ? {} : { detail: `${money(spend.total)} since the start` }),
+      fraction,
+      level: fraction >= 1 ? 'over' : fraction >= WARN_SPEND ? 'warn' : 'ok',
+    };
+  }
+  if (spend.total === undefined) return undefined;
   if (!spend.cap) return { text: money(spend.total), level: 'ok' };
   const fraction = spend.total / spend.cap;
   return {
@@ -128,7 +161,9 @@ export function runHealth(snapshot: Snapshot, prs: PrView[], now: number): strin
   const parts = alerts ? [`!${alerts}`, `▶${running}`] : [`▶${running}`];
   if (stuck) parts.push(`⚠${stuck}`);
   parts.push(`⎇${prs.length}`);
-  if (spend) parts.push(spend.cap ? `${money(spend.total)}/${money(spend.cap)}` : money(spend.total));
+  const today = spend && todayOf(spend, now);
+  const shown = today ? `${today.lowerBound ? '≥' : ''}${cents(today.usd)}/${whole(today.budget)}` : spend?.total === undefined ? undefined : spend.cap ? `${money(spend.total)}/${money(spend.cap)}` : money(spend.total);
+  if (shown) parts.push(shown);
   if (isStale(snapshot, now)) parts.push(`${ago(now - snapshot.generatedAt)} old`);
   return fit(parts.join(' '), ROW_WIDTH);
 }

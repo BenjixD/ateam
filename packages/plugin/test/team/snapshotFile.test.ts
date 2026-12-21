@@ -1,10 +1,11 @@
 // snapshot.json (docs/snapshot.md): the writer, the types, the strict schema and the documented field table cannot drift apart, and
 // the PRs in it come only from the team's own records.
-import { existsSync, readdirSync, readFileSync, statSync, utimesSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { z } from 'zod';
 import type { AgentUsage } from '../../server/metrics';
+import { countedUsd, localDay, spendOf } from '../../server/metrics/spend';
 import { TeamNotes, TeamState } from '../../server/team/teamState';
 import { permissionNotice } from '../../server/team/permissions';
 import { SNAPSHOT_FILE, readSnapshotFile, type SnapshotFile } from '../../server/team/snapshotFile';
@@ -77,6 +78,21 @@ afterEach(() => h?.cleanup());
 const build = async (): Promise<SnapshotFile> => state.fileOf(h.team(), await state.snapshot(h.paseo.api, h.team()));
 const file = () => join(h.store.folder('guess'), SNAPSHOT_FILE);
 
+/** Makes the team always-on (a $20 daily budget counting every turn, since two days ago) and writes its metrics journal: turns today, one yesterday, one unpriced. */
+function alwaysOnWithTurns(counts: 'all' | 'autonomous' = 'all'): string {
+  // Local noon of the day, so the turns of the last hours are on the same local day in every time zone.
+  clock = new Date(new Date(clock).getFullYear(), new Date(clock).getMonth(), new Date(clock).getDate(), 12).getTime();
+  const team = h.team();
+  team.alwaysOn = { dailyBudget: 20, since: '2026-12-15T00:00:00.000Z', budgetCounts: counts };
+  h.store.save(team);
+  const at = (hoursAgo: number) => new Date(clock - hoursAgo * 3_600_000).toISOString();
+  const turn = (key: string, hoursAgo: number, trigger: string, cost?: number) => JSON.stringify({ k: 'turn', key, label: 'orchestrator', at: at(hoursAgo), trigger, tokens: { input: 10, ...(cost === undefined ? {} : { cost }) } });
+  const text = [turn('t1', 1, 'schedule', 2.5), turn('t2', 0.5, 'user', 1.25), turn('t3', 0.2, 'schedule'), turn('yesterday', 30, 'schedule', 10)].join('\n') + '\n';
+  mkdirSync(h.store.folder('guess'), { recursive: true });
+  writeFileSync(join(h.store.folder('guess'), 'metrics.jsonl'), text);
+  return text;
+}
+
 /** Every field path a zod schema allows, as the doc's table writes them: `members[].task.id`. */
 function paths(schema: z.ZodType, prefix = ''): string[] {
   const node = schema as unknown as { shape?: Record<string, z.ZodType>; element?: z.ZodType; unwrap?: () => z.ZodType; _zod: { def: { type: string } } };
@@ -104,6 +120,7 @@ describe('snapshot.json: schema and writer cannot drift', () => {
     notes.apply('guess', { decisions: { add: ['which model?', { text: 'merge first?', needsUser: true }] }, followUps: { add: [{ text: 'rebase', for: 'coder' }, { text: 'look at it', for: 'user' }] }, mergeOrder: ['#28'] });
     waiting = [permissionNotice('reviewer', { id: 'r1', provider: 'opencode', name: 'bash', kind: 'tool', title: 'bash', input: { command: 'git push --force' } } as never, { reason: 'a force push' } as never)];
     h.paseo.agents.get('a-coder')!.status = 'running';
+    alwaysOnWithTurns();
   });
 
   test('the writer\'s output is exactly what the strict schema describes, and uses every field the schema has', async () => {
@@ -115,10 +132,10 @@ describe('snapshot.json: schema and writer cannot drift', () => {
     expect(missing).toEqual([]);
     expect(snapshot).toMatchObject({
       schema: 1,
-      generatedAt: '2026-12-17T10:00:00.000Z',
+      generatedAt: new Date(clock).toISOString(),
       team: { id: 'guess', orchestratorSessionId: 'ses_123' },
       mergeOrder: ['#28'],
-      cost: { totalUsd: 4.3, budget: { usd: 40, goal: 'G1' }, orchestrator: { label: 'orchestrator', usd: 1.1 }, members: [{ label: 'coder', usd: 3.2, partial: true }] },
+      cost: { totalUsd: 4.3, budget: { usd: 40, goal: 'G1' }, orchestrator: { label: 'orchestrator', usd: 1.1 }, members: [{ label: 'coder', usd: 3.2, partial: true }], today: { day: localDay(clock), usd: 3.75, budgetUsd: 20, counts: 'all', lowerBound: true } },
     });
   });
 
@@ -181,6 +198,15 @@ describe('snapshot.json: what it holds', () => {
     expect(theirs.needsYou.decisions.map(d => d.text)).toEqual(['Ship the other thing?']);
     expect(theirs.teamRecords.decisions.map(d => d.text)).toEqual(['Team approved: feature-team with researcher starting now']);
     expect(JSON.stringify(theirs)).not.toContain('reviewers starting');
+  });
+
+  test('a member on another host names no pane: its pane is a snapshot, so every click asks the plugin for a fresh one', async () => {
+    h.store.update('guess', team => {
+      Object.assign(team.members.find(m => m.label === 'coder')!, { serverId: 'srv_remote', host: 'mac-mini', paneSessionId: 'w0t1p9:SNAP' });
+    });
+    const members = (await build()).members;
+    expect(members.find(m => m.label === 'coder')!.paneSessionId).toBeUndefined();
+    expect(members.find(m => m.label === 'reviewer')).toBeDefined();
   });
 
   test('each team\'s snapshot.json is written in its own folder from its own records', async () => {
@@ -278,6 +304,21 @@ describe('snapshot.json: what it holds', () => {
     expect(cost.totalUsd).toBeCloseTo(4.3);
     usage = {};
     expect((await build()).cost).toEqual({ members: [] });
+  });
+
+  test('an always-on team\'s today is the figure aoo status and the budget gate use: the counted spend of the local day since it went always-on, against its daily budget; a team that is not always-on has none (G7 sidebar)', async () => {
+    expect((await build()).cost.today).toBeUndefined();
+    const text = alwaysOnWithTurns();
+    const figures = spendOf(text, { day: localDay(clock), since: '2026-12-15T00:00:00.000Z' });
+    expect((await build()).cost.today).toEqual({ day: localDay(clock), usd: countedUsd(figures, 'all'), budgetUsd: 20, counts: 'all', lowerBound: true });
+    expect(countedUsd(figures, 'all')).toBeCloseTo(3.75);
+    alwaysOnWithTurns('autonomous');
+    expect((await build()).cost.today).toMatchObject({ usd: 2.5, counts: 'autonomous' });
+    const team = h.team();
+    team.alwaysOn!.since = new Date(clock).toISOString();
+    h.store.save(team);
+    expect((await build()).cost.today).toMatchObject({ usd: 0 });
+    expect((await build()).cost.today).not.toHaveProperty('lowerBound');
   });
 
   test('a cap recorded in a goal\'s spec is the budget', async () => {

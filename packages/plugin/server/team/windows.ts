@@ -106,6 +106,19 @@ export class WindowManager {
     }
   }
 
+  /** Opens a pane that runs a command, with no session to look for (what a claude or codex member's pane is, and a remote member's snapshot). Returns the pane id. */
+  async openCommand(request: { group: string; title: string; cwd: string; command: string[] }, signal?: AbortSignal): Promise<string> {
+    const stdout = await this.options.run(['pane', 'open', '--group', request.group, '--title', request.title, '--cwd', request.cwd, '--', ...request.command], signal);
+    const paneId = stdout.trim().split('\n').pop()?.trim();
+    if (!paneId) throw new Error(`pane open printed no pane id: ${JSON.stringify(stdout)}`);
+    return paneId;
+  }
+
+  /** Opens a pane that shows a text file in a pager (a snapshot of a session that cannot be attached to). Returns the pane id. */
+  openFile(request: { group: string; title: string; cwd: string; file: string }, signal?: AbortSignal): Promise<string> {
+    return this.openCommand({ group: request.group, title: request.title, cwd: request.cwd, command: ['sh', '-c', 'less -R "$1"', 'sh', request.file] }, signal);
+  }
+
   /** The ids of the panes iTerm has now, or undefined when the CLI cannot say (iTerm not running, a CLI that does not know `pane list`). */
   async list(): Promise<Set<string> | undefined> {
     try {

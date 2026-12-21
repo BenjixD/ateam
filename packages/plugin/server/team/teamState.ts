@@ -365,6 +365,8 @@ export class TeamState {
       notices: this.deps.notices?.pending(team.id) ?? [],
       usageOf: label => this.deps.metrics?.agent(team.id, label),
       pendingPermissions,
+      now: () => (this.deps.now ?? Date.now)(),
+      metricsText: () => { try { return readFileSync(join(this.deps.store.folder(team.id), 'metrics.jsonl'), 'utf8'); } catch { return ''; } },
     });
   }
 

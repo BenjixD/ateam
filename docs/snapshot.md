@@ -75,7 +75,8 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
     "members": [{ "label": "coder-1", "turns": 12, "activeMs": 600000, "toolCalls": 80, "tokens": { "input": 5000, "output": 80000, "reasoning": 0, "cacheRead": 1100000, "cacheWrite": 40000 }, "usd": 3.2, "partial": true }],
     "orchestrator": { "label": "orchestrator", "turns": 30, "activeMs": 1200000, "toolCalls": 200, "tokens": { "input": 9000, "output": 120000, "reasoning": 0, "cacheRead": 2000000, "cacheWrite": 60000 }, "usd": 1.1, "partial": true },
     "totalUsd": 4.3,
-    "budget": { "usd": 40, "goal": "G1" }
+    "budget": { "usd": 40, "goal": "G1" },
+    "today": { "day": "2026-12-17", "usd": 1.25, "budgetUsd": 20, "counts": "all", "lowerBound": true }
   }
 }
 ```
@@ -101,7 +102,7 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 | `members[].task.title` | string, optional | The first line of the task, up to 80 characters. |
 | `members[].openTasks` | integer | How many tasks it has that are not finished. |
 | `members[].lastActiveAt` | time, optional | The last time it did anything: a turn, or an update of a task. This is the clock to age "idle 14m" from. |
-| `members[].paneSessionId` | string, optional | The iTerm session showing it (opencode members on this machine). |
+| `members[].paneSessionId` | string, optional | The iTerm session showing it (opencode members on this machine; never for a member on another host, whose pane is a snapshot: a click on it asks the plugin for a fresh one). |
 | `members[].worktree` | string, optional | Its worktree's path. |
 | `members[].branch` | string, optional | Its worktree's branch. |
 | `members[].pr` | string, optional | The PR the orchestrator recorded for it, else the newest PR URL in its tasks. |
@@ -208,6 +209,12 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 | `cost.budget` | object, optional | The cap a goal records. |
 | `cost.budget.usd` | number | The cap in dollars. |
 | `cost.budget.goal` | string | The goal that records it. |
+| `cost.today` | object, optional | Only an always-on team: what it spent today against its daily budget (the sidebar shows this, not the lifetime total). |
+| `cost.today.day` | string | The local day, `YYYY-MM-DD`. |
+| `cost.today.usd` | number | The dollars the daily budget counts for that day since the team went always-on: the figure `agent-teams aoo status` prints and the budget gate compares (`counts` says which turns). |
+| `cost.today.budgetUsd` | number | The team's daily budget in dollars. |
+| `cost.today.counts` | `"all"` or `"autonomous"` | Which turns the budget counts: every turn, or only the ones nobody asked for. |
+| `cost.today.lowerBound` | `true`, optional | Some turns of the day have no price, so `usd` is at least that. |
 
 ## Where each part comes from
 
@@ -217,4 +224,5 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 - **teamRecords.** The other open decisions and follow-ups of `state.json`.
 - **cost.** `metrics.jsonl`, folded as `team_state` shows it. No estimate is made: a member without a measured turn is absent.
 - **cost.budget.** A goal records a cap by saying it in its text or spec, in a line such as `Budget: $40` (or `spend cap`, `cost cap`). The first goal that does is the one; no goal, no `budget`.
+- **cost.today.** An always-on team only (`team.alwaysOn`): `spendOf(metrics.jsonl, { day: today, since: alwaysOn.since })` and `countedUsd`, the same calls as `aoo status` and the budget gate, so the three cannot disagree. It is rewritten with the snapshot (every turn); `totalUsd` stays the lifetime figure. The sidebar compares `cost.today.day` with its own local day and shows $0.00 for an older one (the snapshot is written when something happens, so one left on disk past midnight still holds yesterday's figure); with no `totalUsd` it shows no lifetime line.
 - **Known limit.** `needsYou.permissions` lists the `[permission]` notices the orchestrator has not read yet and, read from Paseo when the snapshot is written, every member request that still waits (so it stays listed after the notice was read, and drops off once answered anywhere). The snapshot is rewritten on the plugin's own events, so a request answered in Paseo disappears on the next one.

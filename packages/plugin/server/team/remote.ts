@@ -279,6 +279,19 @@ export class RemoteWatcher {
   }
 }
 
+/** A remote member's last turns as plain text, for a pane: its session runs on another host, where this machine cannot attach to it. */
+export async function remoteTranscript(api: PaseoApi, member: Pick<RosterMember, 'label' | 'agentId'>, host: string, now: Date = new Date()): Promise<string> {
+  const page = await api.agents.ref(member.agentId).timeline.refetch({ direction: 'tail', limit: 8, wholeTurns: true });
+  const lines = [`# ${member.label} on ${host}: a snapshot of its last turns, taken ${now.toISOString()} (read only)`, `# Its session runs on ${host}: follow it live in Paseo there. Click the member again for a fresh snapshot. Quit with q.`, ''];
+  for (const { item } of page.entries as Array<{ item: { type: string; text?: string; name?: string; tool?: string } }>) {
+    if (item.type === 'user_message') lines.push('## user', item.text ?? '', '');
+    else if (item.type === 'assistant_message') lines.push('## assistant', item.text ?? '', '');
+    else if (item.type === 'tool_call') lines.push(`[tool: ${item.name ?? item.tool ?? '?'}]`);
+  }
+  if (lines.length === 3) lines.push('(nothing in its timeline yet)');
+  return lines.join('\n') + '\n';
+}
+
 /** What one watch needs to handle an event. */
 interface Context {
   /** This daemon's API, where the orchestrator and the tasks are. */

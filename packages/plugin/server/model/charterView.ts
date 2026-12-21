@@ -4,6 +4,10 @@ import { describeDestinations } from './destinations';
 import { resolveRetire, type Retire, type RoleKind } from './roleKind';
 import type { Charter, CharterMember } from './types';
 
+/** The PR-review template's old quiet-turn rule: a team approved from it still carries the sentence (G7 C10: a quiet turn ends with no text, never NO_REPLY). Other rules are left as they are. */
+const LEGACY_QUIET_TURN = /A turn ends with exactly NO_REPLY only when it found nothing new and told nobody anything\./g;
+export const currentRules = (rules: string): string => rules.replace(LEGACY_QUIET_TURN, 'A turn that found nothing new and told nobody anything ends with no text at all, never NO_REPLY.');
+
 const split = (id: string) => {
   const match = /^(.*)-(\d+)$/.exec(id);
   return match ? { base: match[1], n: Number(match[2]) } : undefined;
@@ -78,7 +82,7 @@ export function renderCharter(charter: Charter): string[] {
     '',
     `Template: ${charter.template}${changes} · Approval: ${charter.approval}${charter.approvedAt ? ` · Approved: ${stamp(charter.approvedAt)} (recorded when the orchestrator created the project)` : ''}`,
     '',
-    ...(charter.rules ? [`Rules: ${charter.rules.replace(/^Rules:\s*/i, '')}`, ''] : []),
+    ...(charter.rules ? [`Rules: ${currentRules(charter.rules).replace(/^Rules:\s*/i, '')}`, ''] : []),
     ...(repoLines(charter).length ? [`Worktrees are made from: ${repoLines(charter).join('; ')}.`, ''] : []),
     'Hierarchy:',
     '',

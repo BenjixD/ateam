@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { describeLinks, linksOf, renderCharter, renderHierarchy } from '../../server/model/charterView';
+import { currentRules, describeLinks, linksOf, renderCharter, renderHierarchy } from '../../server/model/charterView';
 import { parseTemplate } from '../../server/teams/format';
 import { buildCharter } from '../../server/teams';
 
@@ -66,5 +66,22 @@ describe('linksOf', () => {
     const old = buildCharter(template('## a\nrole: A\n\n## b\nrole: B\nchecks: a\n'));
     old.members.forEach(m => { delete m.talksTo; });
     expect(linksOf(old, 'a')).toEqual(['b']);
+  });
+});
+
+describe('the PR-review template\'s old quiet-turn rule (G7 C10, #91 review)', () => {
+  const legacy = 'The orchestrator tells the user with `tell_user`. A turn ends with exactly NO_REPLY only when it found nothing new and told nobody anything. Keep PR comments short.';
+  test('an already approved charter that carries it is shown with the current rule, the team\'s other rules untouched', () => {
+    const charter = { ...buildCharter(fullTeam()), rules: legacy };
+    const text = renderCharter(charter).join('\n');
+    expect(text).not.toContain('exactly NO_REPLY');
+    expect(text).toContain('A turn that found nothing new and told nobody anything ends with no text at all, never NO_REPLY.');
+    expect(text).toContain('Keep PR comments short.');
+    expect(charter.rules).toBe(legacy);
+  });
+  test('a template that still carries it is approved with the current rule; a rule that does not mention it is the same text', () => {
+    const template = { ...fullTeam(), rules: legacy };
+    expect(buildCharter(template).rules).not.toContain('exactly NO_REPLY');
+    expect(currentRules('Nothing merges without approval.')).toBe('Nothing merges without approval.');
   });
 });

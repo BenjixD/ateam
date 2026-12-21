@@ -2,7 +2,7 @@
 // a team's orchestrator (the team.json whose orchestrator.sessionId is this session) and nothing in any other.
 import { Plugin } from '@opencode/plugin/tui';
 import { createSignal } from 'solid-js';
-import { DEFAULT_ITERM_CLI, openMemberPane, openPr, type Actions } from './actions';
+import { DEFAULT_ITERM_CLI, openMemberPane, openPr, paneFailure, paneToast, type Actions } from './actions';
 import { needsYou, prViews } from './derive';
 import { needsGroups, notesGroups, toggled, toggledAll } from './groups';
 import { Core, DEFAULT_GH_INTERVAL_MS, type PollCache } from './core';
@@ -54,8 +54,8 @@ export default Plugin.define({
         const team = core.teamFor(sessionID);
         if (!team) return toast(`${label}: this session has no team`, 'info');
         void openMemberPane(team.id, label, paneId, { itermCli, agentTeamsCli: typeof options.agentTeamsCli === 'string' ? options.agentTeamsCli : undefined })
-          .then(shown => { if (shown.readOnly) toast(`${label} is closed: showing its last session, read only`, 'info'); })
-          .catch(error => toast(`Could not open ${label}'s pane: ${(error as Error).message}`));
+          .then(shown => { const message = paneToast(label, shown); if (message) toast(message, 'info'); })
+          .catch(error => toast(paneFailure(label, error)));
       },
     };
 

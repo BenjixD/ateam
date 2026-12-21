@@ -1,13 +1,15 @@
 // Makes snapshot.json (snapshotFile.ts) from what TeamState gathered for STATE.md and from the team's other records. Pure: no reads
 // of its own, so what the file holds is what the callers passed in.
 import { messageText, type Task } from '../protocol';
-import { goalFileOf, type ProjectItem, type Team } from '../model';
+import { goalFileOf, isRemote, type ProjectItem, type Team } from '../model';
 import { parseSpecs, type ParsedSpec } from '../model/specParse';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import type { AgentUsage } from '../metrics';
+import { countedUsd, localDay, spendOf } from '../metrics/spend';
+import { budgetCountsOf, dailyBudgetOf } from './alwaysOn';
 import { addTokens } from '../metrics/tokens';
 import type { Decision, FollowUp, Snapshot } from './teamState';
-import { SNAPSHOT_SCHEMA, type SnapshotBudget, type SnapshotFile, type SnapshotGoal, type SnapshotGoalSpec, type SnapshotPr, type SnapshotUsage } from './snapshotFile';
+import { SNAPSHOT_SCHEMA, type SnapshotBudget, type SnapshotFile, type SnapshotToday, type SnapshotGoal, type SnapshotGoalSpec, type SnapshotPr, type SnapshotUsage } from './snapshotFile';
 
 /** `for` of a follow-up that waits on the user's answer or action, not on a member: the user's "Needs you" lists it. */
 export const FOR_USER = 'user';
@@ -135,12 +137,32 @@ export interface SnapshotSources {
   usageOf: (label: string) => AgentUsage | undefined;
   /** The requests members still wait on: shown under Needs you whether or not the notice was read, and gone once answered. */
   pendingPermissions?: Array<{ member: string; text: string }>;
+  /** The team's metrics journal (an always-on team's day is counted from it, as `aoo status` does) and the time to count the day at. */
+  metricsText?: () => string;
+  now?: () => number;
+}
+
+/** An always-on team's counted spend today against its daily budget: the figure `aoo status` and the budget gate use. */
+function todayOf(team: Team, from: SnapshotSources): SnapshotToday | undefined {
+  if (!team.alwaysOn) return undefined;
+  const day = localDay((from.now ?? Date.now)());
+  const figures = spendOf(from.metricsText?.() ?? '', { day, since: team.alwaysOn.since });
+  const counts = budgetCountsOf(team);
+  return {
+    day,
+    usd: countedUsd(figures, counts),
+    budgetUsd: dailyBudgetOf(team),
+    counts,
+    ...(figures.unpricedTurns > 0 ? { lowerBound: true } : {}),
+  };
 }
 
 export function buildSnapshotFile(from: SnapshotSources): SnapshotFile {
   const { team, view } = from;
   const members: SnapshotFile['members'] = view.members.map(m => {
-    const pane = team.members.find(r => r.label === m.label)?.paneSessionId ?? team.charter?.members.find(c => c.label === m.label)?.paneSessionId;
+    const entry = team.members.find(r => r.label === m.label);
+    // A member on another host has only a snapshot pane (a copy of its last turns): naming it would make a click focus the old copy, so it names none and every click asks the plugin for a fresh one.
+    const pane = entry && isRemote(team, entry) ? undefined : entry?.paneSessionId ?? team.charter?.members.find(c => c.label === m.label)?.paneSessionId;
     return {
       label: m.label,
       ...(m.role ? { role: m.role } : {}),
@@ -172,6 +194,7 @@ export function buildSnapshotFile(from: SnapshotSources): SnapshotFile {
   const orchestrator = usageOf(ORCHESTRATOR_LABEL, from.usageOf(ORCHESTRATOR_LABEL));
   const dollars = [...used, ...(orchestrator ? [orchestrator] : [])].map(u => u.usd).filter((n): n is number => n !== undefined);
   const budget = budgetOf(team);
+  const today = todayOf(team, from);
   return {
     schema: SNAPSHOT_SCHEMA,
     generatedAt: view.at,
@@ -195,6 +218,7 @@ export function buildSnapshotFile(from: SnapshotSources): SnapshotFile {
       ...(orchestrator ? { orchestrator } : {}),
       ...(dollars.length ? { totalUsd: Math.round(dollars.reduce((a, b) => a + b, 0) * 1e6) / 1e6 } : {}),
       ...(budget ? { budget } : {}),
+      ...(today ? { today } : {}),
     },
   };
 }
