@@ -6,6 +6,7 @@ import { agentCardTool, taskTools } from '../../server/team/taskTools';
 import { tellUserTool } from '../../server/inbox/tellTool';
 import { amendTeamTool, approveTeamTool } from '../../server/team/tools';
 import { permissionTool } from '../../server/team/approvals';
+import { mcpAuthTool } from '../../server/team/mcpSignIn';
 import { launchMemberTool } from '../../server/team/launch';
 import { projectUpdateTool } from '../../server/team/projectTool';
 import { endTeamTool, resumeMemberTool, retireMemberTool } from '../../server/team/retireTools';
@@ -58,8 +59,14 @@ describe('member tool definitions', () => {
     });
   });
 
-  // Added by #92; team_mcp_auth (#95) is fingerprinted when that merges.
+  // Added by #92. #95 reworded its description, which the running server had not bound: the old text is frozen here and the
+  // guidance for read grants stays in the tool result and the prompt, so merging #95 needs no opencode restart.
   test('team_permission stays what a running opencode server has bound', () => {
     expect(fingerprint(permissionTool({} as never, {} as never, {} as never))).toBe('316da04662a1c2c0');
+  });
+
+  // Added by #95: the orchestrator binds it once the sign-in flow is available.
+  test('team_mcp_auth stays what a running opencode server has bound', () => {
+    expect(fingerprint(mcpAuthTool({} as never, {} as never, {} as never))).toBe('fe35cd4f0efd877a');
   });
 });
