@@ -117,7 +117,7 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 | `members[].worktree` | string, optional | Its worktree's path. |
 | `members[].branch` | string, optional | Its worktree's branch. |
 | `members[].pr` | string, optional | The PR the orchestrator recorded for it, else the newest PR URL in its tasks. |
-| `trackedPRs` | array | The PRs the team's own records hold, each once. Never other PRs of the repository. |
+| `trackedPRs` | array | The PRs the team's own records hold, each once, that are open: a merged or closed PR, and one whose state `gh` could not tell (cached, one `gh api graphql` call per repository, never per read), is left out, and so is the member's `pr` in `members[]` and in team_state. A PR the orchestrator cleared with `pr: null` stays out until a task of that member names one afterwards. Never other PRs of the repository. |
 | `trackedPRs[].url` | string | The PR's URL. |
 | `trackedPRs[].repo` | string | `owner/name` on the URL's host. |
 | `trackedPRs[].number` | integer | The PR's number. |

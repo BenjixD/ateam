@@ -41,6 +41,20 @@ export interface TeamTaskMeta {
 export interface TeamMessageMeta {
   /** Member label of the writer, or 'system' for the plugin's own notes. */
   from: string;
+  /** When the message was written, ISO 8601 UTC. Absent on messages written before this was kept. */
+  at?: string;
+}
+
+/** What the plugin keeps in `artifact.metadata[TEAM_EXTENSION_URI]`. */
+export interface TeamArtifactMeta {
+  /** When the artifact was attached, ISO 8601 UTC. Absent on artifacts attached before this was kept. */
+  at?: string;
+}
+
+/** When a message or artifact was written, in ms; undefined when it was not recorded. */
+export function writtenAt(item: { metadata?: Record<string, unknown> }): number | undefined {
+  const at = Date.parse((item.metadata?.[TEAM_EXTENSION_URI] as { at?: string } | undefined)?.at ?? '');
+  return Number.isNaN(at) ? undefined : at;
 }
 
 export function teamMeta(task: Task): TeamTaskMeta {
