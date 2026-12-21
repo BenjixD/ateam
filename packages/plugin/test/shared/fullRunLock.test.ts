@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { acquire, holders, isFullRun, startedAt } from '../../../../scripts/full-run-lock.mjs';
 import { acquire as enqueue, queue } from '../../../../scripts/run-queue.mjs';
 
-const SCRIPT = fileURLToPath(new URL('../../../../scripts/full-run-lock.mjs', import.meta.url));
 let dir: string;
 let clock: number;
 let written: string[];

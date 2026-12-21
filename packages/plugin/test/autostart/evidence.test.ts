@@ -4,7 +4,7 @@ import { runAutostartCommand } from '../../server/autostart/command';
 import { busiest, collectEvidence, reduceSample } from '../../server/autostart/evidence';
 import { runAutostart, type RunDeps } from '../../server/autostart/run';
 import { fail, fakeExec, ok, tmp } from './helpers';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -96,13 +96,13 @@ describe('the job writes it next to the failures it cannot explain, and only the
   const paseoUp = '{"localDaemon":"running","pid":1,"listen":"127.0.0.1:6767"}';
 
   test('paseo unknown: one evidence line set, no server address', async () => {
-    const w = fakeExec((file, args) => (file === 'paseo' ? fail(1, 'weird') : file === 'opencode' ? ok('http://127.0.0.1:49374\n') : undefined));
+    const w = fakeExec((file) => (file === 'paseo' ? fail(1, 'weird') : file === 'opencode' ? ok('http://127.0.0.1:49374\n') : undefined));
     await run(w.exec);
     expect(logged.filter(l => l.startsWith('evidence:'))).toContain('evidence: for the machine');
   });
 
   test('opencode listed but slow to answer: the evidence names its address, before anything is restarted', async () => {
-    const w = fakeExec((file, args) => (file === 'paseo' ? ok(paseoUp) : file === 'opencode' ? ok('http://127.0.0.1:49374\n') : undefined));
+    const w = fakeExec((file) => (file === 'paseo' ? ok(paseoUp) : file === 'opencode' ? ok('http://127.0.0.1:49374\n') : undefined));
     let tries = 0;
     await run(w.exec, { answers: async () => ++tries > 2, alwaysOn: () => [{ team: 't', agentId: 'a', folder: '/x' }] });
     expect(logged).toContain('evidence: for http://127.0.0.1:49374');
@@ -110,7 +110,7 @@ describe('the job writes it next to the failures it cannot explain, and only the
   });
 
   test('a server that answers again while the evidence is collected is not restarted', async () => {
-    const w = fakeExec((file, args) => (file === 'paseo' ? ok(paseoUp) : file === 'opencode' ? ok('http://127.0.0.1:49374\n') : undefined));
+    const w = fakeExec((file) => (file === 'paseo' ? ok(paseoUp) : file === 'opencode' ? ok('http://127.0.0.1:49374\n') : undefined));
     let answered = 0;
     let evidenceDone = false;
     await run(w.exec, {
@@ -124,13 +124,13 @@ describe('the job writes it next to the failures it cannot explain, and only the
   });
 
   test('a server that still does not answer after the evidence is restarted, as before', async () => {
-    const w = fakeExec((file, args) => (file === 'paseo' ? ok(paseoUp) : file === 'opencode' ? ok('http://127.0.0.1:49374\n') : undefined));
+    const w = fakeExec((file) => (file === 'paseo' ? ok(paseoUp) : file === 'opencode' ? ok('http://127.0.0.1:49374\n') : undefined));
     await run(w.exec, { alwaysOn: () => [{ team: 't', agentId: 'a', folder: '/x' }], answers: async () => false });
     expect(w.calls.filter(c => c.includes('service restart'))).toHaveLength(1);
   });
 
   test('a healthy run writes none, and a collector that throws does not fail the job', async () => {
-    const w = fakeExec((file, args) => (file === 'paseo' ? ok(paseoUp) : file === 'opencode' ? ok('http://127.0.0.1:49374\n') : undefined));
+    const w = fakeExec((file) => (file === 'paseo' ? ok(paseoUp) : file === 'opencode' ? ok('http://127.0.0.1:49374\n') : undefined));
     await run(w.exec);
     expect(logged.filter(l => l.startsWith('evidence:'))).toEqual([]);
     const weird = fakeExec((file) => (file === 'paseo' ? fail(1) : undefined));
@@ -141,7 +141,7 @@ describe('the job writes it next to the failures it cannot explain, and only the
 
   test('the real command collects it through the same exec, and the log line is redacted like every other', async () => {
     const dir = tmp('evidence');
-    const w = fakeExec((file, args) => (file === 'paseo' ? fail(1, 'weird') : file === 'ps' ? ok(' 9 1.0 00:01 sleep\n') : file === 'opencode' ? ok('http://127.0.0.1:49374\n') : undefined));
+    const w = fakeExec((file) => (file === 'paseo' ? fail(1, 'weird') : file === 'ps' ? ok(' 9 1.0 00:01 sleep\n') : file === 'opencode' ? ok('http://127.0.0.1:49374\n') : undefined));
     await runAutostartCommand('run', {}, { env: { ...process.env, AGENT_TEAMS_HOME: dir, AGENT_TEAMS_PASEO_BIN: 'paseo', AGENT_TEAMS_OPENCODE_BIN: 'opencode' }, bundle: '/x/agent-teams.mjs', exec: w.exec, answers: async () => true, sleep: async () => {} });
     expect(calls(w.calls, 'ps')).toHaveLength(1);
     expect(readFileSync(join(dir, 'logs', 'autostart.log'), 'utf8')).toContain('evidence: load average');

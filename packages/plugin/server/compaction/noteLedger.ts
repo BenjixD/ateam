@@ -9,7 +9,7 @@ import { writeFileAtomic } from '../shared';
 import type { RemoveInstruction } from './opencodeSession';
 import { newNoteKey } from './resumeNote';
 
-export interface NoteLedgerDeps {
+interface NoteLedgerDeps {
   folder: (teamId: string) => string;
   remove: RemoveInstruction;
   log?: (message: string) => void;

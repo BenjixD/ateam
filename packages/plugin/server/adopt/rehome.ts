@@ -13,7 +13,7 @@ import type { SessionReader } from './session';
 import { adoptMetadata, type AdoptedTeam, readRequest, teamOf, writeRequest, LABEL_TEAM } from './state';
 import { verifyOrchestrator, type Check } from './verify';
 
-export interface RehomeDeps {
+interface RehomeDeps {
   readSession: SessionReader;
   connect: () => Promise<AdoptPaseo>;
   store: TeamStore;
@@ -22,7 +22,7 @@ export interface RehomeDeps {
   now?: () => Date;
 }
 
-export interface RehomeInput {
+interface RehomeInput {
   teamId: string;
   /** The session that becomes the orchestrator: the one the command runs in, or `--session`. */
   sessionId: string;

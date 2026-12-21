@@ -5,12 +5,12 @@ import { join } from 'node:path';
 
 const LOCK_FILE = 'helper.lock';
 /** A lock this old is dead whatever its pid says (pids are reused). */
-export const LOCK_MAX_AGE_MS = 30 * 60_000;
+const LOCK_MAX_AGE_MS = 30 * 60_000;
 
 export interface Lock { release(): void }
 
 /** Another lock beside the helper's: its file name, and the age after which it is dead whatever its pid says. */
-export interface LockOptions { file?: string; maxAgeMs?: number }
+interface LockOptions { file?: string; maxAgeMs?: number }
 
 interface LockInfo { pid: number; at: number }
 

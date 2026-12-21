@@ -42,7 +42,7 @@ export interface RunDeps {
   evidence?: (target: { url?: string }) => Promise<string[]>;
 }
 
-export interface RunOutcome {
+interface RunOutcome {
   ok: boolean;
   paseo: 'running' | 'started' | 'failed' | 'unknown';
   opencode: 'running' | 'started' | 'failed' | 'unknown';

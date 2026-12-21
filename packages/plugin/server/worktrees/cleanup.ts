@@ -71,7 +71,7 @@ async function mergedIntoDefault(git: Git, path: string): Promise<boolean> {
   return false;
 }
 
-export interface CleanupOutcome {
+interface CleanupOutcome {
   label: string;
   removed: boolean;
   /** Why it was kept, or a note on a removal. */

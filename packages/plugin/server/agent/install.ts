@@ -27,7 +27,7 @@ export function onPath(dir: string, env: NodeJS.ProcessEnv = process.env): boole
   return (env.PATH ?? '').split(delimiter).some(entry => entry && resolve(entry) === resolve(dir));
 }
 
-export interface AgentInstallOptions {
+interface AgentInstallOptions {
   /** The plugin's `agents/orchestrator.md`. */
   source: string;
   /** The agents folder to install into. */

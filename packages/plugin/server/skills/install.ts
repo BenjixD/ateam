@@ -40,7 +40,7 @@ export interface SkillResult {
   detail?: string;
 }
 
-export interface InstallOptions {
+interface InstallOptions {
   /** The plugin's `skills` folder. */
   source: string;
   /** The skills folders to install into. */

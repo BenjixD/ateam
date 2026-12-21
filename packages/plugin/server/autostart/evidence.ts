@@ -10,7 +10,7 @@ import { cpus, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Exec } from './exec';
 
-export interface EvidenceDeps {
+interface EvidenceDeps {
   exec: Exec;
   loadavg?: () => number[];
   cpuCount?: () => number;

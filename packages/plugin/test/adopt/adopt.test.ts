@@ -439,7 +439,7 @@ describe('attach', () => {
     const orchestratorBefore = structuredClone(teamOf(store, ID)!.orchestrator);
     const write = store.upsert.bind(store);
     store.upsert = ((...args: Parameters<typeof write>) => {
-      const written = write(...args);
+      write(...args);
       other.update(ID, t => {
         t.description = 'committed after the write';
         t.project = { goals: [{ id: 'G1', text: 'Kept' }], outcomes: [], changes: [] };

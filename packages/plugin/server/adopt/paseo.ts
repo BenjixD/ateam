@@ -69,7 +69,7 @@ export async function connectPaseo(url: string, password = process.env.PASEO_PAS
 }
 
 /** The daemon pieces `adoptPaseoOver` needs: tests give it stubs. */
-export interface DaemonPieces {
+interface DaemonPieces {
   importAgent(input: never): Promise<unknown>;
   deleteAgent(agentId: never): Promise<unknown>;
   close(): Promise<unknown>;

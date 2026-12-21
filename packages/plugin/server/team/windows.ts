@@ -6,7 +6,7 @@ import { ORCHESTRATOR_LABEL, sleep } from '../shared';
 /** Runs the iterm-mcp CLI with these arguments and returns its stdout; rejects when it exits non-zero. */
 export type CliRunner = (args: string[], signal?: AbortSignal) => Promise<string>;
 
-export interface PaneRequest {
+interface PaneRequest {
   agentId: string;
   /** The pane group: the team id. */
   group: string;
@@ -42,7 +42,7 @@ export const paneCommand = (sessionId: string, readOnly?: boolean): string[] =>
 /** Whether the request is for the orchestrator's pane: the label is the title; iterm-mcp's own check reads the same word, trimmed and in any case. */
 const isOrchestratorPane = (request: Pick<PaneRequest, 'title'>): boolean => request.title.trim().toLowerCase() === ORCHESTRATOR_LABEL;
 
-export interface WindowManagerOptions {
+interface WindowManagerOptions {
   run: CliRunner;
   /** How often to look for the agent's session id, and how many times. */
   poll?: { attempts: number; intervalMs: number };

@@ -31,7 +31,7 @@ export const openPaneRpc = defineRpc({
 });
 export type ShownPane = z.output<typeof openPaneRpc.output>;
 
-export interface PanesDeps {
+interface PanesDeps {
   store: TeamStore;
   windows: Pick<WindowManager, 'open' | 'list' | 'focus'> & Partial<Pick<WindowManager, 'openFile' | 'openCommand' | 'close'>>;
   /** A remote member's last turns as text (its session cannot be attached to from here): what its pane shows. */
@@ -121,7 +121,7 @@ export class Panes {
    * agent that is running, `paseo logs` in a pager for a closed or retired one (nothing is restarted). Read only either way: the user
    * talks to the member through the orchestrator.
    */
-  private async showForeign(paseo: PaseoApi, team: Team, label: string, view: { agentId: string; provider: string; cwd: string; readOnly: boolean; ref: ReturnType<PaseoApi['agents']['ref']> }): Promise<ShownPane> {
+  private async showForeign(team: Team, label: string, view: { agentId: string; provider: string; cwd: string; readOnly: boolean; ref: ReturnType<PaseoApi['agents']['ref']> }): Promise<ShownPane> {
     const { windows } = this.deps;
     if (!windows.openCommand) throw new Error(`${label} is a ${baseProvider(view.provider)} member and this machine cannot open its pane (the iterm-mcp CLI is missing): follow it in Paseo.`);
     const command = followCommand(view.agentId, view.readOnly);
@@ -160,7 +160,7 @@ export class Panes {
     const readOnly = !entry || !!ref.archivedAt || ref.status === 'closed';
     const wanted = entry?.worktree?.path ?? ref.cwd ?? team.directory;
     const cwd = this.exists(wanted) ? wanted : team.directory;
-    if (provider && !isOpencode(provider)) return this.showForeign(paseo, team, label, { agentId, provider, cwd, readOnly, ref });
+    if (provider && !isOpencode(provider)) return this.showForeign(team, label, { agentId, provider, cwd, readOnly, ref });
     // The orchestrator of a spawned team (`team start --spawn`) is the only orchestrator with a pane: an adopted one threw above.
     const spawn = label === ORCHESTRATOR_LABEL;
     const paneId = await this.deps.windows.open(paseo, { agentId, group: team.id, title: label, cwd, ...(readOnly ? { readOnly } : {}), ...(spawn ? { spawn } : {}) });

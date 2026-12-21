@@ -5,7 +5,7 @@ import type { PaseoApi } from '@getpaseo/client';
 
 /** The providers a team member can run on. */
 const TEAM_BASES = ['opencode', 'claude', 'codex'] as const;
-export type TeamBase = (typeof TEAM_BASES)[number];
+type TeamBase = (typeof TEAM_BASES)[number];
 
 const TEAM_SUFFIX = '-team';
 

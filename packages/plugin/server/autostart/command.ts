@@ -11,7 +11,7 @@ import { httpAnswers, liveOrchestrators, runAutostart } from './run';
 import { alwaysOnTeams, fileMemory, WATCH_LIMITS, type AlwaysOnTeam, type AttachResult } from './watchdog';
 import { Teller } from '../inbox/tell';
 
-export interface CommandContext {
+interface CommandContext {
   env: NodeJS.ProcessEnv;
   /** The CLI bundle this process runs (dist/agent-teams.mjs). */
   bundle: string;
@@ -27,7 +27,7 @@ export interface CommandContext {
   warn?: (team: AlwaysOnTeam, text: string) => Promise<void>;
 }
 
-export interface CommandResult {
+interface CommandResult {
   code: number;
   out?: string;
   err?: string;

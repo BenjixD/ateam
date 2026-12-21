@@ -9,7 +9,7 @@ import { expandHome, slugify } from '../shared';
 import type { WorktreeInfo } from '../model';
 import { type Git, listWorktrees, realPath, runGit } from './git';
 
-export interface WorktreePlan {
+interface WorktreePlan {
   repo: string;
   /** The commit a new branch starts from: the HEAD of the directory. */
   base: string;
@@ -20,7 +20,7 @@ export interface WorktreePlan {
   existing: boolean;
 }
 
-export interface PlanInput {
+interface PlanInput {
   /** The team's directory: the repository the worktree is made from. */
   directory: string;
   label: string;

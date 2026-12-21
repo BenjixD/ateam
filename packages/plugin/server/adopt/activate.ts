@@ -7,7 +7,7 @@ import type { AdoptPaseo } from './paseo';
 import { readRequest, teamOf, writeRequest } from './state';
 import type { TeamStore } from '../team/store';
 
-export interface ActivateOptions {
+interface ActivateOptions {
   store: TeamStore;
   paseo: AdoptPaseo;
   teamId: string;

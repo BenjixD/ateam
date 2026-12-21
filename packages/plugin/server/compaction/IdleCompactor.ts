@@ -37,7 +37,7 @@ import { type Abort, type Compact, type ContextSource, NotIdleError, type PutIns
 import type { NoteLedger } from './noteLedger';
 import { RESUME_NOTE_KEY } from './resumeNote';
 
-export interface CompactorDeps {
+interface CompactorDeps {
   identity: Pick<Identity, 'lookup'>;
   /** The tasks of the team, to anyone (the task store). */
   openTasks: (teamId: string) => Array<{ status: { state: string } }>;
@@ -65,7 +65,7 @@ export interface CompactorDeps {
   waitMs?: number;
 }
 
-export type CompactOutcome = 'compacted' | 'skipped' | 'failed';
+type CompactOutcome = 'compacted' | 'skipped' | 'failed';
 
 /** A turn the plugin saw begin and never saw end is forgotten after this (a killed agent has no end). */
 const STALE_MS = 30 * 60_000;

@@ -14,7 +14,7 @@ export function realish(path: string): string {
 
 const inside = (path: string, root: string) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 
-export interface DirCheckOptions {
+interface DirCheckOptions {
   allowDir?: boolean;
   cwd?: string;
   home?: string;

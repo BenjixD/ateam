@@ -30,7 +30,7 @@ export const runGit: Git = (cwd, args) =>
     });
   });
 
-export interface ListedWorktree {
+interface ListedWorktree {
   /** Resolved (symlinks followed). */
   path: string;
   /** Short branch name; absent for a detached HEAD. */

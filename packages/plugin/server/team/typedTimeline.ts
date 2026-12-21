@@ -8,7 +8,7 @@ const SENT_BY_PLUGIN = /\(Sent by the plugin, not typed by the user\.[\s\S]*$/i;
 const PLUGIN_START = /^\[(?:task|team|permission|agent-teams)\b/i;
 
 /** What the user typed in a message that arrived as theirs, or undefined when none of it is theirs. */
-export function typedText(raw: string): string | undefined {
+function typedText(raw: string): string | undefined {
   if (PLUGIN_START.test(raw.trimStart())) return undefined;
   const typed = raw.replace(INJECTED_BLOCK, ' ').replace(SENT_BY_PLUGIN, '').trim();
   return typed === '' || PLUGIN_START.test(typed) ? undefined : typed;

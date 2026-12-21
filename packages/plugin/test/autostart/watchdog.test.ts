@@ -174,7 +174,7 @@ describe('the watchdog: always-on teams', () => {
   test('an always-on orchestrator is not reloaded twice when a server was started: the watchdog owns it', async () => {
     const m = machine({ opencode: false, agents: { ag_w: 'idle', ag_n: 'idle' } });
     const team = teamAt(root, 'watch', 'ag_w');
-    const attach = async (t: string) => { giveTools(team, m.tick.now + 1); return { ok: true, detail: 'ok' }; };
+    const attach = async () => { giveTools(team, m.tick.now + 1); return { ok: true, detail: 'ok' }; };
     const outcome = await runAutostart({ ...base(m, [team], { attach }), orchestrators: () => [{ team: 'watch', agentId: 'ag_w' }, { team: 'n', agentId: 'ag_n' }] });
     expect(outcome.reloaded).toEqual(['ag_n']);
     expect(m.calls.filter(c => c === 'paseo agent reload ag_w')).toHaveLength(1);
@@ -444,7 +444,7 @@ describe('the watchdog: a Paseo tool definition that the server refuses (the 01:
   test('a server that cannot be reached is not restarted by the watchdog: a restart would only end every running turn', async () => {
     const team = teamAt(root, 'watch', 'ag_w');
     const w = world(DOWN, [team]);
-    await runAutostart(base(w.m, [team], { exec: w.exec, attach: async (t, o) => { w.m.calls.push(`team attach ${t}`); return { ok: false, detail: DOWN }; }, warn: w.warn }));
+    await runAutostart(base(w.m, [team], { exec: w.exec, attach: async (t) => { w.m.calls.push(`team attach ${t}`); return { ok: false, detail: DOWN }; }, warn: w.warn }));
     expect(restarts(w.m.calls)).toHaveLength(0);
     expect(w.warned).toEqual([]);
   });

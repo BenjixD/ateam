@@ -12,7 +12,7 @@ const CWD_MISMATCH = /cwd does not match/i;
 export const isCwdMismatch = (error: unknown): boolean => CWD_MISMATCH.test((error as Error)?.message ?? '');
 
 /** An archived agent of the adopt provider that carries a team label: only a candidate, because labels are a hint and anyone can set them (state.ts). */
-export const isOurArchivedImport = (agent: AgentInfo | undefined): agent is AgentInfo =>
+const isOurArchivedImport = (agent: AgentInfo | undefined): agent is AgentInfo =>
   Boolean(agent && agent.archived && agent.provider === ADOPT_PROVIDER && typeof agent.labels[LABEL_TEAM] === 'string');
 
 /**
@@ -29,7 +29,7 @@ export const ownsImport = (store: TeamStore, sessionId: string) => (agent: Agent
     team.members.some(member => member.agentId === agent.id && member.label === ORCHESTRATOR_LABEL),
   );
 
-export interface ImportInput { sessionId: string; cwd: string; labels: Record<string, string> }
+interface ImportInput { sessionId: string; cwd: string; labels: Record<string, string> }
 
 /** `importSession`, and when an archived import that `owns` says is ours blocks it because it was made in another folder: that record is deleted and the import repeated once. */
 export async function importSessionHere(paseo: AdoptPaseo, input: ImportInput, owns: (agent: AgentInfo) => boolean, log?: (message: string) => void): Promise<AgentInfo> {

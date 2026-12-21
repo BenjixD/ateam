@@ -3,7 +3,7 @@ import { callTimeoutMs, closeQuietly, connectDaemonClient, withDeadline } from '
 import type { z } from 'zod';
 import { endTeamRpc } from './retireTools';
 
-export type EndTeamResult = z.output<typeof endTeamRpc.output>;
+type EndTeamResult = z.output<typeof endTeamRpc.output>;
 
 /** Connects to the daemon at `url`, runs the plugin's `team.end` for `project` and disconnects. */
 export async function endTeamViaDaemon(project: string, url: string, options: { confirmAlwaysOn?: boolean } = {}): Promise<EndTeamResult> {

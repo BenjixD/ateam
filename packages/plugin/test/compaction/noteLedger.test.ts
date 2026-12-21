@@ -19,7 +19,6 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const file = (team: string) => JSON.parse(readFileSync(join(root, team, 'resume-notes.json'), 'utf8')) as Record<string, { agent: string; label: string; session: string; failed?: true }>;
 const KEY = /^team-resume-[0-9a-f]{12}$/;
-const keysOf = (team: string) => Object.keys(file(team));
 const entry = (agent: string, label: string, session: string, extra: Record<string, unknown> = {}) => ({ agent, label, session, ...extra });
 
 describe('the note ledger', () => {

@@ -54,7 +54,7 @@ export class TeamBusyError extends Error {
   }
 }
 
-export interface StoreOptions {
+interface StoreOptions {
   /** How long `update` waits for another writer of the same team before it gives up. */
   lockWaitMs?: number;
   /** Waits that long, blocking (the store is synchronous). */
