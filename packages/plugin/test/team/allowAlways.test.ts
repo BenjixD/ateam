@@ -219,3 +219,57 @@ describe('C8: an allow once given in Paseo or in the pane is kept as an allow al
     expect(folderGrantsOf(h.store.get('guess'), 'coder-1')).toEqual([other]);
   });
 });
+
+// G10 C6 (the plugin's own allows are kept too) and C5 (hooks that overlap are one notice).
+describe('C6: what the plugin allowed on its own is kept for the member', () => {
+  const ONCE_ONLY = [{ id: 'once', label: 'Allow', behavior: 'allow' }, { id: 'reject', label: 'Deny', behavior: 'deny' }];
+  const plainBash = (command: string, id: string) => ({ ...(bash(command, id) as object), actions: ONCE_ONLY }) as never;
+  const plainDir = (patterns: string[], id: string) => ({ ...(dir(patterns, id) as object), actions: ONCE_ONLY }) as never;
+
+  test('orchestrator-only: an allowed command and an allowed outside folder are saved, even when the provider offers no always action; they survive a restart and a replace', async () => {
+    setUp('orchestrator-only');
+    expect(await verdictOf('coder-1', plainBash('npm test', 'a1'))).toBe('allow');
+    expect(await verdictOf('coder-1', plainDir([`${other}/*`], 'a2'))).toBe('allow');
+    const reopened = new TeamStore(join(h.root, 'teams'));
+    expect(folderGrantsOf(reopened.get('guess'), 'coder-1')).toEqual([other]);
+    expect((reopened.get('guess')!.actionGrants ?? []).map(g => `${g.label}:${g.key}`)).toEqual(['coder-1:npm test']);
+    // The team is later changed to everywhere: the same requests are still not asked.
+    reopened.update('guess', team => { team.charter = { ...team.charter!, approval: 'everywhere' }; });
+    build(reopened);
+    h.store.update('guess', team => { team.members.find(m => m.label === 'coder-1')!.agentId = 'a-coder-1'; });
+    expect(await verdictOf('coder-1', plainBash('npm test', 'a3'))).toBe('allow');
+    expect(await verdictOf('coder-1', plainDir([`${other}/deep/*`], 'a4'))).toBe('allow');
+    expect(h.paseo.sends).toEqual([]);
+    expect(await verdictOf('coder-1', plainBash('rm -rf build', 'a5'))).toBe('user');
+  });
+
+  test('the same allow is saved once, and an outside post is never saved', async () => {
+    setUp('orchestrator-only', 'auto');
+    for (const id of ['b1', 'b2', 'b3']) await verdictOf('coder-1', plainBash('npm test', id));
+    expect((h.store.get('guess')!.actionGrants ?? []).length).toBe(1);
+    expect(await verdictOf('comm', slack('slack_slack_post_message', 'slack_post_message', 'b4'))).toBe('allow');
+    expect((h.store.get('guess')!.actionGrants ?? []).filter(g => g.label === 'comm')).toEqual([]);
+  });
+
+  test('a folder the user let a member reach is not asked again, though it is another team\'s or the member is on another host', async () => {
+    setUp('orchestrator-only');
+    h.store.update('guess', team => {
+      Object.assign(team.members.find(m => m.label === 'coder-1')!, { host: 'mac-mini', cwd: '/srv/work/coder-1/' });
+      team.folderGrants = [{ label: 'coder-1', agentId: 'a-coder-1', dir: other, grantedAt: 'now', anchor: 'm' }];
+    });
+    expect(await verdictOf('coder-1', dir([`${other}/*`], 'c1'))).toBe('allow');
+    expect(await verdictOf('coder-1', dir([`${base}/not-granted/*`], 'c2'))).toBe('user');
+  });
+});
+
+describe('C5: hooks for one decision that overlap are one notice', () => {
+  beforeEach(() => setUp('everywhere'));
+
+  test('two identical commands raised at the same moment tell the orchestrator once', async () => {
+    waiting('coder-1', bash('npm run lint', 'o1'), bash('npm run lint', 'o2'));
+    await Promise.all([verdictOf('coder-1', bash('npm run lint', 'o1')), verdictOf('coder-1', bash('npm run lint', 'o2'))]);
+    expect(h.paseo.sends.filter(s => s.text.startsWith('[permission]')).length).toBe(1);
+    await Promise.all([verdictOf('coder-1', bash('npm run build', 'o3')), verdictOf('coder-1', bash('npm run build', 'o4')), verdictOf('coder-1', bash('npm run build', 'o5'))]);
+    expect(h.paseo.sends.filter(s => s.text.startsWith('[permission]')).length).toBe(2);
+  });
+});

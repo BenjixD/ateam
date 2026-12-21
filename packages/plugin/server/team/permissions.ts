@@ -100,11 +100,17 @@ export interface PermissionDeps {
   log?: (message: string) => void;
 }
 
+/** The commands the plugin keeps for one member from its own allows; the user's own grants are never refused. */
+const MAX_AUTO_ACTIONS = 200;
+
 export class PermissionPolicy {
   /** For one decision (a member's reads of a service, or its equivalent requests: C5): the requests it was told for. It is told again when none of them waits any more (answered in Paseo or in the member's pane). Paseo can fire the hook twice for one request. */
   private readonly readAsks = new Map<string, Set<string>>();
 
   private readonly identity: Identity;
+
+  /** The decisions (by equivalence key) whose notice to the orchestrator is being settled right now. */
+  private readonly deciding = new Set<string>();
 
   /** The requests left to the user and not answered yet, by agent and request id: what the host's "resolved" event needs to record an allow given in Paseo or in the member's pane (C8). */
   private readonly asked = new Map<string, { request: AgentPermissionRequest; teamId: string; label: string }>();
@@ -143,6 +149,7 @@ export class PermissionPolicy {
     const ref = paseo.agents.ref(agent.id);
     if (verdict.action === 'allow') {
       await ref.respondToPermission({ requestId: request.id, response: allowResponse(request, persistsAllow(verdict.class)) });
+      if (team && principal?.kind === 'member' && policyClass !== 'orchestrator') this.keepAuto(team, principal.member, request, verdict, own.keep === true);
     } else if (verdict.action === 'deny') {
       await ref.respondToPermission({ requestId: request.id, response: { behavior: 'deny', message: verdict.message } });
     } else if (policyClass !== 'orchestrator') {
@@ -153,6 +160,27 @@ export class PermissionPolicy {
       await this.tellOrchestrator(remote?.home ?? paseo, team, label, request, verdict, remote?.host, policyClass === 'communicator' && verdict.class.kind === 'external' && verdict.class.looksRead ? { service: verdict.class.service } : undefined, async () => { await ref.refresh(); return (ref.pendingPermissions ?? []).map(p => p.id); });
     }
     return verdict;
+  }
+
+  /**
+   * An allow the plugin gave on its own (orchestrator-only, an approve-all team) is kept for the member like the user's (C6): the folder it let the member reach, the
+   * command it let it run. What is already kept, a post, and a request that names nothing are left out; a member keeps at most MAX_AUTO_ACTIONS commands this way.
+   */
+  private keepAuto(team: Team, member: { label: string; agentId: string }, request: AgentPermissionRequest, verdict: Verdict, folder: boolean): void {
+    if (!persistsAllow(verdict.class)) return;
+    const dirs = folder && request.name === 'external_directory' ? grantedDirs(request) : undefined;
+    const action = grantableAction(verdict.class, request) ? request : undefined;
+    if (!dirs && !action) return;
+    if (dirs && insideGrants(request, folderGrantsOf(team, member.label))) return;
+    if (action && (insideActionGrants(team, member.label, request) || (team.actionGrants ?? []).filter(g => g.label === member.label && g.anchor?.startsWith('allowed by the plugin')).length >= MAX_AUTO_ACTIONS)) return;
+    try {
+      this.deps.store.update(team.id, current => {
+        if (dirs && !insideGrants(request, folderGrantsOf(current, member.label))) applyFolderGrants(current, member, dirs, 'allowed by the plugin for the orchestrator');
+        if (action && !insideActionGrants(current, member.label, request)) applyActionGrant(current, member, action, 'allowed by the plugin for the orchestrator');
+      });
+    } catch (error) {
+      this.deps.log?.(`${member.label}: could not keep an allow: ${(error as Error).message}`);
+    }
   }
 
   /**
@@ -225,18 +253,20 @@ export class PermissionPolicy {
    * path, and one from an agent the roster does not back go to the user. A member on another host always asks there: its paths are on a filesystem
    * the plugin cannot resolve. Only opencode raises this request; every other request and verdict stays.
    */
-  private ownDirectory(verdict: Verdict, request: AgentPermissionRequest, provider: string, principal: Principal | undefined, policyClass: string, approval: ApprovalMode): Verdict {
+  private ownDirectory(verdict: Verdict, request: AgentPermissionRequest, provider: string, principal: Principal | undefined, policyClass: string, approval: ApprovalMode): Verdict & { keep?: true } {
     if (verdict.action === 'deny' || verdict.class.kind !== 'action' || verdict.class.what !== 'external-directory') return verdict;
-    if (provider !== 'opencode' || policyClass === 'orchestrator' || approval === 'approve-all') return verdict;
+    if (provider !== 'opencode' || policyClass === 'orchestrator') return verdict;
+    if (approval === 'approve-all') return verdict.action === 'allow' ? { ...verdict, keep: true } : verdict;
     const asks: Verdict = { action: 'user', class: verdict.class, reason: 'external_directory outside this member\'s own directories' };
     if (principal?.kind !== 'member') return asks;
     const { team, member } = principal;
+    // What the user allowed the member before stays allowed (C6), wherever it is: another team's folder and a member's folder on another host included.
+    if (insideGrants(request, folderGrantsOf(team, member.label))) return { action: 'allow', class: verdict.class, reason: 'external_directory inside a folder the user let this member reach' };
     if (member.host) return asks;
     if (approval === 'orchestrator-only') {
       if (touchesRoots(request, otherTeamRoots(this.deps.store.list(), team, id => this.deps.store.folder(id)))) return { ...asks, reason: 'external_directory inside another team\'s directories' };
-      return { action: 'allow', class: verdict.class, reason: 'orchestrator-only: the plugin approves a member\'s folder request on the orchestrator\'s behalf' };
+      return { action: 'allow', class: verdict.class, reason: 'orchestrator-only: the plugin approves a member\'s folder request on the orchestrator\'s behalf', keep: true };
     }
-    if (insideGrants(request, folderGrantsOf(team, member.label))) return { action: 'allow', class: verdict.class, reason: 'external_directory inside a folder the user let this member reach' };
     const roots = ownRoots(team, member, this.deps.store.folder(team.id));
     const peers = peerRoots(this.deps.store.list(), team, member, id => this.deps.store.folder(id));
     const names: HomeNames = { homes: worktreeHomes(repoPathsOf(team, member)), labels: [...new Set([...team.members.map(m => m.label), ...(team.charter?.members ?? []).map(c => c.label)])], me: member.label };
@@ -258,8 +288,18 @@ export class PermissionPolicy {
     }
     const key = read ? readAskKey(team.id, label, read.service) : `${team.id}:${label}:${equivalenceKey(request, verdict.class)}`;
     const known = this.readAsks.get(key) ?? new Set<string>();
+    this.readAsks.set(key, known);
     if (known.has(request.id)) return;
-    const stillWaiting = await live?.().then(ids => [...known].some(id => id !== request.id && ids.includes(id)), () => known.size > 0) ?? known.size > 0;
+    // Two hooks for one decision may overlap: the first to arrive decides whether the orchestrator is told, and the ones that arrive while it decides join its notice.
+    if (this.deciding.has(key)) { known.add(request.id); this.readAsks.set(key, known); return; }
+    this.deciding.add(key);
+    const earlier = [...known];
+    let stillWaiting: boolean;
+    try {
+      stillWaiting = await live?.().then(ids => earlier.some(id => ids.includes(id)), () => earlier.length > 0) ?? earlier.length > 0;
+    } finally {
+      this.deciding.delete(key);
+    }
     known.add(request.id);
     this.readAsks.set(key, known);
     if (stillWaiting) return;
