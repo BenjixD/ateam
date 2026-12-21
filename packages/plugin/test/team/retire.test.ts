@@ -388,6 +388,15 @@ describe.each(['opencode', 'claude', 'codex'])('resume (%s)', provider => {
     expect(renamed).toEqual([{ target: { agentId: 'a-coder', provider }, name: 'coder: coder role' }]);
   });
 
+  test('G9 C6: what the member\'s agent ran on is kept through a retire and a resume, so a replacement of it later can start on the same model', async () => {
+    h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.launchedAs = `${provider}/some-model`; });
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    await retirer.retire(h.paseo.api, 'guess', 'coder', { cause: 'requested' });
+    expect(charterOf('coder').resume).toMatchObject({ launchedAs: `${provider}/some-model` });
+    await retirer.resume(h.paseo.api, 'guess', 'coder');
+    expect(h.store.get('guess')!.members.find(m => m.label === 'coder')).toMatchObject({ launchedAs: `${provider}/some-model` });
+  });
+
   test('a retired member can be retired and resumed again', async () => {
     commitFile(worktreeOf('coder').path, 'a.txt', true);
     await retirer.retire(h.paseo.api, 'guess', 'coder', { cause: 'requested' });

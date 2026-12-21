@@ -440,7 +440,7 @@ export class Retirer {
       const entry: RosterMember = {
         label, serverId: resume.serverId, agentId: resume.agentId, provider: baseProvider(provider),
         role: planned.role, ...(planned.kind ? { roleKind: planned.kind } : {}), ...(planned.model ? { model: planned.model } : {}),
-        ...(worktree ? { worktree } : {}), ...(host ? { host } : {}), ...(remote && ref.cwd ? { cwd: ref.cwd } : {}), addedAt: this.now().toISOString(),
+        ...(worktree ? { worktree } : {}), ...(host ? { host } : {}), ...(remote && ref.cwd ? { cwd: ref.cwd } : {}), ...(resume.launchedAs ? { launchedAs: resume.launchedAs } : {}), addedAt: this.now().toISOString(),
       };
       this.deps.store.update(teamId, current => {
         current.members.push(entry);

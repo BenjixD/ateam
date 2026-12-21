@@ -413,7 +413,7 @@ export class Health {
         if (!current.charter) return;
         markCharterMember(current.charter, label, 'planned');
         const member = current.charter.members.find(m => m.label === label);
-        if (member) { if (ran) member.kept = ran.provider ? { provider: ran.provider } : {}; else delete member.kept; }
+        if (member) { if (ran) member.kept = { provider: ran.provider }; else delete member.kept; }
       });
       const brief = `You take over as ${label} from an earlier ${label} ${byUser ? 'that the user had replaced' : 'that had stopped'}.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} Your open tasks follow as a prompt; answer them with task_update.`;
       let launched: LaunchResult;
@@ -480,11 +480,10 @@ export class Health {
   /**
    * What a member that already exists is replaced on: the provider string its agent really ran on (Paseo, while the agent is still there),
    * else what the plugin recorded when it started (`launchedAs`, on the roster entry or its resume record), else what an earlier failed
-   * replacement kept. Never the charter's or the provider's default model: for an opencode member that cannot be established there is no
-   * answer (`undefined`), and the replacement stops. A claude or codex member has no model inside its provider string: its model is the
-   * charter's own field (`{}`).
+   * replacement kept. Never the charter's or the provider's default model: when none of these gives a provider string with its model there
+   * is no answer (`undefined`), whatever the provider, and the replacement stops. A bare provider name (`claude`) is no record of a model.
    */
-  private async ranOn(paseo: PaseoApi, entry: { agentId: string; serverId: string; launchedAs?: string; provider?: string }, planned: CharterMember | undefined): Promise<{ provider?: string } | undefined> {
+  private async ranOn(paseo: PaseoApi, entry: { agentId: string; serverId: string; launchedAs?: string; provider?: string }, planned: CharterMember | undefined): Promise<{ provider: string } | undefined> {
     try {
       const ref = (await this.apiOf(paseo, entry as RosterMember)).agents.ref(entry.agentId);
       await ref.refresh();
@@ -494,9 +493,7 @@ export class Health {
       // The agent is gone: the records below are what is left.
     }
     const recorded = entry.launchedAs ?? planned?.kept?.provider;
-    if (recorded) return { provider: recorded };
-    const base = entry.provider ?? planned?.provider;
-    return base && base !== 'opencode' ? {} : undefined;
+    return recorded ? { provider: recorded } : undefined;
   }
 
   /**
@@ -510,7 +507,6 @@ export class Health {
     if (isRemote(team, entry)) return this.giveUp(paseo, team, entry, problem, `it runs on ${entry.host ?? entry.serverId}, where the plugin cannot start a new member; launch ${label} again there`);
 
     // Read before anything is removed or archived: a list that cannot be read stops here, and what the old agent ran on is still to be asked.
-    const listed = (this.deps.allowedModels?.().models.length ?? 0) > 0;
     const planned = charterMemberOf(team.charter, label);
     const ran = options.strictModel ? undefined : await this.ranOn(paseo, entry, planned);
     if (!options.strictModel && !ran) return this.giveUp(paseo, team, entry, problem, `the model ${label} ran on cannot be established (its agent is gone and none was recorded), and the plugin does not pick another for it: amend ${label} to the model it should run on`);
@@ -522,7 +518,7 @@ export class Health {
         markCharterMember(current.charter, label, 'planned');
         const member = current.charter.members.find(m => m.label === label);
         // The member exists: its replacement starts on what the old agent ran on, however often it is tried again (an amend that asked for a new model has the charter's).
-        if (member) { if (ran) member.kept = ran.provider ? { provider: ran.provider } : {}; else delete member.kept; }
+        if (member) { if (ran) member.kept = { provider: ran.provider }; else delete member.kept; }
       }
     });
     await this.deps.windows.close(entry.agentId, entry.paneSessionId).catch(() => undefined);
@@ -531,13 +527,11 @@ export class Health {
     const brief = `You take over as ${label} from an earlier ${label} ${options.requested ? 'that the user had replaced' : 'whose agent stopped working'}.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} Your open tasks follow as a prompt; answer them with task_update.`;
     let launched: LaunchResult | undefined;
     const failures: string[] = [];
-    for (const defaultModel of options.strictModel || listed ? [false] : [false, true]) {
-      try {
-        launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel, existing: true });
-        break;
-      } catch (error) {
-        failures.push((error as Error).message);
-      }
+    // One attempt, on the model the member has: no automatic path falls back to the provider's default model (D250).
+    try {
+      launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
+    } catch (error) {
+      failures.push((error as Error).message);
     }
     if (!launched) return this.giveUp(paseo, team, entry, problem, failures[failures.length - 1] ?? 'it could not be started');
 

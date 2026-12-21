@@ -115,6 +115,12 @@ const changeSchema = z.object({
  * planned member whose launch failed to start with the model it has (`change`, to a different model or provider). Retired or healthy
  * members, adds and removes are not covered. Returns the proofs, or nothing when any change is not covered.
  */
+/** A member that is on the roster, or an earlier agent of it ran (retired, or a failed replacement kept its model). */
+const hasRun = (team: Team, label: string): boolean => {
+  const member = team.charter?.members.find(m => m.label === label);
+  return team.members.some(m => m.label === label) || !!member?.kept || !!member?.resume || member?.state === 'retired' || member?.state === 'active';
+};
+
 async function recoveryProof(team: Team, changes: readonly Change[], deps: AmendDeps, paseo: PaseoApi): Promise<string[] | undefined> {
   if (!team.charter) return undefined;
   const proofs: string[] = [];
@@ -149,7 +155,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
   return defineAgentTool({
     name: AMEND_TOOL,
     title: 'Amend the team',
-    description: 'Change the approved team: add a member (a communicator, another reviewer), remove one, change one that has not started, or replace one that has an agent with a new agent on a different model (a dead or silent member, or the user wants another model). Existing members, their tasks and worktrees are kept. All the changes of one request go in ONE call. Bringing back a member that is down needs no yes: replace a member whose agent the plugin finds dead or silent, or change the model of a member whose launch failed to start, giving only a new model or provider; the plugin checks it. Everything else (adding or removing a member, replacing a healthy or retired one, changing a role, its checks, who it talks to, its worktree or lifecycle) needs the user: if their own latest message already asks for exactly these changes (names the member or role and each model), call it at once and the plugin reads that message and approves it; otherwise put the change to the user in the conversation (name the members), end your turn, and call this after their yes. It refuses when neither happened, and says why. Then launch_member each added member and give it work.',
+    description: 'Change the approved team: add a member (a communicator, another reviewer), remove one, change one that has not started, or replace one that has an agent with a new agent on a different model (a dead or silent member, or the user wants another model). Existing members, their tasks and worktrees are kept. All the changes of one request go in ONE call. A member that never started needs no yes: change the model of a member whose launch failed to start, with only a new model or provider; the plugin checks that and refuses otherwise. A member that has run keeps its model through every automatic replacement (dead, silent or retired); moving it to another model is the user\'s call, never the plugin\'s or yours. Everything else (adding or removing a member, replacing a healthy or retired one, changing a role, its checks, who it talks to, its worktree or lifecycle) needs the user: if their own latest message already asks for exactly these changes (names the member or role and each model), call it at once and the plugin reads that message and approves it; otherwise put the change to the user in the conversation (name the members), end your turn, and call this after their yes. It refuses when neither happened, and says why. Then launch_member each added member and give it work.',
     input: z.object({
       changes: z.array(changeSchema).min(1).describe('The changes, in order'),
       why: z.string().optional().describe('Why, in a few words: recorded with the change'),
@@ -172,6 +178,9 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
         if (refused) return { isError: true, text: `Not amended: ${refused}` };
         const known = new Map(team.charter.members.map(m => [m.label, m.kind] as [string, string | undefined]));
         const unattended = team.orchestrator === undefined && readTeamMeta(agent.metadata)?.unattended;
+        // Nobody is there to say yes: a member that has run is not moved to another model either (D250).
+        const moved = unattended ? (changes as Change[]).find(c => (c.model !== undefined || c.provider !== undefined) && hasRun(team, c.id)) : undefined;
+        if (moved) return { isError: true, text: `Not amended: ${moved.id} has run, so only the user can move it to another model, and this team has no user to ask.` };
         let anchor: string | undefined;
         let byRequest: { reply: string } | undefined;
         const recovery = unattended ? undefined : await recoveryProof(team, changes as Change[], deps, paseo);
