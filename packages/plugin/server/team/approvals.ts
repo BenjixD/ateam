@@ -14,6 +14,7 @@ import { applyFolderGrants, grantedDirs, insideGrants } from './ownPaths';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { applyGrant, serviceName, serviceOf } from './grants';
 import { describeRequest } from './permissions';
+import { allowResponse, applyActionGrant, grantableAction } from './actionGrants';
 import { classify, exactServer, mcpIdentity, rulesOf, type PolicyProvider } from './policy';
 import { baseProvider } from './providers';
 import { MCP_AUTH_TOOL, PERMISSION_TOOL } from './prompt';
@@ -96,6 +97,17 @@ function needsOwnYes(team: Team, pending: PendingRequest): boolean {
   if (!member) return true;
   const found = classify(pending.request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
   return found.kind === 'external' || found.kind === 'gh-write' || found.kind === 'interaction';
+}
+
+/** What an allow of this request is sent as: "always" for everything but a post, a GitHub write, a plan, a question or a mode change (which ask each time, C4). */
+const allowOf = (team: Team, p: PendingRequest) => allowResponse(p.request, !needsOwnYes(team, p));
+
+/** The request an allow is also kept for, as a grant for the member (an action that is not a folder, a read or a post), or undefined. */
+function actionOf(team: Team, p: PendingRequest): AgentPermissionRequest | undefined {
+  const member = team.members.find(m => m.label === p.label);
+  if (!member || needsOwnYes(team, p)) return undefined;
+  const found = classify(p.request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
+  return grantableAction(found, p.request) ? p.request : undefined;
 }
 
 type Target = { label: string; agentId: string; requestId: string };
@@ -321,6 +333,7 @@ export class Approvals {
           targets = targets.filter(t => listed.includes(t.label));
           for (let i = grants.length - 1; i >= 0; i--) if (!listed.includes(grants[i]!.label)) grants.splice(i, 1);
         }
+        const actions = targets.flatMap(t => { const p = waiting.find(w => w.label === t.label && w.request.id === t.requestId); const request = p && actionOf(team, p); return request ? [{ label: t.label, agentId: t.agentId, request }] : []; });
         const folders = targets.flatMap(t => { const p = waiting.find(w => w.label === t.label && w.request.id === t.requestId); const dirs = p && folderOf(p.request); return dirs ? [{ label: t.label, agentId: t.agentId, dirs }] : []; });
         // The yes is used up here, once, and what it allows is recorded with it: every listed request, delivered below one by one.
         let spent = false;
@@ -333,6 +346,7 @@ export class Approvals {
           current.permissionConfirmedBy = confirmation.anchor;
           for (const grant of grants) applyGrant(current, grant, grant.service, confirmation.anchor);
           for (const folder of folders) applyFolderGrants(current, folder, folder.dirs, confirmation.anchor);
+          for (const action of actions) applyActionGrant(current, action, action.request, confirmation.anchor);
         });
         if (spent) throw new Error('That question or that yes was already used. Ask the user again. Nothing was sent.');
       }
@@ -387,7 +401,7 @@ export class Approvals {
       const p = seen.p;
       try {
         const api = this.deps.apiOf ? await this.deps.apiOf(paseo, p.serverId) : paseo;
-        await api.agents.ref(p.agentId).respondToPermission({ requestId: p.request.id, response: input.answer === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: input.message ?? 'The user said no.' } });
+        await api.agents.ref(p.agentId).respondToPermission({ requestId: p.request.id, response: input.answer === 'allow' ? allowOf(team, p) : { behavior: 'deny', message: input.message ?? 'The user said no.' } });
         // Paseo's client does not wait for the host: a send that returned is not a delivery, so it is not answered yet. The claim stays until the host stops listing the request (below).
         sent.push({ ...target, text: `${p.label}: ${p.request.id}: ${describeRequest(p.request)}` });
       } catch (error) {
@@ -483,6 +497,7 @@ export class Approvals {
         current.permissionConfirmedBy = confirmation.anchor;
         if (ask.read) applyGrant(current, chosen, ask.service!, confirmation.anchor);
         if (dirs) applyFolderGrants(current, chosen, dirs, confirmation.anchor);
+        for (const p of group) { const request = actionOf(team, p); if (request) applyActionGrant(current, p, request, confirmation.anchor); }
       });
       if (spent) throw new Error(`That question or that yes was already used. Ask the user again. Nothing was sent to ${input.member}.`);
     } else {
@@ -492,7 +507,7 @@ export class Approvals {
     const api = this.deps.apiOf ? await this.deps.apiOf(paseo, chosen.serverId) : paseo;
     const ref = api.agents.ref(chosen.agentId);
     for (const p of group) {
-      await ref.respondToPermission({ requestId: p.request.id, response: input.answer === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: input.message ?? 'The user said no.' } });
+      await ref.respondToPermission({ requestId: p.request.id, response: input.answer === 'allow' ? allowOf(team, p) : { behavior: 'deny', message: input.message ?? 'The user said no.' } });
     }
     this.deps.released?.(team.id, input.member);
     const signedIn = input.answer === 'allow' && chosen.readService ? await this.deps.serviceStatus?.(chosen.readService, team.directory).catch(() => undefined) : undefined;

@@ -1,0 +1,147 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import type { AgentToolContext } from '@getpaseo/plugin/server';
+import { Approvals, permissionTool } from '../../server/team/approvals';
+import { allowResponse, persistsAllow } from '../../server/team/actionGrants';
+import { folderGrantsOf } from '../../server/team/ownPaths';
+import { PermissionPolicy } from '../../server/team/permissions';
+import { TeamStore } from '../../server/team/store';
+import { hookAgent } from '../helpers/fakes';
+import { charter, harness, member, type Harness } from '../helpers/tasks';
+
+// G10 C6: an allow is an allow always. The one the plugin sends selects the provider's "Always allow" (and an outside post never does, C4), and what
+// the user allowed is kept for the member: it survives a restart (a new store over the same files, a new policy and approvals) and a narrower or
+// repeated request is not asked again.
+let h: Harness;
+let policy: PermissionPolicy;
+let approvals: Approvals;
+let base: string;
+let other: string;
+
+const ALWAYS = [{ id: 'once', label: 'Allow', behavior: 'allow' }, { id: 'always', label: 'Always allow', behavior: 'allow' }, { id: 'reject', label: 'Deny', behavior: 'deny' }];
+
+const build = (store: TeamStore) => {
+  policy = new PermissionPolicy({ store });
+  approvals = new Approvals({ store, confirmMs: 5, released: (teamId, label) => policy.release(teamId, label) });
+};
+const setUp = (approval: 'everywhere' | 'orchestrator-only', external: 'ask' | 'auto' = 'ask') => {
+  base = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-flow-')));
+  other = join(base, 'elsewhere');
+  mkdirSync(join(other, 'deep', 'er'), { recursive: true });
+  const members = [member('coder-1'), member('comm', { kind: 'communicator' })];
+  h = harness(['coder-1', 'comm'], members);
+  h.store.update('guess', team => {
+    team.charter = { ...charter(members), approval, external, externalTools: ['slack'], ...(external === 'auto' ? { destinations: { slack: { channels: ['#eng'] } } } : {}) };
+  });
+  build(h.store);
+};
+afterEach(() => {
+  h?.cleanup();
+  if (base) rmSync(base, { recursive: true, force: true });
+});
+
+const agent = (label: string) => hookAgent({ id: `a-${label}`, provider: 'opencode-team', metadata: { team: { id: 'Guess', label } } });
+const dir = (patterns: string[], id = 'req_1') => ({ id, provider: 'opencode', name: 'external_directory', kind: 'tool', input: { patterns }, actions: ALWAYS }) as never;
+const bash = (command: string, id = 'req_b') => ({ id, provider: 'opencode', name: 'bash', kind: 'tool', input: { command }, actions: ALWAYS }) as never;
+const slack = (name: string, tool: string, id: string) => ({ id, provider: 'opencode', name, kind: 'tool', mcp: { server: 'slack', tool }, actions: ALWAYS }) as never;
+const verdictOf = async (label: string, request: never) => (await policy.onPermission(h.paseo.api, agent(label), request))?.action;
+const waiting = (label: string, ...requests: unknown[]) => { (h.paseo.agents.get(`a-${label}`) ?? h.paseo.addAgent(`a-${label}`)).pendingPermissions = requests as never; };
+const conversation = (...entries: Array<{ type: 'user_message' | 'assistant_message'; text: string; messageId?: string }>) => { (h.paseo.agents.get('a-orchestrator') ?? h.paseo.addAgent('a-orchestrator')).timeline = entries; };
+const run = (input: Record<string, unknown>) => {
+  const t = permissionTool(h.store, approvals);
+  const context: AgentToolContext = { agent: hookAgent({ id: 'a-orchestrator', metadata: { team: { id: 'Guess', label: 'orchestrator' } } }), paseo: h.paseo.api, signal: new AbortController().signal };
+  return t.execute(t.input.parse(input), context);
+};
+const yes = async (member: string, requestId: string, reply = 'yes') => {
+  const asked = JSON.parse((await run({ member, requestId })).text!).asked as { ref: string; question: string };
+  conversation({ type: 'user_message', text: 'go' }, { type: 'assistant_message', text: asked.question }, { type: 'user_message', text: reply, messageId: `m-${requestId}` });
+  return run({ member, answer: 'allow', ref: asked.ref, requestId });
+};
+const responses = () => h.paseo.permissionResponses.map(r => `${r.requestId}:${JSON.stringify(r.response)}`);
+
+describe('the allow that is sent', () => {
+  test('allowResponse selects the always action only when the provider offers it and the allow is not for a post', () => {
+    expect(allowResponse({ actions: ALWAYS as never }, true)).toEqual({ behavior: 'allow', selectedActionId: 'always' });
+    expect(allowResponse({ actions: ALWAYS as never }, false)).toEqual({ behavior: 'allow' });
+    expect(allowResponse({}, true)).toEqual({ behavior: 'allow' });
+    expect(allowResponse({ actions: [{ id: 'always', label: 'x', behavior: 'deny' }] as never }, true)).toEqual({ behavior: 'allow' });
+    expect(persistsAllow({ kind: 'action', what: 'shell' })).toBe(true);
+    expect(persistsAllow({ kind: 'external', server: 's', tool: 't', read: false, looksRead: true, service: 's', services: [] })).toBe(true);
+    expect(persistsAllow({ kind: 'external', server: 's', tool: 't', read: false, looksRead: false, service: 's', services: [] })).toBe(false);
+    expect(persistsAllow({ kind: 'gh-write' })).toBe(false);
+    expect(persistsAllow({ kind: 'interaction' })).toBe(false);
+  });
+
+  test('orchestrator-only: the plugin\'s own allow of a folder and of a command is an allow always', async () => {
+    setUp('orchestrator-only');
+    expect(await verdictOf('coder-1', dir([`${other}/*`]))).toBe('allow');
+    expect(await verdictOf('coder-1', bash('npm test'))).toBe('allow');
+    expect(responses()).toEqual([`req_1:${JSON.stringify({ behavior: 'allow', selectedActionId: 'always' })}`, `req_b:${JSON.stringify({ behavior: 'allow', selectedActionId: 'always' })}`]);
+  });
+
+  test('a post that policy allows (external: auto) is allowed once, never always', async () => {
+    setUp('orchestrator-only', 'auto');
+    expect(await verdictOf('comm', slack('slack_slack_post_message', 'slack_post_message', 'req_p'))).toBe('allow');
+    expect(responses()).toEqual([`req_p:${JSON.stringify({ behavior: 'allow' })}`]);
+  });
+});
+
+describe('what the user allowed is kept for the member', () => {
+  beforeEach(() => setUp('everywhere'));
+
+  test('a folder: the yes is sent as always; after a restart the folder, a subfolder and a deeper one are not asked again', async () => {
+    expect(await verdictOf('coder-1', dir([`${other}/*`]))).toBe('user');
+    waiting('coder-1', dir([`${other}/*`], 'req_f'));
+    expect((await yes('coder-1', 'req_f')).isError).toBeUndefined();
+    expect(responses()).toEqual([`req_f:${JSON.stringify({ behavior: 'allow', selectedActionId: 'always' })}`]);
+    h.paseo.permissionResponses.length = 0;
+    h.paseo.sends.length = 0;
+    // A restart or a reload: a new store over the same files, a new policy.
+    const reopened = new TeamStore(join(h.root, 'teams'));
+    build(reopened);
+    expect(folderGrantsOf(reopened.get('guess'), 'coder-1')).toEqual([other]);
+    for (const path of [`${other}/*`, `${other}/deep/*`, `${other}/deep/er/file.ts`]) expect(await verdictOf('coder-1', dir([path], `again-${path}`)), path).toBe('allow');
+    expect(h.paseo.sends).toEqual([]);
+  });
+
+  test('a command: after the yes the same command is not asked again (a restart included), another command still is', async () => {
+    expect(await verdictOf('coder-1', bash('npm test'))).toBe('user');
+    waiting('coder-1', bash('npm   test', 'req_b1'));
+    expect((await yes('coder-1', 'req_b1')).isError).toBeUndefined();
+    expect(responses()).toEqual([`req_b1:${JSON.stringify({ behavior: 'allow', selectedActionId: 'always' })}`]);
+    build(new TeamStore(join(h.root, 'teams')));
+    expect(await verdictOf('coder-1', bash('npm test', 'again'))).toBe('allow');
+    expect(await verdictOf('coder-1', bash('rm -rf x', 'other'))).toBe('user');
+  });
+
+  test('a command grant is for that member\'s agent and that tool only', async () => {
+    waiting('coder-1', bash('npm test', 'req_b1'));
+    await yes('coder-1', 'req_b1');
+    h.store.update('guess', t => { t.members.find(m => m.label === 'coder-1')!.agentId = 'a-new'; });
+    expect(await verdictOf('coder-1', bash('npm test', 'again'))).toBe('user');
+    expect(h.team().actionGrants).toHaveLength(1);
+  });
+
+  test('a batch yes keeps the commands too; a post is not in the batch (it keeps its own yes) and is never kept', async () => {
+    waiting('coder-1', bash('npm test', 'req_b1'), dir([`${other}/*`], 'req_f'));
+    waiting('comm', slack('slack_slack_post_message', 'slack_post_message', 'req_p'));
+    const asked = JSON.parse((await run({ member: 'all' })).text!).asked as { ref: string; question: string };
+    conversation({ type: 'user_message', text: 'go' }, { type: 'assistant_message', text: asked.question }, { type: 'user_message', text: 'approve all', messageId: 'm-all' });
+    const result = await run({ member: 'all', answer: 'allow', ref: asked.ref });
+    expect(result.isError).toBeUndefined();
+    expect(h.team().actionGrants?.map(g => g.key)).toEqual(['npm test']);
+    expect(await verdictOf('coder-1', bash('npm test', 'again'))).toBe('allow');
+    expect(await verdictOf('coder-1', dir([`${other}/deep/*`], 'again-f'))).toBe('allow');
+    expect(await verdictOf('comm', slack('slack_slack_post_message', 'slack_post_message', 'again-p'))).toBe('user');
+    expect(responses().filter(r => r.startsWith('req_p'))).toEqual([]);
+  });
+
+  test('a no is not kept: the same request asks again', async () => {
+    waiting('coder-1', bash('npm test', 'req_b1'));
+    await run({ member: 'coder-1', answer: 'deny', requestId: 'req_b1' });
+    expect(h.team().actionGrants).toBeUndefined();
+    expect(await verdictOf('coder-1', bash('npm test', 'again'))).toBe('user');
+  });
+});

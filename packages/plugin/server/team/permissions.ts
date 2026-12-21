@@ -9,6 +9,7 @@ import { charterMemberOf, isAdopted, orchestratorMember, type ApprovalMode, type
 import { resolveRoleKind } from '../model/roleKind';
 import type { NoticeBox } from '../tasks/NoticeBox';
 import { serviceName, readGrantsOf } from './grants';
+import { allowResponse, grantableAction, insideActionGrants, persistsAllow } from './actionGrants';
 import { Identity, type Principal } from './identity';
 import { readTeamMeta, teamMetaValue } from './meta';
 import { folderGrantsOf, insideGrants, insideOwnRoots, ownedOnly, ownRoots, namedPaths, peerRoots, repoPathsOf, worktreeHomes, type HomeNames } from './ownPaths';
@@ -132,13 +133,16 @@ export class PermissionPolicy {
     const policyClass = policyClassOf(team, principal);
     const rules = rulesOf(team?.charter);
     const decided = decide(request, { provider: provider as PolicyProvider, policyClass, ...(policyClass === 'communicator' ? { readGrants: readGrantsOf(team, label) } : {}) }, rules);
-    const verdict = this.ownDirectory(decided, request, provider, principal, policyClass, rules.approval);
+    const own = this.ownDirectory(decided, request, provider, principal, policyClass, rules.approval);
+    const verdict: Verdict = own.action === 'user' && policyClass !== 'orchestrator' && grantableAction(own.class, request) && insideActionGrants(team, label, request)
+      ? { action: 'allow', class: own.class, reason: 'the user let this member run this request' }
+      : own;
     const where = verdict.class.kind === 'action' && verdict.class.what === 'external-directory' ? ` [${(namedPaths(request).slice(0, 4).join(', ') || 'no path')}]` : '';
     this.deps.log?.(`${label} (${policyClass}, ${provider}): ${request.name}${where} -> ${verdict.action} (${verdict.class.kind}: ${verdict.reason})`);
 
     const ref = paseo.agents.ref(agent.id);
     if (verdict.action === 'allow') {
-      await ref.respondToPermission({ requestId: request.id, response: { behavior: 'allow' } });
+      await ref.respondToPermission({ requestId: request.id, response: allowResponse(request, persistsAllow(verdict.class)) });
     } else if (verdict.action === 'deny') {
       await ref.respondToPermission({ requestId: request.id, response: { behavior: 'deny', message: verdict.message } });
     } else if (policyClass !== 'orchestrator') {

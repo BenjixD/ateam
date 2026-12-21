@@ -145,6 +145,19 @@ export interface FolderGrant {
   anchor: string;
 }
 
+/** A request the user let a member make (an allow of an action that is not a folder, a read or a post): the same tool with the same command, for the agent the member has now. It is never recorded for a post, which asks every time. */
+export interface ActionGrant {
+  label: string;
+  agentId: string;
+  /** The request's tool name (`bash`, `edit`, ...). */
+  tool: string;
+  /** What the request runs, as the policy reads it (`actionKey`). */
+  key: string;
+  grantedAt: string;
+  /** The id of the user's message that granted it. */
+  anchor: string;
+}
+
 /** One request (or one read group) a batch question lists: the exact requests that waited when it was asked. */
 export interface PermissionBatchItem {
   label: string;
@@ -441,6 +454,8 @@ export interface Team {
   readGrants?: ReadGrant[];
   /** The folders the user let a member reach, from the same yes as an allow of a directory request: a grant covers the folder and everything under it for the member's agent, so the same folder, or one inside it, is not asked again. */
   folderGrants?: FolderGrant[];
+  /** The actions the user let a member run, from the same yes as an allow of a request: the same tool with the same command is not asked again, for the member's agent. */
+  actionGrants?: ActionGrant[];
   /** What the orchestrator put to the user through `team_permission` (member, no answer): an allow is accepted only for one of these, by its `ref`, once. */
   permissionAsks?: PermissionAsk[];
   createdAt: string;
