@@ -78,6 +78,8 @@ export const projectInput = z.object({
   why: z.string().optional().describe('Why, in a few words: recorded with the change'),
 });
 
+// This description still says `approve-all` (now `never-ask`): the tool definition is bound by name in running opencode sessions, and a changed one
+// is refused until opencode restarts (test/team/toolDefinitions.test.ts). Reword it with the next deliberate change to the definition.
 export const projectDescription = [
   'Orchestrator only. The project behind the team\'s work: PROJECT.md (its context, goals and the outcomes it expects), goals/G<n>.md (a goal\'s spec and question queue) and project/memory.md (what the user said that outlasts a goal). Record them from the user\'s request before launching members, and keep them current when the user changes them or the work shows they should change. No yes from the user is needed.',
   'With no input it reads: PROJECT.md, then the preferences, the glossary, the answers still in scope and the goal files; it also counts as one turn, and a question asked and not closed after two further reads becomes assumed.',
@@ -105,9 +107,9 @@ export function projectUpdateTool(store: TeamStore, identity: Identity = new Ide
       let error: string | undefined;
       let carried: AnswerKnown | undefined;
       let saved: ReturnType<typeof store.update>;
-      // The team's approval mode decides who answers a revision of an ascertained directive: under approve-all it applies at once; else
+      // The team's approval mode decides who answers a revision of an ascertained directive: under never-ask it applies at once; else
       // it waits as a proposal, and only the user's yes (read from the orchestrator's conversation, as for approve_team) lets it in.
-      const auto = team.charter?.approval === 'approve-all' || (team.orchestrator === undefined && readTeamMeta(context.agent.metadata as never)?.unattended === true);
+      const auto = team.charter?.approval === 'never-ask' || (team.orchestrator === undefined && readTeamMeta(context.agent.metadata as never)?.unattended === true);
       const confirming = (input.ascertainPending ?? []).filter(d => d.decision === 'confirm').map(d => d.goal.toUpperCase());
       let confirmedBy: string | undefined;
       let confirmedRef: { goal: string; pending: string } | undefined;
@@ -161,7 +163,7 @@ export function projectUpdateTool(store: TeamStore, identity: Identity = new Ide
       const queued = Object.keys(project.goalFiles ?? {}).flatMap(id => (goalFileOf(project, id)?.questions ?? []).filter(q => q.status === 'open' || q.status === 'asked').map(q => `${id} ${q.id} ${q.key} [${q.status === 'open' ? 'queued' : 'asked'}]`));
       const proposed = Object.keys(project.goalFiles ?? {}).flatMap(id => { const pending = goalFileOf(project, id)?.ascertainedPending; return pending && pending.proposedAt === at ? [`${id}: ${pending.question}`] : []; });
       const waiting = proposed.length
-        ? `A revision of an ascertained directive waits for the user (the team is not on approve-all). Put its question to the user word for word, as a message of its own with nothing before or after it (one message per goal), and end your turn: ${proposed.join(' | ')}. After their yes call ${PROJECT_TOOL} with ascertainPending {goal, decision: confirm}, one goal per call (decision drop if they say no). `
+        ? `A revision of an ascertained directive waits for the user (the team is not on never-ask). Put its question to the user word for word, as a message of its own with nothing before or after it (one message per goal), and end your turn: ${proposed.join(' | ')}. After their yes call ${PROJECT_TOOL} with ascertainPending {goal, decision: confirm}, one goal per call (decision drop if they say no). `
         : '';
       const long = input.context !== undefined && input.context.trim().length > CONTEXT_ADVISED
         ? `The context is ${input.context.trim().length} characters; about ${CONTEXT_ADVISED} is advised. Keep the detail in the goal specs and the memory. `

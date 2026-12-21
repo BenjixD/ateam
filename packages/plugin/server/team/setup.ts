@@ -16,7 +16,7 @@ const CLAUDE_MODES = ['default', 'plan'];
 const CLAUDE_ACCEPT_EDITS = 'acceptEdits';
 
 /**
- * What a provider needs so that the policy sees the requests it decides on. `strict` is for a member of an `everywhere`
+ * What a provider needs so that the policy sees the requests it decides on. `strict` is for a member of an `ask-always`
  * team and for the orchestrator (whose approval mode is not known when it starts): the provider must also ask for what it
  * would run on its own, so that the user can be asked.
  */
@@ -68,5 +68,5 @@ export function teamToolPolicy(provider: PolicyProvider, strict: boolean, existi
   return { ...existing, preapproved: [...kept, ...own] };
 }
 
-/** Whether a member needs the strict setup: the orchestrator always (see above), the others when the team's mode is `everywhere`. */
-export const needsStrictSetup = (isOrchestrator: boolean, approval: ApprovalMode | undefined) => isOrchestrator || approval === 'everywhere';
+/** Whether a member needs the strict setup: the orchestrator always (see above), the others when the team's mode is `ask-always`. */
+export const needsStrictSetup = (isOrchestrator: boolean, approval: ApprovalMode | undefined) => isOrchestrator || approval === 'ask-always';

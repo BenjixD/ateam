@@ -2,7 +2,7 @@
 format: 1
 name: feature-team
 description: Typical feature: 2 coders, a reviewer, a researcher on demand, a watcher
-approval: orchestrator-only
+approval: ask-outside
 retire: auto
 ---
 ## coder x2

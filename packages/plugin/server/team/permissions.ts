@@ -195,7 +195,7 @@ export class PermissionPolicy {
   }
 
   /**
-   * An allow the plugin gave on its own (orchestrator-only, an approve-all team) is kept for the member like the user's (C6): the folder it let the member reach, the
+   * An allow the plugin gave on its own (ask-outside, an never-ask team) is kept for the member like the user's (C6): the folder it let the member reach, the
    * command it let it run. What is already kept, a post, and a request that names nothing are left out.
    */
   private keepAuto(team: Team, member: { label: string; agentId: string }, request: AgentPermissionRequest, verdict: Verdict, folder: boolean): void {
@@ -207,8 +207,8 @@ export class PermissionPolicy {
     if (action && (insideActionGrants(team, member.label, request))) return;
     try {
       this.deps.store.update(team.id, current => {
-        // The user switched the team to `everywhere` while this request was being answered: they decide from now on, so nothing is kept in their place.
-        if (current.charter?.approval === 'everywhere') return;
+        // The user switched the team to `ask-always` while this request was being answered: they decide from now on, so nothing is kept in their place.
+        if (current.charter?.approval === 'ask-always') return;
         if (dirs && !insideGrants(request, folderGrantsOf(current, member.label))) applyFolderGrants(current, member, dirs, 'allowed by the plugin for the orchestrator');
         if (action && !insideActionGrants(current, member.label, request)) applyActionGrant(current, member, action, 'allowed by the plugin for the orchestrator');
       });
@@ -279,9 +279,9 @@ export class PermissionPolicy {
   }
 
   /**
-   * The directory boundary of an `external_directory` request (T-875, T-914). Where the team says `orchestrator-only`, the member's request is the
+   * The directory boundary of an `external_directory` request (T-875, T-914). Where the team says `ask-outside`, the member's request is the
    * orchestrator's to answer, and the plugin answers it on the orchestrator's behalf: it is allowed and logged (with the paths), never put to the
-   * user. `approve-all` is the user's own yes and allows too. In an `everywhere` team the user decides, except for what is the member's own: a folder the
+   * user. `never-ask` is the user's own yes and allows too. In an `ask-always` team the user decides, except for what is the member's own: a folder the
    * user already let that member reach (it covers the folder and everything under it), and every path inside what the team recorded for it: its own
    * worktree, the team folder, the repositories the charter names for it with the worktree folder beside them, its own folder under the OpenCode temp
    * dir; but not another member's folder (`peerRoots`, and a folder of a worktree home named for another member). A request outside, one that names no
@@ -291,16 +291,16 @@ export class PermissionPolicy {
   private ownDirectory(verdict: Verdict, request: AgentPermissionRequest, provider: string, principal: Principal | undefined, policyClass: string, approval: ApprovalMode): Verdict & { keep?: true } {
     if (verdict.action === 'deny' || verdict.class.kind !== 'action' || verdict.class.what !== 'external-directory') return verdict;
     if (provider !== 'opencode' || policyClass === 'orchestrator') return verdict;
-    if (approval === 'approve-all') return verdict.action === 'allow' ? { ...verdict, keep: true } : verdict;
+    if (approval === 'never-ask') return verdict.action === 'allow' ? { ...verdict, keep: true } : verdict;
     const asks: Verdict = { action: 'user', class: verdict.class, reason: 'external_directory outside this member\'s own directories' };
     if (principal?.kind !== 'member') return asks;
     const { team, member } = principal;
     // What the user allowed the member before stays allowed (C6), wherever it is: another team's folder and a member's folder on another host included.
     if (insideGrants(request, folderGrantsOf(team, member.label))) return { action: 'allow', class: verdict.class, reason: 'external_directory inside a folder the user let this member reach' };
     if (member.host) return asks;
-    if (approval === 'orchestrator-only') {
+    if (approval === 'ask-outside') {
       if (touchesRoots(request, otherTeamRoots(this.deps.store.list(), team, id => this.deps.store.folder(id)))) return { ...asks, reason: 'external_directory inside another team\'s directories' };
-      return { action: 'allow', class: verdict.class, reason: 'orchestrator-only: the plugin approves a member\'s folder request on the orchestrator\'s behalf', keep: true };
+      return { action: 'allow', class: verdict.class, reason: 'ask-outside: the plugin approves a member\'s folder request on the orchestrator\'s behalf', keep: true };
     }
     const roots = ownRoots(team, member, this.deps.store.folder(team.id));
     const peers = peerRoots(this.deps.store.list(), team, member, id => this.deps.store.folder(id));

@@ -2,7 +2,7 @@
 format: 1
 name: my-watcher-team
 description: What the team is for, in one sentence
-approval: orchestrator-only
+approval: ask-outside
 retire: keep
 external: ask
 ---

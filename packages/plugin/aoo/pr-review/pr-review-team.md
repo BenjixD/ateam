@@ -2,7 +2,7 @@
 format: 1
 name: pr-review-team
 description: An always-on PR-review watcher: reviewers that read the pull requests you review and report issues with stable codes; read-only
-approval: orchestrator-only
+approval: ask-outside
 retire: keep
 external: ask
 external-tools: github

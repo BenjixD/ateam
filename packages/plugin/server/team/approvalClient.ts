@@ -4,10 +4,10 @@ import { setApprovalRpc, type ApprovalChange } from './approvalMode';
 import type { ApprovalMode } from '../model';
 
 /** Connects to the daemon at `url`, runs the plugin's `team.approval` and disconnects. */
-export async function setApprovalViaDaemon(project: string, mode: ApprovalMode, url: string, confirmApproveAll: boolean): Promise<ApprovalChange> {
+export async function setApprovalViaDaemon(project: string, mode: ApprovalMode, url: string, confirmNeverAsk: boolean): Promise<ApprovalChange> {
   const client = await connectDaemonClient(url);
   try {
-    const raw = await withDeadline(() => client.invokePluginRpc('agent-teams', setApprovalRpc.name, setApprovalRpc.input.parse({ project, mode, ...(confirmApproveAll ? { confirmApproveAll } : {}) })), callTimeoutMs('call'), 'the approval mode', url);
+    const raw = await withDeadline(() => client.invokePluginRpc('agent-teams', setApprovalRpc.name, setApprovalRpc.input.parse({ project, mode, ...(confirmNeverAsk ? { confirmNeverAsk } : {}) })), callTimeoutMs('call'), 'the approval mode', url);
     return setApprovalRpc.output.parse(raw);
   } finally {
     await closeQuietly(() => client.close());

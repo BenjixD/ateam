@@ -3,6 +3,7 @@
 // is, so the whole table is testable without Paseo. The hook (permissions.ts) applies the verdict.
 import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
 import { DEFAULT_EXTERNAL_TOOLS, grantedServices, serverServices } from '../model/destinations';
+import { readApproval } from '../model/approvalNames';
 import { serviceOf } from './grants';
 import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
@@ -28,11 +29,11 @@ export interface PolicyRules {
 }
 
 /** A team with no charter yet (the orchestrator before approval, a member added by hand): the safe defaults. */
-export const DEFAULT_RULES: PolicyRules = { approval: 'orchestrator-only', external: 'ask', externalTools: [...DEFAULT_EXTERNAL_TOOLS], externalRead: [] };
+export const DEFAULT_RULES: PolicyRules = { approval: 'ask-outside', external: 'ask', externalTools: [...DEFAULT_EXTERNAL_TOOLS], externalRead: [] };
 
 export function rulesOf(charter: Charter | undefined): PolicyRules {
   if (!charter) return DEFAULT_RULES;
-  return { approval: charter.approval, external: charter.external, externalTools: charter.externalTools, externalRead: charter.externalRead, destinations: charter.destinations };
+  return { approval: readApproval(charter.approval) ?? DEFAULT_RULES.approval, external: charter.external, externalTools: charter.externalTools, externalRead: charter.externalRead, destinations: charter.destinations };
 }
 
 /** What a request is, for the policy. */
@@ -239,12 +240,12 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       return { ...communicatorPosts(rules, ['github']), class: cls };
     case 'action':
       switch (rules.approval) {
-        case 'approve-all':
-          return allow('approve-all');
-        case 'orchestrator-only':
-          return who.policyClass === 'orchestrator' ? user('orchestrator-only: the orchestrator\'s own prompts go to the user') : allow('orchestrator-only: members\' prompts are answered');
-        case 'everywhere':
-          return user('everywhere: every prompt goes to the user');
+        case 'never-ask':
+          return allow('never-ask');
+        case 'ask-outside':
+          return who.policyClass === 'orchestrator' ? user('ask-outside: the orchestrator\'s own prompts go to the user') : allow('ask-outside: members\' prompts are answered');
+        case 'ask-always':
+          return user('ask-always: every prompt goes to the user');
       }
   }
 }

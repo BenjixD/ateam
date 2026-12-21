@@ -45,7 +45,7 @@ const clean = (text: string, what: string, max = MAX_TEXT): string => {
  * Applies `update` to `project` in place and says what changed, one short phrase each. Throws at the first change that cannot be
  * made (an unknown id, empty text), with the project possibly half changed: callers pass a copy and keep it only when nothing threw.
  */
-/** `holdAscertain`: the revisions of ascertained directives in `update` are checked and kept as proposals that wait for the user (the team's approval mode is not approve-all). */
+/** `holdAscertain`: the revisions of ascertained directives in `update` are checked and kept as proposals that wait for the user (the team's approval mode is not never-ask). */
 export function applyProjectUpdate(project: Project, update: ProjectUpdate, at: string, options: { holdAscertain?: boolean } = {}): string[] {
   const did: string[] = [];
   if (update.context !== undefined) {

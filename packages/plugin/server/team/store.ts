@@ -6,7 +6,7 @@
 // written to the new one with its next change; `agent-teams team migrate` moves the rest of its files.
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readRetire, renderTeamFile } from '../model';
+import { readApproval, readRetire, renderTeamFile } from '../model';
 import type { Team } from '../model';
 import { legacyTeamsDir, slugify, teamsDir, writeFileAtomic } from '../shared';
 import { acquireLock } from '../adopt/lock';
@@ -17,11 +17,13 @@ type OldNames = { agent?: string; provider?: string; id?: string; label?: string
 
 /**
  * Reads a team written before the renames of docs/glossary.md: a charter member's (and its start failure's) `agent` becomes
- * `provider`, a charter member's `id` becomes `label`, and `retire: close` becomes `auto`.
+ * `provider`, a charter member's `id` becomes `label`, `retire: close` becomes `auto`, and an approval mode's old name becomes its new one
+ * (`approve-all` is `never-ask`, `orchestrator-only` is `ask-outside`, `everywhere` is `ask-always`). The file on disk is not rewritten until the team is saved.
  */
 function upgrade(team: Team): Team {
   const charter = team.charter;
   if (charter) charter.retire = readRetire(charter.retire) ?? 'auto';
+  if (charter) charter.approval = readApproval(charter.approval) ?? charter.approval;
   for (const member of charter?.members ?? []) {
     const old = member as OldNames;
     if (old.id !== undefined) {

@@ -99,7 +99,7 @@ The **Today** column gives the names the code uses, and the older words that sto
 | Term | Meaning | Today | Not |
 | --- | --- | --- | --- |
 | **Permission policy** | How the plugin answers the permission requests of a team's agents: allow, deny, or leave to the user. Set by the approval mode and the external-posting settings. | Formerly "approval policy", "approvals" | Not team approval. |
-| **Approval mode** | The team setting that decides who must answer action requests (shell, edit, other MCP tools): `approve-all`, `orchestrator-only` (default) or `everywhere`. | `approval` | |
+| **Approval mode** | The team setting that decides who must answer action requests (shell, edit, other MCP tools): `never-ask`, `ask-outside` (default) or `ask-always`. | `approval` | |
 | **Permission prompt** | A request the plugin leaves to the user. The orchestrator is told with a `[permission]` notice, asks the user, and carries their yes or no with `team_permission`. | | |
 | **External posting** | Anything that reaches outside the team: a tool of a server in `externalTools`, or a `gh` write. Only the communicator may, and where `destinations` allows. | `external`, `externalTools`, `externalRead`, `destinations` | |
 
@@ -141,6 +141,7 @@ All the renames agreed with this glossary are made. Old names are still read whe
 - "news", "mail", "unread" → task update (`UpdateBox`). `task_wait`'s title and description say task updates too: a running opencode server holds the member tool definitions, so after this change opencode is restarted once (`test/team/toolDefinitions.test.ts`).
 - `CharterMember.id` → `label` (a template's or a saved team's `id` is still read).
 - `retire: close` → `retire: auto` (`close` is still read).
+- Approval modes `approve-all` → `never-ask` ("Never ask me"), `orchestrator-only` → `ask-outside` ("Ask me only for outside services"), `everywhere` → `ask-always` ("Ask me for everything"): the old names are still read (charter, template, `team approval`) and never written; the one alias map is `server/model/approvalNames.ts` (and the TUI's copy). `project_update`'s tool description still says `approve-all`: a running opencode server binds it, so it is reworded with the next deliberate change to that definition.
 - "approval policy", "approvals" → permission policy.
 - "a fresh worker", "reload" → replace, resume. Paseo's own agent reload keeps its name.
 - "Roles" in the permission rules → policy class (`PolicyClass`).

@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
 import { describePane, openPaneViaDaemon } from '../server/team/paneClient';
 import { describeApproval, setApprovalViaDaemon } from '../server/team/approvalClient';
-import { APPROVAL_MODES } from '../server/team/approvalMode';
+import { APPROVAL_MODES, readApproval } from '../server/model';
 import { runAdopt, runActivate, runAttach, runMigrate, runProceed, runRehome, runUnbind, unbindAfterEnd, type CliResult } from '../server/adopt/command';
 import { callTimeoutMs, closeQuietly, connectTimeoutMs, connectWithin, withDeadline } from '../server/adopt/connect';
 import { checkProjectDir } from '../server/adopt/dirs';
@@ -36,7 +36,7 @@ const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the ses
        agent-teams team start [<template>] [--spawn] [options]
        agent-teams team end [<team>] [--yes] [--url <ws-url>] [--json]
        agent-teams team pane <team> <member> [--url <ws-url>] [--json]
-       agent-teams team approval <team> <approve-all|orchestrator-only|everywhere> [--yes] [--url <ws-url>] [--json]
+       agent-teams team approval <team> <never-ask|ask-outside|ask-always> [--yes] [--url <ws-url>] [--json]
        agent-teams aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts all|autonomous] [--json]
        agent-teams aoo available|new <name>|install <name>|uninstall <name> [--team <team>] [--set <key=value>] [--yes] [--dry-run] [--json]
        agent-teams team migrate <team id> | --all [--dry-run] [--json]
@@ -65,7 +65,7 @@ start:  from an opencode session this is \`adopt\`. With --spawn (also implied b
 pane:  opens the member's iTerm pane (opencode attached to its session), or brings it to the front when one is open: what a click on the member in
         the sidebar runs. The plugin opens no pane on its own. A closed or retired member's last session is shown read only; nothing is restarted.
 approval: sets the running team's approval mode (what the sidebar's permission modal runs): the next request a member raises is decided under it,
-        and a team note records the change. approve-all needs --yes (the modal asks first). Needs an approved charter.
+        and a team note records the change. never-ask needs --yes (the modal asks first). Needs an approved charter.
 migrate: copies teams from ~/.local/state/agent-teams/teams (left untouched, read only) to ~/.agent-teams/teams.
 end:   (an always-on orchestrator asks first: type y at the prompt, or pass --yes; without a terminal it refuses without --yes)
        every member retires under the same checks as retire_member (its worktree clean and pushed), what could not be closed
@@ -145,7 +145,7 @@ Options:
   --unattended          Nobody will say yes to the team: approve_team does not check with the user (the eval; never for real work)
   --budget <dollars>    aoo enable: the daily budget (default 5)
   --budget-counts <what>  aoo enable: what the budget counts: all turns, the ones you type too (the default), or autonomous (schedule, event, restart) only
-  --yes                 team end: the user's yes to ending an always-on orchestrator; team approval: the yes to approve-all; aoo install|uninstall: the yes to the plan
+  --yes                 team end: the user's yes to ending an always-on orchestrator; team approval: the yes to never-ask; aoo install|uninstall: the yes to the plan
   --team <team>         aoo install: the team a watcher is for
   --set <key=value>     aoo install: a setting of the definition (repeatable; a list is comma separated)
   --json                Print the result as JSON
@@ -277,12 +277,13 @@ async function main(argv: string[]): Promise<number> {
 
 /** `team approval <team> <mode>`: the running team's approval mode changed through the plugin in the daemon (what choosing a mode in the sidebar runs). */
 async function setApproval(team: string, mode: string, url: string, json: boolean, yes: boolean): Promise<number> {
-  if (!(APPROVAL_MODES as readonly string[]).includes(mode)) {
+  const chosen = readApproval(mode);
+  if (!chosen) {
     process.stderr.write(`The mode is ${APPROVAL_MODES.join(', ')} (not "${mode}")\n`);
     return 2;
   }
   try {
-    const change = await setApprovalViaDaemon(team, mode as (typeof APPROVAL_MODES)[number], url, yes);
+    const change = await setApprovalViaDaemon(team, chosen, url, yes);
     process.stdout.write(json ? JSON.stringify(change) + '\n' : describeApproval(change));
     return 0;
   } catch (error) {
