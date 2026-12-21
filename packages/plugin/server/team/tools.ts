@@ -10,7 +10,7 @@ import { basename } from 'node:path';
 import { loadTemplate, templateNames } from '../teams/templates';
 import { membersRefusal, NO_LIST, type AllowedModels } from '../models';
 import { confirmedByUser } from './confirm';
-import { explicitAmendment, explicitRequest } from './explicit';
+import { explicitAmendment, explicitRequest, offerCovers } from './explicit';
 import { readTeamMeta } from './meta';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { AMEND_TOOL, APPROVE_TOOL } from './prompt';
@@ -191,9 +191,10 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
           const onTeam = new Set(team.members.map(m => m.label));
           const context = { idle: new Set(team.charter.members.map(m => m.label).filter(label => !onTeam.has(label))), ran: new Set(team.charter.members.map(m => m.label).filter(label => hasRun(team, label))) };
           const implied = (deps.impliedApproval ? await deps.impliedApproval() : true) ? { check: (text: string) => explicitAmendment(text, changes as Change[], known, context), lastOnly: true } : undefined;
-          // The orchestrator's offer ("a coder and a pair of reviewers") rarely uses the ids it then picks: a mention of a change's id or of its role is the proposal.
-          const names = [...new Set(changes.flatMap(change => [change.id, change.id.split(/[-_]/)[0]]))];
-          const confirmation = await confirmedByUser(paseo, agent.id, names, boundary, implied, team.charter.approvedBy);
+          // A yes to an offer covers each change on its own: members added by role, but a removal or a replacement only when it was named or the user asked for it.
+          const covers = (said: string[], reply: string) => offerCovers(changes as Change[], said, reply, known, context);
+          const names = changes.map(change => change.id);
+          const confirmation = await confirmedByUser(paseo, agent.id, names, boundary, implied, team.charter.approvedBy, { tool: APPROVE_TOOL, covers });
           if (!confirmation.ok) return { isError: true, text: `Not amended: ${confirmation.reason}` };
           anchor = confirmation.anchor;
           if (confirmation.byRequest) byRequest = { reply: confirmation.reply };

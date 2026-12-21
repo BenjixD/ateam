@@ -164,29 +164,62 @@ export interface AmendContext {
  * the charter. A change a request cannot carry (a new member on a host, anything with the team's approval or outside posting) is not
  * a field of an amendment at all.
  */
+const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** A member id as the user writes it: not a piece of another id (`coder` in `coder-2` is not the member `coder`). */
+const idPattern = (id: string) => new RegExp(`(?<![\\w-])${escapeRe(id)}(?![\\w-])`, 'i');
+/** A role word on its own ("the reviewers"), not the start of an id ("reviewer-claude"). */
+const roleStanding = (word: string) => new RegExp(`(?<![\\w-])${escapeRe(word.replace(/s$/i, ''))}s?(?![\\w-])`, 'i');
+/** The sentences of a message: what a verb and the thing it acts on have to share. */
+const sentencesOf = (text: string): string[] => text.split(/[!?;\n]+|\.(?=\s|$)/).map(part => part.trim()).filter(Boolean);
+/** Members that are not running, said as a class: "remove the members which aren't running anymore", "clean up the dead ones". */
+const NOT_RUNNING = /(?:\b(?:are|is)\s*n'?t|\b(?:are|is)\s+not|\bno\s+longer|\bnot)\s+(?:running|active|working|alive|in\s+use|needed|used)\b|\b(?:dead|retired|finished|stopped|inactive|idle|unused|closed|gone|archived)\b/i;
+const MEMBERS_NOUN = /\b(?:members?|agents?|workers?|ones|everyone|anyone|those|them|these|reviewers?|coders?|developers?|researchers?|helpers?)\b/i;
+
+/** Whether a sentence asks to remove a class of members that do not run (the nameless removal), with nothing taking it back. */
+export function cleanupClass(text: string): boolean {
+  return sentencesOf(text).some(sentence => {
+    const verb = REMOVE_VERB.exec(sentence);
+    if (!verb || NEGATION.test(sentence.slice(Math.max(0, verb.index - 40), verb.index))) return false;
+    const after = sentence.slice(verb.index + verb[0].length, verb.index + verb[0].length + 100);
+    return MEMBERS_NOUN.test(after) && NOT_RUNNING.test(after);
+  });
+}
+
+/** `verb` is aimed at this member: its id in a sentence of its own with the verb, or the role as a class ("remove the reviewers"), when no id of that kind is named. */
+function aimedAt(text: string, id: string, kind: string | undefined, verb: RegExp): boolean {
+  const word = roleWord(id);
+  return sentencesOf(text).some(sentence => {
+    const match = verb.exec(sentence);
+    if (!match || NEGATION.test(sentence.slice(Math.max(0, match.index - 40), match.index))) return false;
+    if (idPattern(id).test(sentence)) return true;
+    const after = sentence.slice(match.index + match[0].length, match.index + match[0].length + 40);
+    // "remove the reviewers": the role is the object of the verb, with only a few small words before it, and no member of that role is named by id there
+    return [word, kind].filter(Boolean).some(role => new RegExp(`^(?:\\s+(?:the|all|my|our|these|those|both|every|any|extra|other|old|dead|idle|stuck|unused)){0,3}\\s+${escapeRe(role!.replace(/s$/i, ''))}s?(?![\\w-])`, 'i').test(after));
+  });
+}
+
 export function explicitAmendment(text: string, changes: readonly Change[], known: ReadonlyMap<string, string | undefined>, context: AmendContext = {}): Explicit {
   const asked = userAsked(text, AMEND_VERB, POLITE_REQUEST);
   if (!asked.ok) return asked;
   if (changes.length === 0 || changes.length > MAX_IMPLIED_CHANGES) return fail(`a request carries 1 to ${MAX_IMPLIED_CHANGES} changes`);
   const lower = text.toLowerCase();
   const adds = new Map<string, number>();
+  const cleanup = cleanupClass(text);
   for (const change of changes) {
-    if (change.op === 'remove' && context.idle?.has(change.id)) {
-      const verb = REMOVE_VERB.exec(text);
-      if (!verb) return fail(`the message does not ask to remove ${change.id}`);
-      if (NEGATION.test(text.slice(Math.max(0, verb.index - 40), verb.index))) return fail(`the message puts a negation before the removal of ${change.id}`);
-      continue;
-    }
     const word = roleWord(change.id);
+    if (change.op === 'remove' || change.op === 'replace') {
+      // A removal or a replacement is the user's own, for this member: named, or in a class it belongs to. Asking for members to be added covers neither.
+      const named = aimedAt(text, change.id, known.get(change.id), change.op === 'remove' ? REMOVE_VERB : SWAP_VERB);
+      const dead = change.op === 'replace' && idPattern(change.id).test(text) && /\bdead|stuck|not\s+respond/.test(lower);
+      const idleClass = change.op === 'remove' && cleanup && context.idle?.has(change.id) === true;
+      if (!named && !dead && !idleClass) return fail(`the message does not ask to ${change.op} ${change.id}`);
+      if (change.op === 'remove') continue;
+    }
     const idMentioned = new RegExp(`(?<![\\w-])${change.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').exec(text);
     const kindMentioned = !idMentioned && (wordPattern(word).exec(text) ?? (known.get(change.id) ? wordPattern(known.get(change.id)!).exec(text) : null));
     const mention = idMentioned ?? kindMentioned;
-    if (!mention) return fail(`the message does not mention ${change.id}${change.op === 'add' ? ` or a ${word}` : ''}`);
-    if (NEGATION.test(text.slice(Math.max(0, mention.index - 40), mention.index)) && change.op !== 'remove') return fail(`the message puts a negation before ${change.id}`);
-    if (change.op === 'remove') {
-      if (!REMOVE_VERB.test(text)) return fail(`the message does not ask to remove ${change.id}`);
-      continue;
-    }
+    if (!mention && change.op !== 'replace') return fail(`the message does not mention ${change.id}${change.op === 'add' ? ` or a ${word}` : ''}`);
+    if (mention && NEGATION.test(text.slice(Math.max(0, mention.index - 40), mention.index))) return fail(`the message puts a negation before ${change.id}`);
     if (change.op === 'add') {
       adds.set(word, (adds.get(word) ?? 0) + 1);
       if (!idMentioned && adds.get(word)! > quantityOf(text, word)) return fail(`the change adds ${adds.get(word)} ${word}s, the message asks for ${quantityOf(text, word)}`);
@@ -200,4 +233,34 @@ export function explicitAmendment(text: string, changes: readonly Change[], know
     }
   }
   return { ok: true };
+}
+
+const OFFER_ADD = /\b(?:add|bring|spin(?:\s|-)?up|start|launch|more|another|extra|new|pair|propose|suggest|recommend|offer)\b/i;
+
+/**
+ * Whether the orchestrator's messages `said` before the user's `reply` put exactly these changes to the user, or the reply itself asks for
+ * the ones a yes cannot carry. Every change is matched on its own: an added member by its id or its role, in a sentence that offers to add
+ * (and no more of a role than the offer says: "a pair of reviewers" is two); a removal or a replacement by its id in a sentence that says
+ * so, or by the user's own words in `reply` (`explicitAmendment`: named, or a class such as "the members which aren't running"). A yes to
+ * an offer to add members therefore never covers removing or replacing one.
+ */
+export function offerCovers(changes: readonly Change[], said: readonly string[], reply: string, known: ReadonlyMap<string, string | undefined>, context: AmendContext = {}): boolean {
+  const sentences = said.flatMap(sentencesOf);
+  const adds = new Map<string, number>();
+  for (const change of changes) {
+    const word = roleWord(change.id);
+    const verb = change.op === 'add' ? OFFER_ADD : change.op === 'remove' ? REMOVE_VERB : change.op === 'replace' || change.model !== undefined || change.provider !== undefined ? SWAP_VERB : /./;
+    const byId = sentences.some(sentence => idPattern(change.id).test(sentence) && verb.test(sentence));
+    // Moving a member that has run to another model, replacing it and removing it are the user's own call; any other change to an existing member needs the offer to name it.
+    const destructive = change.op === 'remove' || change.op === 'replace' || (change.op === 'change' && (change.model !== undefined || change.provider !== undefined) && context.ran?.has(change.id) === true);
+    if (destructive || change.op === 'change') {
+      if (byId || explicitAmendment(reply, [change], known, context).ok) continue;
+      return false;
+    }
+    if (byId) continue;
+    adds.set(word, (adds.get(word) ?? 0) + 1);
+    const offered = Math.max(0, ...sentences.filter(sentence => OFFER_ADD.test(sentence) && roleStanding(word).test(sentence)).map(sentence => quantityOf(sentence, word)));
+    if (adds.get(word)! > offered && !explicitAmendment(reply, [change], known, context).ok) return false;
+  }
+  return true;
 }

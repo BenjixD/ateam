@@ -124,6 +124,24 @@ describe('explicitAmendment', () => {
     expect(explicitAmendment('replace the reviewer with gpt 5.6', [swap], known(charter), { ran: new Set(['reviewer']) }).ok).toBe(true);
   });
 
+  test('T-759: a removal is covered only for the member the message names, or a class it belongs to', () => {
+    const idle = new Set(['coder-2', 'coder-3']);
+    const ask2 = (text: string, ...changes: Change[]) => explicitAmendment(text, changes, new Map([['coder-2', 'developer'], ['coder-3', 'developer'], ['reviewer', 'reviewer']]), { idle });
+    const rm = (id: string): Change => ({ op: 'remove', id });
+    expect(ask2('Remove coder-2 from the team', rm('coder-2')).ok).toBe(true);
+    expect(ask2('Remove coder-2 from the team', rm('coder-2'), rm('coder-3')).ok).toBe(false);
+    expect(ask2('Remove coder-2 from the team', rm('coder-3')).ok).toBe(false);
+    expect(ask2('Add a coder, and remove coder-2', rm('coder-3')).ok).toBe(false);
+    expect(ask2('Add a coder', rm('coder-3')).ok).toBe(false);
+    expect(ask2('Remove the unused coders', rm('coder-3')).ok).toBe(true);
+    expect(ask2('please remove the members which arent running anymore', rm('coder-2'), rm('coder-3')).ok).toBe(true);
+    expect(ask2('please remove the members which arent running anymore', rm('reviewer')).ok).toBe(false);
+    expect(ask2('please clean up', rm('coder-3')).ok).toBe(false);
+    expect(ask2('Add two coders. Also, who is not running?', rm('coder-3')).ok).toBe(false);
+    expect(ask2('do not remove the members which arent running anymore', rm('coder-3')).ok).toBe(false);
+    expect(ask2('Add a reviewer', { op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }).ok).toBe(false);
+  });
+
   test('is not explicit: a question, a negation, a model the message does not name, a member it does not mention, no verb', () => {
     const add: Change = { op: 'add', id: 'reviewer-gpt', role: 'r', model: 'openai/gpt-5.6' };
     expect(ask('Should I add a reviewer on gpt 5.6?', add).ok).toBe(false);
@@ -317,6 +335,55 @@ describe('amend_team', () => {
       const result = await run([{ op: 'replace', id: 'reviewer', model: 'openrouter/openai/gpt-6.2-sol' }], [...approved, { type: 'user_message', text: 'can we replace the reviewer?', messageId: 'm-2' }]);
       expect(result.isError).toBe(true);
       expect(charter().members.find(m => m.label === 'reviewer')!.model).not.toBe('openrouter/openai/gpt-6.2-sol');
+    });
+
+    describe('T-759: intent to add members never covers removing or replacing one', () => {
+      const removeIdle: Change = { op: 'remove', id: 'coder' };
+      const unchanged = () => expect(ids(charter())).toEqual(['coder', 'reviewer']);
+
+      test('a yes (even "sounds good") to an offer to add does not remove a member that nobody named', async () => {
+        for (const yes of ['yes', 'sounds good', 'ok go ahead']) {
+          const result = await run([adds[0], removeIdle], [...approved, { type: 'assistant_message', text: OFFER }, { type: 'user_message', text: yes, messageId: `m-${yes}` }]);
+          expect(result.isError, yes).toBe(true);
+          unchanged();
+        }
+      });
+
+      test('nor does the user\'s first message ("can we add more coders / reviewers?") remove one', async () => {
+        const result = await run([...adds, removeIdle], [...approved, { type: 'user_message', text: 'can we add more coders / reviewers to finish merging these?', messageId: 'm-2' }]);
+        expect(result.isError).toBe(true);
+        unchanged();
+      });
+
+      test('nor does it replace one: the member that has run keeps its place and its model', async () => {
+        const result = await run([adds[0], { op: 'replace', id: 'reviewer', model: 'openrouter/openai/gpt-6.2-sol' }], [...approved, { type: 'assistant_message', text: OFFER }, { type: 'user_message', text: 'yes please', messageId: 'm-2' }]);
+        expect(result.isError).toBe(true);
+        unchanged();
+        expect(charter().members.find(m => m.label === 'reviewer')!.model).not.toBe('openrouter/openai/gpt-6.2-sol');
+      });
+
+      test('the same yes passes once the user also says which members to clean up (tonight\'s message), and for a removal the offer itself named', async () => {
+        expect((await run([adds[0], removeIdle], tonight)).isError).toBeUndefined();
+        expect(ids(charter())).toEqual(['reviewer', 'coder-extra']);
+      });
+
+      test('a proposal that names the removal, then a yes, still removes it', async () => {
+        const result = await run([removeIdle], [...approved, { type: 'assistant_message', text: 'I would remove coder, it has not started. OK?' }, { type: 'user_message', text: 'yes', messageId: 'm-2' }]);
+        expect(result.isError).toBeUndefined();
+        expect(ids(charter())).toEqual(['reviewer']);
+      });
+
+      test('an offer that says what it adds does not cover more of it: "another coder" is one', async () => {
+        const result = await run([adds[0], { op: 'add', id: 'coder-more', role: 'More' }], [...approved, { type: 'assistant_message', text: 'I can add another coder. Shall I?' }, { type: 'user_message', text: 'yes', messageId: 'm-2' }]);
+        expect(result.isError).toBe(true);
+        unchanged();
+      });
+
+      test('a removal in the offer that only mentions the role or only mentions it in passing does not count', async () => {
+        const result = await run([removeIdle], [...approved, { type: 'assistant_message', text: 'The coder is waiting for a task; I can add a reviewer too. Shall I?' }, { type: 'user_message', text: 'yes', messageId: 'm-2' }]);
+        expect(result.isError).toBe(true);
+        unchanged();
+      });
     });
 
     test('one message approves once: the same request cannot approve a second change', async () => {

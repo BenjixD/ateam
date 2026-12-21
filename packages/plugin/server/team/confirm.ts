@@ -102,6 +102,11 @@ export interface ConfirmWording {
    * yes (`isClearYes`): a refusal answers the question, so a later yes does not.
    */
   question?: string;
+  /**
+   * Replaces the default "an earlier message of the orchestrator's names one of `names`" with a check of the whole proposal against
+   * the user's reply: what the orchestrator said (its messages after the last spent one, before the reply) and the reply itself.
+   */
+  covers?: (said: string[], reply: string) => boolean;
 }
 
 /** A question compared apart from the markup and spacing the orchestrator's chat adds (bold, quotes, line breaks). */
@@ -149,10 +154,12 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     }
   }
   const said = entries.slice(0, Math.max(reply, 0)).filter(entry => spoken(entry, 'assistant_message') !== undefined);
-  const proposed = asked !== undefined ? reply >= 0 : said.some(entry => {
-    const text = spoken(entry, 'assistant_message')?.toLowerCase();
-    return text !== undefined && wanted.some(name => text.includes(name));
-  });
+  const proposed = asked !== undefined ? reply >= 0 : wording.covers
+    ? reply >= 0 && wording.covers(said.map(entry => spoken(entry, 'assistant_message')!), spoken(entries[reply], 'user_message')!)
+    : said.some(entry => {
+      const text = spoken(entry, 'assistant_message')?.toLowerCase();
+      return text !== undefined && wanted.some(name => text.includes(name));
+    });
 
   const yes = asked !== undefined ? isClearYes : isYes;
   const unproposed = reply < 0 || !proposed;
