@@ -17,7 +17,7 @@ import type { AllowedModels } from '../models/allowed';
 import type { LaunchInput, LaunchOptions, LaunchResult } from './launch';
 import { census as takeCensus, HungWatch, type Run as CensusRun } from './census';
 import { readTeamMeta } from './meta';
-import { providerLimit } from './providerFault';
+import { isBridgeError, modelUnavailable, providerLimit } from './providerFault';
 import { exactProvider } from './providers';
 import { Panes } from './panes';
 import type { RemoteSupport } from './remote';
@@ -38,6 +38,9 @@ const PICKUP_WITHIN_MS = 45_000;
 const STEP_MS = 1_000;
 /** An agent whose turn failed on a provider budget or quota is left alone this long, then once more; each further failure doubles it, up to the cap. */
 const BLOCK_BACKOFF_MS = 30 * 60_000;
+const BRIDGE_RETRY_MS = 10 * 60_000;
+/** Reloads of a member whose model is unavailable before it is held back. */
+const MODEL_RELOADS = 2;
 const BLOCK_BACKOFF_MAX_MS = 4 * 3_600_000;
 
 const NOT_FOUND = /not found|unknown agent|no such/i;
@@ -107,6 +110,10 @@ export class Health {
   private readonly sweeps = new Map<string, { cancel: () => void; due: number }>();
   private readonly healing = new Set<string>();
   /** Members (by team and label: a replacement inherits it) whose last turns failed on a provider limit: until when they are left alone, how many failures in a row, and whether the user was told. */
+  /** How many sweeps in a row found a member in error because its model is unavailable: a reload does not help, so after two the member is left alone for a while. */
+  private readonly modelFaults = new Map<string, number>();
+  /** When a member was last reloaded for a bind conflict: an error text that stays on an agent is not a reason to reload it every sweep. */
+  private readonly bridgeSeen = new Map<string, number>();
   private readonly blocked = new Map<string, { until: number; failures: number; message: string; told: boolean }>();
   private readonly hung: HungWatch;
   private paseo: PaseoApi | undefined;
@@ -190,7 +197,10 @@ export class Health {
   async turnEnded(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>, outcome: { kind: 'completed' | 'failed' | 'canceled'; message?: string }): Promise<void> {
     const meta = readTeamMeta(agent.metadata);
     if (!meta) return;
-    if (outcome.kind === 'completed') this.blocked.delete(this.blockKey(this.deps.store.idOf(meta.teamId), meta.label));
+    if (outcome.kind === 'completed') {
+      this.blocked.delete(this.blockKey(this.deps.store.idOf(meta.teamId), meta.label));
+      this.modelFaults.delete(this.blockKey(this.deps.store.idOf(meta.teamId), meta.label));
+    }
     if (outcome.kind !== 'failed') return;
     const fault = providerLimit(outcome.message);
     if (!fault) return;
@@ -314,11 +324,22 @@ export class Health {
     const error = ref.lastError ? ` (${String(ref.lastError)})` : '';
     if (status === 'closed') return { kind: 'dead', reason: `its agent is closed${error}` };
     // The first sight of the limit starts the back-off; once it has run out the member is restarted once, and a turn that fails the same way extends it (turnEnded).
-    const fault = options.ignoreBlock || status !== 'error' || ref.lastError == null ? undefined : providerLimit(String(ref.lastError));
+    // A model that is unavailable stays so after a reload: the first two sightings are reloaded, the third is the same outage and is held back like a limit
+    // (BLOCK_BACKOFF_MS, the user and the orchestrator told once) instead of a rebind of its tools every sweep.
+    const failing = status === 'error' && ref.lastError != null && modelUnavailable(String(ref.lastError));
+    const faults = this.blockKey(teamId, entry.label);
+    if (!failing) this.modelFaults.delete(faults);
+    else if (!options.ignoreBlock) this.modelFaults.set(faults, (this.modelFaults.get(faults) ?? 0) + 1);
+    const fault = options.ignoreBlock || status !== 'error' || ref.lastError == null ? undefined : providerLimit(String(ref.lastError)) ?? (failing && (this.modelFaults.get(faults) ?? 0) > MODEL_RELOADS ? String(ref.lastError).replace(/\s+/g, ' ').trim().slice(0, 200) : undefined);
     if (fault && !this.blocked.has(this.blockKey(teamId, entry.label))) await this.block({ agentId: entry.agentId, teamId, label: entry.label }, fault);
     const held = options.ignoreBlock ? undefined : this.blockedNow(teamId, entry.label);
     if (held) return { kind: 'blocked', reason: `its model provider refuses the turns (${held.message}); not restarted until the back-off ends` };
     if (status === 'error') return { kind: 'dead', reason: `its agent is in error${error}` };
+    // The tools of this agent could not be bound (the server holds another definition): it is reloaded once the server was restarted, not when its tasks have waited long enough.
+    if (isBridgeError(ref.lastError == null ? undefined : String(ref.lastError)) && status !== 'running' && this.now() - (this.bridgeSeen.get(faults) ?? -BRIDGE_RETRY_MS) >= BRIDGE_RETRY_MS) {
+      this.bridgeSeen.set(faults, this.now());
+      return { kind: 'dead', reason: `its tools could not be bound to opencode${error}` };
+    }
     if (status === 'running' || (ref.pendingPermissions ?? []).length > 0) return undefined;
     const snapshot = Date.parse(ref.current()?.updatedAt ?? '');
     const active = Math.max(Number.isNaN(snapshot) ? 0 : snapshot, this.deps.tasks.lastActivityAt(entry.agentId) ?? 0);

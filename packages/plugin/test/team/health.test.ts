@@ -552,6 +552,50 @@ describe('a provider that refuses the turns (G7 C4)', () => {
     expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead' });
   });
 
+  test('a model that is unavailable: reloaded twice, then held back for 30 minutes with one inbox entry, not a rebind of its tools every minute', async () => {
+    await sendTask();
+    coder().onReload = () => { coder().status = 'idle'; };
+    health = new Health({ ...(health as any).deps, sleep: async () => { coder().status = 'running'; } });
+    coder().status = 'error';
+    coder().lastError = 'Model unavailable: anthropic/claude-sonnet-5-5';
+    const stays = () => { coder().status = 'error'; coder().lastError = 'Model unavailable: anthropic/claude-sonnet-5-5'; };
+    health.watch(h.paseo.api, 'guess');
+    for (let i = 0; i < 6; i++) { stays(); await sweep(); }
+    expect(h.paseo.calls.reload).toHaveLength(2);
+    expect(launches).toEqual([]);
+    expect(told).toHaveLength(1);
+    expect(told[0].text).toContain('Model unavailable');
+    expect(h.service.drainNotes({ team: h.team(), label: 'orchestrator' } as never).join('\n')).toContain('coder cannot run');
+    expect(timers.filter(t => !t.canceled).pop()!.ms).toBeGreaterThan(29 * 60_000);
+  });
+
+  test('a member whose model came back (a completed turn) starts counting again', async () => {
+    await sendTask();
+    const agent = { id: 'a-coder', metadata: { team: { id: 'Guess', label: 'coder' } } } as never;
+    for (let i = 0; i < 2; i++) { coder().status = 'error'; coder().lastError = 'Model unavailable: x'; await health.inspect(h.paseo.api, 'guess', entry()); }
+    await health.turnEnded(h.paseo.api, agent, { kind: 'completed' });
+    coder().status = 'error';
+    coder().lastError = 'Model unavailable: x';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead' });
+  });
+
+  test('a bind conflict on an agent that is not in error is reloaded once the server was restarted, and not every sweep', async () => {
+    await sendTask();
+    coder().status = 'idle';
+    coder().lastError = 'Cannot connect the Paseo tool bridge to OpenCode: Conflicting Paseo tool definition: tell_user';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead', reason: expect.stringContaining('its tools could not be bound to opencode') });
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+    offset = 11 * 60_000;
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead' });
+  });
+
+  test('an unreachable server is no bind conflict', async () => {
+    await sendTask();
+    coder().status = 'idle';
+    coder().lastError = 'Cannot reach OpenCode v2 server; agent_refresh_failed';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+  });
+
   test('another failure (a missing model, a closed agent) is healed as before', async () => {
     await sendTask();
     coder().status = 'error';
