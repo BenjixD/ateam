@@ -303,6 +303,12 @@ export class Retirer {
     try {
       await (await this.apiOf(paseo, entry.serverId)).agents.ref(entry.agentId).archive();
     } catch (error) {
+      // An agent Paseo no longer knows is gone already: nothing is left to archive, so the member retires (and can then be removed from the charter).
+      if (/unknown agent/i.test((error as Error).message)) {
+        this.log(`${entry.label}: its agent ${entry.agentId} is not known to Paseo any more; retiring the member without archiving`);
+        if (remote) this.deps.remote?.stop(entry.agentId);
+        return paneLeftOpen ? { paneLeftOpen } : {};
+      }
       return { problem: `its agent could not be archived${remote ? ` on ${entry.host ?? entry.serverId}` : ''} (${(error as Error).message})` };
     }
     if (remote) this.deps.remote?.stop(entry.agentId);

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { Retirer } from '../../server/team/retire';
+import { amendCharter } from '../../server/teams/amend';
 import { TeamNotes } from '../../server/team/teamState';
 import { endTeamTool, resumeMemberTool, retireMemberTool } from '../../server/team/retireTools';
 import type { WindowManager } from '../../server/team/windows';
@@ -216,6 +217,36 @@ describe('automatic retire', () => {
     expect(charterOf('coder').state).toBe('active');
     expect(existsSync(worktreeOf('coder').path)).toBe(true);
     expect(toOrchestrator().join('\n')).toContain('its agent could not be archived (daemon said no)');
+  });
+});
+
+describe('an agent Paseo no longer knows', () => {
+  const unknown = () => new Error("Unknown agent 'a-coder' requestType=archive_agent_request code=handler_error");
+  beforeEach(() => setup({ labels: ['coder', 'tester'] }));
+
+  test('retire_member succeeds, and the member can then be removed from the charter', async () => {
+    h.paseo.archiveError = unknown();
+    const outcome = await retirer.retire(h.paseo.api, 'guess', 'coder', { cause: 'requested' });
+    expect(outcome.retired).toBe(true);
+    expect(h.store.get('guess')!.members.map(m => m.label)).not.toContain('coder');
+    expect(charterOf('coder')).toMatchObject({ state: 'retired' });
+    const team = h.store.get('guess')!;
+    const roster = new Set(team.members.map(m => m.label));
+    expect(amendCharter(team.charter!, roster, [{ op: 'remove', id: 'coder' }]).removed).toEqual(['coder']);
+    expect(team.charter!.members.map(m => m.label)).not.toContain('coder');
+  });
+
+  test('end_team closes the team although one member has no agent in Paseo', async () => {
+    h.paseo.archiveError = unknown();
+    const outcome = await retirer.endTeam(h.paseo.api, 'guess');
+    expect(outcome).toMatchObject({ closed: ['coder', 'tester'], kept: [], workspaceArchived: true });
+    expect(h.store.get('guess')!.endedAt).toBeDefined();
+  });
+
+  test('any other archive error still leaves the member as it was', async () => {
+    h.paseo.archiveError = new Error('daemon said no');
+    expect((await retirer.retire(h.paseo.api, 'guess', 'coder', { cause: 'requested' })).retired).toBe(false);
+    expect(charterOf('coder').state).toBe('active');
   });
 });
 
