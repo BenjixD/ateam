@@ -20,7 +20,6 @@ export const approvalRow = (approval: ApprovalMode | undefined): { glyph: string
 export const approvalOptions = (current: ApprovalMode | undefined): Array<{ title: string; value: ApprovalMode; description: string; footer?: string }> =>
   APPROVAL_MODES.map(mode => ({ title: APPROVAL_TEXT[mode].label, value: mode, description: APPROVAL_TEXT[mode].meaning, ...((current ?? DEFAULT_MODE) === mode ? { footer: 'current' } : {}) }));
 
-/** What the confirmation before autopilot says. */
 export const autopilotMessage = (team: string): string =>
   `Team ${team} will run everything without asking you (an outside post still asks). It applies at once, to the next request, and is noted in Team notes.`;
 
@@ -49,7 +48,6 @@ export interface ChangeApprovalInput {
   team: Pick<TeamRef, 'id' | 'name' | 'approval'>;
   /** The modal: the mode the user chose, or undefined when they closed it. */
   select: (current: ApprovalMode | undefined) => Promise<ApprovalMode | undefined>;
-  /** The confirmation before autopilot. */
   confirm: (message: string) => Promise<boolean>;
   agentTeamsCli?: string;
   run?: Exec;

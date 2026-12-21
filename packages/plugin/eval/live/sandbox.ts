@@ -36,7 +36,6 @@ export function profile(box: string, tools: string[] = []): string {
 /** The folder of an installed tool that the profile must leave readable: `~/.opencode` for `~/.opencode/bin/opencode`. */
 export const installOf = (binary: string): string => dirname(dirname(real(binary)));
 
-/** The command line that runs `argv` under the profile. */
 export const sandboxed = (box: string, argv: string[], tools: string[] = []): string[] => [SANDBOX_EXEC, '-p', profile(box, tools), ...argv];
 
 /** The environment of a sandboxed job: its home, temp and XDG folders are inside the box, and only the variables named are passed on (no path to the checkout, no other keys). */

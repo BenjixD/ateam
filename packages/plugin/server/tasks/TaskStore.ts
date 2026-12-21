@@ -63,7 +63,6 @@ interface TaskFilter {
   unordered?: boolean;
 }
 
-/** The first line of `text`, cut to `max` characters with an ellipsis. */
 function summarize(text: string, max = 120): string {
   const line = text.trim().split(/\r?\n/, 1)[0].trim();
   return line.length > max ? `${line.slice(0, Math.max(0, max - 1)).trimEnd()}…` : line;
@@ -153,7 +152,6 @@ export class TaskStore {
     return join(this.projectDir(teamId), 'a2a-log.md');
   }
 
-  /** The team's event log. */
   events(teamId: string): EventLog {
     let log = this.logs.get(teamId);
     if (!log) {

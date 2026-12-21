@@ -12,7 +12,6 @@ interface MemberStatus {
   /** The last turn of the member's agent that the plugin saw start or end. */
   lastActivityAt?: string;
   turn?: 'running';
-  /** Its open tasks by state. */
   openTasks?: Record<string, number>;
 }
 

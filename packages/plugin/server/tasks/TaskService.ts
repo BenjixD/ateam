@@ -529,7 +529,6 @@ export class TaskService {
     }
   }
 
-  /** The tasks assigned to `label` that are not finished. */
   openTasksOf(teamId: string, label: string): Task[] {
     return this.store.list(teamId, { to: label }).filter(task => isOpen(task.status.state));
   }
@@ -782,7 +781,6 @@ export class TaskService {
     this.wakeTimers.set(team.id, handle);
   }
 
-  /** Whether a wake timer is armed for the team. */
   hasWakeTimer(teamId: string): boolean {
     return this.wakeTimers.has(teamId);
   }

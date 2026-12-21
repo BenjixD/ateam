@@ -31,7 +31,6 @@ export const toolCalls = (items: TimelineItem[], base?: string | RegExp): Timeli
 export const assistantTexts = (items: TimelineItem[]): string[] =>
   items.filter(item => item.type === 'assistant_message' && typeof item.text === 'string').map(item => item.text!);
 
-/** What a tool call returned, as text. */
 export function outputOf(item: TimelineItem): string {
   const detail = item.detail;
   const out = detail?.output ?? detail?.result ?? detail;

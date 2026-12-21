@@ -4,7 +4,6 @@ import { execFile } from 'node:child_process';
 import type { GhPr } from './derive';
 import type { TrackedPR } from './snapshot';
 
-/** Runs `gh` with these arguments and returns its stdout. */
 export type GhRunner = (args: string[]) => Promise<string>;
 
 export const runGh: GhRunner = args =>
@@ -26,7 +25,6 @@ const CHECKS: Record<string, GhPr['checks']> = { SUCCESS: 'pass', FAILURE: 'fail
 const REVIEWS: Record<string, GhPr['review']> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes', REVIEW_REQUIRED: 'required' };
 const MERGEABLE: Record<string, GhPr['mergeable']> = { MERGEABLE: 'yes', CONFLICTING: 'conflict' };
 
-/** One `pullRequest` node of the response. */
 export function parsePr(node: any): GhPr | undefined {
   if (!node || typeof node !== 'object') return undefined;
   const state = node.state === 'MERGED' ? 'merged' : node.state === 'CLOSED' ? 'closed' : node.state === 'OPEN' ? 'open' : undefined;

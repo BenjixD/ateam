@@ -13,7 +13,6 @@ export interface SnapshotMember {
   task?: { id: string; title?: string; open: boolean };
   /** Epoch ms of the member's last activity: the clock the time in state counts from. */
   since?: number;
-  /** The member's iTerm session id. */
   paneId?: string;
 }
 
@@ -55,7 +54,6 @@ export interface GoalQuestion {
 /** The spec's text under each of its labels, whole. */
 export interface GoalSpecText {
   directive?: string;
-  /** The reasoning chain as written. */
   why?: string;
   outcome?: string;
   signal?: string;
