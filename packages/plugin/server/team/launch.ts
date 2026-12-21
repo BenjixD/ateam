@@ -1,6 +1,7 @@
 // launch_member: the orchestrator starts a charter member as a Paseo agent in the team workspace (design 6.1 step 3).
 // The plugin's hooks do the rest, as for any agent created there: the member joins on its team provider, is recorded,
 // and starts it (no pane opens: the user opens one by clicking the member in the sidebar).
+import { existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { PaseoApi } from '@getpaseo/client';
 import { defineAgentTool } from '@getpaseo/plugin/server';
@@ -17,10 +18,11 @@ import { buildTeamPrompt, LAUNCH_TOOL, PROJECT_TOOL } from './prompt';
 import { checkBrief, teamText } from './briefCheck';
 import { confirmedByUser } from './confirm';
 import { readRequest } from '../adopt/state';
-import { baseProvider, ensureTeamProviders, toTeamProvider } from './providers';
+import { baseProvider, ensureTeamProviders, exactProvider, toTeamProvider } from './providers';
 import type { PolicyProvider } from './policy';
 import type { RemoteSupport } from './remote';
 import { markCharterMember, recordStartFailure } from '../teams/charter';
+import { NO_LIST, providerRefusal, type AllowedModels } from '../models';
 import { recordMember } from './roster';
 import { approvalSetup, needsStrictSetup } from './setup';
 import type { TeamStore } from './store';
@@ -39,6 +41,12 @@ export function memberProvider(member: CharterMember, orchestratorProvider: stri
   const provider: Provider = member.provider ?? (isProvider(base) ? base : 'opencode');
   const model = member.model ?? DEFAULT_WORKER_MODEL[provider];
   return model ? `${provider}/${model}` : provider;
+}
+
+/** Refuses a new agent on a model (any provider: Claude Code and Codex names map to list entries) that is off the user's allowed-models list; a member that already exists is never stopped for it. */
+function assertAllowed(deps: Pick<LaunchDeps, 'allowedModels'>, provider: string, label: string): void {
+  const why = providerRefusal(provider, (deps.allowedModels ?? (() => NO_LIST))(), label);
+  if (why) throw new Error(`Not launched: ${why}`);
 }
 
 /** `provider/model` for Paseo, which has no "default model" form: a provider with no model of ours gets the one Paseo's list marks as its default, else its first. */
@@ -78,6 +86,8 @@ export interface LaunchDeps {
   /** Connected hosts: without it a member can only run on this machine. */
   remote?: RemoteSupport;
   templatesDir?: () => Promise<string>;
+  /** The user's allowed-models list (G9), read when a member starts. Default: none, so every model is allowed. */
+  allowedModels?: () => AllowedModels;
   now?: () => Date;
   /** Who the caller is (identity.ts). Default: one over `store`. */
   identity?: Identity;
@@ -93,6 +103,8 @@ export interface LaunchOptions {
   reuseWorktree?: WorktreeInfo;
   /** Run on the provider's own default model: the charter's model was refused. */
   defaultModel?: boolean;
+  /** The member already existed (its dead agent is replaced): it keeps its model even when the user's allowed-models list does not name it. Only a new member is checked. */
+  existing?: boolean;
 }
 
 /** What the member is called: its label and, in at most six words, what it is for (the brief it was launched with, else its role). */
@@ -162,11 +174,15 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
   if (input.branch && (hostName || input.worktree === false || options.reuseWorktree)) {
     throw new Error(`branch needs ${planned.label} in its own worktree on this machine${hostName ? `, not on host ${hostName}` : ''}: drop ${hostName ? 'host' : 'worktree: false'}, or leave out branch.`);
   }
-  if (hostName) return launchRemote(paseo, deps, team, planned, input, hostName, orchestrator?.provider);
-  const wanted = memberProvider(planned, orchestrator?.provider);
+  if (hostName) return launchRemote(paseo, deps, team, planned, input, hostName, orchestrator?.provider, options);
+  // A member that has been launched before (a replacement of it failed and is tried again) keeps the model its previous agent ran on, and is not a new member.
+  const kept = planned.kept;
+  if (kept && !exactProvider(kept.provider)) throw new Error(`${planned.label} ran before, but the model it ran on is not recorded in full ("${kept.provider ?? ''}"): the plugin does not pick another. Amend ${planned.label} to the model it should run on, with the user's yes.`);
+  const wanted = kept?.provider ?? memberProvider(planned, orchestrator?.provider);
   const provider = await withModel(paseo, options.defaultModel ? baseProvider(wanted) : wanted);
+  if (!options.existing && !kept) assertAllowed(deps, provider, planned.label);
 
-  let worktree: WorktreeInfo | undefined = options.reuseWorktree;
+  let worktree: WorktreeInfo | undefined = options.reuseWorktree ?? (kept && !input.branch && planned.checkout && existsSync(planned.checkout.path) ? planned.checkout : undefined);
   if (!worktree && (input.branch || (input.worktree ?? planned.worktree))) {
     // The repository is part of what the user approved (the charter's `repo`): the team's own folder is only one for a team started in a repo.
     const source = worktreeSource(planned, charter, team.directory);
@@ -210,7 +226,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
     if (worktree?.workspaceId && !options.reuseWorktree) await paseo.workspaces.archive(worktree.workspaceId).catch(() => undefined);
     throw new Error(await startError(paseo, planned.label, provider, refused));
   }
-  if (planned.startFailure) deps.store.update(team.id, current => { const member = current.charter?.members.find(m => m.label === planned.label); if (member) delete member.startFailure; });
+  if (planned.startFailure || kept) deps.store.update(team.id, current => { const member = current.charter?.members.find(m => m.label === planned.label); if (member) { delete member.startFailure; delete member.kept; } });
   return { agentId: agent.id, label: planned.label, provider, ...(worktree ? { worktree } : {}) };
 }
 
@@ -220,7 +236,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
  * add the team's text and the host cannot read the team file. Every check that can refuse the member runs before anything is
  * created there: an unknown or offline host, a worktree, no directory, a provider the plugin cannot set up there.
  */
-async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, planned: CharterMember, input: LaunchInput, hostName: string, orchestratorProvider: string | undefined): Promise<LaunchResult> {
+async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, planned: CharterMember, input: LaunchInput, hostName: string, orchestratorProvider: string | undefined, options: LaunchOptions): Promise<LaunchResult> {
   const { remote } = deps;
   if (!remote) throw new Error('This plugin has no support for connected hosts.');
   const wanted = input.worktree ?? planned.worktree;
@@ -233,11 +249,14 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
   if (host.serverId === (await remote.hosts.selfId(paseo))) throw new Error(`${hostName} is this machine's own daemon: leave host out to run ${planned.label} here.`);
   const api = await remote.hosts.apiFor(paseo, host.serverId);
 
-  const provider = await withModel(api, memberProvider(planned, orchestratorProvider));
+  // A member launched before (its replacement failed and is tried again) keeps what its previous agent ran on here too.
+  if (planned.kept && !exactProvider(planned.kept.provider)) throw new Error(`${planned.label} ran before, but the model it ran on is not recorded in full ("${planned.kept.provider ?? ''}"): the plugin does not pick another. Amend ${planned.label} to the model it should run on, with the user's yes.`);
+  const provider = await withModel(api, planned.kept?.provider ?? memberProvider(planned, orchestratorProvider));
+  if (!options.existing && !planned.kept) assertAllowed(deps, provider, planned.label);
   const meta: TeamMeta = { teamId: team.id, label: planned.label };
   const config = await remoteConfig(api, host.label, provider, team, meta);
   const roster = (agentId: string): RosterMember => ({
-    label: planned.label, serverId: host.serverId, agentId, provider: baseProvider(provider), host: host.label, cwd,
+    label: planned.label, serverId: host.serverId, agentId, provider: baseProvider(provider), launchedAs: provider, host: host.label, cwd,
     role: planned.role, ...(planned.kind ? { roleKind: planned.kind } : {}), ...(planned.model ? { model: planned.model } : {}),
     addedAt: (deps.now?.() ?? new Date()).toISOString(),
   });
@@ -261,6 +280,7 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
     throw error;
   }
   recordMember(deps.store, team.id, member);
+  if (planned.kept) deps.store.update(team.id, current => { const m = current.charter?.members.find(c => c.label === planned.label); if (m) delete m.kept; });
 
   const prompt = [
     buildTeamPrompt({ meta: { ...meta, teamId: team.name }, team: deps.store.get(team.id), teamFile: deps.store.teamFilePath(team.id), templatesDir: (await deps.templatesDir?.()) ?? '', remoteHost: host.label }),

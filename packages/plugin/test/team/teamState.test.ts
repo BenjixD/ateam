@@ -7,6 +7,7 @@ import type { AgentToolContext } from '@getpaseo/plugin/server';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TaskService, TaskStore } from '../../server/tasks';
 import { CursorStore } from '../../server/tasks/CursorStore';
+import { setHung, type HungRecord } from '../../server/team/hungFile';
 import { TEAM_STATE_TOOL, TeamNotes, TeamState } from '../../server/team/teamState';
 import { teamStateTool } from '../../server/team/teamStateTool';
 import { hookAgent } from '../helpers/fakes';
@@ -135,6 +136,56 @@ describe('the snapshot', () => {
     clock += 5 * 60_000;
     expect(state.render(snapshot, clock)).toMatch(/active \d{4}-\d\d-\d\d \d\d:\d\dZ \((5|6)m ago\)/);
     expect(plain.split('\n').length).toBeLessThan(25);
+  });
+});
+
+describe('a member reported as hung (G11 N1b)', () => {
+  const report = (extra: Partial<HungRecord> = {}) => setHung(h.store.folder('guess'), { label: 'coder', agentId: 'a-coder', turnStartedAt: Date.now() + 60_000, toldAt: 2, line: 'coder has been in one turn for 2 h with no change. The oldest process under its worktree is vitest (pid 9).', ...extra });
+
+  test('team_state shows it while the agent runs, in the member line, and not after it went idle or was replaced', async () => {
+    report();
+    h.paseo.agents.get('a-coder')!.status = 'running';
+    h.paseo.agents.get('a-coder')!.updatedAt = new Date(Date.now() - 60_000).toISOString();
+    expect((await view('coder')).hung).toContain('The oldest process under its worktree is vitest');
+    expect(state.render(await snap())).toContain('- coder [running]:');
+    expect(state.render(await snap())).toContain('hung?: coder has been in one turn for 2 h');
+    expect(state.render(await snap(), clock)).toContain('hung?:');
+    h.paseo.agents.get('a-coder')!.status = 'idle';
+    expect((await view('coder')).hung).toBeUndefined();
+    expect(state.render(await snap())).not.toContain('hung?');
+    h.paseo.agents.get('a-coder')!.status = 'running';
+    report({ agentId: 'a-old' });
+    expect((await view('coder')).hung).toBeUndefined();
+  });
+
+  test('a record of an earlier turn is not shown for a turn that began after it, or for the same agent before it', async () => {
+    h.paseo.agents.get('a-coder')!.status = 'running';
+    const turn = Date.now() - 3 * 3_600_000;
+    h.paseo.agents.get('a-coder')!.updatedAt = new Date(turn).toISOString();
+    report({ turnStartedAt: turn });
+    expect((await view('coder')).hung).toContain('coder has been in one turn');
+    h.paseo.agents.get('a-coder')!.updatedAt = new Date(turn + 60_000).toISOString();
+    const fresh = await view('coder');
+    expect(fresh.hung).toBeUndefined();
+    expect(state.render(await snap())).not.toContain('hung?');
+  });
+
+  test('a member whose turn cannot be dated is not shown the report', async () => {
+    report();
+    h.paseo.agents.get('a-coder')!.status = 'running';
+    h.paseo.agents.get('a-coder')!.updatedAt = undefined;
+    expect((await view('coder')).hung).toBeUndefined();
+    h.paseo.agents.get('a-coder')!.updatedAt = 'not a date';
+    expect((await view('coder')).hung).toBeUndefined();
+    h.paseo.agents.get('a-coder')!.updatedAt = new Date(Date.now() - 60_000).toISOString();
+    expect((await view('coder')).hung).toContain('coder has been in one turn');
+  });
+
+  test('another member of the team is not shown it', async () => {
+    report();
+    h.paseo.agents.get('a-coder')!.status = 'running';
+    h.paseo.agents.get('a-reviewer')!.status = 'running';
+    expect((await view('reviewer')).hung).toBeUndefined();
   });
 });
 
