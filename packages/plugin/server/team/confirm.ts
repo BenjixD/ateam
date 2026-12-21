@@ -23,6 +23,15 @@ const NO = /^\s*(?:no|nope|nah|don'?t|do not|stop|wait|hold on|cancel|not yet)\b
 /** Whether a message from the user reads as a yes (a "no ..." at the start wins over a "yes" later in it). */
 const isYes = (text: string) => YES.test(text) && !NO.test(text);
 
+/**
+ * The yes a structured permission question needs (D253): a closed list. After trimming, lowercasing and dropping trailing punctuation
+ * (and commas), the whole reply must be one of these bare affirmatives. Anything else, whatever words it adds ("yes, later", "yes after
+ * lunch", "yes but only reads", "not sure", "approve what?"), is no yes and spends nothing: the orchestrator asks again. The ordinary
+ * team approval keeps its own, wider `isYes`.
+ */
+const BARE_YES = new Set(['yes', 'y', 'yep', 'yeah', 'yup', 'ok', 'okay', 'sure', 'approve', 'approved', 'allow', 'allowed', 'proceed', 'lgtm', 'go ahead', 'do it', 'yes please', 'yes go ahead', 'yes do it', 'ok go ahead', 'okay go ahead', 'sure go ahead', 'i approve', 'approve it']);
+export const isClearYes = (text: string): boolean => BARE_YES.has(text.toLowerCase().trim().replace(/[\s.,!;:]+$/, '').replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' '));
+
 interface Entry {
   item: { type: string; text?: string; messageId?: string; clientMessageId?: string };
   seqStart?: number;
@@ -86,7 +95,17 @@ function approvedByRequest(entries: Entry[], live: Entry[], boundary: AdoptionBo
 export interface ConfirmWording {
   tool: string;
   ask?: string;
+  /**
+   * The exact question the plugin recorded (member, service, request id, scope, ref). The user's yes counts only as the first real reply
+   * after the latest message of the orchestrator's that is this question and nothing else (only markup and spacing are ignored): a
+   * message that only mentions the ref, or a draft that quotes the question among other text, is no question. The reply must be a clear
+   * yes (`isClearYes`): a refusal answers the question, so a later yes does not.
+   */
+  question?: string;
 }
+
+/** A question compared apart from the markup and spacing the orchestrator's chat adds (bold, quotes, line breaks). */
+export const plain = (text: string) => text.toLowerCase().replace(/[*_`"'\u2018\u2019\u201c\u201d>]/g, '').replace(/\s+/g, ' ').trim();
 
 /**
  * Whether the user said yes to this team: the last thing the user wrote to the orchestrator is a yes, and before it the
@@ -111,13 +130,33 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     if (text !== undefined && !PLUGIN_PROMPT.test(text.trimStart())) reply = index;
   });
   const wanted = names.map(name => name.toLowerCase()).filter(Boolean);
-  const proposed = entries.slice(0, Math.max(reply, 0)).some(entry => {
+  const asked = wording.question !== undefined ? plain(wording.question) : undefined;
+  if (asked !== undefined) {
+    // The structured question: the latest message that holds it in full, and the first real reply after that message is the answer.
+    let at = -1;
+    entries.forEach((entry, index) => {
+      const text = spoken(entry, 'assistant_message');
+      if (text !== undefined && plain(text) === asked) at = index;
+    });
+    reply = -1;
+    if (at >= 0) {
+      for (let index = at + 1; index < entries.length; index++) {
+        // Another message of the orchestrator's between the question and the reply: the reply answers that one, not the question.
+        if (spoken(entries[index]!, 'assistant_message') !== undefined) break;
+        const text = spoken(entries[index]!, 'user_message');
+        if (text !== undefined && !PLUGIN_PROMPT.test(text.trimStart())) { reply = index; break; }
+      }
+    }
+  }
+  const said = entries.slice(0, Math.max(reply, 0)).filter(entry => spoken(entry, 'assistant_message') !== undefined);
+  const proposed = asked !== undefined ? reply >= 0 : said.some(entry => {
     const text = spoken(entry, 'assistant_message')?.toLowerCase();
     return text !== undefined && wanted.some(name => text.includes(name));
   });
 
+  const yes = asked !== undefined ? isClearYes : isYes;
   const unproposed = reply < 0 || !proposed;
-  const impliedByRequest = implied && (unproposed || !isYes(spoken(entries[reply], 'user_message')!)) ? approvedByRequest(all, entries, boundary, implied) : undefined;
+  const impliedByRequest = implied && (unproposed || !yes(spoken(entries[reply], 'user_message')!)) ? approvedByRequest(all, entries, boundary, implied) : undefined;
   if (impliedByRequest?.ok) return { ...impliedByRequest, byRequest: true };
   const why = impliedByRequest?.reason ? ` ${impliedByRequest.reason} If the request is unclear, ask the one thing that is.` : '';
 
@@ -125,7 +164,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     return { ok: false, reason: `The user has not been asked yet. ${wording.ask ?? `Tell the user in the conversation who is on ${names[0] ?? 'the team'} and what you would change, ask whether to go ahead, then end your turn.`} Call ${wording.tool} again after they answer.${why}` };
   }
   const text = spoken(entries[reply], 'user_message')!;
-  if (!isYes(text)) {
+  if (!yes(text)) {
     return { ok: false, reason: `The user's last message is not a yes: "${truncate(text, 160)}". Answer what they said, change the proposal if they asked, and ask again; call ${wording.tool} only after a clear yes.${why}` };
   }
   return { ok: true, reply: text, anchor: anchorOf(entries[reply]) };

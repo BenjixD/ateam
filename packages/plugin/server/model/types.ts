@@ -124,6 +124,21 @@ export interface Charter {
 }
 
 /** A Paseo agent on the team, with or without a charter entry. The orchestrator is one too. */
+/** One permission question the plugin recorded for the user: which member's request it is for, and the message that used it up. */
+export interface PermissionAsk {
+  /** Unpredictable; the question put to the user holds it, and the user's yes must answer a question that does. */
+  ref: string;
+  label: string;
+  agentId: string;
+  requestId: string;
+  service?: string;
+  /** The exact question put to the user (member, service, request id, scope, ref): the yes counts only as the first real reply after a message that holds it in full. */
+  question?: string;
+  askedAt: string;
+  /** The id of the user's message whose yes was used up on this question. */
+  spentBy?: string;
+}
+
 export interface RosterMember {
   label: string;
   serverId: string;
@@ -321,6 +336,10 @@ export interface Team {
   project?: Project;
   /** The id of the user's message that last confirmed a brief the plugin found unrelated (`launch_member` with `unrelated: true`): one yes confirms once. */
   briefConfirmedBy?: string;
+  /** The id of the user's message that last let `team_permission` allow a member's waiting request: one yes allows once. */
+  permissionConfirmedBy?: string;
+  /** What the orchestrator put to the user through `team_permission` (member, no answer): an allow is accepted only for one of these, by its `ref`, once. */
+  permissionAsks?: PermissionAsk[];
   createdAt: string;
   /** Set when the team was wound down (`end_team`). */
   endedAt?: string;

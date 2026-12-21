@@ -187,6 +187,8 @@ export interface TeamStateDeps {
   metrics?: Pick<Metrics, 'agent' | 'task'>;
   /** The notices still waiting for the orchestrator (the permission requests among them are in snapshot.json). Absent: none. */
   notices?: { pending: (teamId: string) => string[] };
+  /** The requests the team's members still wait on, read from Paseo (Needs you). Absent: only the notices. */
+  pendingPermissions?: (paseo: PaseoApi, team: Team) => Promise<Array<{ member: string; text: string }>>;
   /** The user's allowed-models list (G9): a member on a model off it is flagged. Absent: none. */
   allowedModels?: () => AllowedModels;
   /** The API that reaches a member's agent (a member on a connected host is reached through that host). Default: the daemon's own. */
@@ -375,7 +377,7 @@ export class TeamState {
   }
 
   /** snapshot.json (docs/snapshot.md): the same state as STATE.md and the team's other records, for a reader that is not an agent. */
-  fileOf(team: Team, view: Snapshot): SnapshotFile {
+  fileOf(team: Team, view: Snapshot, pendingPermissions: Array<{ member: string; text: string }> = []): SnapshotFile {
     const records = this.deps.notes.read(team.id);
     return buildSnapshotFile({
       team,
@@ -384,6 +386,7 @@ export class TeamState {
       recordedPr: label => records.members[label]?.pr,
       notices: this.deps.notices?.pending(team.id) ?? [],
       usageOf: label => this.deps.metrics?.agent(team.id, label),
+      pendingPermissions,
       now: () => (this.deps.now ?? Date.now)(),
       metricsText: () => { try { return readFileSync(join(this.deps.store.folder(team.id), 'metrics.jsonl'), 'utf8'); } catch { return ''; } },
     });
@@ -400,7 +403,8 @@ export class TeamState {
       writeFileAtomic(this.statePath(teamId), text);
     }
     try {
-      const file = this.fileOf(team, view);
+      const foreign = await this.deps.pendingPermissions?.(this.paseo, team).catch(() => []);
+      const file = this.fileOf(team, view, foreign);
       const body = JSON.stringify({ ...file, generatedAt: '' });
       if (this.writtenFile.get(teamId) !== body) {
         writeFileAtomic(this.snapshotFilePath(teamId), JSON.stringify(file, null, 2) + '\n');
