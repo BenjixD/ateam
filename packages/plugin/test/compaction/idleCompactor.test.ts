@@ -704,6 +704,41 @@ describe('the resume note', () => {
       expect(removed).toEqual([['ses_a', KEY]]);
     });
 
+    test('a queued compaction that is confirmed cancelled leaves no note behind; one whose end is not known keeps it for the next turn end', async () => {
+      alwaysOn();
+      build({ finishes: false });
+      wired();
+      afterRequest = () => compactor.turnBegan({ id: 'a-other', metadata: { team: { id: 'Guess', label: 'other' } } } as never);
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+      expect(aborts).toEqual([['ses_a', 'msg_c1']]);
+      expect(removed).toEqual([['ses_a', KEY]]);
+      expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(false);
+      // The abort could not say what became of it (not queued, not running): the note may already have been read by the compaction, so it stays.
+      removed = [];
+      aborts = [];
+      compactor.turnEnded({ id: 'a-other' });
+      context = { promptTokens: 80_000, assistantSeq: 20 };
+      compactor['deps'].abort = async (session, id) => { aborts.push([session, id]); return 'gone'; };
+      compactor['deps'].ledger = ledgerOf();
+      expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+      expect(aborts).toHaveLength(1);
+      expect(removed).toEqual([]);
+      expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(true);
+    });
+
+    test('a cancellation whose note removal fails is tried again by the sweep, whoever the agent is', async () => {
+      alwaysOn();
+      build({ finishes: false });
+      wired();
+      afterRequest = () => compactor.turnBegan({ id: 'a-other', metadata: { team: { id: 'Guess', label: 'other' } } } as never);
+      failRemove = true;
+      await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+      expect(removed).toEqual([]);
+      failRemove = false;
+      await compactor['deps'].ledger!.sweep([{ id: 'guess', members: [{ agentId: 'a-coder' }, { agentId: 'a-other' }] }]);
+      expect(removed).toEqual([['ses_a', KEY]]);
+    });
+
     test('when the last look finds work and no request goes out: the note put a moment before is taken out at once', async () => {
       alwaysOn();
       wired();

@@ -145,6 +145,9 @@ export class IdleCompactor {
       const done = await this.waitFor(session, id, stop, ran);
       status = !done || 'timedOut' in done ? 'timeout' : 'stopped' in done ? 'failed' : done.status === 'failed' ? 'failed' : 'completed';
       model = (done && 'model' in done ? done.model : undefined) ?? ran.model;
+      // A queued request that was cancelled never ran: the note put for it has nothing to carry over. Any other end (interrupted, gone, timed out) is not
+      // known to be that, so the note stays until the member's next turn end reads it, or the sweep.
+      if (done && 'cancelled' in done && done.cancelled) await this.deps.ledger?.clearAgent(teamId, agent.id).catch(() => false);
       if (status !== 'completed') log(`compaction: ${found.label}: the compaction ${done && 'stopped' in done ? `was taken back (${done.stopped})` : status === 'failed' ? 'failed' : 'did not finish in time'} (its cost so far is recorded)`);
       return status === 'completed' ? 'compacted' : 'failed';
     } catch (error) {
@@ -249,7 +252,7 @@ export class IdleCompactor {
   }
 
   /** Waits until the compaction `id` ends. `stop` says why the team is no longer idle; then the compaction is taken back (and the abort asked again at the next look if it failed). */
-  private async waitFor(session: string, id: string, stop: () => Promise<string | undefined>, ran: { model?: string }): Promise<{ status: string; model?: string } | { stopped: string } | { timedOut: true }> {
+  private async waitFor(session: string, id: string, stop: () => Promise<string | undefined>, ran: { model?: string }): Promise<{ status: string; model?: string } | { stopped: string; cancelled: boolean } | { timedOut: true }> {
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
     const now = this.deps.now ?? Date.now;
     const deadline = now() + (this.deps.waitMs ?? 180_000);
@@ -262,8 +265,8 @@ export class IdleCompactor {
       const why = await stop();
       if (why) {
         try {
-          await this.deps.abort(session, id, async () => { const latest = (await this.deps.context(session))?.compaction; return latest?.id === id && latest.status === 'running'; });
-          return { stopped: why };
+          const taken = await this.deps.abort(session, id, async () => { const latest = (await this.deps.context(session))?.compaction; return latest?.id === id && latest.status === 'running'; });
+          return { stopped: why, cancelled: taken === 'cancelled' };
         } catch (error) {
           log(`compaction: could not take back the compaction of ${session} (${(error as Error).message}); trying again`);
         }
