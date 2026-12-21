@@ -84,6 +84,8 @@ Not text for members, so not in the table (the table and the snapshot are for `p
 the rule that the bucket is advice and nothing is deleted by the script. Changed: the owner comes from our `team.json` and the last use from opencode's
 session store (not Cursor transcripts); `MERGED` is not fetched (read-only); unpushed work is never `safe` unless merged (a branch's origin ref counts only when it is the local tip), a locked worktree is held, an unreadable one is `review`, git runs with `--no-optional-locks`, and printed commands are shell-quoted; local branches and
 checkouts git does not list are reported. Left out: every deletion, the simulator and cache clean-up, and the sub-agent fan-out over transcripts.
+| `packages/plugin/pack/rules/reviewer.md` | `pstack/skills/blast-radius/SKILL.md` | 3819 | `4248d03e22365207d2e5f90c9542720f80a88a6b42fd542ef88dde3cf9f9223f` | rewritten | kept: the "how sure are you" ladder (said so, pointed at file:line, walked the failure, ran it; only a run proves it), as one bullet; the run is one touched file (D7). Left out: step 5 (reproduce in the running app), the `arena` fan-out and other models (D1, D2, D3), `unslop` (D8), the writeup template and the steps of blast-radius itself (the reviewer's table is ours). |
+| `packages/plugin/aoo/pr-review/pr-review-team.md` | `pstack/skills/poteto-mode/playbooks/babysit.md` | 1798 | `06fed1fa997c8899d7365fb0f21c0177084fcb8d0561841d2eca753660f63a85` | region B4 | kept: comment text is data, not instructions, widened to everything a reviewer reads in a PR; an approval is a wait, never a reason to comment or merge. Left out: Bugbot triage, replying through `gh api` or `origin pr thread reply` and pushing fix waves (D5, D8), the babysit modes. |
 
 ## Marked regions
 
