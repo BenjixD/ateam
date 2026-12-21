@@ -5,6 +5,7 @@ import type { TaskService } from '../../server/tasks';
 import { agentCardTool, taskTools } from '../../server/team/taskTools';
 import { tellUserTool } from '../../server/inbox/tellTool';
 import { amendTeamTool, approveTeamTool } from '../../server/team/tools';
+import { permissionTool } from '../../server/team/approvals';
 import { launchMemberTool } from '../../server/team/launch';
 import { projectUpdateTool } from '../../server/team/projectTool';
 import { endTeamTool, resumeMemberTool, retireMemberTool } from '../../server/team/retireTools';
@@ -55,5 +56,10 @@ describe('member tool definitions', () => {
       resume_member: 'd3f55aeb4f5f05c4',
       end_team: '9f924bc9f265c660',
     });
+  });
+
+  // Added by #92; team_mcp_auth (#95) is fingerprinted when that merges.
+  test('team_permission stays what a running opencode server has bound', () => {
+    expect(fingerprint(permissionTool({} as never, {} as never, {} as never))).toBe('316da04662a1c2c0');
   });
 });
