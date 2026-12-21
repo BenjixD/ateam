@@ -113,6 +113,26 @@ describe('ascertain', () => {
     expect(up(phantomGoal, { ascertain: [{ goal: 'G1', text: 'Refined', kind: 'criterion', ref: 'C1' }] })).toEqual(['G1 ascertained v2 (criterion C1)']);
   });
 
+  test('only the spec\'s Criteria section supplies criterion sources: a table, a list or inline ids inside the directive or another quoted section do not', () => {
+    const table = ['| id | by | check | text |', '| --- | --- | --- | --- |', '| C9 | draft | signal | example only |'];
+    const fixtures: Record<string, string> = {
+      'a table in the directive': ['Spec G1 v1 (proposed)', 'Directive: "Please update the sample table:', ...table, 'Keep it consistent."', 'Signal: examples match.', 'Criteria: C1 [signal; draft] docs match sample'].join('\n'),
+      'a list in the directive': ['Spec G1 v1 (proposed)', 'Directive: "Please update the sample list:', '- C9 [signal; draft] example only', '- C8 [grader] another', 'Keep it consistent."', 'Signal: examples match.', 'Criteria: C1 [signal; draft] docs match sample'].join('\n'),
+      'inline ids in the directive': ['Spec G1 v1 (proposed)', 'Directive: "Write C9 [signal; draft] example only into the docs."', 'Signal: examples match.', 'Criteria: C1 [signal; draft] docs match sample'].join('\n'),
+      'a table in a quote of another section': ['Spec G1 v1 (proposed)', 'Directive: "Keep it consistent."', 'Why: the user said "see:', ...table, 'done" -> consistency.', 'Signal: examples match.', 'Criteria: C1 [signal; draft] docs match sample'].join('\n'),
+      'a table in the directive beside a Criteria table': ['Spec G1 v1 (proposed)', 'Directive: "Please update the sample table:', ...table, 'Keep it consistent."', 'Signal: examples match.', 'Criteria:', '| id | by | check | text |', '| --- | --- | --- | --- |', '| C1 | draft | signal | docs match sample |'].join('\n'),
+    };
+    for (const [what, spec] of Object.entries(fixtures)) {
+      const project = emptyProject();
+      up(project, { add: [{ kind: 'goal', text: 'Docs' }], goal: { id: 'new', spec, version: 1 }, ascertain: [{ ...climb, goal: 'new' }] });
+      for (const phantom of ['C9', 'C8']) {
+        expect(() => up(project, { ascertain: [{ goal: 'G1', text: `Revised from ${phantom}`, kind: 'criterion', ref: phantom }] }), `${what}: ${phantom}`).toThrow(`no criterion ${phantom}`);
+      }
+      expect(goalFileOf(project, 'G1')!.ascertained!.version, what).toBe(1);
+      expect(up(project, { ascertain: [{ goal: 'G1', text: 'Revised', kind: 'criterion', ref: 'C1' }] }), what).toEqual(['G1 ascertained v2 (criterion C1)']);
+    }
+  });
+
   test('size limits: 1,500 characters of text, 7 implied concepts of 120 characters, the last 20 versions kept', () => {
     const project = goalWithSpec();
     expect(() => up(project, { ascertain: [{ ...climb, text: 'x'.repeat(LIMITS.ascertained + 1) }] })).toThrow('at most 1500 characters');

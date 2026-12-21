@@ -216,7 +216,7 @@ export function parseSpec(section: { header: RegExpMatchArray; body: string }): 
   const directiveQuotes = quotesIn(directiveText);
   const status = (header[3] ?? body.match(new RegExp(`^\\s*[\\[(]\\s*(${STATUSES.join('|')})\\s*[\\])]`, 'i'))?.[1])?.toLowerCase();
   const criteriaText = f.get('criteria') ?? '';
-  const table = parseTableCriteria(body);
+  const table = parseTableCriteria(criteriaText);
   const criteria = table.length ? table : parseInlineCriteria(criteriaText);
   const get = (name: string) => { const value = f.get(name); return value ? trimEnd(value) : undefined; };
   const signal = get('signal');
