@@ -20,6 +20,8 @@ export interface Group {
   tone: GroupTone;
   label: string;
   items: GroupItem[];
+  /** Open, only the latest this many items show, above a "+N older" row that opens the rest (its own key, `<key>:older`). Absent: all. */
+  latest?: number;
 }
 
 export interface GroupLine {
@@ -30,6 +32,9 @@ export interface GroupLine {
   text: string;
   pr?: string;
 }
+
+/** How many of the team's notes an open row shows before "+N older": the log grows with every turn and is read on request. */
+export const NOTES_SHOWN = 10;
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
@@ -52,9 +57,9 @@ export function needsGroups(needs: readonly Need[]): Group[] {
 /** The team's own records: never an alert. */
 export function notesGroups(snapshot: Snapshot): Group[] {
   const { decisions, followUps } = snapshot.records;
-  const group = (kind: string, records: typeof decisions, one: string, many: string): Group[] =>
-    records.length ? [{ key: `notes:${kind}`, section: 'notes', tone: 'muted', label: plural(records.length, one, many), items: records.map(record => ({ text: `${record.id} ${record.text}` })) }] : [];
-  return [...group('decision', decisions, 'decision', 'decisions'), ...group('follow-up', followUps, 'follow-up', 'follow-ups')];
+  const group = (kind: string, records: typeof decisions, one: string, many: string, latest?: number): Group[] =>
+    records.length ? [{ key: `notes:${kind}`, section: 'notes', tone: 'muted', label: plural(records.length, one, many), items: records.map(record => ({ text: `${record.id} ${record.text}` })), ...(latest ? { latest } : {}) }] : [];
+  return [...group('decision', decisions, 'decision', 'decisions', NOTES_SHOWN), ...group('follow-up', followUps, 'follow-up', 'follow-ups')];
 }
 
 const SPEC = { approved: '✓', proposed: '?' } as const;
@@ -76,7 +81,14 @@ export function groupLines(groups: readonly Group[], expanded: ReadonlySet<strin
   return groups.flatMap<GroupLine>(group => {
     const open = expanded.has(group.key);
     const summary: GroupLine = { kind: 'summary', key: group.key, tone: group.tone, text: `${open ? '▼' : '▶'} ${fit(group.label, ROW_WIDTH - 2)}` };
-    return open ? [summary, ...group.items.map<GroupLine>(item => ({ kind: 'item', key: group.key, tone: group.tone, text: `  ${fit(item.text, 4 * (ROW_WIDTH - 2))}`, pr: item.pr }))] : [summary];
+    if (!open) return [summary];
+    const item = (entry: GroupItem): GroupLine => ({ kind: 'item', key: group.key, tone: group.tone, text: `  ${fit(entry.text, 4 * (ROW_WIDTH - 2))}`, pr: entry.pr });
+    const older = group.latest !== undefined ? group.items.length - group.latest : 0;
+    if (older <= 0) return [summary, ...group.items.map(item)];
+    const olderKey = `${group.key}:older`;
+    const more = expanded.has(olderKey);
+    const row: GroupLine = { kind: 'summary', key: olderKey, tone: group.tone, text: `  ${more ? '▼' : '▶'} +${older} older` };
+    return [summary, row, ...(more ? group.items : group.items.slice(older)).map(item)];
   });
 }
 

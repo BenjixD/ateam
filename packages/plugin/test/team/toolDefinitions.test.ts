@@ -51,7 +51,8 @@ describe('member tool definitions', () => {
       amend_team: 'd4185f49845de13e',
       launch_member: '477e577e31cc76cb',
       agent_card: '5a3469672e70a2de',
-      team_state: 'd27c3edbd9967be0',
+      // T-755: the `notes` input and the description's wording changed on purpose (the decisions log is written, read on request): needs an opencode restart.
+      team_state: '976a98f93d9f7957',
       project_update: '95c9b8e0f6839fcf',
       retire_member: 'f12eceef8e59e55e',
       resume_member: 'd3f55aeb4f5f05c4',
