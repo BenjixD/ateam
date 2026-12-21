@@ -233,14 +233,15 @@ export class Health {
     const meta = { label: who.label };
     const minutes = Math.round((until - this.now()) / 60_000);
     this.log(`${meta.label}: its provider refused the turn (${message}); not restarting it for ${minutes} min`);
-    if (meta.label !== ORCHESTRATOR_LABEL) this.deps.tasks.noteOrchestrator(team, `[team] ${meta.label} cannot run: its model provider refused the turn (${message}). The plugin does not restart it while that lasts (next look in ${minutes} min); the user was told. Change its model with amend_team, or wait.`);
+    const unavailable = modelUnavailable(message);
+    if (meta.label !== ORCHESTRATOR_LABEL) this.deps.tasks.noteOrchestrator(team, `[team] ${meta.label} cannot run: ${unavailable ? 'its model is unavailable' : 'its model provider refused the turn'} (${message}). The plugin does not restart it while that lasts (next look in ${minutes} min); the user was told. ${unavailable ? 'Check that the model is still offered (and signed in), or change its model with amend_team.' : 'Change its model with amend_team, or wait.'}`);
     try {
       await this.deps.teller?.tell({
         team: team.id,
         name: team.name,
         kind: 'notice',
-        title: `${meta.label} cannot run: provider budget or quota`,
-        text: `${meta.label} of ${team.name} failed its turn: ${message}. Restarting it would fail the same way, so the plugin stops restarting it (next try in ${minutes} min). Raise the provider's budget or switch the member's model.`,
+        title: unavailable ? `${meta.label} cannot run: its model is unavailable` : `${meta.label} cannot run: provider budget or quota`,
+        text: `${meta.label} of ${team.name} failed its turn: ${message}. Restarting it would fail the same way, so the plugin stops restarting it (next try in ${minutes} min). ${unavailable ? 'Check that the model is still offered and its provider signed in, or switch the member\'s model.' : 'Raise the provider\'s budget or switch the member\'s model.'}`,
       });
     } catch (error) {
       this.log(`${meta.label}: could not tell the user about the provider limit: ${(error as Error).message}`);
@@ -334,12 +335,14 @@ export class Health {
     if (fault && !this.blocked.has(this.blockKey(teamId, entry.label))) await this.block({ agentId: entry.agentId, teamId, label: entry.label }, fault);
     const held = options.ignoreBlock ? undefined : this.blockedNow(teamId, entry.label);
     if (held) return { kind: 'blocked', reason: `its model provider refuses the turns (${held.message}); not restarted until the back-off ends` };
-    if (status === 'error') return { kind: 'dead', reason: `its agent is in error${error}` };
     // The tools of this agent could not be bound (the server holds another definition): it is reloaded once the server was restarted, not when its tasks have waited long enough.
-    if (isBridgeError(ref.lastError == null ? undefined : String(ref.lastError)) && status !== 'running' && this.now() - (this.bridgeSeen.get(faults) ?? -BRIDGE_RETRY_MS) >= BRIDGE_RETRY_MS) {
+    if (isBridgeError(ref.lastError == null ? undefined : String(ref.lastError)) && status !== 'running') {
+      // An error text stays on the agent after a reload: one reload per BRIDGE_RETRY_MS, whether the agent is in error or idle, and nothing in between.
+      if (this.now() - (this.bridgeSeen.get(faults) ?? -BRIDGE_RETRY_MS) < BRIDGE_RETRY_MS) return undefined;
       this.bridgeSeen.set(faults, this.now());
       return { kind: 'dead', reason: `its tools could not be bound to opencode${error}` };
     }
+    if (status === 'error') return { kind: 'dead', reason: `its agent is in error${error}` };
     if (status === 'running' || (ref.pendingPermissions ?? []).length > 0) return undefined;
     const snapshot = Date.parse(ref.current()?.updatedAt ?? '');
     const active = Math.max(Number.isNaN(snapshot) ? 0 : snapshot, this.deps.tasks.lastActivityAt(entry.agentId) ?? 0);

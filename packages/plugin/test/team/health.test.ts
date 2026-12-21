@@ -565,6 +565,9 @@ describe('a provider that refuses the turns (G7 C4)', () => {
     expect(launches).toEqual([]);
     expect(told).toHaveLength(1);
     expect(told[0].text).toContain('Model unavailable');
+    expect(told[0]).toMatchObject({ title: 'coder cannot run: its model is unavailable' });
+    expect(told[0].text).not.toMatch(/budget|quota/i);
+    expect(told[0].text).toContain('switch the member');
     expect(h.service.drainNotes({ team: h.team(), label: 'orchestrator' } as never).join('\n')).toContain('coder cannot run');
     expect(timers.filter(t => !t.canceled).pop()!.ms).toBeGreaterThan(29 * 60_000);
   });
@@ -582,6 +585,16 @@ describe('a provider that refuses the turns (G7 C4)', () => {
   test('a bind conflict on an agent that is not in error is reloaded once the server was restarted, and not every sweep', async () => {
     await sendTask();
     coder().status = 'idle';
+    coder().lastError = 'Cannot connect the Paseo tool bridge to OpenCode: Conflicting Paseo tool definition: tell_user';
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead', reason: expect.stringContaining('its tools could not be bound to opencode') });
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();
+    offset = 11 * 60_000;
+    expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead' });
+  });
+
+  test('a member in error with the bind conflict is reloaded once per 10 minutes too, not every sweep', async () => {
+    await sendTask();
+    coder().status = 'error';
     coder().lastError = 'Cannot connect the Paseo tool bridge to OpenCode: Conflicting Paseo tool definition: tell_user';
     expect(await health.inspect(h.paseo.api, 'guess', entry())).toMatchObject({ kind: 'dead', reason: expect.stringContaining('its tools could not be bound to opencode') });
     expect(await health.inspect(h.paseo.api, 'guess', entry())).toBeUndefined();

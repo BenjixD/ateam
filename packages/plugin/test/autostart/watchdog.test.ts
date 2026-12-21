@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { runAutostartCommand } from '../../server/autostart/command';
 import { runAutostart, type RunDeps } from '../../server/autostart/run';
-import { alwaysOnTeams, fileMemory, isBridgeError, readToolsRecord, TOOLS_FILE, writeToolsRecord, type AlwaysOnTeam, type Memory } from '../../server/autostart/watchdog';
+import { alwaysOnTeams, fileMemory, isBridgeError, readToolsRecord, runningAgents, TOOLS_FILE, writeToolsRecord, type AlwaysOnTeam, type Memory } from '../../server/autostart/watchdog';
 import { fail, fakeExec, ok, script, tmp, writeTeam } from './helpers';
 
 const RUNNING = JSON.stringify({ localDaemon: 'running', pid: 1, listen: '127.0.0.1:6767' });
@@ -26,6 +26,7 @@ function machine(initial: { opencode: boolean; agents: Record<string, string>; h
       const status = state.agents[inspect[1]];
       return status ? ok(JSON.stringify({ Id: inspect[1], Status: status, Archived: status === 'archived' })) : fail(1, `agent ${inspect[1]} not found`);
     }
+    if (file === 'paseo' && cmd === 'ls --global --background --json') return ok('[]');
     const reload = /^agent reload (\S+)$/.exec(cmd);
     if (file === 'paseo' && reload) { state.agents[reload[1]] = 'idle'; return ok(); }
     return undefined;
@@ -406,14 +407,18 @@ describe('the watchdog: a Paseo tool definition that the server refuses (the 01:
   });
 
   /** The reload works; `team attach` says the conflict until the server was restarted. */
-  const world = (detail: string, teams: AlwaysOnTeam[], extra: { running?: number[] } = {}) => {
+  const world = (detail: string, teams: AlwaysOnTeam[], extra: { running?: number[]; probeFails?: boolean } = {}) => {
     const m = machine({ opencode: true, agents: { ag_w: 'closed' } });
     let restarts = 0;
     const events: string[] = [];
     const exec: RunDeps['exec'] = async (file, args, o) => {
       const cmd = args.join(' ');
       if (file === 'opencode' && cmd === 'service restart') { restarts++; events.push('restart'); m.calls.push('opencode service restart'); return ok(); }
-      if (file === 'paseo' && cmd === 'ls --json') { const n = extra.running?.shift() ?? 0; events.push(`running ${n}`); return ok(JSON.stringify(Array.from({ length: n + 2 }, (_, i) => ({ id: `a${i}`, status: i < n ? 'running' : 'idle' })))); }
+      if (file === 'paseo' && cmd === 'ls --global --background --json') {
+        if (extra.probeFails) { events.push('running ?'); return fail(1, 'paseo ls failed'); }
+        const n = extra.running?.shift() ?? 0; events.push(`running ${n}`);
+        return ok(JSON.stringify([...Array.from({ length: n }, (_, i) => ({ id: `a${i}`, status: i % 2 ? 'idle' : 'running', backgroundWork: { count: i % 2 } })), { id: 'z', status: 'idle', backgroundWork: { count: 0 } }]));
+      }
       return m.exec(file, args, o);
     };
     const attach = async (t: string, options?: { recover?: boolean }) => {
@@ -449,7 +454,7 @@ describe('the watchdog: a Paseo tool definition that the server refuses (the 01:
     await runAutostart(base(w.m, [team], { exec: w.exec, attach: w.attach, warn: w.warn }));
     expect(w.events.indexOf('warn')).toBeGreaterThanOrEqual(0);
     expect(w.events.indexOf('warn')).toBeLessThan(w.events.indexOf('restart'));
-    expect(w.warned[0]).toMatch(/^watch: .*restarted once.*Every turn that is running now ends/);
+    expect(w.warned[0]).toMatch(/^watch: .*restarted once.*No turn is running/);
   });
 
   test('it waits for the running turns to end, looking every 10 s, and restarts when none is running', async () => {
@@ -463,14 +468,39 @@ describe('the watchdog: a Paseo tool definition that the server refuses (the 01:
     expect(lines.join('\n')).toMatch(/no turn is running/);
   });
 
-  test('it does not wait for ever: after a minute of running turns it restarts anyway', async () => {
+  test('it does not wait for ever, and it does not restart over a running turn: after a minute of activity the restart is put off', async () => {
     const team = teamAt(root, 'watch', 'ag_w');
     const w = world(CONFLICT, [team], { running: Array.from({ length: 50 }, () => 4) });
     const before = w.m.tick.now;
-    await runAutostart(base(w.m, [team], { exec: w.exec, attach: w.attach, warn: w.warn }));
-    expect(restarts(w.m.calls)).toHaveLength(1);
+    const outcome = await runAutostart(base(w.m, [team], { exec: w.exec, attach: w.attach, warn: w.warn }));
+    expect(restarts(w.m.calls)).toHaveLength(0);
+    expect(w.warned).toEqual([]);
     expect(w.m.tick.now - before).toBeLessThan(5 * 60_000);
-    expect(lines.join('\n')).toMatch(/4 agent\(s\) still running a turn after 60s; restarting anyway/);
+    expect(lines.join('\n')).toMatch(/\d agent\(s\) still active after 60s; the opencode server is not restarted now/);
+    expect(w.m.calls).toContain('team attach watch --recover');
+    expect(outcome.alwaysOn.repaired).toEqual(['watch']);
+  });
+
+  test('when Paseo cannot say what is running, that counts as busy: no restart, and no false "no turn is running"', async () => {
+    const team = teamAt(root, 'watch', 'ag_w');
+    const w = world(CONFLICT, [team], { probeFails: true });
+    await runAutostart(base(w.m, [team], { exec: w.exec, attach: w.attach, warn: w.warn }));
+    expect(restarts(w.m.calls)).toHaveLength(0);
+    expect(w.warned).toEqual([]);
+    expect(lines.join('\n')).toMatch(/Paseo cannot say whether a turn is running/);
+    expect(lines.join('\n')).not.toMatch(/no turn is running/);
+  });
+
+  test('the activity probe looks at every directory and counts background work as active; what it cannot read is unknown, not zero', async () => {
+    const asked: string[] = [];
+    const list = (stdout: string, code = 0) => async (_f: string, args: string[]) => { asked.push(args.join(' ')); return { code, stdout, stderr: '', timedOut: false } as never; };
+    const agents = [{ status: 'idle', backgroundWork: { count: 0 } }, { status: 'idle', backgroundWork: { count: 2 } }, { status: 'running', backgroundWork: { count: 0 } }, { status: 'idle' }];
+    expect(await runningAgents(list(JSON.stringify(agents)), 'paseo', 1000)).toBe(2);
+    expect(asked).toEqual(['ls --global --background --json']);
+    expect(await runningAgents(list('[]'), 'paseo', 1000)).toBe(0);
+    expect(await runningAgents(list('not json'), 'paseo', 1000)).toBeUndefined();
+    expect(await runningAgents(list('{}'), 'paseo', 1000)).toBeUndefined();
+    expect(await runningAgents(list('[]', 1), 'paseo', 1000)).toBeUndefined();
   });
 
   test('a restart within 30 minutes of the last one is not repeated: the team is recovered by team attach --recover instead', async () => {

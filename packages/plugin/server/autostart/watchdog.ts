@@ -78,13 +78,20 @@ export async function agentState(exec: Exec, paseo: string, agentId: string, tim
   }
 }
 
-/** How many agents Paseo says are running a turn (`paseo ls --json`); undefined when it cannot say. */
+/**
+ * How many agents on the machine are active: running a turn, or with background work (`paseo ls --global --background --json`, every
+ * directory, background agents included: a restart of the server ends them all). undefined when Paseo cannot say: that is not zero.
+ */
 export async function runningAgents(exec: Exec, paseo: string, timeoutMs: number): Promise<number | undefined> {
-  const result = await exec(paseo, ['ls', '--json'], { timeoutMs });
+  const result = await exec(paseo, ['ls', '--global', '--background', '--json'], { timeoutMs });
   if (result.timedOut || result.code !== 0) return undefined;
   try {
     const parsed = JSON.parse(result.stdout) as unknown;
-    return Array.isArray(parsed) ? parsed.filter(a => (a as { status?: unknown } | null)?.status === 'running').length : undefined;
+    if (!Array.isArray(parsed)) return undefined;
+    return parsed.filter(a => {
+      const agent = a as { status?: unknown; backgroundWork?: { count?: unknown } } | null;
+      return agent?.status === 'running' || (typeof agent?.backgroundWork?.count === 'number' && agent.backgroundWork.count > 0);
+    }).length;
   } catch {
     return undefined;
   }
@@ -160,7 +167,7 @@ export interface WatchDeps {
   restartServer?: () => Promise<boolean>;
   /** Tells the user, before the restart, that it is coming and that it ends every running turn. Never throws. */
   warn?: (team: AlwaysOnTeam, text: string) => Promise<void>;
-  /** How many agents are running a turn now (undefined: not known). */
+  /** How many agents are active now (undefined: not known, which counts as busy: the server is restarted only on a count of 0). */
   running?: () => Promise<number | undefined>;
   readTools?: (folder: string) => ToolsRecord | undefined;
   memory?: Memory;
@@ -255,6 +262,18 @@ export async function watchAlwaysOn(deps: WatchDeps, teams: AlwaysOnTeam[], opti
         deps.log(`always-on ${team.team}: team attach${recover ? ' --recover' : ''} ${attached.ok ? 'ok' : 'failed'}: ${attached.detail}`);
         return { ...attached, bridge: !attached.ok && isBridgeError(attached.detail) };
       };
+      /** Waits up to `busyWaitMs` for no agent to be active; the count it ended on (undefined: it could not be told, which is not quiet). */
+      const quietServer = async (t: AlwaysOnTeam): Promise<number | undefined> => {
+        let busy = await deps.running?.();
+        const waitUntil = deps.now() + limits.busyWaitMs;
+        while (busy !== 0 && deps.now() < waitUntil) {
+          await deps.sleep(Math.min(limits.busyPollMs, Math.max(0, waitUntil - deps.now())));
+          busy = await deps.running?.();
+        }
+        if (busy !== 0) deps.log(`always-on ${t.team}: ${busy === undefined ? 'Paseo cannot say whether a turn is running' : `${busy} agent(s) still active after ${Math.round(limits.busyWaitMs / 1000)}s`}; the opencode server is not restarted now`);
+        else deps.log(`always-on ${t.team}: no turn is running`);
+        return busy;
+      };
       let attached = await reopen();
       if (attached.bridge) {
         // The opencode server holds another definition of a Paseo tool than the one bound now: a restart (once per run, and not again
@@ -263,19 +282,12 @@ export async function watchAlwaysOn(deps: WatchDeps, teams: AlwaysOnTeam[], opti
         const tooSoon = lastRestart !== undefined && deps.now() - lastRestart < limits.restartGapMs;
         if (deps.restartServer && !outcome.restarted && tooSoon) {
           deps.log(`always-on ${team.team}: the Paseo tool bridge fails, but the server was restarted ${Math.round((deps.now() - lastRestart!) / 60_000)} min ago: not restarted again`);
+        } else if (deps.restartServer && !outcome.restarted && (await quietServer(team)) !== 0) {
+          // Something is running, or Paseo cannot say: the restart would end a turn (or may). It is not done; the team is recovered below
+          // without it, and the next run, after the cooldown, looks again.
         } else if (deps.restartServer && !outcome.restarted) {
           deps.log(`always-on ${team.team}: the Paseo tool bridge could not connect to OpenCode; restarting the opencode server once`);
-          // A restart ends every running turn on the machine: the user is told first, and the agents get a short while to finish theirs.
-          await deps.warn?.(team, 'The opencode server holds an old definition of a Paseo tool and is about to be restarted once. Every turn that is running now ends; the always-on teams are reopened after it.');
-          if (deps.running) {
-            const waitUntil = deps.now() + limits.busyWaitMs;
-            let busy = await deps.running();
-            while (busy && busy > 0 && deps.now() < waitUntil) {
-              await deps.sleep(Math.min(limits.busyPollMs, Math.max(0, waitUntil - deps.now())));
-              busy = await deps.running();
-            }
-            deps.log(`always-on ${team.team}: ${busy ? `${busy} agent(s) still running a turn after ${Math.round(limits.busyWaitMs / 1000)}s; restarting anyway` : 'no turn is running'}`);
-          }
+          await deps.warn?.(team, 'The opencode server holds an old definition of a Paseo tool and is about to be restarted once. No turn is running; the always-on teams are reopened after it.');
           outcome.restarted = true;
           force = true;
           forcedBy = 'the opencode server was restarted for another team';
