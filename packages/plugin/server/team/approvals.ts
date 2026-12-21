@@ -20,7 +20,7 @@ import { baseProvider } from './providers';
 import { MCP_AUTH_TOOL, PERMISSION_TOOL } from './prompt';
 import type { TeamStore } from './store';
 
-export interface PendingRequest {
+interface PendingRequest {
   /** The service whose reads this request is one of, when it is a read the user may grant (grants.ts). */
   readService?: string;
   /** What makes this request one decision with others of the member's (C5): its read group, or the same tool and command or folders (`equivalenceKey`). */
@@ -31,7 +31,7 @@ export interface PendingRequest {
   request: AgentPermissionRequest;
 }
 
-export interface ApprovalsDeps {
+interface ApprovalsDeps {
   store: TeamStore;
   /** The API that reaches an agent on `serverId` (another host's client for a remote member). Default: the daemon's own. */
   apiOf?: (paseo: PaseoApi, serverId: string) => Promise<PaseoApi>;
@@ -89,15 +89,15 @@ function scopeOf(team: Team, p: PendingRequest): string {
 }
 
 /** The question put to the user, in one fixed shape: it names the member, the service, the request and the scope, and holds the ref. */
-export function permissionQuestion(q: { member: string; requestId: string; service: string | undefined; scope: string; what: string; ref: string }): string {
+function permissionQuestion(q: { member: string; requestId: string; service: string | undefined; scope: string; what: string; ref: string }): string {
   return `Permission question. Member: ${q.member}. Service: ${q.service ?? 'none'}. Request: ${q.requestId}. Scope: ${q.scope}. ${q.member} asks to: ${q.what}. Allow it, yes or no? (ref ${q.ref})`;
 }
 
 /** `member` that asks, or answers, for every request that waits at once (a team member of that label is still its own). */
-export const ALL_MEMBERS = 'all';
+const ALL_MEMBERS = 'all';
 
 /** The question for a batch: every request it covers, one entry each (member, service, request ids, scope, what it asks), under one ref. */
-export function batchQuestion(entries: Array<{ member: string; requestIds: string[]; service: string | undefined; scope: string; what: string }>, ref: string): string {
+function batchQuestion(entries: Array<{ member: string; requestIds: string[]; service: string | undefined; scope: string; what: string }>, ref: string): string {
   const list = entries.map((e, i) => `(${i + 1}) Member: ${e.member}. Service: ${e.service ?? 'none'}. Request${e.requestIds.length === 1 ? '' : 's'}: ${e.requestIds.join(', ')}. Scope: ${e.scope}. ${e.member} asks to: ${e.what}.`).join(' ');
   return `Permission question for ${entries.length} ${entries.length === 1 ? 'request' : 'requests'}, all of them and no others. ${list} Allow all of them, yes or no? Say yes or approve all. (ref ${ref})`;
 }
@@ -537,7 +537,7 @@ export class Approvals {
 }
 
 /** What the user is asked: one row per member and service for the reads (with every request id of it), one row per other request. */
-export function groupsOf(pending: PendingRequest[]): Array<{ member: string; requestId: string; asks: string; group?: string; requestIds?: string[] }> {
+function groupsOf(pending: PendingRequest[]): Array<{ member: string; requestId: string; asks: string; group?: string; requestIds?: string[] }> {
   const rows: Array<{ key: string; member: string; requestId: string; asks: string; group?: string; requestIds?: string[] }> = [];
   for (const p of pending) {
     const same = rows.find(r => r.key === `${p.label}:${p.key}`);

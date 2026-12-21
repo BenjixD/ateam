@@ -19,7 +19,7 @@ import { baseProvider } from './providers';
 import type { TeamStore } from './store';
 
 /** Starts the notice that tells the orchestrator a member waits for the user's yes or no to a permission request. */
-export const PERMISSION_NOTICE = '[permission]';
+const PERMISSION_NOTICE = '[permission]';
 
 /** Marks the prompts the plugin queues for an agent, so that they are never taken for the user's own words. */
 export const PLUGIN_PROMPT = /^\[(?:task|team|permission)\b/;
@@ -68,7 +68,7 @@ export function describeRequest(request: AgentPermissionRequest): string {
 }
 
 /** The ask that groups a member's reads of one service: the user answers once, not per call. */
-export interface ReadAsk {
+interface ReadAsk {
   service: string;
 }
 
@@ -91,7 +91,7 @@ export const permissionNotice = (label: string, request: AgentPermissionRequest,
   ].join('\n');
 };
 
-export interface PermissionDeps {
+interface PermissionDeps {
   store: TeamStore;
   /** Who an agent is on a team. Default: one over `store`. */
   identity?: Identity;

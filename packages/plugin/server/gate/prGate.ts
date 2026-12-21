@@ -17,7 +17,7 @@ const EXEC_MS = 60_000;
 /** Consecutive failed runs (5 minutes apart) after which the inbox is told the watch is blind. */
 const BLIND_AFTER = 6;
 
-export interface GateConfig {
+interface GateConfig {
   /** `owner/name` of the repositories to watch; empty: any. */
   repos: string[];
   /** A pull request is looked at only when its title matches this (a JavaScript regular expression); empty: any. */
@@ -26,7 +26,7 @@ export interface GateConfig {
   ignoreAuthors: string[];
 }
 
-export const DEFAULT_CONFIG: GateConfig = { repos: [], titlePattern: '', ignoreAuthors: ['claude', 'aviator-app', 'github-actions', 'socket-security', 'copilot-pull-request-reviewer'] };
+const DEFAULT_CONFIG: GateConfig = { repos: [], titlePattern: '', ignoreAuthors: ['claude', 'aviator-app', 'github-actions', 'socket-security', 'copilot-pull-request-reviewer'] };
 
 export interface PrSnapshot {
   repo: string;
@@ -46,7 +46,7 @@ export interface PrSnapshot {
   lastCommenter?: string;
 }
 
-export interface GateState {
+interface GateState {
   login?: string;
   /** False until the first run has recorded what already exists: that run tells nothing. */
   initialized: boolean;
@@ -58,16 +58,16 @@ export interface GateState {
   checkedAt?: string;
 }
 
-export interface GateEvent { pr: PrSnapshot; kind: 'new' | 'commits' | 'checks' | 'review' | 'comments' | 'merged' | 'closed'; text: string }
+interface GateEvent { pr: PrSnapshot; kind: 'new' | 'commits' | 'checks' | 'review' | 'comments' | 'merged' | 'closed'; text: string }
 
-export interface GateResult {
+interface GateResult {
   action: 'ok' | 'baseline' | 'told' | 'error';
   tracked: number;
   told: number;
   error?: string;
 }
 
-export interface GateDeps {
+interface GateDeps {
   teller: Pick<Teller, 'tell'>;
   team: { id: string; name: string };
   folder: string;
@@ -80,7 +80,7 @@ export interface GateDeps {
 const short = (sha: string) => sha.slice(0, 7);
 const label = (pr: PrSnapshot) => `${pr.repo.split('/').pop()}#${pr.number}`;
 
-export function readConfig(folder: string): GateConfig {
+function readConfig(folder: string): GateConfig {
   try {
     const raw = JSON.parse(readFileSync(join(folder, CONFIG_FILE), 'utf8')) as Partial<GateConfig>;
     return {
@@ -93,7 +93,7 @@ export function readConfig(folder: string): GateConfig {
   }
 }
 
-export function readState(folder: string): GateState {
+function readState(folder: string): GateState {
   try {
     const raw = JSON.parse(readFileSync(join(folder, STATE_FILE), 'utf8')) as Partial<GateState>;
     return { initialized: raw.initialized === true, prs: raw.prs && typeof raw.prs === 'object' ? raw.prs : {}, failures: typeof raw.failures === 'number' ? raw.failures : 0, ...(raw.login ? { login: raw.login } : {}), ...(raw.toldBlind ? { toldBlind: true } : {}), ...(raw.checkedAt ? { checkedAt: raw.checkedAt } : {}) };
@@ -125,7 +125,7 @@ export function diff(before: PrSnapshot | undefined, after: PrSnapshot): GateEve
   return events;
 }
 
-export class PrGate {
+class PrGate {
   constructor(private readonly deps: GateDeps) {}
 
   private async gh(args: string[]): Promise<string> {

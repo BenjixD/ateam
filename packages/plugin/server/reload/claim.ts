@@ -7,7 +7,7 @@ import { sleep as realSleep } from '../shared';
 /** reload 60 s + attach 150 s + the record 30 s, with room: a lock this old is dead whatever its pid says. */
 export const REPAIR_LOCK = { file: 'repair.lock', maxAgeMs: 6 * 60_000 };
 
-export interface ClaimOptions {
+interface ClaimOptions {
   /** Wait this long for another pass to finish (default: do not wait: the team is left to that pass). */
   waitMs?: number;
   pollMs?: number;

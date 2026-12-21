@@ -18,7 +18,7 @@ import { loadRegistry } from './legacy';
 import { hasItem, type Installed, type Item, type Registry, writeRegistry } from './registry';
 
 /** The entry that holds what uninstall left in place and that nothing else owns (the PR gate that was on before it was recorded): `aoo uninstall kept` lets it go. */
-export const KEPT = 'kept';
+const KEPT = 'kept';
 
 export interface Result {
   code: number;
@@ -45,7 +45,7 @@ export interface InstallContext {
   confirm?: (lines: string[]) => Promise<boolean>;
 }
 
-export interface InstallArgs {
+interface InstallArgs {
   name: string;
   team?: string;
   /** `key=value`, a list's items separated by commas. */
@@ -262,7 +262,7 @@ export async function installAoo(args: InstallArgs, ctx: InstallContext): Promis
   return { code: 0, out, json: { installed: args.name, done, pending: pending.map(p => p.key) } };
 }
 
-export interface UninstallArgs { name: string; yes?: boolean; dryRun?: boolean }
+interface UninstallArgs { name: string; yes?: boolean; dryRun?: boolean }
 
 export async function uninstallAoo(args: UninstallArgs, ctx: InstallContext): Promise<Result> {
   const registry = loadRegistry({ env: ctx.env, store: ctx.store, ...(ctx.home ? { home: ctx.home } : {}) }) ?? {};

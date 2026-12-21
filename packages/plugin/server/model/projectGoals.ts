@@ -114,12 +114,12 @@ export class AnswerKnown extends Error {
 const numberOf = (id: string): number => Number(id.slice(1)) || 0;
 
 /** The number of the newest goal: what "5 goals ago" counts from. */
-export const latestGoal = (project: Project): number => project.goals.reduce((max, goal) => Math.max(max, numberOf(goal.id)), 0);
+const latestGoal = (project: Project): number => project.goals.reduce((max, goal) => Math.max(max, numberOf(goal.id)), 0);
 
 const normalise = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 80);
 
 /** Which question it is: a vocabulary key is its own identity, an `other` is its text. */
-export const questionId = (key: string, text: string): string => (key === 'other' ? `other:${normalise(text)}` : key);
+const questionId = (key: string, text: string): string => (key === 'other' ? `other:${normalise(text)}` : key);
 
 /** 8 hex digits (FNV-1a) of a spec: a retry after a rejected version says which spec it saw. */
 export function specHash(text: string): string {

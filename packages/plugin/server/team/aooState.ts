@@ -23,7 +23,7 @@ import { holds, type HungRecord } from './hungFile';
  *  idle       on, with nothing to do
  */
 export const AOO_STATES = ['paused', 'capped', 'recovering', 'down', 'blocked', 'stuck', 'unknown', 'working', 'idle'] as const;
-export type AooStateWord = (typeof AOO_STATES)[number];
+type AooStateWord = (typeof AOO_STATES)[number];
 
 /** What each state means and what the user should do; README.md lists the same. `<name>` is the team's name. */
 export const AOO_STATE_DOCS: Readonly<Record<AooStateWord, { meaning: string; todo: string }>> = {
@@ -42,7 +42,7 @@ export const AOO_STATE_DOCS: Readonly<Record<AooStateWord, { meaning: string; to
 export type AgentSignal = 'running' | 'idle' | 'closed' | 'error' | 'archived' | 'absent' | 'unknown' | 'none';
 
 /** The watchdog's last word on this team, from the autostart log. `repairing`: a reopen started and has not ended; `failed`: it did not verify. */
-export interface RepairSignal {
+interface RepairSignal {
   kind: 'repairing' | 'failed' | 'verified';
   at: number;
   detail: string;
@@ -77,7 +77,7 @@ export interface AooSignals {
   hung?: Array<{ label: string; line: string }>;
 }
 
-export interface AooState {
+interface AooState {
   state: AooStateWord;
   /** One line: why it has this state (which inbox item, which task, what the watchdog saw). */
   reason: string;
@@ -86,14 +86,14 @@ export interface AooState {
 }
 
 /** A watchdog run older than this is not "looking after it" (it runs every 2 minutes). */
-export const WATCHDOG_FRESH_MS = 15 * 60_000;
+const WATCHDOG_FRESH_MS = 15 * 60_000;
 /** A reopen that has not ended after this long is not in progress any more. */
-export const REPAIR_MAX_MS = 10 * 60_000;
+const REPAIR_MAX_MS = 10 * 60_000;
 /** A failed task counts for this long; an open task that has not moved for the other is stalled. */
-export const FAILED_WINDOW_MS = 6 * 3_600_000;
-export const STALLED_AFTER_MS = 3 * 3_600_000;
+const FAILED_WINDOW_MS = 6 * 3_600_000;
+const STALLED_AFTER_MS = 3 * 3_600_000;
 /** Inbox kinds that ask the user for something (a member's `[permission]` request, or a notice the orchestrator tagged so). */
-export const NEEDS_USER_KINDS: readonly string[] = ['permission', 'blocked', 'needs-you', 'question'];
+const NEEDS_USER_KINDS: readonly string[] = ['permission', 'blocked', 'needs-you', 'question'];
 
 const stamp = (ms: number): string => new Date(ms).toISOString().replace('T', ' ').replace(/:\d\d\.\d+Z$/, 'Z');
 const stampIso = (iso: string): string => iso.replace('T', ' ').replace(/:\d\d(\.\d+)?Z$/, 'Z');
@@ -186,7 +186,7 @@ export function lastRunFromLog(log: string): { at: number; doneAt?: number; pase
   };
 }
 
-export interface SignalSources {
+interface SignalSources {
   team: Team;
   now: number;
   /** The status of each agent from `paseo ls`, or undefined when it could not be read. */

@@ -2,8 +2,8 @@
 // for the audit and the stop-rule tally. Pure: no file access. It is tolerant of the two shapes the design shows (the one-paragraph
 // form the orchestrator prompt gives, and the bulleted or table form of the design doc) and never throws on text that has no spec.
 
-export type Check = 'signal' | 'grader' | 'human';
-export type By = 'user' | 'approved' | 'draft';
+type Check = 'signal' | 'grader' | 'human';
+type By = 'user' | 'approved' | 'draft';
 
 export interface ParsedCriterion {
   id: string;
@@ -51,7 +51,7 @@ export interface ParsedSpec {
 }
 
 /** A quote with one of these cannot make a criterion `by: user` (design 4.4): a musing, not a requirement. */
-export const HEDGE_WORDS = ['maybe', 'might', 'perhaps', 'someday', 'could', 'possibly', 'eventually', 'wondering', 'idea', 'thinking about', 'what if', 'not sure', 'I guess'] as const;
+const HEDGE_WORDS = ['maybe', 'might', 'perhaps', 'someday', 'could', 'possibly', 'eventually', 'wondering', 'idea', 'thinking about', 'what if', 'not sure', 'I guess'] as const;
 
 export function hedgeWords(text: string): string[] {
   return HEDGE_WORDS.filter(word => new RegExp(`(^|[^\\p{L}])${word.replace(/ /g, '\\s+')}(?![\\p{L}])`, 'iu').test(text));
@@ -262,7 +262,7 @@ export function markOf(text: string): 'met' | 'unmet' | 'partial' | undefined {
   return word === 'met' ? 'met' : word === 'unmet' || word === 'not met' ? 'unmet' : word ? 'partial' : undefined;
 }
 
-export function parseSpec(section: { header: RegExpMatchArray; body: string }, explicit?: string): ParsedSpec {
+function parseSpec(section: { header: RegExpMatchArray; body: string }, explicit?: string): ParsedSpec {
   const { header, body } = section;
   const f = fields(body, explicit);
   const directiveText = f.get('directive') ?? '';

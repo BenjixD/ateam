@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agentTeamsHome } from '../shared';
 
-export const DEFINITION_FILE = 'aoo.json';
+const DEFINITION_FILE = 'aoo.json';
 
 export type Step =
   /** The launchd job of `agent-teams autostart` (macOS): brings Paseo and the opencode server up, reopens the always-on orchestrators. */
@@ -117,7 +117,7 @@ export function builtinDefinitionsDir(env: NodeJS.ProcessEnv = process.env): str
 /** The folder of the definitions the user wrote. */
 export const userDefinitionsDir = (env: NodeJS.ProcessEnv = process.env): string => join(agentTeamsHome(env), 'aoo');
 
-export interface Found {
+interface Found {
   definitions: Definition[];
   /** A folder with an `aoo.json` that is not valid, with the reason: shown, never installed. */
   problems: string[];

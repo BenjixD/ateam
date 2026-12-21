@@ -15,7 +15,7 @@ import { TeamBusyError } from './store';
 import type { TeamStore } from './store';
 
 /** The context's advised size: the detail belongs in the goal specs and the memory, not in one blob that is resent whole. */
-export const CONTEXT_ADVISED = 3_000;
+const CONTEXT_ADVISED = 3_000;
 
 const goalRef = z.string().min(1).describe('G1, G2, ... or "new" for the goal added in the same call');
 const scope = z.enum(['goal', 'project']);

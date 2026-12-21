@@ -3,9 +3,9 @@
 // and lets go. A second pass later catches a daemon that was still swapping plugins at the first; a pass that finds nothing costs one refresh per member.
 import type { PaseoApi } from '@getpaseo/client';
 
-export const SWEEP_AFTER_LOAD_MS: readonly number[] = [5_000, 30_000];
+const SWEEP_AFTER_LOAD_MS: readonly number[] = [5_000, 30_000];
 
-export interface SweepAfterLoadDeps {
+interface SweepAfterLoadDeps {
   /** A client of the daemon and how to close it. */
   connect: () => Promise<{ paseo: PaseoApi; close: () => Promise<unknown> }>;
   /** The decision of what waits: `PermissionPolicy.sweep` over the teams on this machine. */

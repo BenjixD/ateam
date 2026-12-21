@@ -3,7 +3,7 @@
 // recorded about the agent (its roster entry, the team, the charter), never from what the request or the agent says about itself.
 // A path counts only when every path the request names is inside one of those roots: a `..` segment, a pattern that is not a plain
 // directory, a path the request does not name, a symlink out of a root, and a path that cannot be resolved all mean "ask".
-import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { charterMemberOf, type FolderGrant, type RosterMember, type Team } from '../model';
@@ -16,7 +16,7 @@ const inside = (path: string, root: string) => path === root || path.startsWith(
  * existing parent's real path plus the rest, but a link that points nowhere, a loop or an unreadable folder is not resolved: unlike a missing
  * name, it may lead out of a root once its target exists.
  */
-export function resolveClosed(path: string): string | undefined {
+function resolveClosed(path: string): string | undefined {
   const abs = resolve(path);
   try {
     return realpathSync(abs);
@@ -72,7 +72,7 @@ const memberTempRoots = (teamId: string, label: string, tmp?: string): string[] 
  * The folder a reviewer makes its checkouts of a pull request in (`<temp>/opencode/rc`) of each temp folder, as a real path, where it is exactly where its name
  * says. Nothing else of `<temp>/opencode` is granted: not the folder itself, not `agent-teams/` (the members' own folders, which `peerRoots` keeps the owner's), not other scratch.
  */
-export function reviewCheckoutRoots(tmp?: string): string[] {
+function reviewCheckoutRoots(tmp?: string): string[] {
   return tempBases(tmp).map(base => join(base, 'opencode', 'rc')).filter(dir => resolveClosed(dir) === dir);
 }
 
@@ -112,7 +112,7 @@ export function worktreeHomes(repos: readonly string[]): string[] {
  * The member a folder directly inside a worktree home belongs to, by its name: the member's label, or the label and a dash and more (`coder-2-notify`
  * is coder-2's); of two labels that both fit, the longer. undefined: no member's name, so anyone's.
  */
-export function homeChildOwner(name: string, labels: readonly string[]): string | undefined {
+function homeChildOwner(name: string, labels: readonly string[]): string | undefined {
   const fits = labels.filter(label => name === label || name.startsWith(`${label}-`));
   return fits.sort((a, b) => b.length - a.length)[0];
 }

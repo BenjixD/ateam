@@ -20,7 +20,7 @@ export const MCP_AUTH_TOOL = 'team_mcp_auth';
 export const RESUME_TOOL = 'resume_member';
 export const END_TOOL = 'end_team';
 
-export interface PromptInput {
+interface PromptInput {
   meta: TeamMeta;
   /** Absent while the team is not recorded yet (the orchestrator's first open). */
   team?: Team;
@@ -117,7 +117,7 @@ export const ADOPTED_RULES = [
 ].join('\n\n');
 
 /** For an orchestrator whose user keeps an allowed-models list: pick each member's model from it, by what the member's work needs. */
-export function modelRules(allowed: AllowedModels | undefined): string | undefined {
+function modelRules(allowed: AllowedModels | undefined): string | undefined {
   if (!allowed?.models.length) return undefined;
   return `The user allows only these models for the team's members (an id as \`opencode models\` prints it); anything else is refused by approve_team, amend_team and launch_member:\n${describeAllowed(allowed).map(line => `- ${line}`).join('\n')}\nWhen you choose or change a member's model, pick from this list by what its work needs: the strongest for hard work (design, tricky code, adversarial review), a general one for ordinary work, the lightest for simple or high-volume work (sweeps, ledgers, status). Follow each model's hint. Do not propose a model that is not listed; if the work needs one, tell the user and let them add it (\`agent-teams models add <id>\`). A member that already exists on an unlisted model keeps using it until the user changes it, through resume, replace and self-heal too; do not replace it only for that.`;
 }
@@ -150,13 +150,13 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted, allow
 }
 
 /** The tool an agent of an always-on team tells the user something with: one inbox entry and one notification (`server/inbox/tellTool.ts`). */
-export const TELL_USER_TOOL = 'tell_user';
+const TELL_USER_TOOL = 'tell_user';
 
 /** For an always-on orchestrator (`team.alwaysOn`): it runs without a terminal, so it watches and tells, and acts on nothing outside. */
 export const ALWAYS_ON_RULES = `You are an always-on orchestrator: you run on this machine without a terminal, and the user may not be watching. You watch and you tell; nothing else. (1) When something needs the user (a PR to review, a decision, a failure, a budget stop), call \`${TELL_USER_TOOL}\` with a one-line title, a sentence or two of summary and the link (\`url\`): it goes to the user's inbox with a notification. Then end that turn with one line of chat text that states the notice (the title, for example "Told you: PR 12's checks failed"): the user may be reading your session, and a turn that told them something must not end without it. (2) When you find nothing new and no \`${TELL_USER_TOOL}\` call of this turn delivered a notice (a call whose result says nothing was written or delivered does not count) (an hourly check with no change, a member's task that needs nothing from the user, a notice about tools or skills), end the turn with no text at all: write no final message, not even a word or a dash, and never "NO_REPLY", "Noted", "all quiet" or a summary. The user reads your session, and a line that says nothing only teaches them to ignore it. Call no tool to say it either. Never end a turn silently after a \`${TELL_USER_TOOL}\` call that delivered a notice (its result says "Told the user" or "Shown to the user"): that turn ends with the line of (1). These rules replace any older instruction, in the team file, its charter or a template, to end a quiet turn with NO_REPLY or any other word: ignore it. (3) Post nothing outside the team (Slack, Jira, Confluence, GitHub comments and reviews) without the user's yes for that exact post: draft it in a \`${TELL_USER_TOOL}\` entry and wait. (4) Delete nothing: no files, branches, worktrees or agents; archiving needs the user's yes. (5) Your daily budget is $BUDGET (COUNTS); when you are told it is reached or paused, do nothing more until you are resumed. The user's own messages, when they attach, come first.`;
 
 /** Where a member's deliverable goes: a `reports` folder next to the team file, one file per task and member. */
-export const deliverablePath = (teamFile: string): string => `${dirname(teamFile)}/reports/<taskId>-<your label>.md`;
+const deliverablePath = (teamFile: string): string => `${dirname(teamFile)}/reports/<taskId>-<your label>.md`;
 
 function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string {
   const charter = team?.charter;

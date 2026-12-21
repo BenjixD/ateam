@@ -3,7 +3,7 @@ import { copyTemplate, findTemplate, listTemplates, templatesDir } from './templ
 
 const USAGE = 'Usage: agent-teams templates list | show <name> | copy <name> [--to <folder>] [--force] [--templates <folder>]\n';
 
-export interface TemplatesOptions { to?: string; force?: boolean; templates?: string }
+interface TemplatesOptions { to?: string; force?: boolean; templates?: string }
 
 /** Runs one `templates` action. Returns the exit code and what to print; a failure is `{ code: 1, err }`. */
 export function runTemplates(action: string, name: string | undefined, options: TemplatesOptions = {}): { code: number; out?: string; err?: string } {
