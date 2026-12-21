@@ -371,6 +371,9 @@ const FOLLOW_UP_NO = /\b(?:no|not|never|nope|nah|don'?t|isn'?t|wasn'?t|hasn'?t|s
  * names is one the orchestrator recorded, it reads as a yes, and nothing in it takes the yes back. What the follow-up says then stands as
  * what was put to the user, so a removal it names needs no second question.
  */
+/** Whether a reply names a follow-up at all ("F560"), so that a reply that does but answers none is no yes. */
+export const namesFollowUp = (reply: string): boolean => new RegExp(FOLLOW_UP_REF.source, 'i').test(reply);
+
 export function followUpsAnswered(reply: string, records: readonly FollowUpRecord[]): FollowUpRecord[] {
   const ids = [...new Set([...reply.matchAll(FOLLOW_UP_REF)].map(match => `F${match[1]}`))];
   if (ids.length === 0 || reply.length > 200 || !FOLLOW_UP_YES.test(reply) || FOLLOW_UP_NO.test(reply)) return [];

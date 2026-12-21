@@ -477,7 +477,7 @@ describe('amend_team', () => {
       const second = await call([{ op: 'add', id: 'reviewer-b', role: 'r' }], proposal);
       expect(second.isError).toBeUndefined();
       expect(ids(charter())).toEqual(expect.arrayContaining(['reviewer-a', 'reviewer-b']));
-      expect(charter().approvedAdds).toEqual(['reviewer-a', 'reviewer-b']);
+      expect(charter().approvedOps).toEqual(['add:reviewer-a', 'add:reviewer-b']);
       const third = await call([{ op: 'add', id: 'reviewer-c', role: 'r' }], proposal);
       expect(third.isError).toBe(true);
       expect(ids(charter())).not.toContain('reviewer-c');
@@ -491,6 +491,49 @@ describe('amend_team', () => {
       const later = [...proposal, { type: 'user_message', text: 'thanks', messageId: 'm-3' }];
       expect((await call([{ op: 'add', id: 'coder-d', role: 'r', kind: 'developer' }], later)).isError).toBe(true);
       expect(ids(charter())).toEqual(expect.not.arrayContaining(['coder-c', 'coder-d']));
+    });
+
+    test('a reply that names a follow-up answers that follow-up only: an offer before it is not approved by it', async () => {
+      retire();
+      const offer = ['I propose adding reviewer-a to check the PRs. OK?'];
+      expect((await call([{ op: 'add', id: 'reviewer-a', role: 'r' }], reply('F560 is done', offer), { followUps: [F560] })).isError).toBe(true);
+      expect(ids(charter())).not.toContain('reviewer-a');
+      expect((await call(remove, reply('F560 is done', offer), { followUps: [F560] })).isError).toBeUndefined();
+      expect(ids(charter())).not.toContain('old-compact');
+    });
+
+    test.each(['F999 ok', 'yes, and F999 is done', 'ok F560 but do not remove it', 'ok F560 F999'])('"%s" names a follow-up and answers it wrongly, so an offer before it is no yes either', async text => {
+      const offer = ['I propose adding reviewer-a to check the PRs. OK?'];
+      expect((await call([{ op: 'add', id: 'reviewer-a', role: 'r' }], reply(text, offer), { followUps: [F560] })).isError).toBe(true);
+      expect(ids(charter())).not.toContain('reviewer-a');
+    });
+
+    test('a replacement is made once on one yes: a repeat is refused, and no second agent is swapped', async () => {
+      const request = [...approved, { type: 'user_message', text: 'Replace the reviewer with anthropic/claude-sonnet-5-5', messageId: 'm-2' }];
+      const swap: Change[] = [{ op: 'replace', id: 'reviewer', model: 'anthropic/claude-sonnet-5-5' }];
+      expect((await call(swap, request)).isError).toBeUndefined();
+      expect(replaced).toHaveLength(1);
+      expect((await call(swap, request)).isError).toBe(true);
+      expect(replaced).toHaveLength(1);
+    });
+
+    test('a message the user wrote after the yes ends the reuse even while a slot is free', async () => {
+      const proposal = reply('yes', ['I propose adding reviewer-a and reviewer-b to check the PRs. OK?']);
+      expect((await call([{ op: 'add', id: 'reviewer-a', role: 'r' }], proposal)).isError).toBeUndefined();
+      const later = [...proposal, { type: 'user_message', text: 'wait, hold on', messageId: 'm-3' }];
+      expect((await call([{ op: 'add', id: 'reviewer-b', role: 'r' }], later)).isError).toBe(true);
+      expect(ids(charter())).not.toContain('reviewer-b');
+    });
+
+    test('two continuations of one yes at once cannot spend the last slot twice', async () => {
+      const proposal = reply('yes', ['I can add two coders to split the work. OK?']);
+      expect((await call([{ op: 'add', id: 'coder-a', role: 'r', kind: 'developer' }], proposal)).isError).toBeUndefined();
+      const both = await Promise.all([
+        call([{ op: 'add', id: 'coder-b', role: 'r', kind: 'developer' }], proposal),
+        call([{ op: 'add', id: 'coder-c', role: 'r', kind: 'developer' }], proposal),
+      ]);
+      expect(both.filter(result => result.isError)).toHaveLength(1);
+      expect(ids(charter()).filter(label => label.startsWith('coder-'))).toHaveLength(2);
     });
 
     test('the same change cannot be made twice on one yes', async () => {
