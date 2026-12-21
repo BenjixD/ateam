@@ -33,9 +33,9 @@ describe('changing the approval mode of a running team', () => {
     expect(asked?.action).toBe('user');
     expect(asked?.reason).toMatch(/^manual/);
 
-    setApprovalMode(h.store, notes, 'guess', 'autopilot', { confirmAutopilot: true });
+    setApprovalMode(h.store, notes, 'guess', 'automatic', { confirmAutomatic: true });
     const allowed = await policy.onPermission(h.paseo.api, coder, shell());
-    expect(allowed).toMatchObject({ action: 'allow', reason: 'autopilot' });
+    expect(allowed).toMatchObject({ action: 'allow', reason: 'automatic' });
 
     setApprovalMode(h.store, notes, 'guess', 'supervised');
     expect((await policy.onPermission(h.paseo.api, coder, shell()))?.reason).toMatch(/^supervised/);
@@ -83,10 +83,10 @@ describe('changing the approval mode of a running team', () => {
     expect(decisions[0].needsUser).toBeUndefined();
   });
 
-  test('autopilot is refused without the user\'s yes, and nothing changes or is noted', () => {
+  test('automatic is refused without the user\'s yes, and nothing changes or is noted', () => {
     const { notes } = setUp('supervised');
-    expect(() => setApprovalMode(h.store, notes, 'guess', 'autopilot')).toThrow(/needs the user's yes/);
-    expect(() => setApprovalMode(h.store, notes, 'guess', 'autopilot', { confirmAutopilot: false })).toThrow(/needs the user's yes/);
+    expect(() => setApprovalMode(h.store, notes, 'guess', 'automatic')).toThrow(/needs the user's yes/);
+    expect(() => setApprovalMode(h.store, notes, 'guess', 'automatic', { confirmAutomatic: false })).toThrow(/needs the user's yes/);
     expect(h.team().charter?.approval).toBe('supervised');
     expect(notes.read('guess').decisions).toEqual([]);
   });

@@ -9,7 +9,7 @@ import type { ApprovalMode, Charter } from '../../server/model';
 
 const PROVIDERS: PolicyProvider[] = ['opencode', 'claude', 'codex'];
 const ROLES: PolicyClass[] = ['orchestrator', 'communicator', 'member'];
-const MODES: ApprovalMode[] = ['autopilot', 'supervised', 'manual'];
+const MODES: ApprovalMode[] = ['automatic', 'supervised', 'manual'];
 
 const rules = (extra: Partial<PolicyRules> = {}): PolicyRules => ({ ...DEFAULT_RULES, externalRead: ['*_search*', '*read*'], ...extra });
 
@@ -67,7 +67,7 @@ const teamTool: Record<PolicyProvider, PolicyRequest> = {
   codex: { name: 'paseo.approve_team', kind: 'tool' },
 };
 
-const action = (mode: ApprovalMode, role: PolicyClass) => (mode === 'autopilot' ? 'allow' : mode === 'manual' ? 'user' : role === 'orchestrator' ? 'user' : 'allow');
+const action = (mode: ApprovalMode, role: PolicyClass) => (mode === 'automatic' ? 'allow' : mode === 'manual' ? 'user' : role === 'orchestrator' ? 'user' : 'allow');
 
 describe('the policy table: mode x role x provider x kind', () => {
   for (const mode of MODES) for (const role of ROLES) for (const provider of PROVIDERS) {
@@ -116,7 +116,7 @@ describe('external posting', () => {
   });
 
   test('auto never frees anyone else: members are denied and the orchestrator is asked', () => {
-    const auto = rules({ external: 'auto', approval: 'autopilot', destinations: { ...granted, github: { comments: true } } });
+    const auto = rules({ external: 'auto', approval: 'automatic', destinations: { ...granted, github: { comments: true } } });
     for (const provider of PROVIDERS) {
       expect(decide(post[provider], { provider, policyClass: 'member' }, auto).action).toBe('deny');
       expect(decide(post[provider], { provider, policyClass: 'orchestrator' }, auto).action).toBe('user');
@@ -349,7 +349,7 @@ describe('the orchestrator\'s safe list', () => {
   test.each(PROVIDERS)('%s: a read-only command is allowed for the orchestrator in every mode, never for anyone else', provider => {
     for (const m of MODES) {
       expect(decide(shell('git rev-parse HEAD', provider), { provider, policyClass: 'orchestrator' }, mode(m)).action).toBe('allow');
-      expect(decide(shell('git push origin HEAD', provider), { provider, policyClass: 'orchestrator' }, mode(m)).action).toBe(m === 'autopilot' ? 'allow' : 'user');
+      expect(decide(shell('git push origin HEAD', provider), { provider, policyClass: 'orchestrator' }, mode(m)).action).toBe(m === 'automatic' ? 'allow' : 'user');
     }
     expect(decide(shell('git rev-parse HEAD', provider), { provider, policyClass: 'member' }, mode('manual')).action).toBe('user');
     expect(decide(shell('git rev-parse HEAD', provider), { provider, policyClass: 'communicator' }, mode('manual')).action).toBe('user');

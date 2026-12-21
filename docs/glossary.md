@@ -99,7 +99,7 @@ The **Today** column gives the names the code uses, and the older words that sto
 | Term | Meaning | Today | Not |
 | --- | --- | --- | --- |
 | **Permission policy** | How the plugin answers the permission requests of a team's agents: allow, deny, or leave to the user. Set by the approval mode and the external-posting settings. | Formerly "approval policy", "approvals" | Not team approval. |
-| **Approval mode** | The team setting that decides who must answer action requests (shell, edit, other MCP tools): `autopilot`, `supervised` (default) or `manual`. | `approval` | |
+| **Approval mode** | The team setting that decides who must answer action requests (shell, edit, other MCP tools): `automatic`, `supervised` (default) or `manual`. | `approval` | |
 | **Permission prompt** | A request the plugin leaves to the user. The orchestrator is told with a `[permission]` notice, asks the user, and carries their yes or no with `team_permission`. | | |
 | **External posting** | Anything that reaches outside the team: a tool of a server in `externalTools`, or a `gh` write. Only the communicator may, and where `destinations` allows. | `external`, `externalTools`, `externalRead`, `destinations` | |
 
@@ -141,7 +141,7 @@ All the renames agreed with this glossary are made. Old names are still read whe
 - "news", "mail", "unread" → task update (`UpdateBox`). `task_wait`'s title and description say task updates too: a running opencode server holds the member tool definitions, so after this change opencode is restarted once (`test/team/toolDefinitions.test.ts`).
 - `CharterMember.id` → `label` (a template's or a saved team's `id` is still read).
 - `retire: close` → `retire: auto` (`close` is still read).
-- Approval modes `approve-all` → `autopilot` ("Autopilot": the team never asks you), `orchestrator-only` → `supervised` ("Supervised": the orchestrator approves the team's work, you approve anything leaving the team), `everywhere` → `manual` ("Manual": you approve every request): the old names are still read (charter, template, `team approval`) and never written; the one alias map is `server/model/approvalNames.ts` (and the TUI's copy). `project_update`'s tool description says the new name too: a running opencode server binds it, so opencode must restart for the new definition.
+- Approval modes `autopilot` and `approve-all` → `automatic` ("Automatic": auto approvals), `orchestrator-only` → `supervised` ("Supervised": auto approvals for members only), `everywhere` → `manual` ("Manual": manual approvals needed): the old names are still read (charter, template, `team approval`) and never written; the one alias map is `server/model/approvalNames.ts` (and the TUI's copy). `project_update`'s tool description says the new name too: a running opencode server binds it, so opencode must restart for the new definition.
 - "approval policy", "approvals" → permission policy.
 - "a fresh worker", "reload" → replace, resume. Paseo's own agent reload keeps its name.
 - "Roles" in the permission rules → policy class (`PolicyClass`).

@@ -172,13 +172,13 @@ describe('parseTemplate', () => {
     });
 
     test('bad values', () => {
-      expect(errorsOf(`${head('approval: yolo\n')}## a\nrole: x\n`)).toEqual(['line 5: approval must be autopilot, supervised, manual (not "yolo")']);
+      expect(errorsOf(`${head('approval: yolo\n')}## a\nrole: x\n`)).toEqual(['line 5: approval must be automatic, supervised, manual (not "yolo")']);
       expect(errorsOf(`${head()}## a\nrole: x\nworktree: maybe\nstart: later\nprovider: gemini\nkind: boss\n`)).toHaveLength(4);
     });
 
     test('a missing name, a wrong format, no members, duplicate ids', () => {
-      expect(errorsOf(`---\nformat: 1\napproval: autopilot\n---\n## a\nrole: x\n`)).toEqual(['line 1: name is required']);
-      expect(errorsOf(`---\nformat: 2\nname: t\napproval: autopilot\n---\n## a\nrole: x\n`)).toEqual(['line 2: format must be 1 (not "2")']);
+      expect(errorsOf(`---\nformat: 1\napproval: automatic\n---\n## a\nrole: x\n`)).toEqual(['line 1: name is required']);
+      expect(errorsOf(`---\nformat: 2\nname: t\napproval: automatic\n---\n## a\nrole: x\n`)).toEqual(['line 2: format must be 1 (not "2")']);
       expect(errorsOf(head())[0]).toMatch(/no member/);
       expect(errorsOf(`${head()}## a\nrole: x\n\n## a\nrole: y\n`)).toEqual(['line 10: duplicate member id "a"']);
     });
@@ -197,7 +197,7 @@ describe('parseTemplate', () => {
   });
 
   test('a missing format line only warns', () => {
-    const { template, warnings } = parseTemplate('---\nname: t\napproval: autopilot\n---\n## a\nrole: x\n');
+    const { template, warnings } = parseTemplate('---\nname: t\napproval: automatic\n---\n## a\nrole: x\n');
     expect(template).toBeDefined();
     expect(warnings).toEqual(['format: 1 is missing; assuming 1']);
   });
@@ -209,8 +209,8 @@ describe('parseTemplate', () => {
 
 describe('approval is required', () => {
   test('a template without approval is an error, so a typo cannot loosen permissions', () => {
-    const errors = parseTemplate('---\nformat: 1\nname: t\naproval: autopilot\n---\n## a\nrole: x\n').errors;
-    expect(errors).toEqual(['line 5: approval is required: autopilot, supervised, manual']);
+    const errors = parseTemplate('---\nformat: 1\nname: t\naproval: automatic\n---\n## a\nrole: x\n').errors;
+    expect(errors).toEqual(['line 5: approval is required: automatic, supervised, manual']);
   });
 });
 

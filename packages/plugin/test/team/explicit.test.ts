@@ -77,7 +77,7 @@ describe('an explicit request, roles and models named (Tier 2)', () => {
   });
 
   test('a draft cannot widen what the team may do', () => {
-    expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\n', 'approval: autopilot\n'))).toMatchObject({ ok: false, reason: expect.stringContaining('autopilot') });
+    expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\n', 'approval: automatic\n'))).toMatchObject({ ok: false, reason: expect.stringContaining('automatic') });
     expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\n', 'approval: supervised\nexternal: auto\n'))).toMatchObject({ ok: false });
     expect(byDraft('Start two reviewers', draft('## reviewer x2\nrole: R\nhost: elsewhere\ncwd: /x\n'))).toMatchObject({ ok: false });
   });

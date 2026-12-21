@@ -43,7 +43,7 @@ describe('project_update', () => {
     const question = () => h.team().project!.goalFiles!.G1!.ascertainedPending!.question;
     const asked = () => ({ type: 'assistant_message' as const, text: question() });
     const said = (text: string, messageId: string) => ({ type: 'user_message' as const, text, messageId });
-    const start = async (approval: 'autopilot' | 'supervised' | 'manual') => {
+    const start = async (approval: 'automatic' | 'supervised' | 'manual') => {
       h = harness(['p1'], [member('p1')]);
       h.store.update('guess', t => { t.charter!.approval = approval; });
       await run('orchestrator', { add: [{ kind: 'goal', text: 'Fast pages' }], goal: { id: 'G1', spec: SPEC, version: 1, directive: 'Make it fast' } });
@@ -51,8 +51,8 @@ describe('project_update', () => {
     const revise = (text = 'Pages load fast on mobile') => run('orchestrator', { ascertain: [{ goal: 'G1', text, implied: ['mobile users'], kind: 'climb' }] });
     const file = () => readFileSync(h.store.projectFilePath('guess').replace(/PROJECT\.md$/, 'goals/G1.md'), 'utf8');
 
-    test('autopilot: the revision applies at once, with nothing to confirm', async () => {
-      await start('autopilot');
+    test('automatic: the revision applies at once, with nothing to confirm', async () => {
+      await start('automatic');
       const result = await revise();
       expect(result.isError).toBeUndefined();
       expect(result.text).toContain('G1 ascertained v1 (climb)');

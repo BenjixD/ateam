@@ -10,16 +10,17 @@ import { parseTemplate } from '../../server/teams/format';
 import { charter, member } from '../helpers/tasks';
 
 // The old names of the approval modes are aliases (the one map is server/model/approvalNames.ts): read wherever a mode is read, never written.
-const OLD: Array<[string, ApprovalMode]> = [['approve-all', 'autopilot'], ['orchestrator-only', 'supervised'], ['everywhere', 'manual']];
+const OLD: Array<[string, ApprovalMode]> = [['autopilot', 'automatic'], ['approve-all', 'automatic'], ['orchestrator-only', 'supervised'], ['everywhere', 'manual']];
 
 describe('approval mode names', () => {
-  test('the alias map has exactly the three old names, and each mode has the label and one-line meaning the user chose', () => {
+  test('the alias map has exactly the old names, and the modes are listed in the order and with the descriptions the user chose', () => {
     expect(Object.entries(APPROVAL_ALIASES)).toEqual(OLD);
-    for (const mode of APPROVAL_MODES) {
-      expect(APPROVAL_TEXT[mode].label).toMatch(/^(Autopilot|Supervised|Manual)$/);
-      expect(APPROVAL_TEXT[mode].meaning.length).toBeGreaterThan(20);
-      expect(APPROVAL_TEXT[mode].meaning).not.toContain('\n');
-    }
+    expect(APPROVAL_MODES).toEqual(['automatic', 'supervised', 'manual']);
+    expect(APPROVAL_MODES.map(mode => APPROVAL_TEXT[mode])).toEqual([
+      { label: 'Automatic', meaning: '(auto approvals)' },
+      { label: 'Supervised', meaning: '(auto approvals for members only)' },
+      { label: 'Manual', meaning: '(manual approvals needed)' },
+    ]);
   });
 
   test.each(OLD)('%s is read as %s, and the new name as itself', (old, now) => {
@@ -68,7 +69,7 @@ describe('a charter that says an old name', () => {
     expect(setApprovalRpc.input.safeParse({ project: 't1', mode: old }).success).toBe(true);
     write('supervised');
     const store = new TeamStore(join(root, 'teams'), undefined);
-    const change = setApprovalMode(store, { apply: () => undefined as never }, 't1', old as never, { confirmAutopilot: true });
+    const change = setApprovalMode(store, { apply: () => undefined as never }, 't1', old as never, { confirmAutomatic: true });
     expect(change.to).toBe(now);
     expect(store.get('t1')!.charter!.approval).toBe(now);
     expect(JSON.parse(readFileSync(file(), 'utf8')).charter.approval).toBe(now);
@@ -77,6 +78,6 @@ describe('a charter that says an old name', () => {
   test('a mode that is neither is refused, naming the three', () => {
     write('supervised');
     const store = new TeamStore(join(root, 'teams'), undefined);
-    expect(() => setApprovalMode(store, { apply: () => undefined as never }, 't1', 'yolo' as never)).toThrow('The mode is autopilot, supervised, manual (not "yolo")');
+    expect(() => setApprovalMode(store, { apply: () => undefined as never }, 't1', 'yolo' as never)).toThrow('The mode is automatic, supervised, manual (not "yolo")');
   });
 });
