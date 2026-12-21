@@ -1,4 +1,4 @@
-// `agent-teams aoo install <name>` and `aoo uninstall <name>` (G7, C7): what an always-on definition adds to the machine, and the undoing of it.
+// `agent-teams aoo install <name>` and `aoo uninstall <name>`: what an always-on definition adds to the machine, and the undoing of it.
 // Install shows the plan and needs the user's yes (`--yes`, or a prompt on a terminal) before it changes anything; it records what it added and
 // what was already there. Uninstall undoes exactly what was added (never a team, never a file the user edited since) and leaves the rest.
 import { createHash } from 'node:crypto';

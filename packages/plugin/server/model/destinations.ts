@@ -86,7 +86,6 @@ const GRANTS: Record<DestinationService, (fields: Record<string, string | string
   github: f => Boolean(f.repo) || f.comments === true,
 };
 
-/** The services the user approved posting to. */
 export function grantedServices(destinations: Destinations | undefined): DestinationService[] {
   return SERVICES.filter(service => destinations?.[service] && GRANTS[service](destinations[service]!));
 }
@@ -99,7 +98,6 @@ export function serverServices(server: string): DestinationService[] {
   return [];
 }
 
-/** What the communicator's brief says about where it may post. */
 export function destinationsBrief(destinations: Destinations | undefined): string {
   const lines = describeDestinations(destinations);
   if (!grantedServices(destinations).length) {

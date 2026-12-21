@@ -36,7 +36,6 @@ interface Amended {
   added: string[];
   /** Running members to replace with a new agent that takes the charter's new settings. */
   replace: string[];
-  /** Members changed in place. */
   changed: string[];
   removed: string[];
   notes: string[];

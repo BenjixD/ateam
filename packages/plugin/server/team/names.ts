@@ -90,7 +90,6 @@ interface NameTarget {
 interface NamerDeps {
   /** Runs the `paseo` CLI. The SDK cannot rename an agent. */
   paseo?: (args: string[]) => Promise<void>;
-  /** Runs the `opencode` CLI. */
   opencode?: (args: string[]) => Promise<void>;
   log?: (message: string) => void;
   /** Settings: false leaves every name as it is. */

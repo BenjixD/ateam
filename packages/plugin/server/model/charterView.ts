@@ -4,7 +4,7 @@ import { describeDestinations } from './destinations';
 import { resolveRetire, type Retire, type RoleKind } from './roleKind';
 import type { Charter, CharterMember } from './types';
 
-/** The PR-review template's old quiet-turn rule: a team approved from it still carries the sentence (G7 C10: a quiet turn ends with no text, never NO_REPLY). Other rules are left as they are. */
+/** The PR-review template's old quiet-turn rule: a team approved from it still carries the sentence: a quiet turn ends with no text, never NO_REPLY. Other rules are left as they are. */
 const LEGACY_QUIET_TURN = /A turn ends with exactly NO_REPLY only when it found nothing new and told nobody anything\./g;
 export const currentRules = (rules: string): string => rules.replace(LEGACY_QUIET_TURN, 'A turn that found nothing new and told nobody anything ends with no text at all, never NO_REPLY.');
 
@@ -74,7 +74,6 @@ function repoLines(charter: Charter): string[] {
   ];
 }
 
-/** The "## Charter" section of TEAM.md. */
 export function renderCharter(charter: Charter): string[] {
   const changes = charter.changes?.length ? ` (changes: ${charter.changes.join('; ')})` : '';
   return [
@@ -99,7 +98,6 @@ export function renderCharter(charter: Charter): string[] {
   ];
 }
 
-/** The charter member with this label. */
 export function charterMemberOf(charter: Charter | undefined, label: string): CharterMember | undefined {
   return charter?.members.find(member => member.label === label);
 }
@@ -110,7 +108,6 @@ export function retireOf(charter: Charter, label: string, launchedKind?: RoleKin
   return member && resolveRetire(charter.retire, { retire: member.retire, kind: member.kind ?? launchedKind });
 }
 
-/** The roster cell for it. */
 export function describeRetire(retire: Retire | undefined): string {
   return retire === 'auto' ? 'retires when done' : retire === 'keep' ? 'stays on call' : '—';
 }

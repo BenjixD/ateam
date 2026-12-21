@@ -6,7 +6,6 @@ import { type Provider, type ApprovalMode, type Charter, destinationsBrief, type
 interface MemberSpec {
   /** A charter member id (`coder-1`): its role, model, provider and worktree fill what the entry leaves out. */
   member?: string;
-  /** Wants its own git worktree. */
   worktree?: boolean;
   teamId?: string;
   label?: string;

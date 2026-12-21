@@ -34,7 +34,6 @@ const INTERRUPTED_STATES: readonly TaskState[] = ['TASK_STATE_INPUT_REQUIRED', '
 /** Completed, failed, canceled or rejected: nothing more happens to the task. */
 export const isTerminalState = (state: TaskState | undefined): boolean => state !== undefined && TERMINAL_STATES.includes(state);
 
-/** Waiting on the client (the sender): input or auth required. */
 export const isInterruptedState = (state: TaskState): boolean => INTERRUPTED_STATES.includes(state);
 
 export type Role = 'ROLE_USER' | 'ROLE_AGENT';
@@ -42,7 +41,6 @@ export type Role = 'ROLE_USER' | 'ROLE_AGENT';
 /** A Part has exactly one of these. */
 export const PART_FIELDS = ['text', 'raw', 'url', 'data'] as const;
 
-/** Exactly one of text, raw, url, data. */
 export interface Part {
   text?: string;
   /** base64 */
@@ -92,7 +90,7 @@ export interface Task {
   metadata?: Record<string, unknown>;
 }
 
-/** A member's interface URL in its Agent Card: the team and label, as the plugin's tools address it (there is no HTTP server, design 6.2). */
+/** A member's interface URL in its Agent Card: the team and label, as the plugin's tools address it (there is no HTTP server). */
 export function memberInterfaceUrl(teamId: string, label: string): string {
   return `agent-teams://${encodeURIComponent(teamId)}/agents/${encodeURIComponent(label)}`;
 }
@@ -141,7 +139,7 @@ interface AgentProvider {
 /**
  * A2A 4.4.1. Required arrays (supportedInterfaces, defaultInputModes,
  * defaultOutputModes, skills) must have at least one entry. Security fields
- * are left out: nothing is served over HTTP (design 6.2).
+ * are left out: nothing is served over HTTP.
  */
 export interface AgentCard {
   name: string;

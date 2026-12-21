@@ -1,4 +1,4 @@
-// The team's approval mode, changed while it runs (G6 C10): the sidebar's "permission mode" modal calls `agent-teams team approval`, which asks
+// The team's approval mode, changed while it runs: the sidebar's "permission mode" modal calls `agent-teams team approval`, which asks
 // the plugin in the daemon to do it here. The mode lives in the charter and `rulesOf(team.charter)` reads it from the store on every request, so
 // the next request a member raises is decided under the new mode. The change is recorded as a team note (the sidebar's "Team notes").
 import { z } from 'zod';

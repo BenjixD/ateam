@@ -1,4 +1,4 @@
-// Which directories a team member may reach without asking the user (T-875): its own worktree, the team's folder, the repository the
+// Which directories a team member may reach without asking the user: its own worktree, the team's folder, the repository the
 // charter assigns it and the OpenCode temp dir (where a reviewer checks a pull request out). Everything is read from what the plugin
 // recorded about the agent (its roster entry, the team, the charter), never from what the request or the agent says about itself.
 // A path counts only when every path the request names is inside one of those roots: a `..` segment, a pattern that is not a plain

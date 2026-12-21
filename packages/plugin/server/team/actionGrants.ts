@@ -1,7 +1,7 @@
-// What the user let a member run (G10, C6): an allow of an action request (a shell command, an edit, a tool of a local MCP server) is kept for the
+// What the user let a member run: an allow of an action request (a shell command, an edit, a tool of a local MCP server) is kept for the
 // member's agent in team.json, so the same tool with the same command is not asked again, across turns, restarts and reloads. It is the same request,
 // not the tool as a whole: a yes to `npm test` is no yes to `rm`. Never for a folder (folderGrants cover those), a read of a service (readGrants) or a post
-// (outside posts ask every time, C4): only a request the policy classed as an `action`.
+// (outside posts ask every time): only a request the policy classed as an `action`.
 import type { AgentPermissionRequest, AgentPermissionResponse } from '@getpaseo/protocol/agent-types';
 import type { ActionGrant, Team } from '../model';
 import { grantedDirs } from './ownPaths';
@@ -16,12 +16,12 @@ export function grantableAction(cls: RequestClass, request: AgentPermissionReque
   return cls.kind === 'action' && cls.what !== 'external-directory' && request.name !== 'external_directory' && actionKey(request) !== '';
 }
 
-/** Whether an allow of this class is kept (by the plugin and the provider): everything but a post, which asks every time (C4), and a plan, question or mode change. */
+/** Whether an allow of this class is kept (by the plugin and the provider): everything but a post, which asks every time, and a plan, question or mode change. */
 export const persistsAllow = (cls: RequestClass): boolean => (cls.kind === 'external' ? cls.read || cls.looksRead : cls.kind !== 'gh-write' && cls.kind !== 'interaction');
 
 /**
- * What makes two waiting requests of one member one decision (C5): the same tool and the same normalised command, or the same real folders. A post, a
- * GitHub write, a plan or question (which ask each time, C4) and a request that names nothing are each their own.
+ * What makes two waiting requests of one member one decision: the same tool and the same normalised command, or the same real folders. A post, a
+ * GitHub write, a plan or question (which ask each time) and a request that names nothing are each their own.
  */
 export function equivalenceKey(request: AgentPermissionRequest, cls: RequestClass): string {
   if (!persistsAllow(cls)) return `id:${request.id}`;

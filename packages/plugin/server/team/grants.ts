@@ -1,4 +1,4 @@
-// What the user let a member read (G10): one grant per member and service, kept in team.json for the member's agent, so a restart and a
+// What the user let a member read: one grant per member and service, kept in team.json for the member's agent, so a restart and a
 // resume keep it. Read-only by construction: the policy never looks at a grant for a post, a `gh` write or an action.
 import type { ReadGrant, Team } from '../model';
 
