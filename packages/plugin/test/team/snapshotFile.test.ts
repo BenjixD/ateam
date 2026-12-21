@@ -60,6 +60,15 @@ beforeEach(() => {
     goalFiles: {
       G1: {
         spec: { text: SPEC, version: 2, updatedAt: '2026-12-17T08:00:00.000Z', log: [] },
+        ascertained: {
+          text: 'A list of goals in the sidebar', implied: ['read-only dialog'], version: 3, updatedAt: '2026-12-17T09:30:00.000Z',
+          revisions: [
+            { version: 1, at: '2026-12-17T08:00:00.000Z', kind: 'climb', note: 'first draft' },
+            { version: 2, at: '2026-12-17T09:00:00.000Z', kind: 'answer', ref: 'Q3', note: 'settled' },
+            { version: 3, at: '2026-12-17T09:30:00.000Z', kind: 'user', quote: 'a click opens it', note: 'undo' },
+          ],
+        },
+        ascertainedPending: { text: 'Goals beside the team, read-only', implied: ['no editing'], kind: 'user', ref: 'Q3', quote: 'just a view', proposedAt: '2026-12-17T09:45:00.000Z', version: 4, question: 'Ascertained directive question. Goal: G1. (ref ab12cd34)', askRef: 'ab12cd34' },
         questions: [
           { id: 'Q1', key: 'other', qid: 'other:a', text: 'Can a failed run lose work?', proposed: 'No', cost: 'high', needAt: 'T-12', status: 'asked', createdAt: '2026-12-17T08:00:00.000Z' },
           { id: 'Q2', key: 'other', qid: 'other:b', text: 'Who uses it?', proposed: 'Us', cost: 'low', status: 'open', createdAt: '2026-12-17T08:00:00.000Z' },
@@ -231,6 +240,22 @@ describe('snapshot.json: what it holds', () => {
     expect(goals[1]).toEqual({ id: 'G2', text: 'Later', title: 'Later', status: 'active', criteria: [], questions: [] });
     expect(goals[2]).toMatchObject({ id: 'G3', title: 'Old clean-up of the panes, finished last week.', status: 'done', doneAt: '2026-12-16T10:00:00.000Z', criteria: [] });
     expect(goals[2].spec).toBeUndefined();
+  });
+
+  test('goals: the ascertained directive and the source of each version ride beside the verbatim directive; a goal without one has none', async () => {
+    const { goals } = await build();
+    expect(goals[0]!.ascertained).toEqual({
+      version: 3, text: 'A list of goals in the sidebar', implied: ['read-only dialog'],
+      revisions: [
+        { version: 1, at: '2026-12-17T08:00:00.000Z', kind: 'climb', note: 'first draft' },
+        { version: 2, at: '2026-12-17T09:00:00.000Z', kind: 'answer', ref: 'Q3', note: 'settled' },
+        { version: 3, at: '2026-12-17T09:30:00.000Z', kind: 'user', quote: 'a click opens it', note: 'undo' },
+      ],
+    });
+    expect(goals[0]!.spec!.directive).toBe('"Show me goals\n\nand a popup for each" then: "in the dialog"');
+    expect(goals[0]!.ascertainedPending).toEqual({ text: 'Goals beside the team, read-only', implied: ['no editing'], kind: 'user', ref: 'Q3', quote: 'just a view', at: '2026-12-17T09:45:00.000Z' });
+    expect(goals[1]!.ascertained).toBeUndefined();
+    expect(goals[1]!.ascertainedPending).toBeUndefined();
   });
 
   test('goals: the spec\'s sections and the question queue are there for the goal\'s dialog (C6)', async () => {

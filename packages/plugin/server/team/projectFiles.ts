@@ -5,7 +5,8 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { goalFileOf, inScope, MEMORY_SECTIONS, renderProjectFile, usesFiles } from '../model';
-import type { GoalQuestion, MemoryEntry, MemorySection, Project, ProjectFileEntry, Team } from '../model';
+import { parseSpecs } from '../model/specParse';
+import type { AscertainedRevision, GoalQuestion, MemoryEntry, MemorySection, Project, ProjectFileEntry, Team } from '../model';
 import { writeFileAtomic } from '../shared';
 
 /** What a read of the project returns at most beyond PROJECT.md itself, in characters (about 3k tokens). */
@@ -26,6 +27,46 @@ const questionLine = (q: GoalQuestion): string => {
   ].join('\n');
 };
 
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+/** Text that is not ours (the user's words, a member's finding) inside the file: its later lines are quoted, so an unclosed code fence or a heading in it ends with it and never takes the spec below with it. */
+const quoted = (text: string): string => text.replace(/\r?\n/g, '\n> ');
+
+const revisionLine = (r: AscertainedRevision): string => `- v${r.version} (${day(r.at)}) ${r.kind}${r.ref ? ` ${r.ref}` : ''}: ${oneLine(r.note)}${r.quote ? ` - the user: "${oneLine(r.quote)}"` : ''}`;
+
+/** The verbatim directive as the goal's spec holds it, beside the ascertained one. Only a goal that has an ascertained directive shows either. */
+function directiveLines(project: Project, id: string): string[] {
+  const ascertained = goalFileOf(project, id)?.ascertained;
+  if (!ascertained) return [];
+  const spec = goalFileOf(project, id)?.spec;
+  const verbatim = spec ? parseSpecs(spec.text, spec.directive).filter(s => s.goal === id.toUpperCase()).pop()?.directive : undefined;
+  return [
+    '## Directive',
+    '',
+    `Verbatim (the user's words, never changed by a revision): ${verbatim === undefined ? 'not in the spec yet' : quoted(verbatim)}`,
+    '',
+    `Ascertained v${ascertained.version} (${day(ascertained.updatedAt)}): ${quoted(ascertained.text)}`,
+    ...(ascertained.implied.length ? ['', 'Implied concepts:', ...ascertained.implied.map(item => `- ${oneLine(item)}`)] : []),
+    '',
+  ];
+}
+
+/** A revision of the ascertained directive that waits for the user's yes (the team's approval mode is not approve-all). */
+function pendingLines(project: Project, id: string): string[] {
+  const pending = goalFileOf(project, id)?.ascertainedPending;
+  if (!pending) return [];
+  const source = `${pending.kind}${pending.ref ? ` ${pending.ref}` : ''}`;
+  return [
+    "## Ascertained directive: waiting for the user's yes",
+    '',
+    `Proposed (${day(pending.proposedAt)}, from ${source}): ${quoted(pending.text)}`,
+    ...(pending.implied?.length ? ['', 'Implied concepts:', ...pending.implied.map(item => `- ${oneLine(item)}`)] : []),
+    ...(pending.quote ? ['', `The user: "${oneLine(pending.quote)}"`] : []),
+    '',
+    'It is not in force: the user confirms it (or not), and the orchestrator then settles it with `ascertainPending`.',
+    '',
+  ];
+}
+
 /** goals/G<n>.md. */
 export function renderGoalFile(project: Project, id: string): string {
   const goal = project.goals.find(g => g.id === id);
@@ -38,6 +79,8 @@ export function renderGoalFile(project: Project, id: string): string {
     '',
     NOTE,
     '',
+    ...directiveLines(project, id),
+    ...pendingLines(project, id),
     file?.spec ? `## Spec v${file.spec.version} (${day(file.spec.updatedAt)})` : '## Spec',
     '',
     file?.spec?.text ?? 'None yet.',
@@ -46,6 +89,7 @@ export function renderGoalFile(project: Project, id: string): string {
     '',
     ...(questions.length ? [...section('Open and asked', group('open', 'asked')), ...section('Answered', group('answered')), ...section('Assumed', group('assumed')), ...section('Dropped', group('dropped'))] : ['None.', '']),
     ...(file?.spec?.log.length ? ['## Versions', '', ...file.spec.log.map(line => `- ${line}`), ''] : []),
+    ...(file?.ascertained ? ['## Ascertained directive versions', '', ...file.ascertained.revisions.map(revisionLine), ''] : []),
   ].join('\n');
 }
 
@@ -89,7 +133,7 @@ export function projectFiles(team: Team): Rendered[] {
     if (!file) continue;
     const open = file.questions.filter(q => q.status === 'open' || q.status === 'asked').length;
     const closed = file.questions.length - open;
-    const about = [file.spec ? `spec v${file.spec.version}` : 'no spec yet', ...(open ? [count(open, 'open question')] : []), ...(closed ? [`${closed} closed`] : [])].join(', ');
+    const about = [file.spec ? `spec v${file.spec.version}` : 'no spec yet', ...(file.ascertained ? [`ascertained v${file.ascertained.version}`] : []), ...(open ? [count(open, 'open question')] : []), ...(closed ? [`${closed} closed`] : [])].join(', ');
     const content = renderGoalFile(project, goal.id);
     out.push({ path: goalPath(goal.id), about, bytes: Buffer.byteLength(content), content });
   }

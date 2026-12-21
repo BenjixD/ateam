@@ -278,14 +278,65 @@ export interface GoalQuestion {
 /** A goal's current spec (the `Spec G<n> vN` format of docs/goals.md) and the one-line log of its versions. */
 export interface GoalSpec {
   text: string;
+  /** The user's whole message as the spec's `Directive: "..."` holds it, given by the writer: the explicit boundary of the verbatim words. Absent in a spec written without it. */
+  directive?: string;
   version: number;
   updatedAt: string;
   log: string[];
 }
 
-/** What is kept per goal: the spec and the question queue. */
+/** Where a revision of the ascertained directive came from. `climb` is the first draft; `user` carries the user's own words (it is also how they undo a revision). */
+export const ASCERTAIN_KINDS = ['climb', 'answer', 'research', 'finding', 'criterion', 'user'] as const;
+export type AscertainKind = (typeof ASCERTAIN_KINDS)[number];
+
+/** One revision of the ascertained directive: what moved it, never what it said (the text is only the current one). */
+export interface AscertainedRevision {
+  version: number;
+  at: string;
+  kind: AscertainKind;
+  /** The question (`Q2`) or criterion (`C3`) it came from, or the member, task or report a research or a finding came from. */
+  ref?: string;
+  /** `user`: their own words. */
+  quote?: string;
+  note: string;
+}
+
+/**
+ * What the team has learned the user means, beside the directive (kept verbatim in the spec, which a revision never touches): the
+ * current text, the concepts the words imply, and the versions with the source of each.
+ */
+export interface Ascertained {
+  text: string;
+  implied: string[];
+  version: number;
+  updatedAt: string;
+  revisions: AscertainedRevision[];
+}
+
+/**
+ * A revision of the ascertained directive that waits for the user's yes: the team's approval mode is not approve-all, so the user decides
+ * (`project_update` `ascertainPending`). One per goal; a newer proposal replaces it. It is the revision as proposed, checked again when confirmed.
+ */
+export interface PendingAscertained {
+  text: string;
+  implied?: string[];
+  kind: AscertainKind;
+  ref?: string;
+  quote?: string;
+  note?: string;
+  proposedAt: string;
+  /** The version it would make. */
+  version: number;
+  /** The question the plugin made for it, and its ref: the user's yes counts only as the reply to a message of the orchestrator's that is this question, word for word. */
+  question: string;
+  askRef: string;
+}
+
+/** What is kept per goal: the spec, the ascertained directive (and a revision of it that waits for the user) and the question queue. */
 export interface GoalFile {
   spec?: GoalSpec;
+  ascertained?: Ascertained;
+  ascertainedPending?: PendingAscertained;
   questions: GoalQuestion[];
 }
 
@@ -368,6 +419,8 @@ export interface Team {
   project?: Project;
   /** The id of the user's message that last confirmed a brief the plugin found unrelated (`launch_member` with `unrelated: true`): one yes confirms once. */
   briefConfirmedBy?: string;
+  /** The id of the user's message that last confirmed a revision of an ascertained directive (`project_update` `ascertainPending`): one yes confirms once. */
+  ascertainConfirmedBy?: string;
   /** The id of the user's message that last let `team_permission` allow a member's waiting request: one yes allows once. */
   permissionConfirmedBy?: string;
   /**
