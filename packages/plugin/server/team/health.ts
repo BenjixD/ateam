@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { type CharterMember, charterMemberOf, isRemote, type RosterMember, type Team, type WorktreeInfo } from '../model';
+import { resumeNote } from '../compaction';
 import { teamMeta, type Task } from '../protocol';
 import { ORCHESTRATOR_LABEL, sleep as defaultSleep } from '../shared';
 import type { Teller } from '../inbox/tell';
@@ -23,6 +24,7 @@ import { exactProvider } from './providers';
 import { Panes } from './panes';
 import type { RemoteSupport } from './remote';
 import type { TeamStore } from './store';
+import { TeamNotes } from './teamState';
 import type { WindowManager } from './windows';
 
 /** A task that is still `submitted` this long after it was sent to an agent that is not running was not picked up. */
@@ -472,7 +474,7 @@ export class Health {
       const brief = `You take over as ${label} from an earlier ${label} ${byUser ? 'that the user had replaced' : 'that had stopped'}.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} Your open tasks follow as a prompt; answer them with task_update.`;
       let launched: LaunchResult;
       try {
-        launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
+        launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label) }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
       } catch (error) {
         this.deps.store.update(team.id, current => { if (current.charter) { markCharterMember(current.charter, label, 'retired', resume); delete charterMemberOf(current.charter, label)!.kept; } });
         throw error;
@@ -552,6 +554,25 @@ export class Health {
   }
 
   /**
+   * The brief with the resume note of the compaction (ids, states, worktree, branch, team folder, PR number: no recorded prose) after it, when the member has
+   * a task or a record to name. A team with nothing recorded for it, or a note that cannot be built, gets the brief as it was: a swap never fails on the note.
+   */
+  private withResumeNote(brief: string, team: Team, label: string): string {
+    try {
+      const records = new TeamNotes(id => this.deps.store.folder(id)).read(team.id);
+      const member = records.members[label];
+      const tasks = this.deps.tasks.store.list(team.id);
+      const named = tasks.some(task => teamMeta(task)?.to === label || teamMeta(task)?.from === label);
+      if (!named && !member) return brief;
+      const note = resumeNote({ team, label, tasks, records: { decisions: records.decisions, followUps: records.followUps, mergeOrder: records.mergeOrder, member }, folder: this.deps.store.folder(team.id), now: new Date(this.now()) });
+      return `${brief}\n\n${note}`;
+    } catch (error) {
+      this.log(`resume note for ${label} skipped: ${(error as Error).message}`);
+      return brief;
+    }
+  }
+
+  /**
    * A fresh member with the same label: the dead one leaves the roster (its agent is archived, its pane closed), the new one
    * starts in the same worktree with a brief saying to carry on from what is there, and the open tasks move over. If the
    * charter's model is what failed, it starts on the provider's default. When no member can be started, the tasks go to
@@ -584,7 +605,7 @@ export class Health {
     const failures: string[] = [];
     // One attempt, on the model the member has: no automatic path falls back to the provider's default model (D250).
     try {
-      launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
+      launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label) }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
     } catch (error) {
       failures.push((error as Error).message);
     }

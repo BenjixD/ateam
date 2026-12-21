@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { RESUME_NOTE_MAX_BYTES } from '../../server/compaction';
 import { Health, type HealthDeps } from '../../server/team/health';
 import { launchMember, type LaunchDeps } from '../../server/team/launch';
 import { Retirer } from '../../server/team/retire';
@@ -153,6 +154,19 @@ describe('replacing a retired member', () => {
     expect(history()).toContain('retired, replaced');
   });
 
+  test('the brief of a replacement for a retired member ends with the resume note: its tasks, worktree and team folder, no task text', async () => {
+    const id = await retire(h.root);
+    await health.replaceNow(h.paseo.api, h.team(), 'coder', 'new model');
+    const brief = (launches[0].input as { brief: string }).brief;
+    const at = brief.indexOf('\n\n## Resume note for coder');
+    expect(brief.slice(0, at)).toContain('You take over as coder from an earlier coder');
+    const note = brief.slice(at + 2);
+    expect(note).toContain(id);
+    expect(note).toContain(`team folder ${h.store.folder('guess')}`);
+    expect(note).not.toContain('do it');
+    expect(Buffer.byteLength(note, 'utf8')).toBeLessThanOrEqual(RESUME_NOTE_MAX_BYTES);
+  });
+
   test('G9 C6: a retired member whose agent is gone and left no record of its model is not replaced on the charter\'s model: it stops with a reason and stays retired; with the record it starts on it', async () => {
     await retire(h.root);
     const api = h.paseo.api as any;
@@ -255,6 +269,31 @@ describe('healing', () => {
     expect(told).toContain('Replacing coder with a new worker');
     expect(told).not.toContain('bad model');
     expect(history()).toContain('bad model');
+  });
+
+  test('a replacement of a member with open tasks gets the resume note after the brief; with nothing recorded for it, the brief is what it was', async () => {
+    const id = await sendTask();
+    coder().status = 'error';
+    coder().lastError = 'bad model';
+    const team = h.team();
+    team.members.find(m => m.label === 'coder')!.worktree = { path: h.root, branch: 'feat/coder', repo: '/repo', workspaceId: 'wks_9' } as never;
+    h.store.save(team);
+    await health.revive(h.paseo.api, h.team(), 'coder');
+    const brief = (launches[0].input as { brief: string }).brief;
+    const [head, note] = brief.split('\n\n');
+    expect(head).toBe('You take over as coder from an earlier coder whose agent stopped working. Its worktree and branch are yours now: run git log and git status first, and carry on from what is there. Your open tasks follow as a prompt; answer them with task_update.');
+    expect(note).toContain('## Resume note for coder');
+    expect(brief).toContain(`${id} submitted orchestrator→coder`);
+    expect(brief).toContain(`worktree ${h.root} (branch feat/coder)`);
+    expect(brief).not.toContain('do it');
+    expect(Buffer.byteLength(note, 'utf8')).toBeLessThanOrEqual(RESUME_NOTE_MAX_BYTES);
+
+    setup();
+    coder().status = 'error';
+    coder().lastError = 'bad model';
+    launches.length = 0;
+    await health.revive(h.paseo.api, h.team(), 'coder');
+    expect((launches[0].input as { brief: string }).brief).toBe('You take over as coder from an earlier coder whose agent stopped working. Your open tasks follow as a prompt; answer them with task_update.');
   });
 
   test('a swap the user asked for and one the orchestrator made on a verified failure are worded truthfully: brief, hand-over, history', async () => {
