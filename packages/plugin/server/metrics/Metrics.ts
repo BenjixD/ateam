@@ -421,7 +421,10 @@ export class Metrics {
         const { model: ownModel, ...own } = read ?? ({} as CompactionTokens);
         const record: TurnRecord = { k: 'turn', key, label, agent: agent.id, provider: agent.provider, at: new Date(this.now()).toISOString(), tasks: [], toolCalls: 0, trigger: 'compaction', ...(compaction.status ? { compaction: compaction.status } : {}), ...(compaction.activeMs !== undefined ? { activeMs: compaction.activeMs } : {}) };
         if (session) record.session = session;
-        if (read) record.tokens = own as Tokens;
+        // What the journal already holds for this request (a settlement by another run of the plugin, or an earlier look) is not charged again:
+        // every path charges only the usage beyond what the request's lines hold, so a request is paid once however many of them reach it.
+        const paid = this.folded(teamId).compactions.get(`${agent.id}:${compaction.id}`)?.paid;
+        if (read) record.tokens = paid ? tokensSince(own as Tokens, paid) : (own as Tokens);
         else record.gap = session ? 'unread' : (reading.gap ?? 'unread');
         this.price(record, ownModel ?? compaction.model ?? reading.model ?? this.modelOf(teamId, label));
         this.append(teamId, record);

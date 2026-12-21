@@ -516,6 +516,32 @@ describe('when opencode does not cooperate', () => {
     expect(spendOf(readFileSync(file, 'utf8')).compactionUsd).toBeCloseTo(0.25);
   });
 
+  test('a startup settlement by a new run while the old run\'s compaction is still being waited on, then the old run\'s own end: charged once, not twice', async () => {
+    alwaysOn();
+    await turn('t1');
+    build({ finishes: false });
+    used.msg_c1 = tokens(700, 200, 0.25);
+    const sleep = compactor['deps'].sleep!;
+    let settled = false;
+    compactor['deps'].sleep = async ms => {
+      if (!settled) {
+        settled = true;
+        const fresh = new Metrics({ store: h.store, tasks: h.service, identity: new Identity({ store: h.store }), tokens: async () => totals, compactionUsage: usageOf, now: () => clock });
+        await fresh.settleLate('guess');
+      }
+      await sleep(ms);
+    };
+    await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+    const lines = journal().filter(l => l.trigger === 'compaction');
+    expect(lines.length).toBeGreaterThanOrEqual(2);
+    expect(lines.find(l => l.topUp)).toMatchObject({ tokens: expect.objectContaining({ cost: expect.closeTo(0.25) }) });
+    const text = readFileSync(join(h.store.folder('guess'), 'metrics.jsonl'), 'utf8');
+    expect(spendOf(text).compactionUsd).toBeCloseTo(0.25);
+    expect(spendOf(text).compactions).toBe(1);
+    await metrics.settleLate('guess');
+    expect(spendOf(readFileSync(join(h.store.folder('guess'), 'metrics.jsonl'), 'utf8')).compactionUsd).toBeCloseTo(0.25);
+  });
+
   test('a request this process is still waiting on is not settled early as if it had been lost, and is recorded once as usual', async () => {
     alwaysOn();
     await turn('t1');
