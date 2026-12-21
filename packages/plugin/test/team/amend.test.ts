@@ -188,6 +188,22 @@ describe('explicitAmendment', () => {
     expect(ok('Keep coder-3 and remove coder-2', 'coder-3')).toBe(false);
     expect(ok('Remove coder-2. Keep coder-3.', 'coder-2')).toBe(true);
     expect(ok('Remove coder-2 and coder-3, leave the reviewers', 'reviewer-2')).toBe(false);
+    // T-823 (the reviewer's exact repros): keep, not, don't touch, leave ... alone, except all take a member out, by id
+    const known2 = new Map<string, string | undefined>([['coder-1', 'developer'], ['coder-2', 'developer'], ['reviewer-sol', 'reviewer'], ['reviewer-claude', 'reviewer'], ['communicator', 'communicator']]);
+    const ok2 = (text: string, id: string) => explicitAmendment(text, [rm(id)], known2, { idle: new Set(known2.keys()) }).ok;
+    expect(ok2('remove the idle members but keep coder-1', 'coder-1')).toBe(false);
+    expect(ok2('remove the idle members but keep coder-1', 'coder-2')).toBe(true);
+    expect(ok2('clean up the idle reviewers except reviewer-sol', 'reviewer-sol')).toBe(false);
+    expect(ok2('clean up the idle reviewers except reviewer-sol', 'reviewer-claude')).toBe(true);
+    expect(ok2('remove the idle reviewers but not reviewer-sol', 'reviewer-sol')).toBe(false);
+    expect(ok2('keep coder-1 and remove the members that are not running', 'coder-1')).toBe(false);
+    expect(ok2('keep coder-1 and remove the members that are not running', 'coder-2')).toBe(true);
+    expect(ok2("clean up the idle members, don't touch coder-1", 'coder-1')).toBe(false);
+    expect(ok2('remove the idle ones and leave coder-1 alone', 'coder-1')).toBe(false);
+    expect(ok2('remove the idle members other than coder-1', 'coder-1')).toBe(false);
+    // ... and by role
+    for (const word of ['keep', 'except', 'but not', 'other than', 'apart from']) expect(ok2(`remove the idle members, ${word} the reviewers`, 'reviewer-sol'), word).toBe(false);
+    expect(ok2('remove the idle members, but not the reviewers', 'coder-1')).toBe(true);
     // a clean-up with no role or name never reaches a member that has an agent (the nameless form is for those that do not run)
     expect(explicitAmendment('please remove the members which arent running anymore', [rm('coder-2')], known, { idle: new Set() }).ok).toBe(false);
   });
