@@ -14,7 +14,7 @@ const run = (...args: string[]) => execFileSync(process.execPath, [script, ...ar
 const folder = () => join(config, 'plugins', 'agent-teams');
 
 beforeEach(() => {
-  work = mkdtempSync(join(tmpdir(), 'tui-install-'));
+  work = mkdtempSync(join(tmpdir(), 'agent-teams-tui-install-'));
   config = join(work, 'config');
   mkdirSync(join(work, 'dist'));
   writeFileSync(join(work, 'dist', 'tui.js'), 'new build');
