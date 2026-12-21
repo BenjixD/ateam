@@ -145,7 +145,7 @@ interface Folded {
   /** Per agent id: the last totals read, and of which session. */
   last: Map<string, { session: string; totals: Tokens }>;
   /** Per `<agent id>:<compaction id>`: how its first line said it ended, whether its usage was unread then, what the lines of it hold so far and how many there are. */
-  compactions: Map<string, { status: string | undefined; unread: boolean; paid: Tokens; lines: number; session?: string; provider?: string; label?: string; at?: string }>;
+  compactions: Map<string, { status: string | undefined; unread: boolean; paid: Tokens; lines: number; session?: string; model?: string; provider?: string; label?: string; at?: string }>;
 }
 
 export interface MetricsDeps {
@@ -219,6 +219,8 @@ function fold(text: string): Folded {
         if (id) {
           const mine = folded.compactions.get(`${id[1]}:${id[2]}`) ?? { status: record.compaction, unread: record.gap !== undefined, paid: noTokens(), lines: 0, ...(record.session ? { session: record.session } : {}), provider: record.provider, label: record.label, at: record.at };
           if (record.tokens) mine.paid = addTokens(mine.paid, record.tokens);
+          if (record.session && !mine.session) mine.session = record.session;
+          if (record.model && !mine.model) mine.model = record.model;
           mine.lines++;
           folded.compactions.set(`${id[1]}:${id[2]}`, mine);
         }
@@ -362,7 +364,8 @@ export class Metrics {
       if (tokenTotal(more) === 0 && !(more.cost > 0)) continue;
       const label = this.deps.identity.lookup(agent)?.label ?? agent.id;
       const record: TurnRecord = { k: 'turn', key: `${agent.id}:compaction:${id}:+${mine.lines}`, label, agent: agent.id, provider: agent.provider, at: new Date(this.now()).toISOString(), tasks: [], toolCalls: 0, trigger: 'compaction', topUp: true, session, tokens: more, ...(mine.status ? { compaction: mine.status as never } : {}) };
-      this.price(record, model ?? this.modelOf(teamId, label));
+      // Priced as the compaction itself was: on the model it ran on (recorded on its first line), not the one the member runs on now.
+      this.price(record, mine.model ?? model ?? this.modelOf(teamId, label));
       this.append(teamId, record);
     }
   }
@@ -372,7 +375,7 @@ export class Metrics {
    * compaction used, read by its id. The session totals no turn is measured by hold that usage (`read`), so it is in this one figure and
    * in no turn's, whether a turn ran around it or not, and the baseline is not touched. Never throws.
    */
-  compactionEnded(paseo: PaseoApi, agent: PluginHookAgent, compaction: { id: string; model?: string; activeMs?: number; status?: 'completed' | 'failed' | 'timeout' }): Promise<void> {
+  compactionEnded(paseo: PaseoApi, agent: PluginHookAgent, compaction: { id: string; model?: string; session?: string; activeMs?: number; status?: 'completed' | 'failed' | 'timeout' }): Promise<void> {
     const found = this.deps.identity.lookup(agent);
     if (!found) return Promise.resolve();
     const { teamId, label } = { teamId: found.team.id, label: found.label };
@@ -382,11 +385,13 @@ export class Metrics {
         const key = `${agent.id}:compaction:${compaction.id}`;
         if (this.folded(teamId).keys.has(key)) return;
         const reading = await this.read(paseo, agent, teamId);
-        const own = reading.session && this.deps.compactionUsage ? (await this.deps.compactionUsage(reading.session, [compaction.id]))?.[compaction.id] : undefined;
+        // The session the request went to, as the compactor knew it: the agent may have lost its runtime session since (then it is not asked of the agent again).
+        const session = compaction.session ?? reading.session;
+        const own = session && this.deps.compactionUsage ? (await this.deps.compactionUsage(session, [compaction.id]))?.[compaction.id] : undefined;
         const record: TurnRecord = { k: 'turn', key, label, agent: agent.id, provider: agent.provider, at: new Date(this.now()).toISOString(), tasks: [], toolCalls: 0, trigger: 'compaction', ...(compaction.status ? { compaction: compaction.status } : {}), ...(compaction.activeMs !== undefined ? { activeMs: compaction.activeMs } : {}) };
-        if (reading.session) record.session = reading.session;
+        if (session) record.session = session;
         if (own) record.tokens = own;
-        else record.gap = reading.session ? 'unread' : (reading.gap ?? 'unread');
+        else record.gap = session ? 'unread' : (reading.gap ?? 'unread');
         this.price(record, compaction.model ?? reading.model ?? this.modelOf(teamId, label));
         this.append(teamId, record);
       } catch (error) {

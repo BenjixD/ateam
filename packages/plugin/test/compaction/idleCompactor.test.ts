@@ -424,6 +424,54 @@ describe('when opencode does not cooperate', () => {
     expect(journal().filter(l => l.topUp)).toHaveLength(2);
   });
 
+  test('late charges of a model whose provider reports no price are priced as the compaction itself was (its model), not as the member\'s charter is, and the next read does not price them again', async () => {
+    alwaysOn();
+    await turn('t1');
+    const sol = 'openrouter/openai/gpt-6.2-sol';
+    build({ finishes: false });
+    const compactStub = compactor['deps'].compact;
+    compactor['deps'].compact = async (session, guard) => { const out = await compactStub(session, guard); context = { ...context, compaction: { ...context.compaction!, model: sol } }; return out; };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    expect(journal().find(l => l.trigger === 'compaction')).toMatchObject({ compaction: 'timeout', model: sol });
+    used.msg_c1 = tokens(200_000, 0, 0);
+    await metrics.settleLate('guess');
+    const late = journal().filter(l => l.topUp);
+    expect(late).toHaveLength(1);
+    expect(late[0]).toMatchObject({ model: sol, tokens: { input: 200_000 }, estCost: expect.closeTo(0.4) });
+    // A turn read of the same session afterwards adds nothing and prices nothing differently.
+    await turn('t2');
+    expect(journal().filter(l => l.topUp)).toHaveLength(1);
+    expect(spendOf(journal().map(l => JSON.stringify(l)).join('\n')).compactionUsd).toBeCloseTo(0.4);
+  });
+
+  test('a compaction whose model was known only while it ran (it never ended) is recorded with that model', async () => {
+    alwaysOn();
+    await turn('t1');
+    const sol = 'openrouter/openai/gpt-6.2-sol';
+    build({ finishes: false });
+    const compactStub = compactor['deps'].compact;
+    compactor['deps'].compact = async (session, guard) => { const out = await compactStub(session, guard); context = { ...context, compaction: { ...context.compaction!, model: sol } }; return out; };
+    await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+    expect(journal().find(l => l.trigger === 'compaction')).toMatchObject({ model: sol });
+  });
+
+  test('an agent that loses its runtime session after the request is still charged: the compaction is read by the session it was asked of, and its late charges too', async () => {
+    alwaysOn();
+    await turn('t1');
+    build({ finishes: false });
+    const sessions: string[] = [];
+    metrics['deps'].compactionUsage = async (session, ids) => { sessions.push(session); return usageOf(session, ids); };
+    used.msg_c1 = tokens(700, 200, 0.25);
+    afterRequest = () => { h.paseo.addAgent('a-coder', { sessionId: null, provider: 'opencode-team' }); };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    expect(journal().find(l => l.trigger === 'compaction')).toMatchObject({ session: 'ses_a', compaction: 'timeout', tokens: { input: 700, output: 200, cost: expect.closeTo(0.25) } });
+    expect(sessions).toEqual(['ses_a']);
+    used.msg_c1 = tokens(900, 250, 0.4);
+    await metrics.settleLate('guess');
+    expect(journal().filter(l => l.topUp)).toHaveLength(1);
+    expect(spendOf(journal().map(l => JSON.stringify(l)).join('\n')).compactionUsd).toBeCloseTo(0.4);
+  });
+
   test('a compaction that ended complete is never read again by settleLate', async () => {
     alwaysOn();
     await turn('t1');
