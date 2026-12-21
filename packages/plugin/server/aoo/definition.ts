@@ -114,7 +114,6 @@ export function builtinDefinitionsDir(env: NodeJS.ProcessEnv = process.env): str
   return [join(here, '..', '..', 'aoo'), join(here, '..', 'aoo')].find(dir => existsSync(join(dir, 'README.md')));
 }
 
-/** The folder of the definitions the user wrote. */
 export const userDefinitionsDir = (env: NodeJS.ProcessEnv = process.env): string => join(agentTeamsHome(env), 'aoo');
 
 interface Found {

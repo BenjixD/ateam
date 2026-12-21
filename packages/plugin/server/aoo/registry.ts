@@ -17,7 +17,6 @@ export interface Item {
 export interface Installed {
   name: string;
   installedAt: string;
-  /** The definition's folder. */
   source: string;
   requires: string[];
   team?: string;
@@ -52,5 +51,4 @@ export function writeRegistry(registry: Registry, env: NodeJS.ProcessEnv = proce
 
 export const hasItem = (entry: Installed | undefined, key: string): boolean => Boolean(entry && [...entry.added, ...entry.adopted].some(item => item.key === key));
 
-/** Whether the PR gate was turned on by an installed definition. */
 export const gateInstalled = (registry: Registry | undefined): boolean => Object.values(registry ?? {}).some(entry => hasItem(entry, 'gate:pr'));

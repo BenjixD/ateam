@@ -36,7 +36,6 @@ export interface PrSnapshot {
   author: string;
   state: 'open' | 'merged' | 'closed';
   head: string;
-  /** Names of the checks whose latest run failed. */
   failing: string[];
   /** Latest review of each reviewer other than the user: `login: STATE`. */
   reviews: Record<string, string>;
@@ -51,7 +50,6 @@ interface GateState {
   /** False until the first run has recorded what already exists: that run tells nothing. */
   initialized: boolean;
   prs: Record<string, PrSnapshot>;
-  /** Consecutive runs that could not read GitHub. */
   failures: number;
   /** The "watch is blind" entry has been written for this streak of failures. */
   toldBlind?: boolean;

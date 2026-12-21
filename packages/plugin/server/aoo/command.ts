@@ -55,7 +55,6 @@ interface AooArgs {
   json?: boolean;
   /** enable: the daily budget in dollars. */
   budget?: number;
-  /** enable: what the budget counts. */
   budgetCounts?: 'autonomous' | 'all';
   /** install: the team a watcher is for, `--set key=value` settings, and the user's yes. */
   team?: string;

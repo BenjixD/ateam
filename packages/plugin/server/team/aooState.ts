@@ -191,7 +191,6 @@ interface SignalSources {
   now: number;
   /** The status of each agent from `paseo ls`, or undefined when it could not be read. */
   agents: Map<string, string> | undefined;
-  /** The user's unread inbox entries for the team. */
   unread: InboxEntry[];
   /** The folder of a team's files (its tasks are in `tasks/` there). */
   teamFolder: (id: string) => string;

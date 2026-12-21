@@ -34,7 +34,6 @@ const INTERRUPTED_STATES: readonly TaskState[] = ['TASK_STATE_INPUT_REQUIRED', '
 /** Completed, failed, canceled or rejected: nothing more happens to the task. */
 export const isTerminalState = (state: TaskState | undefined): boolean => state !== undefined && TERMINAL_STATES.includes(state);
 
-/** Waiting on the client (the sender): input or auth required. */
 export const isInterruptedState = (state: TaskState): boolean => INTERRUPTED_STATES.includes(state);
 
 export type Role = 'ROLE_USER' | 'ROLE_AGENT';
@@ -42,7 +41,6 @@ export type Role = 'ROLE_USER' | 'ROLE_AGENT';
 /** A Part has exactly one of these. */
 export const PART_FIELDS = ['text', 'raw', 'url', 'data'] as const;
 
-/** Exactly one of text, raw, url, data. */
 export interface Part {
   text?: string;
   /** base64 */

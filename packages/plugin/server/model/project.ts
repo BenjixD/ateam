@@ -11,7 +11,6 @@ export interface ProjectUpdate extends GoalOps {
   add?: Array<{ kind: ProjectItemKind; text: string }>;
   /** New text for a goal or outcome, by id (`G1`, `O2`), and/or a goal's status: `done` (finished) or `active` (the default: reopens a done goal). */
   change?: Array<{ id: string; text?: string; status?: GoalStatus }>;
-  /** Ids of goals or outcomes to drop. */
   remove?: string[];
   /** Why, in a few words: recorded with the change. */
   why?: string;
@@ -142,7 +141,6 @@ const signalLine = (project: Project, goalId: string): string[] => {
 export interface ProjectFileEntry {
   /** Relative to the team folder. */
   path: string;
-  /** What it holds, in a few words. */
   about: string;
   bytes: number;
 }

@@ -26,7 +26,6 @@ export interface TeamTaskMeta {
   teamId: string;
   /** Sender's member label ('orchestrator', 'p1', …). */
   from: string;
-  /** Assignee's member label. */
   to: string;
   /** The Paseo agents behind the labels, when the task was created. */
   fromRef?: MemberRef;

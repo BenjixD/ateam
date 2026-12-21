@@ -74,7 +74,6 @@ function repoLines(charter: Charter): string[] {
   ];
 }
 
-/** The "## Charter" section of TEAM.md. */
 export function renderCharter(charter: Charter): string[] {
   const changes = charter.changes?.length ? ` (changes: ${charter.changes.join('; ')})` : '';
   return [
@@ -99,7 +98,6 @@ export function renderCharter(charter: Charter): string[] {
   ];
 }
 
-/** The charter member with this label. */
 export function charterMemberOf(charter: Charter | undefined, label: string): CharterMember | undefined {
   return charter?.members.find(member => member.label === label);
 }
@@ -110,7 +108,6 @@ export function retireOf(charter: Charter, label: string, launchedKind?: RoleKin
   return member && resolveRetire(charter.retire, { retire: member.retire, kind: member.kind ?? launchedKind });
 }
 
-/** The roster cell for it. */
 export function describeRetire(retire: Retire | undefined): string {
   return retire === 'auto' ? 'retires when done' : retire === 'keep' ? 'stays on call' : '—';
 }
