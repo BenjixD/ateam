@@ -188,16 +188,16 @@ describe('automatic retire', () => {
     expect(charterOf('coder').state).toBe('active');
   });
 
-  test('a pane that cannot be closed leaves the member as it was', async () => {
+  test('F279: a pane that cannot be closed does not keep the member: it retires, the agent is archived, and the orchestrator is told the pane stayed open', async () => {
     commitFile(worktreeOf('coder').path, 'a.txt', true);
     await giveAndComplete('coder');
     panes.closeError = new Error('iterm is gone');
     await retirer.onTurnEnd(h.paseo.api, agentOf('coder'));
-    expect(h.paseo.calls.archive).toEqual([]);
-    expect(h.store.get('guess')!.members.map(m => m.label)).toContain('coder');
-    expect(charterOf('coder')).toMatchObject({ state: 'active' });
-    expect(charterOf('coder').resume).toBeUndefined();
-    expect(toOrchestrator().join('\n')).toContain('its pane could not be closed (iterm is gone)');
+    expect(h.paseo.calls.archive).toEqual(['a-coder']);
+    expect(h.store.get('guess')!.members.map(m => m.label)).not.toContain('coder');
+    expect(charterOf('coder')).toMatchObject({ state: 'retired' });
+    expect(charterOf('coder').resume).toBeDefined();
+    expect(toOrchestrator().join('\n')).toMatch(/its pane PANE-1 stayed open \(it could not be closed: iterm is gone\): close it by hand/);
   });
 
   test('an agent that cannot be archived leaves the member as it was', async () => {
@@ -264,6 +264,26 @@ describe('retire_member', () => {
     expect(result.isError).toBeUndefined();
     expect(JSON.parse(result.text!)).toMatchObject({ label: 'coder', retired: true, worktree: 'removed', branch: 'feat/coder' });
     expect(charterOf('coder').state).toBe('retired');
+  });
+
+  test('F279: when iterm\'s pane close fails it still retires the member and reports that the pane stayed open', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    panes.closeError = new Error('pane close failed: no such session\nmore detail');
+    const result = await run(retireMemberTool(h.store, retirer), 'orchestrator', { member: 'coder' });
+    expect(result.isError).toBeUndefined();
+    const outcome = JSON.parse(result.text!);
+    expect(outcome).toMatchObject({ label: 'coder', retired: true, worktree: 'removed', paneLeftOpen: 'pane close failed: no such session' });
+    expect(outcome.message).toContain('Its agent is archived, but its pane PANE-1 stayed open');
+    expect(h.paseo.calls.archive).toEqual(['a-coder']);
+    expect(charterOf('coder').state).toBe('retired');
+    expect(h.store.get('guess')!.members.map(m => m.label)).not.toContain('coder');
+  });
+
+  test('a pane that closes is reported as before, with no pane note', async () => {
+    commitFile(worktreeOf('coder').path, 'a.txt', true);
+    const outcome = JSON.parse((await run(retireMemberTool(h.store, retirer), 'orchestrator', { member: 'coder' })).text!);
+    expect(outcome.paneLeftOpen).toBeUndefined();
+    expect(outcome.message).toContain('Its pane is closed and its agent archived');
   });
 
   test('says why when the worktree is not clean and pushed, and closes nothing', async () => {
