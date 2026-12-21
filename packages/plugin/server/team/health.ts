@@ -18,7 +18,7 @@ import type { LaunchInput, LaunchOptions, LaunchResult } from './launch';
 import { clearHung, setHung } from './hungFile';
 import { census as takeCensus, HungWatch, type Run as CensusRun } from './census';
 import { readTeamMeta } from './meta';
-import { isBridgeError, modelUnavailable, providerLimit } from './providerFault';
+import { isBridgeError, modelUnavailable, providerFault, type ProviderFaultKind } from './providerFault';
 import { exactProvider } from './providers';
 import { Panes } from './panes';
 import type { RemoteSupport } from './remote';
@@ -115,7 +115,7 @@ export class Health {
   private readonly modelFaults = new Map<string, number>();
   /** When a member was last reloaded for a bind conflict: an error text that stays on an agent is not a reason to reload it every sweep. */
   private readonly bridgeSeen = new Map<string, number>();
-  private readonly blocked = new Map<string, { until: number; failures: number; message: string; told: boolean }>();
+  private readonly blocked = new Map<string, { until: number; failures: number; message: string; kind: ProviderFaultKind; told: Set<ProviderFaultKind> }>();
   private readonly hung: HungWatch;
   private paseo: PaseoApi | undefined;
 
@@ -193,8 +193,9 @@ export class Health {
   }
 
   /**
-   * `agent.turn.after`: a failed turn whose error names a provider limit (budget, quota, credits, rate limit) puts the agent on a back-off:
-   * it is not reloaded or replaced while it lasts, and the user and the orchestrator are told once. A completed turn lifts it.
+   * `agent.turn.after`: a failed turn whose error names a provider limit (budget, quota, credits, rate limit) or a refused account or key
+   * (OpenRouter "User not found", 401, an invalid API key) puts the agent on a back-off: it is not reloaded or replaced while it lasts,
+   * and the user and the orchestrator are told at once, once per member and kind of fault. A completed turn lifts it.
    */
   async turnEnded(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>, outcome: { kind: 'completed' | 'failed' | 'canceled'; message?: string }): Promise<void> {
     const meta = readTeamMeta(agent.metadata);
@@ -204,10 +205,10 @@ export class Health {
       this.modelFaults.delete(this.blockKey(this.deps.store.idOf(meta.teamId), meta.label));
     }
     if (outcome.kind !== 'failed') return;
-    const fault = providerLimit(outcome.message);
+    const fault = providerFault(outcome.message);
     if (!fault) return;
     this.paseo = paseo;
-    await this.block({ agentId: agent.id, teamId: this.deps.store.idOf(meta.teamId), label: meta.label }, fault);
+    await this.block({ agentId: agent.id, teamId: this.deps.store.idOf(meta.teamId), label: meta.label }, fault.message, fault.kind);
   }
 
   private blockKey(teamId: string, label: string): string {
@@ -219,31 +220,33 @@ export class Health {
     return held && this.now() < held.until ? held : undefined;
   }
 
-  private async block(who: { agentId: string; teamId: string; label: string }, message: string): Promise<void> {
+  private async block(who: { agentId: string; teamId: string; label: string }, message: string, kind: ProviderFaultKind = 'limit'): Promise<void> {
     const key = this.blockKey(who.teamId, who.label);
     const previous = this.blocked.get(key);
     // A failure inside the back-off is the same outage, not a longer one.
     const lasting = previous && this.now() < previous.until;
     const failures = lasting ? previous.failures : (previous?.failures ?? 0) + 1;
     const until = lasting ? previous.until : this.now() + Math.min(BLOCK_BACKOFF_MS * 2 ** (failures - 1), BLOCK_BACKOFF_MAX_MS);
-    const told = previous?.told ?? false;
-    this.blocked.set(key, { until, failures, message, told });
-    if (told) return;
+    const told = previous?.told ?? new Set<ProviderFaultKind>();
+    this.blocked.set(key, { until, failures, message, kind, told });
+    if (told.has(kind)) return;
     const team = this.deps.store.get(who.teamId);
     if (!team) return;
-    this.blocked.set(key, { until, failures, message, told: true });
+    told.add(kind);
     const meta = { label: who.label };
     const minutes = Math.round((until - this.now()) / 60_000);
     this.log(`${meta.label}: its provider refused the turn (${message}); not restarting it for ${minutes} min`);
-    const unavailable = modelUnavailable(message);
-    if (meta.label !== ORCHESTRATOR_LABEL) this.deps.tasks.noteOrchestrator(team, `[team] ${meta.label} cannot run: ${unavailable ? 'its model is unavailable' : 'its model provider refused the turn'} (${message}). The plugin does not restart it while that lasts (next look in ${minutes} min); the user was told. ${unavailable ? 'Check that the model is still offered (and signed in), or change its model with amend_team.' : 'Change its model with amend_team, or wait.'}`);
+    const unavailable = kind === 'unavailable' || modelUnavailable(message);
+    const why = unavailable ? 'its model is unavailable' : kind === 'auth' ? 'its model provider does not accept the account or key' : 'its model provider refused the turn';
+    const fix = unavailable ? 'Check that the model is still offered (and signed in), or change its model with amend_team.' : kind === 'auth' ? 'The user has to sign in to the provider again or fix its API key; or change the member\'s model with amend_team.' : 'Change its model with amend_team, or wait.';
+    if (meta.label !== ORCHESTRATOR_LABEL) this.deps.tasks.noteOrchestrator(team, `[team] ${meta.label} cannot run: ${why} (${message}). The plugin does not restart it while that lasts (next look in ${minutes} min); the user was told. ${fix}`);
     try {
       await this.deps.teller?.tell({
         team: team.id,
         name: team.name,
         kind: 'notice',
-        title: unavailable ? `${meta.label} cannot run: its model is unavailable` : `${meta.label} cannot run: provider budget or quota`,
-        text: `${meta.label} of ${team.name} failed its turn: ${message}. Restarting it would fail the same way, so the plugin stops restarting it (next try in ${minutes} min). ${unavailable ? 'Check that the model is still offered and its provider signed in, or switch the member\'s model.' : 'Raise the provider\'s budget or switch the member\'s model.'}`,
+        title: unavailable ? `${meta.label} cannot run: its model is unavailable` : kind === 'auth' ? `${meta.label} cannot run: provider sign-in or account error` : `${meta.label} cannot run: provider budget or quota`,
+        text: `${meta.label} of ${team.name} failed its turn: ${message}. Restarting it would fail the same way, so the plugin stops restarting it (next try in ${minutes} min). ${unavailable ? 'Check that the model is still offered and its provider signed in, or switch the member\'s model.' : kind === 'auth' ? 'Sign in to the provider again or fix its API key (or the account), or switch the member\'s model.' : 'Raise the provider\'s budget or switch the member\'s model.'}`,
       });
     } catch (error) {
       this.log(`${meta.label}: could not tell the user about the provider limit: ${(error as Error).message}`);
@@ -341,8 +344,10 @@ export class Health {
     const faults = this.blockKey(teamId, entry.label);
     if (!failing) this.modelFaults.delete(faults);
     else if (!options.ignoreBlock) this.modelFaults.set(faults, (this.modelFaults.get(faults) ?? 0) + 1);
-    const fault = options.ignoreBlock || status !== 'error' || ref.lastError == null ? undefined : providerLimit(String(ref.lastError)) ?? (failing && (this.modelFaults.get(faults) ?? 0) > MODEL_RELOADS ? String(ref.lastError).replace(/\s+/g, ' ').trim().slice(0, 200) : undefined);
-    if (fault && !this.blocked.has(this.blockKey(teamId, entry.label))) await this.block({ agentId: entry.agentId, teamId, label: entry.label }, fault);
+    const seen = options.ignoreBlock || status !== 'error' || ref.lastError == null ? undefined : providerFault(String(ref.lastError));
+    const fault = seen ?? (!options.ignoreBlock && status === 'error' && failing && (this.modelFaults.get(faults) ?? 0) > MODEL_RELOADS ? { kind: 'unavailable' as const, message: String(ref.lastError).replace(/\s+/g, ' ').trim().slice(0, 200) } : undefined);
+    // A new kind of fault (a sign-in problem after a limit) is a new outage and is told once too; the same kind is not blocked again by a sweep.
+    if (fault && this.blocked.get(this.blockKey(teamId, entry.label))?.kind !== fault.kind) await this.block({ agentId: entry.agentId, teamId, label: entry.label }, fault.message, fault.kind);
     const held = options.ignoreBlock ? undefined : this.blockedNow(teamId, entry.label);
     if (held) return { kind: 'blocked', reason: `its model provider refuses the turns (${held.message}); not restarted until the back-off ends` };
     // The tools of this agent could not be bound (the server holds another definition): it is reloaded once the server was restarted, not when its tasks have waited long enough.
