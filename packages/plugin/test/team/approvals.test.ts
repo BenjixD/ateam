@@ -782,9 +782,9 @@ describe('T-789: one question for every waiting request (member "all")', () => {
       host.failing = false;
       const results = await Promise.all([go(asked), go(asked), go(asked)]);
       expect(answered().filter(r => r.startsWith('a-comm:'))).toEqual(['a-comm:req_1:allow', 'a-comm:req_2:allow']);
-      expect(results.filter(r => !r.isError)).toHaveLength(1);
+      expect(results.some(r => !r.isError)).toBe(true);
       expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
-      expect(h.team().permissionAsks![0]!.deliveringSince).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
     });
 
     test('T-815: two calls at the same time with the one yes deliver each request once', async () => {
@@ -793,21 +793,63 @@ describe('T-789: one question for every waiting request (member "all")', () => {
       reply(asked, 'approve all');
       const results = await Promise.all([go(asked), go(asked)]);
       expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow', 'a-comm:req_1:allow', 'a-comm:req_2:allow']);
-      expect(results.filter(r => !r.isError)).toHaveLength(1);
+      expect(results.some(r => !r.isError)).toBe(true);
     });
 
-    test('T-815: a claim left by a call that died can be taken over after a minute, not before', async () => {
+    test('T-831: a retry that is slow to hear back is never answered a second time, however long it takes', async () => {
       setup();
       const host = failWith('a-comm', 'respond');
       const asked = await askAll();
       reply(asked, 'approve all');
       await go(asked);
       host.failing = false;
-      h.store.update(h.team().id, t => { t.permissionAsks![0]!.deliveringSince = new Date().toISOString(); });
-      expect((await go(asked)).isError).toBe(true);
-      h.store.update(h.team().id, t => { t.permissionAsks![0]!.deliveringSince = new Date(Date.now() - 120_000).toISOString(); });
-      expect((await go(asked)).isError).toBeUndefined();
-      expect(answered().filter(r => r.startsWith('a-comm:'))).toHaveLength(2);
+      // the first retry stops inside the host call for as long as the test wants
+      const refOf = h.paseo.api.agents.ref.bind(h.paseo.api.agents);
+      let release!: () => void;
+      let slowed = false;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      (h.paseo.api.agents as { ref: unknown }).ref = (agentId: string) => {
+        const real = refOf(agentId);
+        if (agentId !== 'a-comm') return real;
+        return Object.create(real, { respondToPermission: { value: async (args: unknown) => { if (!slowed) { slowed = true; await gate; } return (real as unknown as { respondToPermission: (a: unknown) => Promise<void> }).respondToPermission(args); } } });
+      };
+      const slow = go(asked);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const second = await go(asked);
+      expect(answered().filter(r => r.startsWith('a-comm:'))).toEqual(['a-comm:req_2:allow']);
+      release();
+      expect((await slow).isError).toBeUndefined();
+      expect(answered().filter(r => r.startsWith('a-comm:'))).toEqual(['a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+    });
+
+    test('T-831: a retry whose send fails puts the request back for the next call, and no other call lost it meanwhile', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      const again = await go(asked);
+      expect(again.isError).toBe(true);
+      expect(h.team().permissionAsks![0]!.undelivered!.map(t => t.requestId).sort()).toEqual(['req_1', 'req_2']);
+      host.failing = false;
+      expect(JSON.parse((await go(asked)).text!).answered.answered).toHaveLength(2);
+    });
+
+    test('T-831: thirty owed questions neither switch off the cap on ordinary questions nor get dropped by it', async () => {
+      setup();
+      const owed = Array.from({ length: 30 }, (_, n) => ({ ref: `owed${n}`, label: 'all', agentId: 'all', requestId: 'all', batch: [], question: 'q', askedAt: new Date().toISOString(), spentBy: `m-${n}`, undelivered: [{ label: 'comm', agentId: 'a-comm', requestId: `old_${n}` }] }));
+      h.store.update(h.team().id, t => { t.permissionAsks = owed as never; });
+      waiting('coder', ...Array.from({ length: 40 }, (_, n) => bash(`req_k${n}`) as never));
+      for (let n = 0; n < 32; n++) await askOf('coder', `req_k${n}`);
+      const asks = h.team().permissionAsks!;
+      expect(asks.filter(a => a.undelivered)).toHaveLength(30);
+      expect(asks.filter(a => !a.undelivered)).toHaveLength(30);
+      const last = await askOf('coder', 'req_k39');
+      expect(h.team().permissionAsks!.some(a => a.ref === last.ref)).toBe(true);
+      expect(h.team().permissionAsks!.filter(a => !a.undelivered)).toHaveLength(30);
     });
 
     test.each([

@@ -158,8 +158,8 @@ export interface PermissionAsk {
   batch?: PermissionBatchItem[];
   /** A batch question's requests that the user's yes allowed and that were not delivered (the member's host failed): a call with the same ref delivers these, and only these, without a second yes. */
   undelivered?: Array<{ label: string; agentId: string; requestId: string }>;
-  /** When a call took the owed answers to deliver them: a second call at the same time sends nothing. */
-  deliveringSince?: string;
+  /** Answers a call has taken off `undelivered` and is sending now: no other call sends them, and the question is kept until the call finishes. */
+  sending?: Array<{ label: string; agentId: string; requestId: string }>;
   /** The exact question put to the user (member, service, request id, scope, ref): the yes counts only as the first real reply after a message that holds it in full. */
   question?: string;
   askedAt: string;
