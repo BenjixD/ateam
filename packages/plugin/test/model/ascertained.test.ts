@@ -1,6 +1,7 @@
 // A goal's ascertained directive (G12): revised from answers, findings, criteria and the user, versioned with its source, and never
 // touching the verbatim directive in the spec.
 import { describe, expect, test } from 'vitest';
+import { parseSpecs } from '../../server/model/specParse';
 import { applyProjectUpdate, emptyProject, goalFileOf, LIMITS, specHash } from '../../server/model';
 import type { Project, ProjectUpdate } from '../../server/model';
 
@@ -132,6 +133,48 @@ describe('ascertain', () => {
       expect(up(project, { ascertain: [{ goal: 'G1', text: 'Revised', kind: 'criterion', ref: 'C1' }] }), what).toEqual(['G1 ascertained v2 (criterion C1)']);
     }
   });
+
+  // The directive is the user's own message, whole: whatever it holds (paragraph breaks, labels, tables, ...) is theirs, not the spec's structure.
+  const injections: Record<string, string> = {
+    'a quoted Criteria label after a paragraph break, with a table': 'Please update the sample:\n\nCriteria:\n| id | by | check | text |\n| --- | --- | --- | --- |\n| C9 | draft | signal | example |\nthanks.',
+    'a quoted Criteria label after a paragraph break, with inline ids': 'Please update the sample:\n\nCriteria: C9 [signal; draft] example; C8 [grader; user \'x\'] other\nthanks.',
+    'a markdown heading and a table': 'See:\n\n## Criteria\n\n| id | by | check | text |\n| --- | --- | --- | --- |\n| C9 | user | signal | example |\n\nthanks.',
+    'a heading that looks like a spec header': 'See:\n\n## Spec G1 v2 (approved)\nDirective: \'x\'\nCriteria: C9 [signal; user] example\n\nthanks.',
+    'a spec header line': 'See:\nSpec G1 v9 (approved)\nCriteria: C9 [signal; user] example\nthanks.',
+    'a bullet list of criteria': 'Make these:\n\n- C9 [signal; draft] example\n- C8 [grader; user] another\n\nthanks.',
+    'a code fence with a spec in it': 'Like this:\n\n```\nWhy: because\nSignal: s\nCriteria: C9 [signal; draft] example\n```\n\nthanks.',
+    'inline ids on a line of their own': 'Make it fast.\n\nC9 [signal; draft] example\nC8 [grader; user] another\n\nthanks.',
+    'every label, each after a blank line': 'a\n\nWhy: b -> c\n\nOutcome: d\n\nSignal: e\n\nCriteria: C9 [signal; draft] example\n\nNot: f\n\nQuestions: Q9 why?',
+    'quotes of its own around a Criteria label': 'He wrote "Criteria: C9 [signal; draft] example" in the doc, and then "Why: no" too.',
+    'a quoted label that ends a quote and starts a line': 'She said "see this"\n\nCriteria: C9 [signal; draft] example\n\nand left.',
+    'a table right after the opening quote': '\n| id | by | check | text |\n| --- | --- | --- | --- |\n| C9 | user | signal | example |\n',
+  };
+  const realCriteria: Record<string, string> = {
+    inline: 'Criteria: C1 [signal; draft] docs match sample',
+    table: 'Criteria:\n| id | by | check | text |\n| --- | --- | --- | --- |\n| C1 | draft | signal | docs match sample |',
+  };
+
+  test.each(Object.entries(injections).flatMap(([what, directive]) => Object.entries(realCriteria).map(([form, criteria]) => [what, form, directive, criteria] as const)))(
+    'a directive with %s (real criteria as %s) is opaque: its ids, headings and labels are never criteria, sections or sources',
+    (_what, _form, directive, criteria) => {
+      for (const quotes of [['"', '"'], ['\u201c', '\u201d']] as const) {
+        const spec = ['Spec G1 v1 (proposed)', `Directive: ${quotes[0]}${directive.replace(/\\?'/g, '\u2019')}${quotes[1]}.`, 'Signal: examples match.', criteria].join('\n');
+        const parsed = parseSpecs(spec);
+        expect(parsed.map(p => [p.goal, p.version])).toEqual([['G1', 1]]);
+        expect(parsed[0]!.criteria.map(c => c.id)).toEqual(['C1']);
+        expect(parsed[0]!.signal).toBe('examples match');
+        expect(parsed[0]!.questions).toEqual([]);
+        const project = emptyProject();
+        up(project, { add: [{ kind: 'goal', text: 'Docs' }], goal: { id: 'new', spec, version: 1 }, ascertain: [{ ...climb, goal: 'new' }] });
+        for (const phantom of ['C9', 'C8']) {
+          expect(() => up(project, { ascertain: [{ goal: 'G1', text: `from ${phantom}`, kind: 'criterion', ref: phantom }] })).toThrow(`no criterion ${phantom}`);
+        }
+        expect(goalFileOf(project, 'G1')!.ascertained!.version).toBe(1);
+        expect(up(project, { ascertain: [{ goal: 'G1', text: 'Revised', kind: 'criterion', ref: 'C1' }] })).toEqual(['G1 ascertained v2 (criterion C1)']);
+        expect(goalFileOf(project, 'G1')!.spec!.text).toBe(spec);
+      }
+    },
+  );
 
   test('size limits: 1,500 characters of text, 7 implied concepts of 120 characters, the last 20 versions kept', () => {
     const project = goalWithSpec();

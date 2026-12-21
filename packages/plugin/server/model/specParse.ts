@@ -71,6 +71,44 @@ const quotesIn = (text: string): string[] => (text.match(QUOTE) ?? []).map(unquo
 const trimEnd = (text: string): string => text.replace(/[\s.;,·|]+$/g, '').replace(/^[\s.;,·|:]+/, '').trim();
 const split = (text: string, separator: RegExp): string[] => text.split(separator).map(trimEnd).filter(Boolean);
 
+const LATER_LABEL = '(?:Why|Outcome|Signal|Criteria|Not|Horizon|Review|Alternatives|Assumed|Questions)';
+/** What follows the quote that closes the directive: the next label (`. Why:`, a new line's `Criteria:`) or the end of the spec. */
+const AFTER_CLOSE = new RegExp(`^\\s*[.;\u00b7]?[\\s>*-]*\\**${LATER_LABEL}\\**(?:\\s*\\([^)\\n]*\\))?\\s*:|^\\s*[.;\u00b7]?\\s*$`, 'i');
+const OPENERS = /[\s([{>:;,-]/;
+
+/**
+ * Where the verbatim directive lies in a spec body: from its opening quote to the quote that closes it. The directive is the user's own
+ * message (docs/goals.md), so everything inside it (blank lines, headings, tables, lists, code fences, `Why:` or `Criteria:` lines, ids
+ * like `C9 [signal]`, quotes of its own) is their text and never the spec's structure. The closing quote is the one that brings the
+ * quotes opened inside the message back to its own level and is followed by a label or the end; an opening quote follows a space or
+ * a bracket, a closing one a word. A message whose quotes do not pair falls back to the first quote followed by a label.
+ */
+function directiveSpan(body: string): { open: number; close: number } | undefined {
+  const label = body.match(/Directives?\s*:\**\s*/i);
+  if (!label) return undefined;
+  const open = label.index! + label[0].length;
+  if (!/["\u201c]/.test(body[open] ?? '')) return undefined;
+  let depth = 1;
+  let first: number | undefined;
+  for (let i = open + 1; i < body.length; i++) {
+    const c = body[i]!;
+    if (c !== '"' && c !== '\u201c' && c !== '\u201d') continue;
+    const opens = c === '\u201c' || (c === '"' && (i === 0 || OPENERS.test(body[i - 1]!)));
+    if (opens) { depth++; continue; }
+    const ends = AFTER_CLOSE.test(body.slice(i + 1));
+    if (ends) first ??= i;
+    if (depth > 1) { depth--; continue; }
+    if (ends) return { open, close: i };
+  }
+  return first === undefined ? undefined : { open, close: first };
+}
+
+/** The body with the directive's inside blanked (newlines kept, so every position stays): what is left is the spec's own structure. */
+function withoutDirective(body: string): string {
+  const span = directiveSpan(body);
+  return span ? body.slice(0, span.open + 1) + body.slice(span.open + 1, span.close).replace(/[^\n]/g, '\u0001') + body.slice(span.close) : body;
+}
+
 /** A label that comes after the directive: once the body has one, the directive is over and a blank line ends the section. */
 const AFTER_DIRECTIVE = /(?:^|[\s.;·|*-])\**(?:Why|Outcome|Signal|Criteria)\**(?:\s*\([^)\n]*\))?\s*:/i;
 
@@ -86,9 +124,13 @@ export function specSections(text: string): Array<{ header: RegExpMatchArray; bo
     const header = lines[index]!.match(HEADER);
     if (!header) continue;
     const body = [lines[index]!.slice(header[0].length)];
+    const tail = lines.slice(index).join('\n').slice(header[0].length);
+    const span = directiveSpan(tail);
+    const forcedUntil = span && tail.slice(0, span.open).split('\n').length <= 2 ? index + tail.slice(0, span.close).split('\n').length - 1 : index;
     for (;;) {
+      if (index < forcedUntil) { body.push(lines[++index]!); continue; }
       let next = index + 1;
-      if (next < lines.length && lines[next]!.trim() === '' && !AFTER_DIRECTIVE.test(body.join('\n'))) {
+      if (next < lines.length && lines[next]!.trim() === '' && !AFTER_DIRECTIVE.test(withoutDirective(body.join('\n')))) {
         while (next < lines.length && lines[next]!.trim() === '') next++;
       }
       const line = lines[next];
@@ -105,6 +147,8 @@ export function specSections(text: string): Array<{ header: RegExpMatchArray; bo
  * lines and quotes inside quotes, so its quote marks cannot be paired; what follows the directive is read as before.
  */
 function maskedDirective(body: string): string {
+  const span = directiveSpan(body);
+  if (span) return withoutDirective(body).slice(0, span.close + 1) + masked(body.slice(span.close + 1));
   const start = body.search(/Directives?\s*:/i);
   const end = body.search(/\n[ \t>*-]*\**(?:Why|Outcome|Signal|Criteria)\b/i);
   if (start < 0 || end < start) return masked(body);
@@ -172,7 +216,8 @@ function parseInlineCriteria(text: string): ParsedCriterion[] {
 
 /** A Markdown table with an `id` and a `by` column (design 3.1 / 4.3 style). */
 function parseTableCriteria(body: string): ParsedCriterion[] {
-  const rows = body.split('\n').map(line => line.trim()).filter(line => line.startsWith('|'));
+  const hidden = body.replace(QUOTE, span => span.replace(/[^\n]/g, '\u0001')).split('\n');
+  const rows = body.split('\n').filter((_, i) => hidden[i]!.trim().startsWith('|')).map(line => line.trim());
   if (rows.length < 2) return [];
   const cells = (line: string) => line.replace(/^\||\|$/g, '').split('|').map(cell => cell.trim());
   const head = cells(rows[0]!).map(cell => cell.toLowerCase());
