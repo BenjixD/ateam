@@ -5,13 +5,13 @@
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
-import { charterMemberOf, isAdopted, orchestratorMember, type Team } from '../model';
+import { charterMemberOf, isAdopted, orchestratorMember, type ApprovalMode, type Team } from '../model';
 import { resolveRoleKind } from '../model/roleKind';
 import type { NoticeBox } from '../tasks/NoticeBox';
 import { serviceName, readGrantsOf } from './grants';
 import { Identity, type Principal } from './identity';
 import { readTeamMeta, teamMetaValue } from './meta';
-import { insideOwnRoots, ownRoots } from './ownPaths';
+import { insideOwnRoots, ownRoots, peerRoots } from './ownPaths';
 import { commandText, decide, rulesOf, type PolicyProvider, type PolicyClass, type Verdict } from './policy';
 import { MCP_AUTH_TOOL, PERMISSION_TOOL } from './prompt';
 import { baseProvider } from './providers';
@@ -130,8 +130,9 @@ export class PermissionPolicy {
     const team = principal?.team ?? this.deps.store.get(this.deps.store.idOf(meta!.teamId));
     const label = principal?.label ?? meta!.label;
     const policyClass = policyClassOf(team, principal);
-    const decided = decide(request, { provider: provider as PolicyProvider, policyClass, ...(policyClass === 'communicator' ? { readGrants: readGrantsOf(team, label) } : {}) }, rulesOf(team?.charter));
-    const verdict = this.ownDirectory(decided, request, provider, principal, remote);
+    const rules = rulesOf(team?.charter);
+    const decided = decide(request, { provider: provider as PolicyProvider, policyClass, ...(policyClass === 'communicator' ? { readGrants: readGrantsOf(team, label) } : {}) }, rules);
+    const verdict = this.ownDirectory(decided, request, provider, principal, policyClass, rules.approval);
     this.deps.log?.(`${label} (${policyClass}, ${provider}): ${request.name} -> ${verdict.action} (${verdict.class.kind}: ${verdict.reason})`);
 
     const ref = paseo.agents.ref(agent.id);
@@ -171,15 +172,24 @@ export class PermissionPolicy {
   }
 
   /**
-   * An `external_directory` request of a member that the policy would put to the user (an `everywhere` team) is allowed when every path it names
-   * is inside what the team recorded for that member: its own worktree, the team folder, its charter repo, the OpenCode temp dir (ownPaths.ts).
-   * Only for a member the roster backs, on this machine; any other request, path or agent keeps the policy's verdict.
+   * The directory boundary of an `external_directory` request (T-875, T-878). In an `everywhere` or `orchestrator-only` team the member's request
+   * is allowed only when every path it names is inside what the team recorded for that member: its own worktree (its roster entry), the team
+   * folder, the repo the charter assigns it, its own folder under the OpenCode temp dir (`memberTempDir`), and not inside another member's or team's
+   * directory (`peerRoots`). A request outside, one that names no path, and one from an agent the roster does not back go to the user, also where the
+   * policy would have allowed every member request (`orchestrator-only`). `approve-all` is the user's own yes and is left alone. A member on another
+   * host is matched, as written, against the directory its roster entry records. Only opencode raises this request; every other request and verdict stays.
    */
-  private ownDirectory(verdict: Verdict, request: AgentPermissionRequest, provider: string, principal: Principal | undefined, remote: unknown): Verdict {
-    if (verdict.action !== 'user' || verdict.class.kind !== 'action' || verdict.class.what !== 'external-directory') return verdict;
-    if (provider !== 'opencode' || remote || principal?.kind !== 'member' || principal.member.host) return verdict;
-    if (!insideOwnRoots(request, ownRoots(principal.team, principal.member, this.deps.store.folder(principal.team.id)))) return verdict;
-    return { action: 'allow', class: verdict.class, reason: 'external_directory inside this member\'s own worktree, the team folder, its repo or the OpenCode temp dir' };
+  private ownDirectory(verdict: Verdict, request: AgentPermissionRequest, provider: string, principal: Principal | undefined, policyClass: string, approval: ApprovalMode): Verdict {
+    if (verdict.action === 'deny' || verdict.class.kind !== 'action' || verdict.class.what !== 'external-directory') return verdict;
+    if (provider !== 'opencode' || policyClass === 'orchestrator' || approval === 'approve-all') return verdict;
+    const asks: Verdict = { action: 'user', class: verdict.class, reason: 'external_directory outside this member\'s own directories' };
+    if (principal?.kind !== 'member') return asks;
+    const { team, member } = principal;
+    const lexical = Boolean(member.host);
+    const roots = lexical ? (member.cwd?.startsWith('/') ? [member.cwd.replace(/\/+$/, '')] : []) : ownRoots(team, member, this.deps.store.folder(team.id));
+    const peers = lexical ? [] : peerRoots(this.deps.store.list(), team, member, id => this.deps.store.folder(id));
+    if (!insideOwnRoots(request, roots, peers, lexical)) return asks;
+    return { action: 'allow', class: verdict.class, reason: 'external_directory inside this member\'s own worktree, the team folder, its repo or its own temp dir' };
   }
 
   /**

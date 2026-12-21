@@ -1,10 +1,11 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { ApprovalMode } from '../../server/model';
 import { PermissionPolicy } from '../../server/team/permissions';
-import { insideOwnRoots, requestPaths } from '../../server/team/ownPaths';
+import { insideOwnRoots, memberTempDir, requestPaths } from '../../server/team/ownPaths';
+import { scheduleSweepAfterLoad, sweepOverDaemon } from '../../server/team/sweepAfterLoad';
 import { hookAgent } from '../helpers/fakes';
 import { charter, harness, member, type Harness } from '../helpers/tasks';
 
@@ -27,7 +28,7 @@ const setUp = (approval: ApprovalMode = 'everywhere') => {
   wt2 = join(base, 'wt', 'coder-2');
   repo = join(base, 'repo');
   other = join(base, 'elsewhere');
-  tmpChild = join(realpathSync(tmpdir()), 'opencode', 'agent-teams-own-test');
+  tmpChild = memberTempDir('guess', 'coder-1', realpathSync(tmpdir()));
   for (const dir of [wt1, wt2, repo, other, join(wt1, 'src'), tmpChild]) mkdirSync(dir, { recursive: true });
   const members = [member('coder-1'), member('coder-2'), member('comm', { kind: 'communicator' })];
   h = harness(['coder-1', 'coder-2', 'comm'], members);
@@ -42,7 +43,7 @@ beforeEach(() => setUp());
 afterEach(() => {
   h.cleanup();
   rmSync(base, { recursive: true, force: true });
-  rmSync(tmpChild, { recursive: true, force: true });
+  rmSync(join(realpathSync(tmpdir()), 'opencode', 'agent-teams', 'guess'), { recursive: true, force: true });
 });
 
 const agent = (label: string, provider = 'opencode-team', id = `a-${label}`) => hookAgent({ id, provider, metadata: { team: { id: 'Guess', label } } });
@@ -64,7 +65,7 @@ describe('external_directory inside a member\'s own roots is answered without th
     expect(h.paseo.sends).toEqual([]);
   });
 
-  test('the team folder, the repo the charter assigns, and the OpenCode temp dir are allowed', async () => {
+  test('the team folder, the repo the charter assigns, and the member\'s own OpenCode temp dir are allowed', async () => {
     for (const path of [`${h.store.folder('guess')}/reports/*`, `${h.store.folder('guess')}/goals/*`, `${repo}/*`, `${tmpChild}/*`]) {
       expect((await asks('coder-1', dir([path]))).verdict?.action, path).toBe('allow');
     }
@@ -136,11 +137,80 @@ describe('external_directory inside a member\'s own roots is answered without th
     expect((await asks('coder-1', slack)).verdict).toMatchObject({ action: 'deny' });
   });
 
-  test('an orchestrator-only team is unchanged: members\' directory requests were allowed and still are, own paths or not', async () => {
+  test('the shared OpenCode temp folder is not granted wholesale: another member\'s dir, another team\'s dir, the folder and an unrecorded child ask', async () => {
+    const tmp = realpathSync(tmpdir());
+    const theirs = [memberTempDir('guess', 'coder-2', tmp), memberTempDir('other-team', 'coder-1', tmp), join(tmp, 'opencode'), join(tmp, 'opencode', 'agent-teams'), join(tmp, 'opencode', 'T-387-pr76'), join(tmp, 'opencode', 'agent-teams', 'guess')];
+    for (const path of theirs) {
+      mkdirSync(path, { recursive: true });
+      expect((await asks('coder-1', dir([`${path}/*`]))).verdict?.action, path).toBe('user');
+    }
+    rmSync(memberTempDir('other-team', 'coder-1', tmp).replace(/\/coder-1$/, ''), { recursive: true, force: true });
+    expect((await asks('coder-2', dir([`${tmpChild}/*`]))).verdict?.action).toBe('user');
+  });
+
+  test('a repo or team folder that holds another member\'s worktree does not make it this member\'s', async () => {
+    const inner = join(repo, 'peer-wt');
+    mkdirSync(inner);
+    h.store.update('guess', team => { team.members.find(m => m.label === 'coder-2')!.worktree = { path: inner, branch: 'coder-2/y', repo }; });
+    expect((await asks('coder-1', dir([`${repo}/*`]))).verdict?.action).toBe('allow');
+    expect((await asks('coder-1', dir([`${inner}/*`]))).verdict?.action).toBe('user');
+    expect((await asks('coder-1', dir([`${inner}/src/file.ts`]))).verdict?.action).toBe('user');
+    expect((await asks('coder-2', dir([`${inner}/*`]))).verdict?.action).toBe('allow');
+  });
+
+  test('the same holds when another team\'s folder or worktree sits inside this member\'s root', async () => {
+    const nested = join(repo, 'team-b');
+    mkdirSync(nested);
+    h.store.update('guess', team => { team.charter!.repo = repo; });
+    const spy = vi.spyOn(h.store, 'list').mockReturnValue([...h.store.list(), { id: 'team-b', members: [{ label: 'x', worktree: { path: nested, branch: 'b', repo } }] } as never]);
+    expect((await asks('coder-1', dir([`${nested}/*`]))).verdict?.action).toBe('user');
+    spy.mockRestore();
+  });
+
+  test('orchestrator-only: members\' directory requests outside their own directories ask (they were allowed before); inside, they are allowed', async () => {
     h.cleanup();
     rmSync(base, { recursive: true, force: true });
     setUp('orchestrator-only');
-    expect((await asks('coder-1', dir([`${other}/*`]))).verdict).toMatchObject({ action: 'allow', reason: expect.stringContaining('orchestrator-only') });
+    for (const [n, path] of [`${other}/*`, `${wt2}/*`, `${wt1}/../coder-2/*`, '/etc/*'].entries()) {
+      const { verdict, answered } = await asks('coder-1', dir([path], `r${n}`));
+      expect(verdict, path).toMatchObject({ action: 'user' });
+      expect(answered, path).toBe(0);
+    }
+    expect(h.paseo.sends).toHaveLength(4);
+    expect((await asks('coder-1', dir([`${wt1}/*`]))).verdict).toMatchObject({ action: 'allow' });
+    expect((await asks('coder-1', dir([`${h.store.folder('guess')}/reports/*`]))).verdict?.action).toBe('allow');
+    expect((await asks('coder-1', { id: 'n', provider: 'opencode', name: 'external_directory', kind: 'tool' } as never)).verdict?.action).toBe('user');
+  });
+
+  test('orchestrator-only: an agent the roster does not back asks, where the policy would have allowed it', async () => {
+    h.cleanup();
+    rmSync(base, { recursive: true, force: true });
+    setUp('orchestrator-only');
+    const stranger = await policy.onPermission(h.paseo.api, agent('coder-1', 'opencode-team', 'a-impostor'), dir([`${wt1}/*`]));
+    expect(stranger?.action).toBe('user');
+  });
+
+  test('approve-all is the user\'s own yes and still allows every directory; other actions in orchestrator-only are unchanged', async () => {
+    h.cleanup();
+    rmSync(base, { recursive: true, force: true });
+    setUp('approve-all');
+    expect((await asks('coder-1', dir([`${other}/*`]))).verdict).toMatchObject({ action: 'allow', reason: expect.stringContaining('approve-all') });
+    h.cleanup();
+    rmSync(base, { recursive: true, force: true });
+    setUp('orchestrator-only');
+    const bash = { id: 'b', provider: 'opencode', name: 'bash', kind: 'tool', input: { command: 'ls /etc' } } as never;
+    expect((await asks('coder-1', bash)).verdict).toMatchObject({ action: 'allow', reason: expect.stringContaining('orchestrator-only') });
+  });
+
+  test('a member on another host is matched, as written, against the directory its roster entry records', async () => {
+    h.cleanup();
+    rmSync(base, { recursive: true, force: true });
+    setUp('orchestrator-only');
+    h.store.update('guess', team => { Object.assign(team.members.find(m => m.label === 'coder-1')!, { host: 'mac-mini', cwd: '/srv/work/coder-1/' }); });
+    expect((await asks('coder-1', dir(['/srv/work/coder-1/src/*']))).verdict?.action).toBe('allow');
+    expect((await asks('coder-1', dir(['/srv/work/coder-2/*']))).verdict?.action).toBe('user');
+    expect((await asks('coder-1', dir(['/srv/work/coder-1/../coder-2/*']))).verdict?.action).toBe('user');
+    expect((await asks('coder-1', dir([`${wt1}/*`]))).verdict?.action).toBe('user');
   });
 });
 
@@ -178,5 +248,47 @@ describe('a reload of the plugin decides what waited meanwhile', () => {
     pending('coder-1', [dir([`${wt1}/*`], 'p1')]);
     expect(await policy.sweep(h.paseo.api, h.store.list())).toBe(1);
     expect(h.paseo.permissionResponses.map(r => r.requestId)).toEqual(['p1']);
+  });
+});
+
+describe('a reload with nothing else going on (T-878)', () => {
+  test('the plugin connects to the daemon itself, decides the requests that were already pending, and closes', async () => {
+    const fake = h.paseo.addAgent('a-coder-1', {});
+    fake.pendingPermissions = [dir([`${wt1}/*`], 'p1'), dir([`${other}/*`], 'p2')] as never;
+    let closed = 0;
+    const seen: unknown[] = [];
+    const looked = await sweepOverDaemon({ connect: async () => ({ paseo: h.paseo.api, close: async () => { closed++; } }), sweep: async paseo => { seen.push(paseo); return policy.sweep(paseo, h.store.list()); } });
+    expect(looked).toBe(2);
+    expect(seen).toEqual([h.paseo.api]);
+    expect(h.paseo.permissionResponses.map(r => r.requestId)).toEqual(['p1']);
+    expect(h.paseo.sends).toHaveLength(1);
+    expect(closed).toBe(1);
+  });
+
+  test('a daemon that cannot be reached, or a sweep that fails, is logged, closes what it opened, and is not thrown', async () => {
+    const lines: string[] = [];
+    expect(await sweepOverDaemon({ connect: async () => { throw new Error('refused'); }, sweep: async () => 1, log: m => lines.push(m) })).toBe(0);
+    let closed = 0;
+    expect(await sweepOverDaemon({ connect: async () => ({ paseo: h.paseo.api, close: async () => { closed++; throw new Error('late'); } }), sweep: async () => { throw new Error('boom'); }, log: m => lines.push(m) })).toBe(0);
+    expect(closed).toBe(1);
+    expect(lines.join('\n')).toMatch(/refused[\s\S]*boom/);
+  });
+
+  test('it is scheduled at load, with no hook, and can be cancelled', async () => {
+    vi.useFakeTimers();
+    try {
+      let connects = 0;
+      const deps = { connect: async () => { connects++; return { paseo: h.paseo.api, close: async () => undefined }; }, sweep: async () => 0 };
+      scheduleSweepAfterLoad(deps, [10, 50]);
+      expect(connects).toBe(0);
+      await vi.advanceTimersByTimeAsync(60);
+      expect(connects).toBe(2);
+      const cancel = scheduleSweepAfterLoad(deps, [10]);
+      cancel();
+      await vi.advanceTimersByTimeAsync(60);
+      expect(connects).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

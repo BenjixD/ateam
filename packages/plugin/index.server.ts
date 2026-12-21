@@ -6,6 +6,9 @@ import { TeamPlugin } from './server/team/plugin';
 import { TeamStore } from './server/team/store';
 import { type LaunchDeps, launchMember, launchMemberTool } from './server/team/launch';
 import { PermissionPolicy } from './server/team/permissions';
+import { scheduleSweepAfterLoad } from './server/team/sweepAfterLoad';
+import { connectDaemonClient } from './server/adopt/connect';
+import { createPaseoApi } from '@getpaseo/client';
 import { Approvals, permissionTool } from './server/team/approvals';
 import { McpSignIn, mcpAuthTool, opencodeCli } from './server/team/mcpSignIn';
 import { Identity } from './server/team/identity';
@@ -159,6 +162,15 @@ export default function contribute(server: PluginServerContext) {
     sweptPending = true;
     void safely('pending permissions', () => permissions.sweep(paseo, store.list()));
   };
+  // A reload with nothing else going on gives the plugin no hook, so no client: it connects to the daemon itself and decides what waited.
+  scheduleSweepAfterLoad({
+    connect: async () => {
+      const daemon = await connectDaemonClient(process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws');
+      return { paseo: createPaseoApi(daemon), close: () => daemon.close() };
+    },
+    sweep: paseo => permissions.sweep(paseo, store.list()),
+    log,
+  });
   server.addHook('agent.turn.before', async ({ agent }, { paseo }) => {
     // First, and waited for (the baseline of the agent's tokens is read once): tokens a fast turn makes are not taken for the baseline.
     plugin.onTeamHook(agent);
