@@ -18,6 +18,7 @@ let notices: NoticeBox;
 let policy: PermissionPolicy;
 let approvals: Approvals;
 let logs: string[];
+let hostTakes: boolean;
 
 const comm = { kind: 'communicator' as const };
 const slackRead = (id = 'req_1', channel = '#epsilon-platform-team') => ({ id, provider: 'opencode', name: 'slack_slack_read_channel', kind: 'tool', mcp: { server: 'slack', tool: 'slack_read_channel' }, title: `Read ${channel}` }) as never;
@@ -28,6 +29,18 @@ const jiraRead = (id = 'req_j') => ({ id, provider: 'opencode', name: 'atlassian
 beforeEach(() => {
   h = harness(['comm', 'coder'], [member('comm', comm), member('coder')]);
   h.store.update('guess', team => { team.charter = { ...charter([member('comm', comm), member('coder')]), approval: 'orchestrator-only', externalTools: ['slack', 'atlassian'], externalRead: [] }; });
+  hostTakes = true;
+  // The host as Paseo has it: a response it received takes the request off the list it shows. (`hostTakes = false`: the call returns and the response is lost on the way, as when the transport drops after the client wrote it.)
+  const refOf = h.paseo.api.agents.ref.bind(h.paseo.api.agents);
+  (h.paseo.api.agents as { ref: unknown }).ref = (agentId: string) => {
+    const real = refOf(agentId);
+    return Object.create(real, { respondToPermission: { value: async (args: { requestId: string }) => {
+      if (!hostTakes) return;
+      await (real as unknown as { respondToPermission: (a: unknown) => Promise<void> }).respondToPermission(args);
+      const agent = h.paseo.agents.get(agentId);
+      if (agent) agent.pendingPermissions = (agent.pendingPermissions ?? []).filter(r => r.id !== args.requestId);
+    } } });
+  };
   notices = new NoticeBox();
   logs = [];
   policy = new PermissionPolicy({ store: h.store, notices, log: m => logs.push(m) });
@@ -343,6 +356,7 @@ describe('team_permission', () => {
     const asked = await askOf('comm');
     conversation({ type: 'user_message', text: 'start' }, { type: 'assistant_message', text: `> **${asked.question.replace(/\. /g, '.\n')}**` }, said('yes', 'm-md'));
     expect((await run({ member: 'comm', answer: 'allow', ref: asked.ref })).isError).toBeUndefined();
+    waiting('comm', pending('req_2'));
     const next = await askOf('comm');
     conversation({ type: 'user_message', text: 'start' }, put(next), { type: 'assistant_message', text: 'Anything else?' }, said('yes', 'm-late'));
     expect((await run({ member: 'comm', answer: 'allow', ref: next.ref })).isError).toBe(true);
@@ -969,6 +983,72 @@ describe('T-789: one question for every waiting request (member "all")', () => {
       expect(after.isError).toBeUndefined();
       expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
       expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+    });
+
+    const age = (ms: number) => h.store.update(h.team().id, t => { for (const c of t.permissionAsks![0]!.sending ?? []) c.at = new Date(Date.now() - ms).toISOString(); });
+
+    test('T-866 (the T-865 repro): a send that returned but never reached the host is not delivered; the claim stays, and under the original ref it is sent again, once, after the window', async () => {
+      setup();
+      approvals['deps'].confirmMs = 0;
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      hostTakes = false;
+      const first = JSON.parse((await go(asked)).text!).answered;
+      expect(first.unconfirmed.sort()).toEqual(['coder: req_c1', 'coder: req_c2', 'comm: req_1', 'comm: req_2']);
+      expect(first.note).toContain('Nothing is assumed delivered');
+      expect(h.team().permissionAsks![0]!.sending).toHaveLength(4);
+      // a restart: a new instance, the same store; within the window nothing is sent again
+      const early = await go(asked);
+      expect(early.isError).toBe(true);
+      expect(early.text).toContain('may still be arriving');
+      hostTakes = true;
+      age(SEND_SETTLES_MS + 1_000);
+      const again = await go(asked);
+      expect(again.isError).toBeUndefined();
+      expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow', 'a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      expect((await go(asked)).isError).toBe(true);
+      expect(answered()).toHaveLength(4);
+    });
+
+    test('T-866: an unconfirmed send that reached the host after all (it no longer lists the request) is marked delivered by the next call, and nothing is sent again, even past the window', async () => {
+      setup();
+      approvals['deps'].confirmMs = 0;
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      hostTakes = false;
+      await go(asked);
+      waiting('comm');
+      waiting('coder');
+      age(SEND_SETTLES_MS + 1_000);
+      hostTakes = true;
+      const result = await go(asked);
+      expect(result.isError).toBe(true);
+      expect(answered()).toEqual([]);
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+    });
+
+    test('T-866: while the host cannot be asked, an unconfirmed send is held (never assumed delivered) and the check is retried', async () => {
+      setup();
+      approvals['deps'].confirmMs = 0;
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      hostTakes = false;
+      await go(asked);
+      expect(h.team().permissionAsks![0]!.sending!.some(c => c.label === 'comm')).toBe(true);
+      const unreadable = failWith('a-comm', 'read');
+      age(SEND_SETTLES_MS + 1_000);
+      expect((await go(asked)).isError).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.undelivered!.map(c => c.label)).toEqual(['comm', 'comm']);
+      expect(answered()).toEqual([]);
+      unreadable.failing = false;
+      hostTakes = true;
+      age(SEND_SETTLES_MS + 1_000);
+      expect((await go(asked)).isError).toBeUndefined();
+      expect(answered().filter(r => r.startsWith('a-comm:'))).toEqual(['a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
     });
 
     test('T-857: a claim whose host cannot be read stays owed (it is neither sent nor dropped)', async () => {

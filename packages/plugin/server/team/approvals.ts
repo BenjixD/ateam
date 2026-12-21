@@ -36,6 +36,8 @@ export interface ApprovalsDeps {
   released?: (teamId: string, label: string) => void;
   /** Whether the service is signed in, in the team's project directory (`McpSignIn.status`, the same context `team_mcp_auth` signs in): an allow of a read says when it is not, so the orchestrator signs it in. */
   serviceStatus?: (service: string, cwd?: string) => Promise<{ connected: boolean } | undefined>;
+  /** How long after sending the answers the host is asked, again and again, whether they were taken before they are left as unconfirmed (default 3 s). */
+  confirmMs?: number;
 }
 
 /** The agents that can wait on the user in a team: its members that are not retired. The orchestrator's own prompts are in its own session. */
@@ -323,6 +325,7 @@ export class Approvals {
     const answered: string[] = [];
     const failed: string[] = [];
     const stillOwed: Target[] = [];
+    const sent: Target[] = [];
     const labels = new Set<string>();
     const askRef = ask?.ref;
     // Each request is taken off the question's owed list in the store before it is sent, and only the call that took it sends it: an answer reaches a member at most once, however slow another call is. A failed send puts it back.
@@ -369,12 +372,32 @@ export class Approvals {
         await api.agents.ref(p.agentId).respondToPermission({ requestId: p.request.id, response: input.answer === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: input.message ?? 'The user said no.' } });
         answered.push(`${p.label}: ${p.request.id}: ${describeRequest(p.request)}`);
         labels.add(p.label);
-        finish(target, false);
+        // Paseo's client does not wait for the host: a send that returned is not a delivery. The claim stays until the host stops listing the request (below).
+        sent.push(target);
       } catch (error) {
         finish(target, true);
         stillOwed.push(target);
         failed.push(`${p.label}: ${p.request.id}: ${(error as Error).message}`);
         this.deps.log?.(`${p.label}: the answer to ${p.request.id} could not be delivered: ${(error as Error).message}`);
+      }
+    }
+    // Delivered means the host no longer lists the request. One it still lists (or cannot be asked about) after a moment stays claimed, with the time it was sent: a later call under the same ref drops it once the host stops listing it, and sends it again only after the window, when it still lists it.
+    const unconfirmed: string[] = [];
+    if (sent.length) {
+      const open = new Set(sent);
+      const until = Date.now() + (this.deps.confirmMs ?? 3_000);
+      for (;;) {
+        for (const target of [...open]) {
+          if ((await this.peek(paseo, team, target)).state !== 'answered') continue;
+          open.delete(target);
+          finish(target, false);
+        }
+        if (open.size === 0 || Date.now() >= until) break;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      for (const target of open) {
+        if (askRef) inFlight.delete(`${team.id}|${askRef}|${target.label}|${target.requestId}`);
+        unconfirmed.push(`${target.label}: ${target.requestId}`);
       }
     }
     if (retrying && answered.length === 0 && failed.length === 0) throw new Error(`Nothing is left for the question ${input.ref} to deliver: its answers were sent, or another call is sending them. Nothing was sent by this call. Look at what waits (${PERMISSION_TOOL} with no member) and ask again only if something still does.`);
@@ -389,7 +412,7 @@ export class Approvals {
     this.deps.log?.(`${[...labels].join(', ') || 'no member'}: ${answered.length} request(s) ${input.answer === 'allow' ? 'allowed' : 'denied'} through the orchestrator in one batch, on the user's word${failed.length ? `; ${failed.length} not delivered` : ''}`);
     const retry = input.answer === 'allow' && stillOwed.length ? `Call ${PERMISSION_TOOL} again with member "${ALL_MEMBERS}", answer allow and the same ref to deliver the rest: the user's yes is recorded and is not asked for again. It sends only what the question listed.` : undefined;
     if (answered.length === 0 && failed.length > 0) throw new Error(`Nothing could be delivered: ${failed.join('; ')}. ${retry ?? ''}`.trim());
-    return { answered, member: ALL_MEMBERS, answer: input.answer, ...(grants.length ? { granted: grants.map(g => `${g.label}: read-only ${serviceName(g.service)} access`).join('; ') } : {}), ...(signIns.length ? { signIn: signIns.join('; ') } : {}), ...(failed.length ? { failed, ...(retry ? { retry } : {}) } : {}) };
+    return { answered, member: ALL_MEMBERS, answer: input.answer, ...(grants.length ? { granted: grants.map(g => `${g.label}: read-only ${serviceName(g.service)} access`).join('; ') } : {}), ...(signIns.length ? { signIn: signIns.join('; ') } : {}), ...(unconfirmed.length ? { unconfirmed, note: `Sent, but the host still lists ${unconfirmed.join(', ')} as waiting (it may not have received the answer yet). Call ${PERMISSION_TOOL} again with member "${ALL_MEMBERS}", answer allow and the same ref: what the host no longer lists is marked delivered, what it still lists after ${Math.ceil(SEND_SETTLES_MS / 1000)} seconds is sent again, once. Nothing is assumed delivered.` } : {}), ...(failed.length ? { failed, ...(retry ? { retry } : {}) } : {}) };
   }
 
   /**
