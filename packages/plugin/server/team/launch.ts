@@ -313,7 +313,9 @@ async function remoteConfig(api: PaseoApi, host: string, provider: string, team:
     throw new Error(`agent-teams could not set up its team providers on ${host}: ${(error as Error).message}`);
   }
   try {
-    const setup = approvalSetup(baseProvider(teamProvider) as PolicyProvider, { modeId: undefined, providerOptions: undefined }, needsStrictSetup(false, team.charter?.approval));
+    const strict = needsStrictSetup(false, team.charter?.approval);
+    // On another host the worktree and the team folder are not on this machine's paths: only the team's tools are pre-allowed there.
+    const setup = approvalSetup(baseProvider(teamProvider) as PolicyProvider, { modeId: undefined, providerOptions: undefined }, strict, strict ? undefined : { directories: [] });
     return { provider: teamProvider, ...(setup.modeId ? { modeId: setup.modeId } : {}), providerOptions: setup.providerOptions };
   } catch (error) {
     throw new Error(`agent-teams did not start ${meta.label} on ${host}: ${(error as Error).message}`);

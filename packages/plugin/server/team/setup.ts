@@ -5,9 +5,12 @@
 //
 // A setting this cannot apply is an error, so that the member is not started: a member that could post to Slack without
 // the plugin ever seeing the request must not run.
+import { realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { AgentSessionConfig } from '@getpaseo/protocol/agent-types';
 import type { ApprovalMode } from '../model/types';
-import type { PolicyProvider } from './policy';
+import { TEAM_TOOLS, type PolicyProvider } from './policy';
 
 type Options = Record<string, unknown>;
 
@@ -20,13 +23,13 @@ const CLAUDE_ACCEPT_EDITS = 'acceptEdits';
  * team and for the orchestrator (whose approval mode is not known when it starts): the provider must also ask for what it
  * would run on its own, so that the user can be asked.
  */
-export function approvalSetup(provider: PolicyProvider, config: Pick<AgentSessionConfig, 'modeId' | 'providerOptions'>, strict: boolean): { modeId?: string; providerOptions: Options } {
+export function approvalSetup(provider: PolicyProvider, config: Pick<AgentSessionConfig, 'modeId' | 'providerOptions'>, strict: boolean, own?: OwnSurfaces): { modeId?: string; providerOptions: Options } {
   const options = { ...(config.providerOptions as Options | undefined) };
   switch (provider) {
     case 'opencode':
       // `ask` for everything (the plugin allows what is not its business) is the only way to see MCP tools: opencode's
       // permission settings cannot name them. `auto_accept` would answer the requests before the plugin does.
-      return { modeId: config.modeId, providerOptions: { ...options, permission: 'ask', auto_accept: false } };
+      return { modeId: config.modeId, providerOptions: { ...options, permission: strict || !own ? 'ask' : opencodePermission(own), auto_accept: false } };
     case 'claude': {
       const mode = config.modeId ?? 'default';
       if (!CLAUDE_MODES.includes(mode) && !(mode === CLAUDE_ACCEPT_EDITS && !strict)) {
@@ -52,6 +55,43 @@ export function approvalSetup(provider: PolicyProvider, config: Pick<AgentSessio
       return { modeId: mode, providerOptions: strict ? { ...options, sandbox_mode: 'read-only' } : options };
     }
   }
+}
+
+/** What the team itself owns, and so never needs to ask about: where a member works and what it shares with the team. */
+export interface OwnSurfaces {
+  /** Directories (never their parents): the member's own worktree, the team folder, the OpenCode temp dir for review checkouts. */
+  directories: readonly string[];
+}
+
+/** A directory under both of its spellings where they differ (macOS has `/var` and `/private/var`). */
+export function withRealPath(path: string): string[] {
+  try {
+    const real = realpathSync(path);
+    return real === path ? [path] : [path, real];
+  } catch {
+    return [path];
+  }
+}
+
+/** The directories a member owns: its worktree, its team's folder and the OpenCode temp dir (where a reviewer checks a pull request out). */
+export function ownDirectories(teamFolder: string, worktree?: string, tmp: string = tmpdir()): string[] {
+  return [...new Set([...(worktree ? withRealPath(worktree) : []), ...withRealPath(teamFolder), ...withRealPath(join(tmp, 'opencode'))])];
+}
+
+/**
+ * opencode's session rules for a member whose approval is not `everywhere`: everything still asks (so the policy sees it, as above), except
+ * the team's own tools and the directory gate (`external_directory`) for the directories the team owns. A rule that is later wins, so the
+ * allows come after the `*` ask. This is only the gate on where a tool may reach: a shell command, an edit or a read there is still its own
+ * request and still goes to the policy; a post to Slack, Jira or GitHub is not in it. Without these rules a request raised while the plugin
+ * is stopped (a reload) has no one to answer it but the user.
+ */
+function opencodePermission(own: OwnSurfaces): Record<string, unknown> {
+  const gate = Object.fromEntries(own.directories.flatMap(dir => [[dir, 'allow'], [`${dir}/*`, 'allow']]));
+  return {
+    '*': 'ask',
+    ...Object.fromEntries([...TEAM_TOOLS].sort().map(tool => [`paseo_${tool}`, 'allow'])),
+    ...(own.directories.length ? { external_directory: gate } : {}),
+  };
 }
 
 /** Whether a member needs the strict setup: the orchestrator always (see above), the others when the team's mode is `everywhere`. */

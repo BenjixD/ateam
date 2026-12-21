@@ -176,7 +176,7 @@ Tool naming differs per provider and the policy reads all of it: `mcp__<server>_
 
 | Provider | Setup | Refused |
 | --- | --- | --- |
-| opencode | `permission: "ask"`, `auto_accept: false`. A default opencode session raises nothing for shell, MCP or edit, and its permission schema cannot name MCP tools, so asking about everything and letting the plugin allow the quiet ones is the only way to see them | |
+| opencode | `permission: "ask"`, `auto_accept: false`. A default opencode session raises nothing for shell, MCP or edit, and its permission schema cannot name MCP tools, so asking about everything and letting the plugin allow the quiet ones is the only way to see them. In a team that is not `everywhere`, a member's session also allows at the provider what the team owns: the `paseo_*` team tools and `external_directory` for its own worktree, its team folder and the OpenCode temp dir (a later rule wins over the `*` ask). A request raised while the plugin is stopped (a reload) then does not fall to the user. Shell, edits, reads, other MCP servers and every post still ask | |
 | Claude | mode `default` (or `plan`; `acceptEdits` only when the team is not `everywhere`); `ask` rules for `mcp__*`, `Bash(gh *)`, `Bash(*gh pr comment*)`; MCP and Bash entries removed from `allowedTools`; sandbox auto-allow off | `bypassPermissions`, `auto`, `dontAsk` |
 | Codex | mode `auto`; with `everywhere` (and for the orchestrator) `sandbox_mode: read-only` so every write asks | `auto-review`, `full-access`, `approval_policy: never`, `danger-full-access` |
 
