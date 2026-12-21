@@ -6,10 +6,13 @@
 //
 // Where it goes: an opencode instruction entry of the session (`opencodeInstruction`), which a compaction does not touch; noteLedger.ts takes it out again. Team rules win over this
 // note, as over every pstack-derived text: it names no member to start and no tool to call that the team's rules do not already allow.
+import { randomUUID } from 'node:crypto';
 import { isTerminalState, teamMeta, toTaskStateName, type Task } from '../protocol';
 import type { Team } from '../model';
 
+/** The instruction entries of a resume note are `team-resume-<random>`: one key per note, so no removal can reach a note it was not written for. */
 export const RESUME_NOTE_KEY = 'team-resume';
+export const newNoteKey = (): string => `${RESUME_NOTE_KEY}-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
 export const RESUME_NOTE_MAX_BYTES = 1500;
 
 export interface NoteRecords {

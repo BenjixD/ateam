@@ -1,12 +1,13 @@
 // The resume notes the plugin has put into opencode sessions, written down (`resume-notes.json` in the team's folder) so that each one can be taken
 // out again: when the session's next turn has ended (the note has been read), when the compaction it was for did not go ahead, when its member is
-// retired and when its team ends. The ledger removes only the one entry it wrote (`RESUME_NOTE_KEY`), nothing else of the session or of the user's
+// retired and when its team ends. Each note has a key of its own (`team-resume-<random>`): the ledger removes only the entry it wrote, never a note a later
+// note of the same session (another team's, after the session was re-homed) put, and nothing else of the session or of the user's
 // opencode configuration. A removal that fails stays in the ledger and is tried at the next chance, and is logged.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from '../shared';
 import type { RemoveInstruction } from './opencodeSession';
-import { RESUME_NOTE_KEY } from './resumeNote';
+import { newNoteKey } from './resumeNote';
 
 export interface NoteLedgerDeps {
   folder: (teamId: string) => string;
@@ -14,7 +15,8 @@ export interface NoteLedgerDeps {
   log?: (message: string) => void;
 }
 
-interface Entry { label: string; session: string }
+/** One note put in a session, by the key it was put under: every note has a key of its own, so a removal can only ever reach the note it was written for. */
+interface Entry { agent: string; label: string; session: string; /** Its removal was tried and failed: it is retried whoever the agent is now. */ failed?: true }
 type File = Record<string, Entry>;
 const FILE = 'resume-notes.json';
 
@@ -46,47 +48,56 @@ export class NoteLedger {
     return run;
   }
 
-  /** Written down before the note is put, so that a write that hangs or fails half way is still cleaned up. False when it could not be written: then no note may be put (it could never be taken out). */
-  record(teamId: string, agentId: string, label: string, session: string): boolean {
+  /**
+   * Written down before the note is put, under a key of its own (returned), so that a write that hangs or fails half way is still cleaned up, and so that
+   * nothing that happens to an older note, in this team or in another that used the session before, can remove this one. Undefined when it could not be
+   * written: then no note may be put (it could never be taken out).
+   */
+  record(teamId: string, agentId: string, label: string, session: string): string | undefined {
     const file = this.read(teamId);
-    file[agentId] = { label, session };
-    return this.write(teamId, file);
+    const key = newNoteKey();
+    file[key] = { agent: agentId, label, session };
+    return this.write(teamId, file) ? key : undefined;
   }
 
-  /** The note of this agent is removed if there is one; false when a removal failed (it stays recorded). */
+  /** The notes of this agent are removed; false when a removal failed (it stays recorded, marked for retry). */
   async clearAgent(teamId: string, agentId: string): Promise<boolean> {
-    return this.clearWhere(teamId, id => id === agentId);
+    return this.clearWhere(teamId, entry => entry.agent === agentId);
   }
 
   async clearMember(teamId: string, label: string): Promise<boolean> {
-    return this.clearWhere(teamId, (_, entry) => entry.label === label);
+    return this.clearWhere(teamId, entry => entry.label === label);
   }
 
   async clearTeam(teamId: string): Promise<boolean> {
     return this.clearWhere(teamId, () => true);
   }
 
-  /** The retry for a removal that failed once its member is gone: every note of this team whose agent is not among `active` (the orchestrator's stays until the team ends). */
+  /**
+   * The retry for a removal that failed: every note of this team whose removal failed before (its agent may still be on the team), and every one whose
+   * agent is not among `active` (the orchestrator's stays until the team ends). A note not yet read by its agent's next turn is left alone.
+   */
   async clearInactive(teamId: string, active: Set<string>): Promise<boolean> {
-    return this.clearWhere(teamId, (agentId, entry) => entry.label !== 'orchestrator' && !active.has(agentId));
+    return this.clearWhere(teamId, entry => entry.failed === true || (entry.label !== 'orchestrator' && !active.has(entry.agent)));
   }
 
-  private async clearWhere(teamId: string, pick: (agentId: string, entry: Entry) => boolean): Promise<boolean> {
-    const file = this.read(teamId);
+  private async clearWhere(teamId: string, pick: (entry: Entry) => boolean): Promise<boolean> {
     let ok = true;
-    for (const [agentId, entry] of Object.entries(file)) {
-      if (!pick(agentId, entry)) continue;
+    for (const [key, entry] of Object.entries(this.read(teamId))) {
+      if (!pick(entry)) continue;
       try {
-        await this.serial(entry.session, () => this.deps.remove(entry.session, RESUME_NOTE_KEY));
-        // The file is read again: while the removal was pending another agent may have recorded a note, or this one a newer note, and writing back the
-        // snapshot from before would erase it. Only this very entry is dropped, from what is there now; read and write follow with no await between.
+        await this.serial(entry.session, () => this.deps.remove(entry.session, key));
+        // The file is read again: while the removal was pending another note may have been recorded, and writing back the snapshot from before would
+        // erase it. Only this very note is dropped, from what is there now; read and write follow with no await between.
         const current = this.read(teamId);
-        if (current[agentId]?.session === entry.session && current[agentId]?.label === entry.label) {
-          delete current[agentId];
+        if (key in current) {
+          delete current[key];
           if (!this.write(teamId, current)) ok = false;
         }
       } catch (error) {
         ok = false;
+        const current = this.read(teamId);
+        if (current[key] && !current[key].failed) { current[key].failed = true; this.write(teamId, current); }
         (this.deps.log ?? (() => {}))(`resume note: ${entry.label}: could not be removed from its session (${(error as Error).message}); it is tried again`);
       }
     }
@@ -95,7 +106,7 @@ export class NoteLedger {
 
   /**
    * The retry that does not wait for a turn: every team's ledger is looked at (at the start of the plugin and on a timer). The notes of an ended team
-   * are all taken out; those of a live team, only the ones whose agent is not on its roster any more. A removal that fails stays for the next sweep.
+   * are all taken out; those of a live team, the ones whose removal failed and the ones whose agent is not on its roster any more.
    */
   async sweep(teams: Array<{ id: string; endedAt?: string; members: Array<{ agentId: string }> }>): Promise<void> {
     for (const team of teams) {
@@ -105,6 +116,6 @@ export class NoteLedger {
   }
 
   has(teamId: string, agentId: string): boolean {
-    return agentId in this.read(teamId);
+    return Object.values(this.read(teamId)).some(entry => entry.agent === agentId);
   }
 }

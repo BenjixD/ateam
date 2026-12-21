@@ -169,11 +169,12 @@ export class IdleCompactor {
       const note = this.deps.note(teamId, label);
       if (!note) return false;
       // A note that cannot be written down could never be taken out again, so it is not put.
-      if (this.deps.ledger && !this.deps.ledger.record(teamId, agentId, label, session)) throw new Error('the ledger of notes could not be written');
+      const key = this.deps.ledger ? this.deps.ledger.record(teamId, agentId, label, session) : RESUME_NOTE_KEY;
+      if (!key) throw new Error('the ledger of notes could not be written');
       try {
         // Behind the removals already asked for on this session, and ahead of the ones asked for after: the note is never put after its removal.
         const put = this.deps.putInstruction;
-        await (this.deps.ledger ? this.deps.ledger.serial(session, () => put(session, RESUME_NOTE_KEY, note)) : put(session, RESUME_NOTE_KEY, note));
+        await (this.deps.ledger ? this.deps.ledger.serial(session, () => put(session, key, note)) : put(session, key, note));
       } catch (error) {
         await this.deps.ledger?.clearAgent(teamId, agentId).catch(() => false);
         throw error;

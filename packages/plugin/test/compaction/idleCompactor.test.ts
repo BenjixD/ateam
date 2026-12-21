@@ -21,6 +21,8 @@ let compactError: Error | undefined;
 let metrics: Metrics;
 let compactor: IdleCompactor;
 let logs: string[];
+/** Each note is put under a key of its own. */
+const KEY = expect.stringMatching(/^team-resume-[0-9a-f]{12}$/);
 let beforeRequest: (() => void) | undefined;
 /** Runs when opencode has the request, after the guard's last look (what happens in the seconds the compaction takes). */
 let afterRequest: (() => void) | undefined;
@@ -601,7 +603,7 @@ describe('the resume note', () => {
       expect(removed).toEqual([]);
       context = { promptTokens: 1000, assistantSeq: 60 };
       expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
-      expect(removed).toEqual([['ses_a', 'team-resume']]);
+      expect(removed).toEqual([['ses_a', KEY]]);
       expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(false);
     });
 
@@ -615,7 +617,7 @@ describe('the resume note', () => {
       expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(true);
       failRemove = false;
       await compactor.afterTurn(h.paseo.api, agent(), 'failed');
-      expect(removed).toEqual([['ses_a', 'team-resume']]);
+      expect(removed).toEqual([['ses_a', KEY]]);
     });
 
     test('when the last look finds work and no request goes out: the note put a moment before is taken out at once', async () => {
@@ -625,7 +627,7 @@ describe('the resume note', () => {
       expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
       expect(compacts).toEqual([]);
       expect(stored).toHaveLength(1);
-      expect(removed).toEqual([['ses_a', 'team-resume']]);
+      expect(removed).toEqual([['ses_a', KEY]]);
       expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(false);
     });
 
@@ -634,12 +636,12 @@ describe('the resume note', () => {
       wired();
       compactError = new Error('opencode answered 500 to the compact request');
       expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
-      expect(removed).toEqual([['ses_a', 'team-resume']]);
+      expect(removed).toEqual([['ses_a', KEY]]);
       compactError = undefined;
       removed = [];
       compactor['deps'].putInstruction = async () => { throw new Error('opencode answered 500 to the instruction entry'); };
       expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
-      expect(removed).toEqual([['ses_a', 'team-resume']]);
+      expect(removed).toEqual([['ses_a', KEY]]);
       expect(compactor['deps'].ledger!.has('guess', 'a-coder')).toBe(false);
     });
 
@@ -663,14 +665,14 @@ describe('the resume note', () => {
       await ending;
       await turn;
       expect([...inSession]).toEqual([]);
-      expect(removed).toEqual([['ses_a', 'team-resume']]);
+      expect(removed).toEqual([['ses_a', KEY]]);
       expect(ledger.has('guess', 'a-coder')).toBe(false);
     });
 
     test('a ledger that cannot be written: no note is put (it could never be taken out), and the compaction goes on', async () => {
       alwaysOn();
       wire();
-      compactor['deps'].ledger = Object.assign(ledgerOf(), { record: () => false });
+      compactor['deps'].ledger = Object.assign(ledgerOf(), { record: () => undefined });
       expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
       expect(stored).toEqual([]);
       expect(logs.join('\n')).toContain('the resume note was not stored (the ledger of notes could not be written)');
@@ -686,7 +688,7 @@ describe('the resume note', () => {
       expect(ledger.has('guess', 'a-gone')).toBe(true);
       failRemove = false;
       await compactor.afterTurn(h.paseo.api, agent(), 'failed');
-      expect(removed).toEqual([['ses_gone', 'team-resume']]);
+      expect(removed).toEqual([['ses_gone', KEY]]);
       expect(ledger.has('guess', 'a-gone')).toBe(false);
     });
 
