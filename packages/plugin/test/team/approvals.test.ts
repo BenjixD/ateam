@@ -743,6 +743,73 @@ describe('T-789: one question for every waiting request (member "all")', () => {
       expect(answered()).toEqual(['a-coder:req_c1:deny', 'a-coder:req_c2:deny']);
     });
 
+    test('T-815: a new question, about the post that stayed out or a new batch, does not erase the answers still owed; the original ref delivers them', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      expect(h.team().permissionAsks![0]!.undelivered).toHaveLength(2);
+      await askOf('comm', 'req_p');
+      await askAll();
+      expect(h.team().permissionAsks!.find(a => a.ref === asked.ref)!.undelivered).toHaveLength(2);
+      host.failing = false;
+      const retry = JSON.parse((await go(asked)).text!).answered;
+      expect(retry.answered).toHaveLength(2);
+      expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow', 'a-comm:req_1:allow', 'a-comm:req_2:allow']);
+    });
+
+    test('T-815: many newer questions do not push an owed one out of the record', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      waiting('coder', ...Array.from({ length: 40 }, (_, n) => bash(`req_n${n}`) as never));
+      for (let n = 0; n < 40; n++) await askOf('coder', `req_n${n}`);
+      expect(h.team().permissionAsks!.length).toBeLessThanOrEqual(31);
+      expect(h.team().permissionAsks!.some(a => a.ref === asked.ref)).toBe(true);
+      host.failing = false;
+      expect(JSON.parse((await go(asked)).text!).answered.answered).toHaveLength(2);
+    });
+
+    test('T-815: concurrent retries send each owed answer once', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      host.failing = false;
+      const results = await Promise.all([go(asked), go(asked), go(asked)]);
+      expect(answered().filter(r => r.startsWith('a-comm:'))).toEqual(['a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(results.filter(r => !r.isError)).toHaveLength(1);
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.deliveringSince).toBeUndefined();
+    });
+
+    test('T-815: two calls at the same time with the one yes deliver each request once', async () => {
+      setup();
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      const results = await Promise.all([go(asked), go(asked)]);
+      expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow', 'a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(results.filter(r => !r.isError)).toHaveLength(1);
+    });
+
+    test('T-815: a claim left by a call that died can be taken over after a minute, not before', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      host.failing = false;
+      h.store.update(h.team().id, t => { t.permissionAsks![0]!.deliveringSince = new Date().toISOString(); });
+      expect((await go(asked)).isError).toBe(true);
+      h.store.update(h.team().id, t => { t.permissionAsks![0]!.deliveringSince = new Date(Date.now() - 120_000).toISOString(); });
+      expect((await go(asked)).isError).toBeUndefined();
+      expect(answered().filter(r => r.startsWith('a-comm:'))).toHaveLength(2);
+    });
+
     test.each([
       ['gh pr comment 5 --body "looks good"'],
       ['gh issue create --title x --body y'],

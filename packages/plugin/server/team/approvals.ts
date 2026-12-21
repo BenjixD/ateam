@@ -90,6 +90,18 @@ function needsOwnYes(team: Team, pending: PendingRequest): boolean {
   return found.kind === 'external' || found.kind === 'gh-write' || found.kind === 'interaction';
 }
 
+const owedOf = (ask: PermissionAsk): boolean => (ask.undelivered?.length ?? 0) > 0;
+const CLAIM_MS = 60_000;
+/** Another call is delivering this question's answers right now (a claim older than a minute is a call that died, and can be taken over). */
+const deliveryClaimed = (ask: PermissionAsk): boolean => ask.deliveringSince !== undefined && Date.now() - Date.parse(ask.deliveringSince) < CLAIM_MS;
+/** The recorded questions, newest 30, except that a question whose approved answers are still owed is never dropped. */
+const capAsks = (asks: PermissionAsk[]): PermissionAsk[] => {
+  const owed = asks.filter(owedOf);
+  const room = Math.max(0, 30 - owed.length);
+  const rest = asks.filter(a => !owedOf(a));
+  return asks.filter(a => owedOf(a) || rest.slice(-room).includes(a));
+};
+
 export class Approvals {
   constructor(private readonly deps: ApprovalsDeps) {}
 
@@ -158,8 +170,8 @@ export class Approvals {
     const question = permissionQuestion({ member: chosen.label, requestId: chosen.request.id, service: service ? serviceName(service) : undefined, scope, what, ref });
     const ask: PermissionAsk = { ref, label: chosen.label, agentId: chosen.agentId, requestId: chosen.request.id, ...(service ? { service } : {}), ...(chosen.readService ? { read: true } : {}), question, askedAt: new Date().toISOString() };
     this.deps.store.update(team.id, current => {
-      const kept = (current.permissionAsks ?? []).filter(a => a.spentBy === undefined && !(a.agentId === ask.agentId && a.service === ask.service && !!a.read === !!ask.read && (ask.read || a.requestId === ask.requestId)));
-      current.permissionAsks = [...kept, ask].slice(-30);
+      const kept = (current.permissionAsks ?? []).filter(a => owedOf(a) || (a.spentBy === undefined && !(a.agentId === ask.agentId && a.service === ask.service && !!a.read === !!ask.read && (ask.read || a.requestId === ask.requestId))));
+      current.permissionAsks = capAsks([...kept, ask]);
     });
     return { ref, requestId: chosen.request.id, question };
   }
@@ -193,7 +205,7 @@ export class Approvals {
     const question = batchQuestion(entries, ref);
     const ask: PermissionAsk = { ref, label: ALL_MEMBERS, agentId: ALL_MEMBERS, requestId: ALL_MEMBERS, batch: items, question, askedAt: new Date().toISOString() };
     this.deps.store.update(team.id, current => {
-      current.permissionAsks = [...(current.permissionAsks ?? []).filter(a => a.spentBy === undefined && a.batch === undefined), ask].slice(-30);
+      current.permissionAsks = capAsks([...(current.permissionAsks ?? []).filter(a => owedOf(a) || (a.spentBy === undefined && a.batch === undefined)), ask]);
     });
     return { ref, requestId: ALL_MEMBERS, question, ...(separately.length ? { separately } : {}) };
   }
@@ -217,7 +229,17 @@ export class Approvals {
       if (ask.spentBy !== undefined) {
         // The yes was given and recorded; what could not be delivered then is delivered now, and nothing else.
         if (!ask.undelivered?.length) throw new Error(`The question ${input.ref} was already answered. Ask the user again. Nothing was sent.`);
-        targets = [...ask.undelivered];
+        // Claim what is owed before anything is sent, so a second call at the same time finds nothing to send (one answer reaches a member once).
+        let claimed: typeof targets | undefined;
+        const askRef = ask.ref;
+        this.deps.store.update(team.id, current => {
+          const recorded = (current.permissionAsks ?? []).find(a => a.ref === askRef);
+          if (!recorded?.undelivered?.length || deliveryClaimed(recorded)) return;
+          claimed = recorded.undelivered.map(t => ({ ...t }));
+          recorded.deliveringSince = new Date().toISOString();
+        });
+        if (!claimed) throw new Error(`The answers for the question ${input.ref} are being delivered by another call, or all were. Nothing was sent by this call; look at what waits (${PERMISSION_TOOL} with no member) and call again only if some still wait.`);
+        targets = claimed;
       } else {
         if (!ask.question) throw new Error(`The question ${input.ref} has no recorded text, so no reply can be matched to it. Ask again. Nothing was sent.`);
         targets = [];
@@ -245,6 +267,7 @@ export class Approvals {
           if (!recorded || recorded.spentBy !== undefined || current.permissionConfirmedBy === confirmation.anchor) { spent = true; return; }
           recorded.spentBy = confirmation.anchor;
           recorded.undelivered = targets.map(t => ({ ...t }));
+          recorded.deliveringSince = new Date().toISOString();
           current.permissionConfirmedBy = confirmation.anchor;
           for (const grant of grants) applyGrant(current, grant, grant.service, confirmation.anchor);
         });
@@ -282,7 +305,7 @@ export class Approvals {
       const askRef = ask.ref;
       this.deps.store.update(team.id, current => {
         const recorded = (current.permissionAsks ?? []).find(a => a.ref === askRef);
-        if (recorded) { if (stillOwed.length) recorded.undelivered = stillOwed; else delete recorded.undelivered; }
+        if (recorded) { if (stillOwed.length) recorded.undelivered = stillOwed; else delete recorded.undelivered; delete recorded.deliveringSince; }
       });
     }
     for (const label of labels) this.deps.released?.(team.id, label);
