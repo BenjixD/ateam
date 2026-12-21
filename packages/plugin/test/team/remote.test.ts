@@ -129,6 +129,21 @@ describe('launching a member on a connected host', () => {
     expect(b.created[0].cwd).toBe('/b/other');
   });
 
+  test('G9 C6: a member launched before (a replacement of it failed) is retried on the model its old agent ran on, on the host too; the record is cleared once it starts', async () => {
+    setup();
+    h.store.update('guess', team => { charterOf('r-open'); team.charter!.members.find(m => m.label === 'r-open')!.kept = { provider: 'opencode/openai/old-model' }; });
+    await launch({ member: 'r-open' });
+    expect(b.created[0].config.provider).toBe('opencode-team/openai/old-model');
+    expect(rosterOf('r-open')).toMatchObject({ launchedAs: 'opencode/openai/old-model' });
+    expect(charterOf('r-open').kept).toBeUndefined();
+  });
+
+  test('a member launched on a host records the provider string it started on', async () => {
+    setup();
+    await launch({ member: 'r-open' });
+    expect(rosterOf('r-open')).toMatchObject({ launchedAs: 'opencode/anthropic/claude-sonnet-5-5' });
+  });
+
   test('a member with no host is launched here, as before', async () => {
     setup();
     const out = await launch({ member: 'local' });

@@ -22,6 +22,8 @@ import { alwaysOnEndRefusal, isAlwaysOn, shellArg } from '../server/team/alwaysO
 import { TeamStore } from '../server/team/store';
 import { createInterface } from 'node:readline/promises';
 import { teamsDir } from '../server/shared';
+import { readAllowedModels } from '../server/models';
+import { MODELS_ACTIONS, runModels, type ModelsAction } from '../server/models/command';
 import { ACTIONS, type AutostartAction, runAutostartCommand } from '../server/autostart/command';
 import { agentsDirOf, defaultBinDir, installAgent, onPath, removeAgent } from '../server/agent/install';
 import { describeResults, installSkills, removeSkills, SKILL_TARGETS, skillsDirOf, type SkillTarget } from '../server/skills/install';
@@ -105,6 +107,12 @@ autostart: macOS only. install writes ~/Library/LaunchAgents/io.github.benjixd.a
         when both are up it does nothing. Log: ~/.agent-teams/logs/autostart.log. uninstall unloads it and removes the plist; status shows
         whether it is installed and loaded, its last run, and the health of the daemon and the server. (\`autostart run\` is the job itself.)
 
+models: the global allowed-models list (~/.config/agent-teams/models.json): the only models a team may use. approve_team, amend_team, launch_member, \`aoo install\`
+        and \`team start --spawn\` refuse any other (a Claude Code model such as claude-haiku-5-5 counts as anthropic/claude-haiku-5-5), naming the list. Members already running on another model keep running. No list: every model is allowed.
+  list                  The list, with each model's use hint (--json: the file's content)
+  add <id>              Adds a model (the ids \`opencode models\` prints, such as anthropic/claude-sonnet-5-5); --hint "what it is for" (Opus for hard work, Haiku for light work)
+  remove <id>           Takes one off. Edit the file by hand if you prefer: {"models": [{"id": "...", "hint": "..."}]}
+
 templates: the built-in templates and the ones in ~/.config/agent-teams/templates, which override a built-in of the same name.
   list                  Every template with its description and where it comes from
   show <name>           Print the template's file
@@ -145,7 +153,7 @@ async function main(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       dir: { type: 'string' }, project: { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' },
-      mode: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, team: { type: 'string' }, set: { type: 'string', multiple: true }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, recover: { type: 'boolean' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, budget: { type: 'string' }, 'budget-counts': { type: 'string' }, yes: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      mode: { type: 'string' }, hint: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, team: { type: 'string' }, set: { type: 'string', multiple: true }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, recover: { type: 'boolean' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, budget: { type: 'string' }, 'budget-counts': { type: 'string' }, yes: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   const [group, action, template, ...extra] = positionals;
@@ -169,6 +177,12 @@ async function main(argv: string[]): Promise<number> {
       return 2;
     }
     return print(await runAoo(action as AooAction, { name: template, json: values.json, ...(budget !== undefined ? { budget } : {}), ...(counts ? { budgetCounts: counts } : {}), ...(values.team ? { team: values.team } : {}), ...(values.set?.length ? { set: values.set } : {}), ...(values.yes ? { yes: true } : {}), ...(values['dry-run'] ? { dryRun: true } : {}) }, { env: process.env, bundle: fileURLToPath(import.meta.url), ...(process.stdin.isTTY && process.stdout.isTTY ? { confirm: confirmPlan } : {}) }), values.json);
+  }
+  if (group === 'models' && (MODELS_ACTIONS as readonly string[]).includes(action) && extra.length === 0 && !values.help) {
+    const { code, out, err } = runModels(action as ModelsAction, template, { hint: values.hint, json: values.json });
+    if (out) process.stdout.write(out);
+    if (err) process.stderr.write(err);
+    return code;
   }
   if (group === 'templates' && action && !extra.length && !values.help) {
     const { code, out, err } = runTemplates(action, template, { to: values.to, force: values.force, templates: values.templates });
@@ -239,6 +253,7 @@ async function main(argv: string[]): Promise<number> {
       ...(values.task || values['task-file'] ? { task: values.task ?? readFileSync(values['task-file']!, 'utf8') } : {}),
       ...(values.unattended ? { unattended: true } : {}),
       provider: provider as OrchestratorProvider,
+      allowedModels: readAllowedModels(process.env),
       model: values.model,
       mode: values.mode,
       thinking: values.thinking,

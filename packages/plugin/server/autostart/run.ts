@@ -36,6 +36,8 @@ export interface RunDeps {
   paseo?: string;
   opencode?: string;
   limits?: Partial<typeof LIMITS>;
+  /** The lines to log next to a failure that cannot be explained: load, busiest processes, the opencode server's state (default none). */
+  evidence?: (target: { url?: string }) => Promise<string[]>;
 }
 
 export interface RunOutcome {
@@ -76,6 +78,16 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
   const paseo = deps.paseo ?? 'paseo';
   const opencode = deps.opencode ?? 'opencode';
   log('run start');
+  /** Whether anything was collected: it takes seconds, so what it was collected for is looked at again before anything is acted on. */
+  const evidence = async (url?: string): Promise<boolean> => {
+    if (!deps.evidence) return false;
+    try {
+      for (const line of await deps.evidence({ url })) log(line);
+    } catch {
+      // the evidence is a help; it must never fail the job
+    }
+    return true;
+  };
 
   /* ---- the Paseo daemon ---- */
   // Only an explicit "stopped" is proof the daemon is down. A timeout, a missing binary, an unreadable answer or any other state
@@ -98,6 +110,7 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
   } else if (probed === 'unknown') {
     paseoState = 'unknown';
     log('paseo daemon: its status could not be read (timeout, not found or unexpected answer); not started');
+    await evidence();
   } else {
     log('paseo daemon: stopped, starting it (paseo daemon start)');
     const started = await exec(paseo, ['daemon', 'start', '--timeout', String(Math.max(1, Math.round(limits.paseoStartMs / 1000) - 30))], { timeoutMs: limits.paseoStartMs });
@@ -140,6 +153,7 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
       log(`opencode server: already running at ${first.url}`);
     } else if (!alwaysOn.some(t => !t.paused)) {
       log(`opencode server: already running at ${first.url} (it does not answer; left alone, never restarted${alwaysOn.length ? ': every always-on team is paused' : ''})`);
+      await evidence(first.url);
     } else {
       // Only with an always-on team to keep up, and only after it failed to answer three times in a row: a slow server is not a dead one.
       let answering = false;
@@ -148,7 +162,10 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
         answering = await deps.answers(first.url, 3000);
       }
       if (answering) {
+        await evidence(first.url);
         log(`opencode server: at ${first.url}, slow to answer but up; left alone`);
+      } else if ((await evidence(first.url)) && (await deps.answers(first.url, 3000))) {
+        log(`opencode server: at ${first.url} answered again while the evidence was collected; left alone, not restarted`);
       } else {
         log(`opencode server: listed at ${first.url} but not answering (3 tries), and ${alwaysOn.filter(t => !t.paused).length} always-on team(s) need it: restarting it (opencode service restart)`);
         opencodeState = (await restartOpencode()) ? 'started' : 'failed';
@@ -158,6 +175,7 @@ export async function runAutostart(deps: RunDeps): Promise<RunOutcome> {
   } else if (first.result.timedOut || first.result.code === 127) {
     opencodeState = 'unknown';
     log(`opencode server: could not be checked (${first.result.timedOut ? 'status timed out' : 'opencode not found'}); not started`);
+    await evidence();
   } else {
     log('opencode server: not running, starting it (opencode service start)');
     const started = await exec(opencode, ['service', 'start'], { timeoutMs: limits.opencodeStartMs });

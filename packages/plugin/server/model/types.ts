@@ -25,6 +25,8 @@ export interface ResumeInfo {
   agentId: string;
   branch?: string;
   retiredAt: string;
+  /** What its agent ran on (`RosterMember.launchedAs`). */
+  launchedAs?: string;
   /** The last task message, one sentence. */
   summary?: string;
 }
@@ -77,6 +79,12 @@ export interface CharterMember {
   paneSessionId?: string;
   /** Set when a launch of this planned member failed to start (its model or provider was refused): the plugin's own record, which lets amend_team change the model without the user. */
   startFailure?: StartFailure;
+  /**
+   * Set while a replacement of an existing member is in flight or has failed: the provider string (`opencode/<model>`) its previous agent really ran on (absent when Paseo no longer says: the charter's).
+   * It marks the member as one that already exists (never refused by the allowed-models list, which is for new members) and is what a retry starts on
+   * until the user changes the model; cleared by a start that works and by an amend that changes its model or provider.
+   */
+  kept?: { provider?: string };
   /** Set once retired. */
   resume?: ResumeInfo;
   /** Its worktree, once launched in one (kept after it retired: the branch comes back on resume). The member's `worktree` is only the wish. */
@@ -139,6 +147,8 @@ export interface RosterMember {
   role?: string;
   roleKind?: RoleKind;
   model?: string;
+  /** The provider string (`opencode/<model>`) its agent was started on: what a replacement of it starts on, whatever the charter says now. */
+  launchedAs?: string;
   /** The iTerm pane showing it; opencode members only. */
   paneSessionId?: string;
   /** Its own worktree, when it was launched with one. */
