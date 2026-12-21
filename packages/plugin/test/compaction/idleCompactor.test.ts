@@ -472,6 +472,42 @@ describe('when opencode does not cooperate', () => {
     expect(spendOf(journal().map(l => JSON.stringify(l)).join('\n')).compactionUsd).toBeCloseTo(0.4);
   });
 
+  test('a member replaced after the request is still charged, under the label the request was made for, and the late charges too', async () => {
+    alwaysOn();
+    await turn('t1');
+    build({ finishes: false });
+    const recorded: unknown[] = [];
+    const record = compactor['deps'].record;
+    compactor['deps'].record = async (paseo, a, compaction) => { recorded.push(compaction); await record(paseo, a, compaction); };
+    used.msg_c1 = tokens(700, 200, 0.25);
+    afterRequest = () => { h.store.update('guess', team => { team.members.find(m => m.label === 'coder')!.agentId = 'a-coder-new'; }); };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    expect(recorded).toEqual([expect.objectContaining({ id: 'msg_c1', team: { id: 'guess', label: 'coder' } })]);
+    expect(journal().find(l => l.trigger === 'compaction')).toMatchObject({ label: 'coder', agent: 'a-coder', compaction: 'timeout', tokens: { cost: expect.closeTo(0.25) } });
+    used.msg_c1 = tokens(900, 250, 0.4);
+    await metrics.settleLate('guess');
+    expect(journal().filter(l => l.topUp)).toEqual([expect.objectContaining({ label: 'coder', agent: 'a-coder' })]);
+    expect(spendOf(journal().map(l => JSON.stringify(l)).join('\n')).compactionUsd).toBeCloseTo(0.4);
+  });
+
+  test('a compaction whose model first appears after the timeout is priced on the model its own message names, even over the charter\'s', async () => {
+    alwaysOn();
+    await turn('t1');
+    const sol = 'openrouter/openai/gpt-6.2-sol';
+    build({ finishes: false });
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    expect(journal().find(l => l.trigger === 'compaction')?.model).toBeUndefined();
+    used.msg_c1 = { ...tokens(200_000, 0, 0), model: sol } as never;
+    await metrics.settleLate('guess');
+    const late = journal().filter(l => l.topUp);
+    expect(late).toHaveLength(1);
+    expect(late[0]).toMatchObject({ model: sol, estCost: expect.closeTo(0.4) });
+    expect(late[0].tokens).not.toHaveProperty('model');
+    await metrics.settleLate('guess');
+    expect(journal().filter(l => l.topUp)).toHaveLength(1);
+    expect(spendOf(journal().map(l => JSON.stringify(l)).join('\n')).compactionUsd).toBeCloseTo(0.4);
+  });
+
   test('a compaction that ended complete is never read again by settleLate', async () => {
     alwaysOn();
     await turn('t1');

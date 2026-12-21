@@ -39,7 +39,7 @@ export interface CompactorDeps {
   compact: Compact;
   /** Takes a compaction back (cancels it while queued, interrupts it once running) when the team stops being idle while it is watched. */
   abort: Abort;
-  record: (paseo: PaseoApi, agent: PluginHookAgent, compaction: { id: string; model?: string; session?: string; activeMs?: number; status: 'completed' | 'failed' | 'timeout' }) => Promise<void>;
+  record: (paseo: PaseoApi, agent: PluginHookAgent, compaction: { id: string; model?: string; session?: string; team?: { id: string; label: string }; activeMs?: number; status: 'completed' | 'failed' | 'timeout' }) => Promise<void>;
   /** The team as it is now (read fresh: it can change between the hook and the request): always-on, ended, paused, and who is on it. */
   team: (teamId: string) => Team | undefined;
   /** The API of the host an agent runs on (default: this daemon's). */
@@ -135,7 +135,7 @@ export class IdleCompactor {
     } finally {
       this.inFlight.delete(agent.id);
       // Asked for, so the model was called (or may have been): recorded whatever became of the wait, so the budget sees what it cost.
-      if (id) await this.deps.record(paseo, agent, { id, status, ...(requested ? { session: requested } : {}), activeMs: Math.max(0, (this.deps.now ?? Date.now)() - started), ...(model ? { model } : {}) }).catch(error => log(`compaction: ${found.label}: could not record it: ${(error as Error).message}`));
+      if (id) await this.deps.record(paseo, agent, { id, status, ...(requested ? { session: requested } : {}), team: { id: teamId, label: found.label }, activeMs: Math.max(0, (this.deps.now ?? Date.now)() - started), ...(model ? { model } : {}) }).catch(error => log(`compaction: ${found.label}: could not record it: ${(error as Error).message}`));
     }
   }
 

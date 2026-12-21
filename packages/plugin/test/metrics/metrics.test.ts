@@ -732,6 +732,13 @@ describe('what a compaction used, read by message id', () => {
     expect(queries[0]).toContain("id in ('msg_a','msg_b')");
   });
 
+  test('reads the model the compaction message names (provider and id), when it has one', async () => {
+    const read = opencodeCompactionUsage({ database: () => '/db', run: async (_db, query) => { expect(query).toContain("json_extract(data,'$.model')"); return JSON.stringify([{ ...row, model: '{"id":"openai/gpt-6.2-sol","providerID":"openrouter"}' }]); } });
+    const used = (await read('ses_abc', ['msg_a', 'msg_b']))!;
+    expect(used.msg_a.model).toBe('openrouter/openai/gpt-6.2-sol');
+    expect(used.msg_b).not.toHaveProperty('model');
+  });
+
   test('no ids is nothing used, an id that is not a message id is never put in a query, and a read that fails is unknown', async () => {
     let ran = 0;
     const read = opencodeCompactionUsage({ run: async () => { ran++; return JSON.stringify([row]); } });
