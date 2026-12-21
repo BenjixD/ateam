@@ -20,6 +20,8 @@ describe('project_update', () => {
     const result = await run('orchestrator', { context: 'A number game', add: [{ kind: 'goal', text: 'Guess in 7 tries' }, { kind: 'outcome', text: 'A winner' }], why: 'the request' });
     expect(result.isError).toBeUndefined();
     expect(result.text).toContain('Project updated: context set, added G1, added O1.');
+    expect(result.text).not.toContain('Guess in 7 tries');
+    expect(result.text).toContain('call project_update with no input to read it');
     expect(h.team().project).toMatchObject({ context: 'A number game', goals: [{ id: 'G1', text: 'Guess in 7 tries' }], outcomes: [{ id: 'O1' }] });
     expect(readFileSync(h.store.projectFilePath('guess'), 'utf8')).toContain('- **G1** Guess in 7 tries');
     const read = await run('orchestrator', {});
