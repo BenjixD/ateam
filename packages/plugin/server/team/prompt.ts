@@ -26,11 +26,11 @@ interface PromptInput {
   team?: Team;
   teamFile: string;
   templatesDir: string;
-  /** The member runs on another host (design 6.5): it cannot read the team file or call the task tools, so this text is sent as its first prompt. */
+  /** The member runs on another host: it cannot read the team file or call the task tools, so this text is sent as its first prompt. */
   remoteHost?: string;
   /** The orchestrator is the user's own session, adopted by `team adopt` (team.json has `orchestrator`), not an agent `team start --spawn` made. */
   adopted?: boolean;
-  /** The user's allowed-models list (G9). Empty or absent: every model is allowed, and the orchestrator is told nothing about it. */
+  /** The user's allowed-models list. Empty or absent: every model is allowed, and the orchestrator is told nothing about it. */
   allowedModels?: AllowedModels;
 }
 

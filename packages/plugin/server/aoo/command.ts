@@ -1,4 +1,4 @@
-// `agent-teams aoo list|status|pause|resume|enable|disable|attach` (G7): always-on orchestrators from a terminal. Everything but the
+// `agent-teams aoo list|status|pause|resume|enable|disable|attach`: always-on orchestrators from a terminal. Everything but the
 // state of the orchestrator's agent comes from the team records on disk; nothing here posts outside, stops an agent or deletes anything.
 import { readHung } from '../team/hungFile';
 import { runCommand, type Exec } from '../autostart/exec';

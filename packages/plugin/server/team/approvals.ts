@@ -1,4 +1,4 @@
-// A member's permission request, answered from the team's own orchestrator (G7, C11): the user reads what it asks in the orchestrator's
+// A member's permission request, answered from the team's own orchestrator: the user reads what it asks in the orchestrator's
 // conversation, says yes or no there, and `team_permission` carries it to the waiting member, so nobody opens the member's pane or Paseo.
 // The plugin never decides: an allow is accepted only after the user said yes to the orchestrator in their own words (the same check
 // `approve_team` has, confirm.ts), once per message; a deny needs nothing, since it only keeps the member waiting no longer than the
@@ -23,7 +23,7 @@ import type { TeamStore } from './store';
 interface PendingRequest {
   /** The service whose reads this request is one of, when it is a read the user may grant (grants.ts). */
   readService?: string;
-  /** What makes this request one decision with others of the member's (C5): its read group, or the same tool and command or folders (`equivalenceKey`). */
+  /** What makes this request one decision with others of the member's: its read group, or the same tool and command or folders (`equivalenceKey`). */
   key: string;
   label: string;
   agentId: string;
@@ -81,7 +81,7 @@ const folderOf = (request: AgentPermissionRequest): string[] | undefined => (req
 
 const FOLDER_SCOPE = (label: string) => `this folder and everything under it, for ${label}, always (saved for it: not asked again, across turns, restarts and a replaced agent)`;
 
-/** What a yes to this request lets the member do: a read group, a folder or a command is saved for it (allow always, C6); a post and a request that names nothing to save are this one request. */
+/** What a yes to this request lets the member do: a read group, a folder or a command is saved for it (allow always); a post and a request that names nothing to save are this one request. */
 function scopeOf(team: Team, p: PendingRequest): string {
   if (p.readService) return `read-only ${serviceName(p.readService)} access for ${p.label}, saved for it; posting always asks`;
   if (folderOf(p.request)) return FOLDER_SCOPE(p.label);
@@ -116,7 +116,7 @@ function needsOwnYes(team: Team, pending: PendingRequest): boolean {
   return found.kind === 'external' || found.kind === 'gh-write' || found.kind === 'interaction';
 }
 
-/** What an allow of this request is sent as: "always" for everything but a post, a GitHub write, a plan, a question or a mode change (which ask each time, C4). */
+/** What an allow of this request is sent as: "always" for everything but a post, a GitHub write, a plan, a question or a mode change (which ask each time). */
 const allowOf = (team: Team, p: PendingRequest) => allowResponse(p.request, !needsOwnYes(team, p));
 
 /** The request an allow is also kept for, as a grant for the member (an action that is not a folder, a read or a post), or undefined. */

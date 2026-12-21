@@ -1,4 +1,4 @@
-// The user's global list of models a team may use (G9): `~/.config/agent-teams/models.json`, edited by hand or with `agent-teams models`.
+// The user's global list of models a team may use: `~/.config/agent-teams/models.json`, edited by hand or with `agent-teams models`.
 // No file, or an empty list, means every model is allowed (nothing changes for a user who sets none). A model off the list is refused
 // when a member is added, changed or launched; members already running on one keep running.
 import { existsSync, readFileSync } from 'node:fs';

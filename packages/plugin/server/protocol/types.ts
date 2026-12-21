@@ -92,7 +92,7 @@ export interface Task {
   metadata?: Record<string, unknown>;
 }
 
-/** A member's interface URL in its Agent Card: the team and label, as the plugin's tools address it (there is no HTTP server, design 6.2). */
+/** A member's interface URL in its Agent Card: the team and label, as the plugin's tools address it (there is no HTTP server). */
 export function memberInterfaceUrl(teamId: string, label: string): string {
   return `agent-teams://${encodeURIComponent(teamId)}/agents/${encodeURIComponent(label)}`;
 }
@@ -141,7 +141,7 @@ interface AgentProvider {
 /**
  * A2A 4.4.1. Required arrays (supportedInterfaces, defaultInputModes,
  * defaultOutputModes, skills) must have at least one entry. Security fields
- * are left out: nothing is served over HTTP (design 6.2).
+ * are left out: nothing is served over HTTP.
  */
 export interface AgentCard {
   name: string;

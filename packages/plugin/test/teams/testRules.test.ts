@@ -8,7 +8,7 @@ import { parseTemplate } from '../../server/teams/format';
 const SHIPPED = fileURLToPath(new URL('../../templates', import.meta.url));
 const files = readdirSync(SHIPPED).filter(f => f.endsWith('.md'));
 
-/** G8 C3: every coder and reviewer brief says how to run tests without piling suites up on the laptop. */
+/** Every coder and reviewer brief says how to run tests without piling suites up on the laptop. */
 describe('test-running rules in the shipped briefs', () => {
   test.each(files.filter(f => f !== 'research-pair.md'))('%s: coders and reviewers carry the rules', file => {
     const { template } = parseTemplate(readFileSync(join(SHIPPED, file), 'utf8'));

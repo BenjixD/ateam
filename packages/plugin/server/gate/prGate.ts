@@ -1,4 +1,4 @@
-// The PR gate of an always-on PR-review team (G7 pilot): a cheap, model-free check that runs every few minutes, compares the pull
+// The PR gate of an always-on PR-review team: a cheap, model-free check that runs every few minutes, compares the pull
 // requests the user reviews with what it saw last time, and tells the inbox (one entry and one notification) only when something
 // changed. A run that finds nothing new writes nothing: no entry, no log line, no model turn. It only reads GitHub (`gh api user`,
 // `gh search prs`, `gh pr view`, `gh api .../comments`): it posts, comments, reacts and deletes nothing.

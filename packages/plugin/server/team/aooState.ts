@@ -1,4 +1,4 @@
-// The health of an always-on orchestrator in one word (G7, C9): can it carry on with its work, and if not, who has to act.
+// The health of an always-on orchestrator in one word: can it carry on with its work, and if not, who has to act.
 // `aooState` is a pure decision over signals; `readAooSignals` collects them from what is on disk and what Paseo said. Read-only: nothing
 // here posts, stops, restarts or deletes anything.
 import { readFileSync } from 'node:fs';

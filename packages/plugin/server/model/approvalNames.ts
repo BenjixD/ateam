@@ -1,4 +1,4 @@
-// The approval modes and their names (design 6.3). The one place that knows the old names: a charter or a command line that says
+// The approval modes and their names. The one place that knows the old names: a charter or a command line that says
 // `approve-all`, `orchestrator-only` or `everywhere` is read as the mode it was renamed to; nothing else writes them any more.
 
 /** Who a member's permission request goes to: nobody (`autopilot`), the user only for the orchestrator and outside services (`supervised`), the user always (`manual`). */

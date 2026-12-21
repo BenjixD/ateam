@@ -1,4 +1,4 @@
-// `agent-teams models`: view and edit the global allowed-models list (G9).
+// `agent-teams models`: view and edit the global allowed-models list.
 import { allowedModelsFile, describeAllowed, readAllowedModels, writeAllowedModels } from './allowed';
 
 export const MODELS_ACTIONS = ['list', 'add', 'remove'] as const;

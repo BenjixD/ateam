@@ -8,7 +8,7 @@ import type { Task } from './types';
 /** The team extension (A2A 4.6): declared in every Agent Card, listed in `extensions` of every Message we write. */
 export const TEAM_EXTENSION_URI = 'https://github.com/BenjixD/agent-teams/a2a/extensions/team/v1';
 
-/** A member as Paseo knows it: always the pair (design 6.5). */
+/** A member as Paseo knows it: always the pair. */
 export interface MemberRef {
   serverId: string;
   agentId: string;

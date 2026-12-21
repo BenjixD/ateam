@@ -1,4 +1,4 @@
-// A goal's ascertained directive (G12): revised from answers, findings, criteria and the user, versioned with its source, and never
+// A goal's ascertained directive: revised from answers, findings, criteria and the user, versioned with its source, and never
 // touching the verbatim directive in the spec.
 import { describe, expect, test } from 'vitest';
 import { parseSpecs } from '../../server/model/specParse';

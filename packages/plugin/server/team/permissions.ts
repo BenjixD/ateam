@@ -1,4 +1,4 @@
-// `agent.permission.before`: what the plugin does with a team member's permission request (design 6.3). The policy
+// `agent.permission.before`: what the plugin does with a team member's permission request. The policy
 // (policy.ts) says allow, deny or leave it to the user; this applies it, and tells the orchestrator about what is left to
 // the user. The hook does not wait for Paseo's own handling, so a request left to the user is on screen at the same time
 // (Paseo, and the opencode pane) and the user answers it there.
@@ -101,7 +101,7 @@ interface PermissionDeps {
 }
 
 export class PermissionPolicy {
-  /** For one decision (a member's reads of a service, or its equivalent requests: C5): the requests it was told for. It is told again when none of them waits any more (answered in Paseo or in the member's pane). Paseo can fire the hook twice for one request. */
+  /** For one decision (a member's reads of a service, or its equivalent requests): the requests it was told for. It is told again when none of them waits any more (answered in Paseo or in the member's pane). Paseo can fire the hook twice for one request. */
   private readonly readAsks = new Map<string, Set<string>>();
 
   private readonly identity: Identity;
@@ -112,7 +112,7 @@ export class PermissionPolicy {
   /** The requests of a decision's group the host (or the pane) has answered already, by the decision's key: its notice goes with the last of them. */
   private readonly resolvedIn = new Map<string, Set<string>>();
 
-  /** The requests left to the user and not answered yet, by agent and request id: what the host's "resolved" event needs to record an allow given in Paseo or in the member's pane (C8). */
+  /** The requests left to the user and not answered yet, by agent and request id: what the host's "resolved" event needs to record an allow given in Paseo or in the member's pane. */
   private readonly asked = new Map<string, { request: AgentPermissionRequest; teamId: string; label: string }>();
 
   /** The user answered what `label` waited on (or it was answered elsewhere): its next read of a service, or request, is asked again, and told again. */
@@ -195,7 +195,7 @@ export class PermissionPolicy {
   }
 
   /**
-   * An allow the plugin gave on its own (supervised, an autopilot team) is kept for the member like the user's (C6): the folder it let the member reach, the
+   * An allow the plugin gave on its own (supervised, an autopilot team) is kept for the member like the user's: the folder it let the member reach, the
    * command it let it run. What is already kept, a post, and a request that names nothing are left out.
    */
   private keepAuto(team: Team, member: { label: string; agentId: string }, request: AgentPermissionRequest, verdict: Verdict, folder: boolean): void {
@@ -218,9 +218,9 @@ export class PermissionPolicy {
   }
 
   /**
-   * The user answered a request that was left to them, in Paseo or in the member's own pane (`agent.permission.after`). Every allow is an allow always (C8):
+   * The user answered a request that was left to them, in Paseo or in the member's own pane (`agent.permission.after`). Every allow is an allow always:
    * "allow once" there is recorded as the same grant the orchestrator's yes records (the folder and everything under it, the service's reads, the command),
-   * unless one is already kept, and never for a post (C4). A deny records nothing. Returns whether a grant was recorded.
+   * unless one is already kept, and never for a post. A deny records nothing. Returns whether a grant was recorded.
    */
   async onResolved(agent: Pick<PluginHookAgent, 'id'>, requestId: string, resolution: AgentPermissionResponse): Promise<boolean> {
     const key = `${agent.id}:${requestId}`;
@@ -279,7 +279,7 @@ export class PermissionPolicy {
   }
 
   /**
-   * The directory boundary of an `external_directory` request (T-875, T-914). Where the team says `supervised`, the member's request is the
+   * The directory boundary of an `external_directory` request. Where the team says `supervised`, the member's request is the
    * orchestrator's to answer, and the plugin answers it on the orchestrator's behalf: it is allowed and logged (with the paths), never put to the
    * user. `autopilot` is the user's own yes and allows too. In an `manual` team the user decides, except for what is the member's own: a folder the
    * user already let that member reach (it covers the folder and everything under it), and every path inside what the team recorded for it: its own
@@ -295,7 +295,7 @@ export class PermissionPolicy {
     const asks: Verdict = { action: 'user', class: verdict.class, reason: 'external_directory outside this member\'s own directories' };
     if (principal?.kind !== 'member') return asks;
     const { team, member } = principal;
-    // What the user allowed the member before stays allowed (C6), wherever it is: another team's folder and a member's folder on another host included.
+    // What the user allowed the member before stays allowed, wherever it is: another team's folder and a member's folder on another host included.
     if (insideGrants(request, folderGrantsOf(team, member.label))) return { action: 'allow', class: verdict.class, reason: 'external_directory inside a folder the user let this member reach' };
     if (member.host) return asks;
     if (approval === 'supervised') {

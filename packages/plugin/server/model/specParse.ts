@@ -50,7 +50,7 @@ export interface ParsedSpec {
   raw: string;
 }
 
-/** A quote with one of these cannot make a criterion `by: user` (design 4.4): a musing, not a requirement. */
+/** A quote with one of these cannot make a criterion `by: user`: a musing, not a requirement. */
 const HEDGE_WORDS = ['maybe', 'might', 'perhaps', 'someday', 'could', 'possibly', 'eventually', 'wondering', 'idea', 'thinking about', 'what if', 'not sure', 'I guess'] as const;
 
 export function hedgeWords(text: string): string[] {
@@ -222,7 +222,7 @@ function parseInlineCriteria(text: string): ParsedCriterion[] {
   });
 }
 
-/** A Markdown table with an `id` and a `by` column (design 3.1 / 4.3 style). */
+/** A Markdown table with an `id` and a `by` column. */
 function parseTableCriteria(body: string): ParsedCriterion[] {
   const hidden = body.replace(QUOTE, span => span.replace(/[^\n]/g, '\u0001')).split('\n');
   const rows = body.split('\n').filter((_, i) => hidden[i]!.trim().startsWith('|')).map(line => line.trim());
