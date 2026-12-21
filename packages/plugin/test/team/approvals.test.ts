@@ -3,7 +3,7 @@
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
-import { Approvals, permissionTool } from '../../server/team/approvals';
+import { Approvals, permissionTool, SEND_SETTLES_MS } from '../../server/team/approvals';
 import { PermissionPolicy } from '../../server/team/permissions';
 import { PERMISSION_TOOL } from '../../server/team/prompt';
 import { readGrantsOf } from '../../server/team/grants';
@@ -876,6 +876,84 @@ describe('T-789: one question for every waiting request (member "all")', () => {
       expect(result.isError).toBe(true);
       expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
       expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+    });
+
+    const claimed = (agoMs: number) => h.store.update(h.team().id, t => {
+      const ask = t.permissionAsks![0]!;
+      ask.sending = ask.undelivered!.map(u => ({ ...u, at: new Date(Date.now() - agoMs).toISOString() }));
+      delete ask.undelivered;
+    });
+    const fromComm = () => answered().filter(r => r.startsWith('a-comm:'));
+
+    test('T-857 (the T-856 repro): a claim a moment old, with the request still listed, is not sent again while the old send may be arriving; once the host stops listing it, it is delivered, never sent', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      claimed(1_000);
+      host.failing = false;
+      const early = await go(asked);
+      expect(early.isError).toBe(true);
+      expect(early.text).toContain('may still be arriving');
+      expect(fromComm()).toEqual([]);
+      expect(h.team().permissionAsks![0]!.sending).toHaveLength(2);
+      // the old response lands: the host no longer lists the requests
+      waiting('comm');
+      const late = await go(asked);
+      expect(late.isError).toBe(true);
+      expect(fromComm()).toEqual([]);
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+    });
+
+    test('T-857: a claim older than the window, with the request still listed, was lost: it is sent again, once', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      claimed(SEND_SETTLES_MS + 1_000);
+      host.failing = false;
+      expect((await go(asked)).isError).toBeUndefined();
+      expect(fromComm()).toEqual(['a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect((await go(asked)).isError).toBe(true);
+      expect(fromComm()).toHaveLength(2);
+    });
+
+    test('T-857: asked right before the send, the host no longer lists a request that was answered in Paseo since the user said yes: it is delivered, not sent', async () => {
+      setup();
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      const refOf = h.paseo.api.agents.ref.bind(h.paseo.api.agents);
+      let reads = 0;
+      (h.paseo.api.agents as { ref: unknown }).ref = (agentId: string) => {
+        const real = refOf(agentId);
+        if (agentId !== 'a-comm') return real;
+        return Object.create(real, { refresh: { value: async () => { if (++reads === 2) waiting('comm'); return (real as unknown as { refresh: () => Promise<void> }).refresh(); } } });
+      };
+      const result = await go(asked);
+      expect(result.isError).toBeUndefined();
+      expect(fromComm()).toEqual([]);
+      expect(answered()).toEqual(['a-coder:req_c1:allow', 'a-coder:req_c2:allow']);
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+    });
+
+    test('T-857: a claim whose host cannot be read stays owed (it is neither sent nor dropped)', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      claimed(SEND_SETTLES_MS + 1_000);
+      const unreadable = failWith('a-comm', 'read');
+      expect((await go(asked)).isError).toBe(true);
+      expect(h.team().permissionAsks![0]!.undelivered!.map(t => t.requestId).sort()).toEqual(['req_1', 'req_2']);
+      unreadable.failing = false;
+      host.failing = false;
+      expect((await go(asked)).isError).toBeUndefined();
+      expect(fromComm()).toEqual(['a-comm:req_1:allow', 'a-comm:req_2:allow']);
     });
 
     test('T-831: thirty owed questions neither switch off the cap on ordinary questions nor get dropped by it', async () => {

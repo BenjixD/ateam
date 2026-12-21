@@ -93,6 +93,9 @@ function needsOwnYes(team: Team, pending: PendingRequest): boolean {
 type Target = { label: string; agentId: string; requestId: string };
 /** The answers a call in this process is sending right now. A `sending` entry that is not here belongs to a call that is gone (the daemon restarted): it is recovered, not protected. */
 const inFlight = new Set<string>();
+/** How long after a call took an answer a send of it may still be on its way to the host, whatever became of the call (a daemon that stopped right after writing it). Paseo's client does not wait for the host to take a response, so nothing else tells a lost response from a late one. */
+export const SEND_SETTLES_MS = 30_000;
+const settled = (t: { at?: string }, now: number): boolean => t.at === undefined || !(now - Date.parse(t.at) < SEND_SETTLES_MS);
 const sameTarget = (a: Target, b: Target): boolean => a.label === b.label && a.requestId === b.requestId;
 /** A question whose approved answers are not all delivered: still owed, or taken by a call that has not finished. */
 const owedOf = (ask: PermissionAsk): boolean => (ask.undelivered?.length ?? 0) > 0 || (ask.sending?.length ?? 0) > 0;
@@ -130,6 +133,25 @@ export class Approvals {
       }
     }));
     return { found: found.sort((a, b) => a.label.localeCompare(b.label)), unreadable };
+  }
+
+  /**
+   * Asks the host, now, whether one request still waits. This is what decides whether an answer is sent: Paseo takes a response to a
+   * request once (its agent manager refuses a second while one is being submitted, and its session refuses a request that no longer
+   * waits), so an answer is only ever sent for a request the host lists, and a request it no longer lists has been answered.
+   */
+  private async peek(paseo: PaseoApi, team: Team, target: Target): Promise<{ state: 'pending'; p: PendingRequest } | { state: 'answered' } | { state: 'unreadable'; why: string }> {
+    const agent = membersOf(team).find(a => a.label === target.label && a.agentId === target.agentId);
+    if (!agent) return { state: 'answered' };
+    try {
+      const api = this.deps.apiOf ? await this.deps.apiOf(paseo, agent.serverId) : paseo;
+      const ref = api.agents.ref(agent.agentId);
+      await ref.refresh();
+      const request = (ref.pendingPermissions ?? []).find(r => r.id === target.requestId);
+      return request ? { state: 'pending', p: { ...agent, request: request as AgentPermissionRequest, ...readServiceOf(team, agent.label, request as AgentPermissionRequest) } } : { state: 'answered' };
+    } catch (error) {
+      return { state: 'unreadable', why: (error as Error).message };
+    }
   }
 
   /** What the sidebar shows under Needs you: one line per request that still waits (the reads of one service, one line for the member), in the form of the `[permission]` notices (so a notice and its request are one line). */
@@ -233,18 +255,33 @@ export class Approvals {
       if (!ask?.batch) throw new Error(`No batch question ${input.ref} was recorded. Ask again (call ${PERMISSION_TOOL} with member "${ALL_MEMBERS}" and no answer). Nothing was sent.`);
       if (ask.spentBy !== undefined) {
         // The yes was given and recorded; what could not be delivered then is delivered now, and nothing else.
-        // A claim left by a call that is gone (a crash between taking an answer and sending it) goes back on the owed list; whether it was sent is settled below by what the host still lists as waiting.
+        // A claim left by a call that is gone (the daemon stopped between taking an answer and hearing back) goes back on the owed list once its send can no longer be on its way; whether it was sent is settled by what the host lists as waiting, asked right before any send. A younger claim is left alone: its send may still be arriving.
         const refNow = ask.ref;
+        const now = Date.now();
         this.deps.store.update(team.id, current => {
           const recorded = (current.permissionAsks ?? []).find(a => a.ref === refNow);
-          const orphans = (recorded?.sending ?? []).filter(t => !inFlight.has(`${team.id}|${refNow}|${t.label}|${t.requestId}`));
+          const orphans = (recorded?.sending ?? []).filter(t => !inFlight.has(`${team.id}|${refNow}|${t.label}|${t.requestId}`) && settled(t, now));
           if (!recorded || !orphans.length) return;
           recorded.sending = recorded.sending!.filter(t => !orphans.includes(t));
           if (!recorded.sending.length) delete recorded.sending;
           recorded.undelivered = [...(recorded.undelivered ?? []), ...orphans.filter(o => !(recorded.undelivered ?? []).some(u => sameTarget(u, o)))];
         });
         ask = (this.deps.store.get(team.id)?.permissionAsks ?? []).find(a => a.ref === refNow) ?? ask;
-        if (!ask.undelivered?.length) throw new Error(`The question ${input.ref} was already answered. Ask the user again. Nothing was sent.`);
+        // What a call took a moment ago may have reached the host since: one the host no longer lists is delivered.
+        for (const t of (ask.sending ?? []).filter(s => !inFlight.has(`${team.id}|${refNow}|${s.label}|${s.requestId}`))) {
+          if ((await this.peek(paseo, team, t)).state !== 'answered') continue;
+          this.deps.store.update(team.id, current => {
+            const recorded = (current.permissionAsks ?? []).find(a => a.ref === refNow);
+            if (!recorded?.sending) return;
+            recorded.sending = recorded.sending.filter(s => !sameTarget(s, t));
+            if (!recorded.sending.length) delete recorded.sending;
+          });
+        }
+        ask = (this.deps.store.get(team.id)?.permissionAsks ?? []).find(a => a.ref === refNow) ?? ask;
+        if (!ask.undelivered?.length) {
+          if (ask.sending?.length) throw new Error(`The question ${input.ref} has ${ask.sending.length} answer(s) that were sent a moment ago or are being sent, and the host still lists them as waiting: they may still be arriving. Nothing was sent by this call. Call again in ${Math.ceil(SEND_SETTLES_MS / 1000)} seconds: what the host no longer lists is delivered, and what it still lists is sent then, once.`);
+          throw new Error(`The question ${input.ref} was already answered. Ask the user again. Nothing was sent.`);
+        }
         targets = ask.undelivered.map(t => ({ ...t }));
         retrying = true;
       } else {
@@ -298,7 +335,7 @@ export class Approvals {
         if (!recorded || at < 0) return;
         recorded.undelivered!.splice(at, 1);
         if (!recorded.undelivered!.length) delete recorded.undelivered;
-        recorded.sending = [...(recorded.sending ?? []), { ...target }];
+        recorded.sending = [...(recorded.sending ?? []), { ...target, at: new Date().toISOString() }];
         inFlight.add(`${team.id}|${askRef}|${target.label}|${target.requestId}`);
         taken = true;
       });
@@ -316,15 +353,17 @@ export class Approvals {
       });
     };
     for (const target of targets) {
-      const member = team.members.find(m => m.label === target.label);
-      const p = waiting.find(w => w.label === target.label && w.request.id === target.requestId);
-      if (member?.agentId === target.agentId && !p && unreadable.has(target.label)) {
+      if (!take(target)) continue;
+      // Right before the send, the host is asked whether the request still waits: an answered one is delivered, not sent again.
+      const seen = await this.peek(paseo, team, target);
+      if (seen.state === 'answered') { finish(target, false); continue; }
+      if (seen.state === 'unreadable') {
+        finish(target, true);
         stillOwed.push(target);
         failed.push(`${target.label}: ${target.requestId}: could not be read (its host may be unreachable)`);
         continue;
       }
-      if (!take(target)) continue;
-      if (member?.agentId !== target.agentId || !p) { finish(target, false); continue; }
+      const p = seen.p;
       try {
         const api = this.deps.apiOf ? await this.deps.apiOf(paseo, p.serverId) : paseo;
         await api.agents.ref(p.agentId).respondToPermission({ requestId: p.request.id, response: input.answer === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: input.message ?? 'The user said no.' } });
