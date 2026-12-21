@@ -32,7 +32,6 @@ function read(path: string): LockInfo | undefined {
   }
 }
 
-/** Whether a live helper holds the team's lock. */
 export function lockHeld(folder: string, now: () => number = Date.now, options: LockOptions = {}): boolean {
   const info = read(join(folder, options.file ?? LOCK_FILE));
   return Boolean(info) && now() - info!.at < (options.maxAgeMs ?? LOCK_MAX_AGE_MS) && alive(info!.pid);

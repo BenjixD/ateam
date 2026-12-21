@@ -22,7 +22,6 @@ export interface ProceedOptions {
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
   log?: (message: string) => void;
-  /** Passed on to `activate`. */
   activateTiming?: { timeoutMs?: number; pollMs?: number };
   env?: NodeJS.ProcessEnv;
   lock?: (folder: string) => Lock | undefined;

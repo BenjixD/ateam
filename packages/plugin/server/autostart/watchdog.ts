@@ -188,7 +188,6 @@ export interface WatchDeps {
 }
 
 export interface WatchOutcome {
-  /** Healthy and left alone. */
   healthy: string[];
   /** Reopened, with the team tools checked. */
   repaired: string[];

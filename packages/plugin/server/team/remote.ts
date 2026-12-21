@@ -301,11 +301,9 @@ export async function remoteTranscript(api: PaseoApi, member: Pick<RosterMember,
   return lines.join('\n') + '\n';
 }
 
-/** What one watch needs to handle an event. */
 interface Context {
   /** This daemon's API, where the orchestrator and the tasks are. */
   home: PaseoApi;
-  /** The member's host's API. */
   api: PaseoApi;
   teamId: string;
   followed: Followed;

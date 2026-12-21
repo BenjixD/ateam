@@ -12,7 +12,6 @@ interface FakeAgent {
   refreshes: number;
   metadata: Record<string, JsonValue>;
   setMetadataCalls: Array<Record<string, JsonValue>>;
-  /** What `timeline.refetch` returns, oldest first. */
   timeline: Array<{ type: string; text?: string; messageId?: string }>;
   archivedAt: string | null;
   provider: string;
@@ -20,7 +19,6 @@ interface FakeAgent {
   status: string;
   pendingPermissions: Array<Record<string, unknown>>;
   lastError: string | null;
-  /** The agent's `updatedAt` as Paseo reports it. */
   updatedAt?: string;
   /** Runs when `ref(id).reload()` is called: a test makes the agent come back (or not). */
   onReload?: () => void;
@@ -34,25 +32,17 @@ export interface FakePaseo {
   calls: { configPatch: unknown[]; workspaceCreate: unknown[]; agentCreate: unknown[]; workspaceMetadata: unknown[]; workspaceArchive: string[]; archive: string[]; unarchive: string[]; reload: string[] };
   /** Where `workspaces.create` puts a worktree it is asked for (made with real git): `<root>/<slug>`. Without it such a create fails. */
   worktreeRoot?: string;
-  /** Makes `agents.ref().archive()` fail with this error. */
   archiveError?: Error;
-  /** Every `ref(id).send(text, options)`. */
   sends: Array<{ agentId: string; text: string; options: Record<string, unknown> | undefined }>;
-  /** Every `ref(id).respondToPermission(...)`. */
   permissionResponses: Array<{ agentId: string; requestId: string; response: unknown }>;
-  /** Makes `send` fail with this error. */
   sendError?: Error;
-  /** The daemon config as the plugin can see it. */
   config: { providers: Record<string, unknown>; tools?: unknown; patchError?: Error };
   /** Connected hosts, as `hosts.list()` shows them and `hosts.client(serverId)` reaches them. */
   peers: Map<string, { label: string | null; status: string; fake: FakePaseo }>;
   /** Every `agents.create(...)` (an agent made without a workspace handle: what a launch on another host does). */
   created: Array<Record<string, any>>;
-  /** Makes `timeline.subscribe(...).ready` reject with this error. */
   subscribeError?: Error;
-  /** Makes `agents.create` fail with this error. */
   createError?: Error;
-  /** Timeline subscriptions that are live, by agent. */
   subscriptions: Map<string, number>;
   /** Delivers a timeline stream event to the agent's subscribers, as `{ event }` (what the host streams). */
   emit(agentId: string, event: Record<string, unknown>): void;

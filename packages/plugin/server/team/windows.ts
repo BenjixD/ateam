@@ -10,7 +10,6 @@ interface PaneRequest {
   agentId: string;
   /** The pane group: the team id. */
   group: string;
-  /** The member's label. */
   title: string;
   cwd: string;
   /**

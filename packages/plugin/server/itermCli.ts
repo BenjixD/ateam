@@ -1,4 +1,3 @@
-// Runs the iterm-mcp CLI (`pane open`, `pane close`).
 import { execCommand } from '@getpaseo/plugin/server';
 import type { CliRunner } from './team/windows';
 

@@ -10,7 +10,6 @@ type Metadata = Readonly<Record<string, JsonValue>> | null | undefined;
 export interface TeamMeta {
   /** The team id (`TeamStore.idOf` also takes an older team's name). Also the pane group. */
   teamId: string;
-  /** The member's label (`orchestrator`, `coder-1`). */
   label: string;
   /** The iTerm pane showing it; opencode members only. */
   paneSessionId?: string;

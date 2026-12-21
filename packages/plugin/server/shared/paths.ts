@@ -27,7 +27,6 @@ function projectsDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(agentTeamsHome(env), 'projects');
 }
 
-/** The default project folder of a team. */
 export function projectDir(id: string, env: NodeJS.ProcessEnv = process.env): string {
   return join(projectsDir(env), id);
 }
@@ -37,7 +36,6 @@ export function legacyTeamsDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(stateDir(env), 'teams');
 }
 
-/** Expands a leading `~` to the user's home folder. */
 export function expandHome(path: string): string {
   if (path === '~') return homedir();
   if (path.startsWith('~/')) return join(homedir(), path.slice(2));

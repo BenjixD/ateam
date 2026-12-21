@@ -41,17 +41,13 @@ export interface SkillResult {
 }
 
 interface InstallOptions {
-  /** The plugin's `skills` folder. */
   source: string;
-  /** The skills folders to install into. */
   dirs: string[];
-  /** `link` (default) or `copy`. */
   mode?: 'link' | 'copy';
   /** Replace a skill folder or link that is already there and is not ours. */
   force?: boolean;
   /** Remove the symlinks of the iterm-mcp skills these replace (only symlinks into an iterm-mcp checkout; a real folder is left). */
   replaceIterm?: boolean;
-  /** Report what would happen and change nothing. */
   dryRun?: boolean;
 }
 
@@ -60,7 +56,6 @@ const exists = (path: string) => {
 };
 const isLink = (path: string) => exists(path) && lstatSync(path).isSymbolicLink();
 
-/** Where a symlink points, as an absolute path. */
 function linkTarget(path: string): string {
   const target = readlinkSync(path);
   return isAbsolute(target) ? target : resolve(dirname(path), target);

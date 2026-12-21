@@ -7,7 +7,6 @@ export const DEFAULT_ITERM_CLI = '/Users/benjaminzhao/projects/iterm-mcp/build/i
 export const settingsSchema = z.object({
   /** Replaces `~/.config/agent-teams/templates` when set. */
   templatesFolder: z.string().default(''),
-  /** The iterm-mcp CLI that opens and closes panes. */
   itermCli: z.string().default(DEFAULT_ITERM_CLI),
   /**
    * `idle`: when members finish, an orchestrator that is the user's own session and has been idle for a while is sent one prompt

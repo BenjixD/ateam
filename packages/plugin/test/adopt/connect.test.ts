@@ -4,7 +4,6 @@ import { callTimeoutMs, closeQuietly, connectDaemonClient, connectTimeoutMs, con
 import { adoptPaseoOver, connectPaseo } from '../../server/adopt/paseo';
 import { endTeamOver } from '../../server/team/endClient';
 
-/** A port nothing listens on. */
 async function closedPort(): Promise<number> {
   const server = createServer();
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));

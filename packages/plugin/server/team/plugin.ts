@@ -24,14 +24,12 @@ interface TeamPluginDeps {
   windows: WindowManager;
   /** The tools an orchestrator gets on top of the member tools (charter approval, launching members). */
   orchestratorTools: (context: { templatesDir: () => Promise<string> }) => AgentToolDefinition[];
-  /** The tools every team member gets (the task tools). */
   memberTools?: () => AgentToolDefinition[];
   templatesDir: () => Promise<string>;
   /** The user's allowed-models list, shown to an orchestrator. A list that cannot be read is left out of the prompt (the tools report it). */
   allowedModels?: () => AllowedModels;
   /** Who an agent is on a team (identity.ts). Default: one over `store`. */
   identity?: Identity;
-  /** Retires a member the user archived in Paseo. */
   retirer?: Pick<Retirer, 'onArchived'>;
   log?: (message: string) => void;
   now?: () => Date;

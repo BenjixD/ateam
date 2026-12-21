@@ -10,7 +10,6 @@ export const plistPath = (dir: string = launchAgentsDir()): string => join(dir, 
 const escapeXml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 interface PlistOptions {
-  /** The node that runs the bundle. */
   node: string;
   /** The CLI bundle (dist/agent-teams.mjs): the job runs `autostart run` from it. */
   bundle: string;

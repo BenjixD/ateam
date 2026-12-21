@@ -30,5 +30,4 @@ export function redactSecrets(text: string, env: NodeJS.ProcessEnv = process.env
   return out;
 }
 
-/** An error's message, redacted. */
 export const safeMessage = (error: unknown): string => redactSecrets(error instanceof Error ? error.message : String(error));

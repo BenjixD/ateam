@@ -33,7 +33,6 @@ export class Identity {
 
   constructor(private readonly deps: { store: TeamStore; log?: (message: string) => void; now?: () => number; verifyTtlMs?: number }) {}
 
-  /** This daemon's server id. */
   serverId(paseo: PaseoApi): Promise<string> {
     this.self ??= paseo.hosts.list().then(list => list.self.serverId).catch(error => {
       this.self = undefined;
