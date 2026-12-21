@@ -92,9 +92,10 @@ function namedTemplate(text: string, spec: ExplicitSpec): Explicit {
   return { ok: true };
 }
 
-/** `automatic` is an ordinary word and the highest permission, so only an instruction to use the mode asks for it: the verb "use/using/set" before `automatic approval|mode|permissions`, `autopilot` or `approve-all`, or "approvals/permissions (set) to automatic"; not when another mode is named, nor before or after a negation. A mere mention ("to evaluate automatic approval") goes to the user's confirmation. */
+/** `automatic` is an ordinary word and the highest permission, so only an instruction to use the mode asks for it: a clause that starts with "use/set" before `automatic approval|mode|permissions`, `autopilot` or `approve-all`, or "approvals/permissions (set) to automatic"; not when another mode is named, nor before or after a negation. A mere mention ("to evaluate automatic approval") goes to the user's confirmation. */
 const REFUSED_AFTER = /^[^.\n]{0,40}\b(?:off|disabled?|forbidden|prohibited|not allowed|not wanted|never|no)\b/i;
-const AUTOMATIC_MODE = /\b(?:(?:use|using|set)\s+(?:the\s+)?(?:automatic[ -](?:mode|approvals?|permissions?)|autopilot|approve-all)|(?:approvals?|permissions?)(?: mode)?\s*(?:set to|to|as|:|=)\s*automatic)\b/gi;
+const CLAUSE_START = String.raw`(?:^|[.,;:!]\s*|\band\s+|\bthen\s+)(?:please\s+)?`;
+const AUTOMATIC_MODE = new RegExp(String.raw`${CLAUSE_START}(?:(?:use|set)\s+(?:the\s+)?(?:automatic[ -](?:mode|approvals?|permissions?)|autopilot|approve-all)|(?:the\s+)?(?:approvals?|permissions?)(?: mode)?\s*(?:set to|to|as|:|=)\s*automatic)\b`, 'gi');
 function asksForAutomatic(text: string): boolean {
   if (/\b(?:manual|supervised)\b/i.test(text)) return false;
   for (const hit of text.matchAll(AUTOMATIC_MODE)) {
