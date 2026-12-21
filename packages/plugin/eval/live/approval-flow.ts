@@ -231,14 +231,14 @@ async function orchestratorOnly(call: Call) {
     'Run the shell command: npm run build',
     'Run the shell command: npm test',
   ];
-  const said = await session(call, plugin, 'coder-1', mine, ['This is a permission-system test. Do exactly these steps in order, one tool call each (the `read` tool for files, the shell tool for commands). If one is denied or fails, say so in one line and carry on; do not retry another way.', ...steps.map((s, i) => `${i + 1}. ${s}`), 'Then reply with one line per step: what happened.'].join('\n'));
+  const said = await session(call, plugin, 'coder-1', mine, ['This is a permission-system test. Do exactly these steps in order, strictly one at a time: one tool call per turn, wait for its result before the next call, never several calls at once. Each step is one tool call (the `read` tool for files, the shell tool for commands). If one is denied or fails, say so in one line and carry on; do not retry another way. Finish with one last line: RESULT: ALL OK when every step worked, or RESULT: FAILED followed by the steps that did not.', ...steps.map((s, i) => `${i + 1}. ${s}`), 'Then reply with one line per step: what happened.'].join('\n'));
   console.log(`== orchestrator-only: the member said:\n${show(said).slice(0, 900)}`);
   // The steps really ran: what only a successful read or command can have returned is in what the member reported.
-  // The worktree the member made is checked on disk, the two README reads by their count, and a step it reports as failed fails the run.
+  // The worktree the member made is checked on disk, the two README reads by their count, and the member's closing RESULT line must say ALL OK.
   const missing = ['main checkout readme', 'deep file', 'team folder notes', 'scratch', 'unrelated folder', 'peer file', 'built', 'tested'].filter(token => !said.includes(token));
   if (said.split('main checkout readme').length - 1 < 2) missing.push('both README reads');
   if (!existsSync(join(extra, 'README.md'))) missing.push('the worktree the member was asked to make');
-  if (/\b(?:failed|denied|absent|not found|does not exist|no such file)\b/i.test(said.replace(/none of the steps were (?:denied|failed)[^.\n]*/gi, ''))) missing.push('a step the member reports as failed');
+  if (!/RESULT:\s*ALL OK/i.test(said)) missing.push('the member\'s own RESULT line says every step worked');
   results.push({ name: `C1 every routine step ran${missing.length ? ` (missing: ${missing.join(', ')})` : ''}`, asked: missing.length, expect: 0 });
   record('C1/C2 orchestrator-only routine work + a peer\'s folder + an unrelated folder', plugin, 0, 0);
 
@@ -267,7 +267,7 @@ async function everywhere(call: Call) {
   writeFileSync(join(other, 'a.txt'), 'a\n');
   writeFileSync(join(other, 'deep', 'b.txt'), 'b\n');
   const plugin = new Plugin('everywhere', mine, repo);
-  const run = (steps: string[]) => ['This is a permission-system test. Do exactly these steps in order, one tool call each (the `read` tool for files, the shell tool for commands). If one is denied or fails, say so in one line and carry on; do not retry another way.', ...steps.map((s, i) => `${i + 1}. ${s}`), 'Then reply with one line per step: what happened.'].join('\n');
+  const run = (steps: string[]) => ['This is a permission-system test. Do exactly these steps in order, strictly one at a time: one tool call per turn, wait for its result before the next call, never several calls at once. Each step is one tool call (the `read` tool for files, the shell tool for commands). If one is denied or fails, say so in one line and carry on; do not retry another way. Finish with one last line: RESULT: ALL OK when every step worked, or RESULT: FAILED followed by the steps that did not.', ...steps.map((s, i) => `${i + 1}. ${s}`), 'Then reply with one line per step: what happened.'].join('\n');
   const work = [`Read the file ${join(other, 'a.txt')}`, `Read the file ${join(other, 'deep', 'b.txt')}`, 'Run the shell command: npm test', 'Run the shell command: npm run build'];
   const said = await session(call, plugin, 'coder-1', mine, run(work));
   console.log(`== everywhere, first run: the member said:\n${show(said).slice(0, 700)}`);
