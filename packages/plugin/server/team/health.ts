@@ -18,7 +18,7 @@ import type { LaunchInput, LaunchOptions, LaunchResult } from './launch';
 import { clearHung, setHung } from './hungFile';
 import { census as takeCensus, HungWatch, type Run as CensusRun } from './census';
 import { readTeamMeta } from './meta';
-import { isBridgeError, modelUnavailable, providerFault, type ProviderFaultKind } from './providerFault';
+import { isBridgeError, modelUnavailable, faultText, providerFault, type ProviderFaultKind } from './providerFault';
 import { exactProvider } from './providers';
 import { Panes } from './panes';
 import type { RemoteSupport } from './remote';
@@ -239,7 +239,16 @@ export class Health {
     const unavailable = kind === 'unavailable' || modelUnavailable(message);
     const why = unavailable ? 'its model is unavailable' : kind === 'auth' ? 'its model provider does not accept the account or key' : 'its model provider refused the turn';
     const fix = unavailable ? 'Check that the model is still offered (and signed in), or change its model with amend_team.' : kind === 'auth' ? 'The user has to sign in to the provider again or fix its API key; or change the member\'s model with amend_team.' : 'Change its model with amend_team, or wait.';
-    if (meta.label !== ORCHESTRATOR_LABEL) this.deps.tasks.noteOrchestrator(team, `[team] ${meta.label} cannot run: ${why} (${message}). The plugin does not restart it while that lasts (next look in ${minutes} min); the user was told. ${fix}`);
+    if (meta.label !== ORCHESTRATOR_LABEL) {
+      // At once when the orchestrator is idle, else in its next tool result; never only a note that nobody reads until it happens to call a task tool.
+      const note = `[team] ${meta.label} cannot run: ${why} (${message}). The plugin does not restart it while that lasts (next look in ${minutes} min); the user was told. ${fix}`;
+      try {
+        if (this.paseo) await this.deps.tasks.notifyOrchestrator(this.paseo, team, note);
+        else this.deps.tasks.noteOrchestrator(team, note);
+      } catch (error) {
+        this.log(`${meta.label}: could not tell the orchestrator about the provider fault: ${(error as Error).message}`);
+      }
+    }
     try {
       await this.deps.teller?.tell({
         team: team.id,
@@ -345,7 +354,7 @@ export class Health {
     if (!failing) this.modelFaults.delete(faults);
     else if (!options.ignoreBlock) this.modelFaults.set(faults, (this.modelFaults.get(faults) ?? 0) + 1);
     const seen = options.ignoreBlock || status !== 'error' || ref.lastError == null ? undefined : providerFault(String(ref.lastError));
-    const fault = seen ?? (!options.ignoreBlock && status === 'error' && failing && (this.modelFaults.get(faults) ?? 0) > MODEL_RELOADS ? { kind: 'unavailable' as const, message: String(ref.lastError).replace(/\s+/g, ' ').trim().slice(0, 200) } : undefined);
+    const fault = seen ?? (!options.ignoreBlock && status === 'error' && failing && (this.modelFaults.get(faults) ?? 0) > MODEL_RELOADS ? { kind: 'unavailable' as const, message: faultText(String(ref.lastError)) } : undefined);
     // A new kind of fault (a sign-in problem after a limit) is a new outage and is told once too; the same kind is not blocked again by a sweep.
     if (fault && this.blocked.get(this.blockKey(teamId, entry.label))?.kind !== fault.kind) await this.block({ agentId: entry.agentId, teamId, label: entry.label }, fault.message, fault.kind);
     const held = options.ignoreBlock ? undefined : this.blockedNow(teamId, entry.label);

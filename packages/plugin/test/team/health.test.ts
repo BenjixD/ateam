@@ -527,10 +527,12 @@ describe('a member that runs and runs is flagged after 30 minutes, never touched
 describe('a provider that refuses the turns (G7 C4)', () => {
   const LIMIT = 'Workspace monthly budget of $10000.00 exceeded';
   let told: Array<{ title: string; text?: string; kind?: string }>;
+  let logs: string[];
   const sweep = async () => { timers.filter(t => !t.canceled).pop()!.fn(); await new Promise(resolve => setTimeout(resolve, 30)); };
   beforeEach(() => {
     told = [];
-    setup({ teller: { tell: async entry => { told.push(entry as never); return undefined as never; } } });
+    logs = [];
+    setup({ log: message => logs.push(message), teller: { tell: async entry => { told.push(entry as never); return undefined as never; } } });
   });
 
   test('an agent in error on a budget or quota is not restarted every minute: one back-off, one inbox entry, one note to the orchestrator', async () => {
@@ -544,7 +546,7 @@ describe('a provider that refuses the turns (G7 C4)', () => {
     expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({ kind: 'notice', title: 'coder cannot run: provider budget or quota' });
     expect(told[0].text).toContain(LIMIT);
-    expect(h.service.drainNotes({ team: h.team(), label: 'orchestrator' } as never).join('\n')).toContain('coder cannot run');
+    expect(notes()).toContain('coder cannot run');
     // The next look is when the back-off ends, not in a minute.
     expect(timers.filter(t => !t.canceled).pop()!.ms).toBeGreaterThan(29 * 60_000);
   });
@@ -594,14 +596,15 @@ describe('a provider that refuses the turns (G7 C4)', () => {
     expect(told[0]).toMatchObject({ title: 'coder cannot run: its model is unavailable' });
     expect(told[0].text).not.toMatch(/budget|quota/i);
     expect(told[0].text).toContain('switch the member');
-    expect(h.service.drainNotes({ team: h.team(), label: 'orchestrator' } as never).join('\n')).toContain('coder cannot run');
+    expect(notes()).toContain('coder cannot run');
     expect(timers.filter(t => !t.canceled).pop()!.ms).toBeGreaterThan(29 * 60_000);
   });
 
   describe('a provider that does not accept the account or key (OpenRouter "User not found")', () => {
     const AUTH = '{"error":{"message":"User not found.","code":401}}';
     const agent = { id: 'a-coder', metadata: { team: { id: 'Guess', label: 'coder' } } } as never;
-    const orchestratorNotes = () => h.service.drainNotes({ team: h.team(), label: 'orchestrator' } as never).join('\n');
+    const orchestratorSends = () => h.paseo.sends.filter(send => send.agentId === 'a-orchestrator');
+    const orchestratorNotes = () => notes();
 
     test('a failed turn tells the user and the orchestrator at once, with a title that names the sign-in', async () => {
       await sendTask();
@@ -614,6 +617,27 @@ describe('a provider that refuses the turns (G7 C4)', () => {
       const note = orchestratorNotes();
       expect(note).toContain('coder cannot run: its model provider does not accept the account or key');
       expect(note).toContain('the user was told');
+    });
+
+    test('the orchestrator is prompted at once (not only left a note), once, and a repeat prompts nothing', async () => {
+      await sendTask();
+      const before = orchestratorSends().length;
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
+      const sent = orchestratorSends().slice(before);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].text).toContain('coder cannot run: its model provider does not accept the account or key');
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: AUTH });
+      expect(orchestratorSends().slice(before)).toHaveLength(1);
+    });
+
+    test('a credential the error echoes does not reach the inbox, the orchestrator or the log', async () => {
+      await sendTask();
+      const secret = 'sk-or-v1-0123456789abcdef0123456789abcdef';
+      await health.turnEnded(h.paseo.api, agent, { kind: 'failed', message: `401 Unauthorized: Incorrect API key provided: ${secret}. Authorization: Bearer ${secret}` });
+      expect(told).toHaveLength(1);
+      const everything = [JSON.stringify(told), notes(), logs.join('\n')].join('\n');
+      expect(everything).not.toContain(secret);
+      expect(everything).toContain('[redacted]');
     });
 
     test('once per member and kind: failed turns that repeat tell nobody again, and the member is not restarted', async () => {

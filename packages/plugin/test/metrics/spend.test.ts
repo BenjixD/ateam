@@ -149,4 +149,11 @@ describe('providerAuth and providerFault', () => {
     expect(providerFault('User not found')).toEqual({ kind: 'auth', message: 'User not found' });
     expect(providerFault('socket closed')).toBeUndefined();
   });
+  test('masks a key the error echoes, and the 401 in a stack line is no sign-in error', () => {
+    const fault = providerFault('401 Unauthorized: Incorrect API key provided: sk-or-v1-0123456789abcdef0123456789abcdef');
+    expect(fault?.kind).toBe('auth');
+    expect(fault?.message).not.toContain('0123456789abcdef');
+    expect(providerAuth('at run (/app/server.js:401:12)')).toBeUndefined();
+    expect(providerAuth('at run (/app/server.js:12:401)')).toBeUndefined();
+  });
 });
