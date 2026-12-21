@@ -91,6 +91,8 @@ function needsOwnYes(team: Team, pending: PendingRequest): boolean {
 }
 
 type Target = { label: string; agentId: string; requestId: string };
+/** The answers a call in this process is sending right now. A `sending` entry that is not here belongs to a call that is gone (the daemon restarted): it is recovered, not protected. */
+const inFlight = new Set<string>();
 const sameTarget = (a: Target, b: Target): boolean => a.label === b.label && a.requestId === b.requestId;
 /** A question whose approved answers are not all delivered: still owed, or taken by a call that has not finished. */
 const owedOf = (ask: PermissionAsk): boolean => (ask.undelivered?.length ?? 0) > 0 || (ask.sending?.length ?? 0) > 0;
@@ -231,6 +233,17 @@ export class Approvals {
       if (!ask?.batch) throw new Error(`No batch question ${input.ref} was recorded. Ask again (call ${PERMISSION_TOOL} with member "${ALL_MEMBERS}" and no answer). Nothing was sent.`);
       if (ask.spentBy !== undefined) {
         // The yes was given and recorded; what could not be delivered then is delivered now, and nothing else.
+        // A claim left by a call that is gone (a crash between taking an answer and sending it) goes back on the owed list; whether it was sent is settled below by what the host still lists as waiting.
+        const refNow = ask.ref;
+        this.deps.store.update(team.id, current => {
+          const recorded = (current.permissionAsks ?? []).find(a => a.ref === refNow);
+          const orphans = (recorded?.sending ?? []).filter(t => !inFlight.has(`${team.id}|${refNow}|${t.label}|${t.requestId}`));
+          if (!recorded || !orphans.length) return;
+          recorded.sending = recorded.sending!.filter(t => !orphans.includes(t));
+          if (!recorded.sending.length) delete recorded.sending;
+          recorded.undelivered = [...(recorded.undelivered ?? []), ...orphans.filter(o => !(recorded.undelivered ?? []).some(u => sameTarget(u, o)))];
+        });
+        ask = (this.deps.store.get(team.id)?.permissionAsks ?? []).find(a => a.ref === refNow) ?? ask;
         if (!ask.undelivered?.length) throw new Error(`The question ${input.ref} was already answered. Ask the user again. Nothing was sent.`);
         targets = ask.undelivered.map(t => ({ ...t }));
         retrying = true;
@@ -286,12 +299,14 @@ export class Approvals {
         recorded.undelivered!.splice(at, 1);
         if (!recorded.undelivered!.length) delete recorded.undelivered;
         recorded.sending = [...(recorded.sending ?? []), { ...target }];
+        inFlight.add(`${team.id}|${askRef}|${target.label}|${target.requestId}`);
         taken = true;
       });
       return taken;
     };
     const finish = (target: Target, undelivered: boolean): void => {
       if (!askRef) return;
+      inFlight.delete(`${team.id}|${askRef}|${target.label}|${target.requestId}`);
       this.deps.store.update(team.id, current => {
         const recorded = (current.permissionAsks ?? []).find(a => a.ref === askRef);
         if (!recorded) return;

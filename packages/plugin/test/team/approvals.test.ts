@@ -838,6 +838,46 @@ describe('T-789: one question for every waiting request (member "all")', () => {
       expect(JSON.parse((await go(asked)).text!).answered.answered).toHaveLength(2);
     });
 
+    const crashed = () => h.store.update(h.team().id, t => {
+      const ask = t.permissionAsks![0]!;
+      ask.sending = ask.undelivered;
+      delete ask.undelivered;
+    });
+
+    test('T-845: a claim left by a crash before the send is recovered under the original ref, and the answers go out once', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      crashed();
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      host.failing = false;
+      const result = await go(asked);
+      expect(result.isError).toBeUndefined();
+      expect(answered().filter(r => r.startsWith('a-comm:'))).toEqual(['a-comm:req_1:allow', 'a-comm:req_2:allow']);
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+      expect((await go(asked)).isError).toBe(true);
+      expect(answered().filter(r => r.startsWith('a-comm:'))).toHaveLength(2);
+    });
+
+    test('T-845: a claim whose send did reach the host (the request no longer waits) is dropped, never sent again', async () => {
+      setup();
+      const host = failWith('a-comm', 'respond');
+      const asked = await askAll();
+      reply(asked, 'approve all');
+      await go(asked);
+      crashed();
+      host.failing = false;
+      waiting('comm');
+      const result = await go(asked);
+      expect(answered().filter(r => r.startsWith('a-comm:'))).toEqual([]);
+      expect(result.isError).toBe(true);
+      expect(h.team().permissionAsks![0]!.sending).toBeUndefined();
+      expect(h.team().permissionAsks![0]!.undelivered).toBeUndefined();
+    });
+
     test('T-831: thirty owed questions neither switch off the cap on ordinary questions nor get dropped by it', async () => {
       setup();
       const owed = Array.from({ length: 30 }, (_, n) => ({ ref: `owed${n}`, label: 'all', agentId: 'all', requestId: 'all', batch: [], question: 'q', askedAt: new Date().toISOString(), spentBy: `m-${n}`, undelivered: [{ label: 'comm', agentId: 'a-comm', requestId: `old_${n}` }] }));
