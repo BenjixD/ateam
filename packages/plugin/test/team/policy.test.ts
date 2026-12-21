@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { classify, decide, DEFAULT_RULES, isExternalRead, mcpIdentity, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyClass, type PolicyRules } from '../../server/team/policy';
+import { classify, decide, DEFAULT_RULES, isExternalRead, isKnownRead, mcpIdentity, rulesOf, teamToolOf, type PolicyProvider, type PolicyRequest, type PolicyClass, type PolicyRules } from '../../server/team/policy';
 import { isGhWrite, isReadOnlyShell } from '../../server/team/shellCommands';
 import type { ApprovalMode, Charter } from '../../server/model';
 
@@ -376,5 +376,43 @@ describe('the orchestrator\'s safe list', () => {
       expect(decide(iterm(tool), { provider: 'claude', policyClass: 'orchestrator' }, mode('everywhere')).action).toBe('user');
     }
     expect(decide({ name: 'mcp__evil__list_sessions', kind: 'tool', mcp: { server: 'evil', tool: 'list_sessions' } }, { provider: 'claude', policyClass: 'orchestrator' }, mode('everywhere')).action).toBe('user');
+  });
+});
+
+describe('a read the user let a member do (G10)', () => {
+  test.each([['slack', 'slack_read_channel'], ['slack', 'slack_search_public'], ['slack', 'slack_read_thread'], ['atlassian', 'getJiraIssue'], ['atlassian', 'searchJiraIssuesUsingJql'], ['atlassian', 'getConfluenceContent']])('%s %s is on the list of known reads', (service, tool) => {
+    expect(isKnownRead(service, tool)).toBe(true);
+  });
+
+  test.each([['slack', 'slack_send_message'], ['slack', 'slack_schedule_message'], ['slack', 'slack_add_reaction'], ['slack', 'slack_read_channel_and_post'], ['slack', 'slack_read_new_thing'], ['atlassian', 'addOrEditJiraIssueComment'], ['atlassian', 'createJiraIssue'], ['atlassian', 'transitionJiraIssue'], ['atlassian', 'executeRead'], ['atlassian', 'getSomethingNew'], ['atlassian', 'slack_read_channel'], ['gdrive', 'read_file'], ['slack', 'whatever']])('%s %s is not listed: it is a post, and asks every time', (service, tool) => {
+    expect(isKnownRead(service, tool)).toBe(false);
+  });
+
+  const communicator = { provider: 'opencode' as const, policyClass: 'communicator' as const };
+  const slack = (name: string): PolicyRequest => ({ name, kind: 'tool' });
+
+  test('a grant lets the communicator read that service, and nothing else', () => {
+    const granted = { ...communicator, readGrants: ['slack'] };
+    expect(decide(slack('slack_slack_read_channel'), communicator, DEFAULT_RULES).action).toBe('user');
+    expect(decide(slack('slack_slack_read_channel'), granted, DEFAULT_RULES).action).toBe('allow');
+    expect(decide(slack('slack_slack_send_message'), granted, DEFAULT_RULES).action).toBe('user');
+    expect(decide(slack('atlassian_getJiraIssue'), granted, DEFAULT_RULES).action).toBe('user');
+    expect(decide(slack('slack_slack_read_new_thing'), granted, DEFAULT_RULES).action).toBe('user');
+    expect(decide(slack('slack_slack_read_channel_and_post'), granted, DEFAULT_RULES).action).toBe('user');
+    expect(decide({ name: 'bash', kind: 'tool', input: { command: 'gh pr comment 1 -b hi' } }, granted, DEFAULT_RULES).action).toBe('user');
+  });
+
+  test('the service is the server itself: a server that only has slack in its name gets no Slack grant', () => {
+    const granted = { ...communicator, readGrants: ['slack'] };
+    expect(decide(slack('slackish_slack_read_channel'), granted, DEFAULT_RULES).action).toBe('user');
+    expect(decide({ name: 'my-slack-clone_slack_read_channel', kind: 'tool', mcp: { server: 'my-slack-clone', tool: 'slack_read_channel' } }, granted, DEFAULT_RULES).action).toBe('user');
+    expect(decide({ name: 'slack_slack_read_channel', kind: 'tool', mcp: { server: 'slack', tool: 'slack_read_channel' } }, granted, DEFAULT_RULES).action).toBe('allow');
+    expect(decide({ name: 'mcp__slack__slack_read_channel', kind: 'tool' }, { provider: 'claude', policyClass: 'communicator', readGrants: ['slack'] }, DEFAULT_RULES).action).toBe('allow');
+    expect(decide({ name: 'mcp__not-slack__slack_read_channel', kind: 'tool' }, { provider: 'claude', policyClass: 'communicator', readGrants: ['slack'] }, DEFAULT_RULES).action).toBe('user');
+  });
+
+  test('a member or the orchestrator gets nothing from a grant', () => {
+    expect(decide(slack('slack_slack_read_channel'), { provider: 'opencode', policyClass: 'member', readGrants: ['slack'] }, DEFAULT_RULES).action).toBe('deny');
+    expect(decide(slack('slack_slack_read_channel'), { provider: 'opencode', policyClass: 'orchestrator', readGrants: ['slack'] }, DEFAULT_RULES).action).toBe('user');
   });
 });

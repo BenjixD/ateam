@@ -183,7 +183,9 @@ export function buildSnapshotFile(from: SnapshotSources): SnapshotFile {
     const found = PERMISSION.exec(text);
     return found ? { member: found[1], text: `${found[1]}: ${found[2]}` } : { text: text.split('\n')[0] };
   });
-  for (const item of from.pendingPermissions ?? []) if (!permissions.some(p => p.text === item.text)) permissions.push(item);
+  // A read ask is one line for the member and the service, whichever request it names first: the notice's line and the live one are the same.
+  const askOf = (text: string) => text.replace(/ \(first request: .*\)$/, '');
+  for (const item of from.pendingPermissions ?? []) if (!permissions.some(p => askOf(p.text) === askOf(item.text))) permissions.push(item);
   const questions: SnapshotFile['needsYou']['questions'] = [];
   for (const goal of (team.project?.goals ?? []).filter(g => g.status !== 'done')) {
     for (const q of goalFileOf(team.project!, goal.id)?.questions ?? []) {
