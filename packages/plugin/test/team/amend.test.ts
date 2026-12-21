@@ -424,6 +424,33 @@ describe('amend_team', () => {
         expect(again.isError).toBeUndefined();
       });
 
+      test.each([
+        ['P5: a bug report that mentions a role and "new"', 'The reviewer found a new bug. Shall I fix it?', 'yes'],
+        ['P6: a proposal about a member that exists', 'Shall I start the reviewer on PR #5?', 'yes'],
+        ['P7: a status that says more reviews are not needed', 'The reviewer approved PR #5, more reviews are not needed. Merge it?', 'sounds good'],
+        ['P1: a merge question', 'The reviewer approved PR #5. Shall I merge it?', 'ok'],
+        ['an offer that is taken back', 'I will not add another coder or a reviewer. Shall I merge?', 'yes'],
+        ['a proposal that is not about the team', 'I can launch the tests for the coder branch and start the reviewer on the docs page. Shall I?', 'yes'],
+      ])('T-804: a bare yes after text that is not a proposal to add a member approves nothing (%s)', async (_name, assistant, yes) => {
+        const result = await run(adds, [...approved, { type: 'assistant_message', text: assistant }, { type: 'user_message', text: yes, messageId: 'm-2' }]);
+        expect(result.isError).toBe(true);
+        unchanged();
+        const one = await run([adds[1]], [...approved, { type: 'assistant_message', text: assistant }, { type: 'user_message', text: yes, messageId: 'm-3' }]);
+        expect(one.isError).toBe(true);
+        unchanged();
+      });
+
+      test.each([
+        'I can add a reviewer. Shall I?',
+        'Shall I bring in another Claude reviewer?',
+        'I suggest a new reviewer and a coder, one each. Shall I?',
+        'Want me to spin up two more reviewers?',
+        'I can add reviewer-claude-fourth. Shall I?',
+      ])('T-804: a concrete proposal to add the member still takes a bare yes: %s', async assistant => {
+        const result = await run([adds[1]], [...approved, { type: 'assistant_message', text: assistant }, { type: 'user_message', text: 'yes', messageId: 'm-2' }]);
+        expect(result.isError).toBeUndefined();
+      });
+
       test('a short yes to a concrete offer of the orchestrator\'s still passes (no second proposal)', async () => {
         const result = await run(adds, [...approved, { type: 'assistant_message', text: OFFER }, { type: 'user_message', text: 'ok', messageId: 'm-2' }]);
         expect(result.isError).toBeUndefined();

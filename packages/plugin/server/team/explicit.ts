@@ -278,7 +278,25 @@ export function explicitAmendment(text: string, changes: readonly Change[], know
   return { ok: true };
 }
 
-const OFFER_ADD = /\b(?:add|bring|spin(?:\s|-)?up|start|launch|more|another|extra|new|pair|propose|suggest|recommend|offer)\b/i;
+const OFFER_VERB = /(?<![\w-])(?:add(?:ing)?|bring(?:ing)?(?:\s+(?:in|on))?|spin(?:\s|-)?(?:ning\s+)?up|start(?:ing)?(?:\s+up)?|launch(?:ing)?|propos(?:e|ing)|suggest(?:ing)?|recommend(?:ing)?|offer(?:ing)?|get(?:ting)?)(?![\w-])/gi;
+const OFFER_ID = /\b(?:add|bring|spin(?:\s|-)?up|start|launch|propose|suggest|recommend|offer)\b/i;
+/** What stands between an offer's verb and the role it adds: a count or a kind of one ("a new Claude reviewer", "a pair of", "2"), never "the" (that is a member that exists). */
+const OFFER_FILL = String.raw`(?:(?:a|an|one|two|three|four|five|\d+|another|more|extra|new|additional|second|third|\w+th|pair\s+of|couple\s+of|few|some|another\s+pair\s+of)\s+){0,3}(?:(?!the\b|this\b|that\b|those\b|these\b|my\b|your\b|our\b|its\b)[\w.-]+\s+)?`;
+/**
+ * Whether a sentence of the orchestrator's puts a new member of this role to the user: an offering verb that is not negated, and the role
+ * as what it adds, within a few words after it. A role word elsewhere in the sentence ("the reviewer found a new bug", "more reviews are
+ * not needed", "start the reviewer on PR #5") is not an offer.
+ */
+function offersRole(sentence: string, word: string): boolean {
+  const role = escapeRe(word.replace(/s$/i, ''));
+  const object = new RegExp(`(?:^|,|&|\\b(?:and|plus|or)\\b)\\s*${OFFER_FILL}${role}s?(?![\\w-])`, 'i');
+  OFFER_VERB.lastIndex = 0;
+  for (const verb of sentence.matchAll(OFFER_VERB)) {
+    if (NEGATION.test(sentence.slice(Math.max(0, verb.index! - 40), verb.index!))) continue;
+    if (object.test(sentence.slice(verb.index! + verb[0].length, verb.index! + verb[0].length + 100))) return true;
+  }
+  return false;
+}
 
 /**
  * Whether the orchestrator's messages `said` before the user's `reply` put exactly these changes to the user, or the reply itself asks for
@@ -292,7 +310,7 @@ export function offerCovers(changes: readonly Change[], said: readonly string[],
   const adds = new Map<string, number>();
   for (const change of changes) {
     const word = roleWord(change.id);
-    const verb = change.op === 'add' ? OFFER_ADD : change.op === 'remove' ? REMOVE_VERB : change.op === 'replace' || change.model !== undefined || change.provider !== undefined ? SWAP_VERB : /./;
+    const verb = change.op === 'add' ? OFFER_ID : change.op === 'remove' ? REMOVE_VERB : change.op === 'replace' || change.model !== undefined || change.provider !== undefined ? SWAP_VERB : /./;
     const byId = sentences.some(sentence => idPattern(change.id).test(sentence) && verb.test(sentence));
     // Moving a member that has run to another model, replacing it and removing it are the user's own call; any other change to an existing member needs the offer to name it.
     const destructive = change.op === 'remove' || change.op === 'replace' || (change.op === 'change' && (change.model !== undefined || change.provider !== undefined) && context.ran?.has(change.id) === true);
@@ -302,7 +320,7 @@ export function offerCovers(changes: readonly Change[], said: readonly string[],
     }
     if (byId) continue;
     adds.set(word, (adds.get(word) ?? 0) + 1);
-    const offered = Math.max(0, ...sentences.filter(sentence => OFFER_ADD.test(sentence) && roleStanding(word).test(sentence)).map(sentence => quantityOf(sentence, word)));
+    const offered = Math.max(0, ...sentences.filter(sentence => offersRole(sentence, word)).map(sentence => quantityOf(sentence, word)));
     if (adds.get(word)! > offered && !explicitAmendment(reply, [change], known, context).ok) return false;
   }
   return true;
