@@ -142,6 +142,43 @@ describe('explicitAmendment', () => {
     expect(ask2('Add a reviewer', { op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }).ok).toBe(false);
   });
 
+  test('T-793: a clean-up reaches only the roles the user named (coders, reviewers, communicators), or any member when it names none', () => {
+    const known = new Map<string, string | undefined>([['coder-2', 'developer'], ['coder-3', 'developer'], ['reviewer-2', 'reviewer'], ['reviewer-sol-fourth', 'reviewer'], ['communicator', 'communicator'], ['scout', 'research']]);
+    const idle = new Set(known.keys());
+    const rm = (id: string): Change => ({ op: 'remove', id });
+    const ok = (text: string, ...ids: string[]) => explicitAmendment(text, ids.map(rm), known, { idle }).ok;
+    // coder vs reviewer (the reported case)
+    expect(ok('Remove the unused coders', 'coder-2', 'coder-3')).toBe(true);
+    expect(ok('Remove the unused coders', 'reviewer-2')).toBe(false);
+    expect(ok('Remove the unused coders', 'coder-2', 'reviewer-2')).toBe(false);
+    expect(ok('Clean up the idle reviewers', 'reviewer-2', 'reviewer-sol-fourth')).toBe(true);
+    expect(ok('Clean up the idle reviewers', 'coder-2')).toBe(false);
+    // communicator
+    expect(ok('Remove the communicator if it is not running', 'communicator')).toBe(true);
+    expect(ok('Remove the unused coders and reviewers', 'communicator')).toBe(false);
+    expect(ok('Remove the unused coders', 'communicator')).toBe(false);
+    expect(ok('Remove the unused communicators', 'coder-2')).toBe(false);
+    // a role named by its kind, not by its id
+    expect(ok('Remove the unused researchers', 'scout')).toBe(true);
+    expect(ok('Remove the unused researchers', 'coder-2')).toBe(false);
+    // a mixed request: each role the user named, and no other
+    expect(ok('Remove the unused coders and reviewers', 'coder-2', 'reviewer-2', 'reviewer-sol-fourth')).toBe(true);
+    expect(ok('Remove the unused coders and add a reviewer', 'coder-2')).toBe(true);
+    expect(ok('Remove the unused coders and add a reviewer', 'reviewer-2')).toBe(false);
+    expect(ok('Remove the unused coders. Also clean up the dead reviewers', 'coder-2', 'reviewer-2')).toBe(true);
+    expect(ok('Remove the unused coders. Also clean up the dead reviewers', 'communicator')).toBe(false);
+    expect(ok('Remove coder-2 and the unused reviewers', 'coder-2', 'reviewer-2')).toBe(true);
+    expect(ok('Remove coder-2 and the unused reviewers', 'coder-3')).toBe(false);
+    // no role named: any member that does not run (tonight), unless the user takes one out
+    expect(ok('please remove the members which arent running anymore', 'coder-2', 'reviewer-2', 'communicator')).toBe(true);
+    expect(ok('Remove the members that are not running, except the reviewers', 'coder-2', 'communicator')).toBe(true);
+    expect(ok('Remove the members that are not running, except the reviewers', 'reviewer-2')).toBe(false);
+    expect(ok('Clean up the members that are not running. Keep reviewer-2.', 'reviewer-2')).toBe(false);
+    expect(ok('Clean up the members that are not running. Keep reviewer-2.', 'reviewer-sol-fourth')).toBe(true);
+    // a clean-up with no role or name never reaches a member that has an agent (the nameless form is for those that do not run)
+    expect(explicitAmendment('please remove the members which arent running anymore', [rm('coder-2')], known, { idle: new Set() }).ok).toBe(false);
+  });
+
   test('is not explicit: a question, a negation, a model the message does not name, a member it does not mention, no verb', () => {
     const add: Change = { op: 'add', id: 'reviewer-gpt', role: 'r', model: 'openai/gpt-5.6' };
     expect(ask('Should I add a reviewer on gpt 5.6?', add).ok).toBe(false);
@@ -390,6 +427,21 @@ describe('amend_team', () => {
       test('a short yes to a concrete offer of the orchestrator\'s still passes (no second proposal)', async () => {
         const result = await run(adds, [...approved, { type: 'assistant_message', text: OFFER }, { type: 'user_message', text: 'ok', messageId: 'm-2' }]);
         expect(result.isError).toBeUndefined();
+      });
+    });
+
+    describe('T-793: a role-scoped clean-up through amend_team', () => {
+      test('"remove the unused coders" removes the coder that does not run, not the reviewer asked about too', async () => {
+        store.update('big-change', t => { t.charter!.members.push({ ...t.charter!.members.find(m => m.label === 'reviewer')!, label: 'reviewer-old', state: 'planned' }); });
+        const rolled = [...approved, { type: 'user_message', text: 'Remove the unused coders', messageId: 'm-2' }];
+        const result = await run([{ op: 'remove', id: 'coder' }, { op: 'remove', id: 'reviewer-old' }], rolled);
+        expect(result.isError).toBe(true);
+        expect(ids(charter())).toEqual(['coder', 'reviewer', 'reviewer-old']);
+        expect((await run([{ op: 'remove', id: 'coder' }], rolled)).isError).toBeUndefined();
+        expect(ids(charter())).toEqual(['reviewer', 'reviewer-old']);
+        const cleanup = [...approved, { type: 'user_message', text: 'Remove the unused reviewers', messageId: 'm-3' }];
+        expect((await run([{ op: 'remove', id: 'reviewer-old' }], cleanup)).isError).toBeUndefined();
+        expect(ids(charter())).toEqual(['reviewer']);
       });
     });
 

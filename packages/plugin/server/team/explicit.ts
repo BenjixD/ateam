@@ -173,16 +173,59 @@ const roleStanding = (word: string) => new RegExp(`(?<![\\w-])${escapeRe(word.re
 const sentencesOf = (text: string): string[] => text.split(/[!?;\n]+|\.(?=\s|$)/).map(part => part.trim()).filter(Boolean);
 /** Members that are not running, said as a class: "remove the members which aren't running anymore", "clean up the dead ones". */
 const NOT_RUNNING = /(?:\b(?:are|is)\s*n'?t|\b(?:are|is)\s+not|\bno\s+longer|\bnot)\s+(?:running|active|working|alive|in\s+use|needed|used)\b|\b(?:dead|retired|finished|stopped|inactive|idle|unused|closed|gone|archived)\b/i;
-const MEMBERS_NOUN = /\b(?:members?|agents?|workers?|ones|everyone|anyone|those|them|these|reviewers?|coders?|developers?|researchers?|helpers?)\b/i;
+const GENERIC_NOUN = /\b(?:members?|agents?|workers?|ones|everyone|anyone|those|them|these|helpers?)\b/i;
+/** The roles a message can name as a class, with the words for each (a member's role is its charter kind, or the first word of its id). */
+const ROLE_NOUNS: ReadonlyArray<readonly [string, RegExp]> = [
+  ['developer', /(?<![\w-])(?:coders?|developers?|devs?|engineers?)(?![\w-])/gi],
+  ['reviewer', /(?<![\w-])reviewers?(?![\w-])/gi],
+  ['communicator', /(?<![\w-])communicators?(?![\w-])/gi],
+  ['research', /(?<![\w-])research(?:ers?)?(?![\w-])/gi],
+  ['watcher', /(?<![\w-])watchers?(?![\w-])/gi],
+];
+const ROLE_OF_WORD: Record<string, string> = { coder: 'developer', developer: 'developer', dev: 'developer', engineer: 'developer', reviewer: 'reviewer', communicator: 'communicator', researcher: 'research', research: 'research', watcher: 'watcher' };
+/** What the user takes out of a clean-up: "except the reviewer", "keep the communicator", "leave coder-2". */
+const EXCEPTION = /\b(?:except|but\s+not|other\s+than|apart\s+from|besides|excluding|leave|keep|don'?t\s+(?:remove|touch|drop|retire))\b([^.!?;\n]{0,60})/gi;
 
-/** Whether a sentence asks to remove a class of members that do not run (the nameless removal), with nothing taking it back. */
-export function cleanupClass(text: string): boolean {
-  return sentencesOf(text).some(sentence => {
+const rolesIn = (text: string): Set<string> => new Set(ROLE_NOUNS.filter(([, pattern]) => { pattern.lastIndex = 0; return pattern.test(text); }).map(([role]) => role));
+/** The roles a member has: its charter kind, and what its id calls it (`reviewer-claude-fourth`, `coder-extra`). */
+const rolesOfMember = (id: string, kind: string | undefined): Set<string> => new Set([kind, ROLE_OF_WORD[roleWord(id).toLowerCase()]].filter((role): role is string => role !== undefined));
+
+/**
+ * A clean-up of members that do not run, as the user scoped it: "remove the members which aren't running" (any member), "remove the
+ * unused coders" (coders only), with whatever they take out ("except the reviewer"). Undefined when the message asks for none, or takes it back.
+ */
+export interface CleanupScope { any: boolean; roles: Set<string>; except: { roles: Set<string>; text: string } }
+export function cleanupScope(text: string): CleanupScope | undefined {
+  const scope: CleanupScope = { any: false, roles: new Set(), except: { roles: new Set(), text: '' } };
+  let found = false;
+  for (const sentence of sentencesOf(text)) {
     const verb = REMOVE_VERB.exec(sentence);
-    if (!verb || NEGATION.test(sentence.slice(Math.max(0, verb.index - 40), verb.index))) return false;
-    const after = sentence.slice(verb.index + verb[0].length, verb.index + verb[0].length + 100);
-    return MEMBERS_NOUN.test(after) && NOT_RUNNING.test(after);
-  });
+    if (!verb || NEGATION.test(sentence.slice(Math.max(0, verb.index - 40), verb.index))) continue;
+    // The class is what the verb acts on: up to another action ("and add a reviewer"), not past it.
+    let after = sentence.slice(verb.index + verb[0].length, verb.index + verb[0].length + 100);
+    const other = /\b(?:add|bring|spin|start|launch|create|replace|swap|use|set\s*up|then|but|except|other\s+than|apart\s+from|besides|excluding|leave|keep)\b/i.exec(after);
+    if (other) after = after.slice(0, other.index);
+    const roles = rolesIn(after);
+    const generic = GENERIC_NOUN.test(after);
+    if ((roles.size === 0 && !generic) || !NOT_RUNNING.test(after)) continue;
+    found = true;
+    if (generic) scope.any = true;
+    roles.forEach(role => scope.roles.add(role));
+  }
+  if (!found) return undefined;
+  for (const m of text.matchAll(EXCEPTION)) {
+    scope.except.text += ` ${m[1]}`;
+    rolesIn(m[1]!).forEach(role => scope.except.roles.add(role));
+  }
+  return scope;
+}
+
+/** Whether the clean-up the user asked for reaches this member: in a role it named (or any member, when it named none), and not one it took out. */
+export function cleanupCovers(scope: CleanupScope | undefined, id: string, kind: string | undefined): boolean {
+  if (!scope) return false;
+  const roles = rolesOfMember(id, kind);
+  if ([...roles].some(role => scope.except.roles.has(role)) || idPattern(id).test(scope.except.text)) return false;
+  return scope.any || [...roles].some(role => scope.roles.has(role));
 }
 
 /** `verb` is aimed at this member: its id in a sentence of its own with the verb, or the role as a class ("remove the reviewers"), when no id of that kind is named. */
@@ -204,14 +247,14 @@ export function explicitAmendment(text: string, changes: readonly Change[], know
   if (changes.length === 0 || changes.length > MAX_IMPLIED_CHANGES) return fail(`a request carries 1 to ${MAX_IMPLIED_CHANGES} changes`);
   const lower = text.toLowerCase();
   const adds = new Map<string, number>();
-  const cleanup = cleanupClass(text);
+  const cleanup = cleanupScope(text);
   for (const change of changes) {
     const word = roleWord(change.id);
     if (change.op === 'remove' || change.op === 'replace') {
       // A removal or a replacement is the user's own, for this member: named, or in a class it belongs to. Asking for members to be added covers neither.
       const named = aimedAt(text, change.id, known.get(change.id), change.op === 'remove' ? REMOVE_VERB : SWAP_VERB);
       const dead = change.op === 'replace' && idPattern(change.id).test(text) && /\bdead|stuck|not\s+respond/.test(lower);
-      const idleClass = change.op === 'remove' && cleanup && context.idle?.has(change.id) === true;
+      const idleClass = change.op === 'remove' && context.idle?.has(change.id) === true && cleanupCovers(cleanup, change.id, known.get(change.id));
       if (!named && !dead && !idleClass) return fail(`the message does not ask to ${change.op} ${change.id}`);
       if (change.op === 'remove') continue;
     }
