@@ -21,6 +21,23 @@ export const PERMISSION_NOTICE = '[permission]';
 /** Marks the prompts the plugin queues for an agent, so that they are never taken for the user's own words. */
 export const PLUGIN_PROMPT = /^\[(?:task|team|permission)\b/;
 
+/** A block the harness or a plugin adds to a user message (a background result, a system update, a paseo-message, a notice to the orchestrator). Unclosed: it runs to the end. */
+const INJECTED_BLOCK = /<(background-result|system-update|paseo-message|system-reminder|tool-result)\b[\s\S]*?(?:<\/\1>|\/>|$)/gi;
+const SENT_BY_PLUGIN = /\(Sent by the plugin, not typed by the user\.[\s\S]*$/i;
+
+/**
+ * What the user typed in a message that arrived as theirs, or undefined when none of it is theirs. A message that starts with a
+ * plugin prompt (`[task ...]`, `[team ...]`, `[permission]`, `[agent-teams]`) or with an injected block is not the user's at all;
+ * an injected block inside a message, or a "Sent by the plugin" trailer, is cut out and the rest is theirs. Only this text can
+ * be intent or a yes.
+ */
+export function userText(raw: string): string | undefined {
+  const start = raw.trimStart();
+  if (/^\[(?:task|team|permission|agent-teams)\b/i.test(start) || /^<(?:background-result|system-update|paseo-message|system-reminder|tool-result)\b/i.test(start)) return undefined;
+  const typed = raw.replace(INJECTED_BLOCK, ' ').replace(SENT_BY_PLUGIN, '').trim();
+  return typed === '' || /^\[(?:task|team|permission|agent-teams)\b/i.test(typed) ? undefined : typed;
+}
+
 const POLICY_PROVIDERS: readonly string[] = ['opencode', 'claude', 'codex'];
 
 /**

@@ -8,7 +8,7 @@
 import { truncate } from '../shared';
 import type { PaseoApi } from '@getpaseo/client';
 import type { Explicit } from './explicit';
-import { PLUGIN_PROMPT } from './permissions';
+import { userText } from './permissions';
 import { APPROVE_TOOL } from './prompt';
 
 /**
@@ -75,7 +75,7 @@ const anchorOf = (entry: Entry): string => entry.item.messageId ?? entry.item.cl
  * nothing the user wrote after it takes it back. The plugin picks the message from the timeline; the model supplies none.
  */
 function approvedByRequest(entries: Entry[], live: Entry[], boundary: AdoptionBoundary | undefined, implied: ImpliedApproval): { ok: true; reply: string; anchor: string } | { ok: false; reason: string } {
-  const typed = (entry: Entry) => (entry.item.type === 'user_message' && typeof entry.item.text === 'string' && !PLUGIN_PROMPT.test(entry.item.text.trimStart()) ? entry.item.text : undefined);
+  const typed = (entry: Entry) => (entry.item.type === 'user_message' && typeof entry.item.text === 'string' ? userText(entry.item.text) : undefined);
   const lastLive = [...live].reverse().find(entry => typed(entry) !== undefined);
   const first = !implied.lastOnly && boundary?.anchorMessageId ? entries.find(entry => typed(entry) !== undefined && [entry.item.messageId, entry.item.clientMessageId].includes(boundary.anchorMessageId)) : undefined;
   const reasons: string[] = [];
@@ -104,7 +104,7 @@ export interface ConfirmWording {
   question?: string;
   /**
    * Replaces the default "an earlier message of the orchestrator's names one of `names`" with a check of the whole proposal against
-   * the user's reply: what the orchestrator said (its messages after the last spent one, before the reply) and the reply itself.
+   * the user's reply: the message the orchestrator wrote last before the reply, and the reply itself (what the user typed).
    */
   covers?: (said: string[], reply: string) => boolean;
 }
@@ -127,12 +127,13 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   // `spent`: a message that already approved something. It and what came before it cannot approve again, nor can a proposal made before it.
   const spentAt = spent ? all.findIndex(entry => anchorOf(entry) === spent) : -1;
   const entries = all.filter((entry, index) => afterAdoption(entry, boundary) && index > spentAt);
-  const spoken = (entry: Entry, type: string) => (entry.item.type === type && typeof entry.item.text === 'string' ? entry.item.text : undefined);
+  // What the user typed: a message that is a harness or plugin block is no one's reply, and a block inside one is cut out.
+  const spoken = (entry: Entry, type: string) => (entry.item.type === type && typeof entry.item.text === 'string' ? (type === 'user_message' ? userText(entry.item.text) : entry.item.text) : undefined);
 
   let reply = -1;
   entries.forEach((entry, index) => {
     const text = spoken(entry, 'user_message');
-    if (text !== undefined && !PLUGIN_PROMPT.test(text.trimStart())) reply = index;
+    if (text !== undefined) reply = index;
   });
   const wanted = names.map(name => name.toLowerCase()).filter(Boolean);
   const asked = wording.question !== undefined ? plain(wording.question) : undefined;
@@ -149,13 +150,14 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
         // Another message of the orchestrator's between the question and the reply: the reply answers that one, not the question.
         if (spoken(entries[index]!, 'assistant_message') !== undefined) break;
         const text = spoken(entries[index]!, 'user_message');
-        if (text !== undefined && !PLUGIN_PROMPT.test(text.trimStart())) { reply = index; break; }
+        if (text !== undefined) { reply = index; break; }
       }
     }
   }
   const said = entries.slice(0, Math.max(reply, 0)).filter(entry => spoken(entry, 'assistant_message') !== undefined);
   const proposed = asked !== undefined ? reply >= 0 : wording.covers
-    ? reply >= 0 && wording.covers(said.map(entry => spoken(entry, 'assistant_message')!), spoken(entries[reply], 'user_message')!)
+    // A short yes answers the message the orchestrator wrote last before it, not an earlier one.
+    ? reply >= 0 && said.length > 0 && wording.covers([spoken(said[said.length - 1]!, 'assistant_message')!], spoken(entries[reply], 'user_message')!)
     : said.some(entry => {
       const text = spoken(entry, 'assistant_message')?.toLowerCase();
       return text !== undefined && wanted.some(name => text.includes(name));
