@@ -50,6 +50,12 @@ the first line of every file in `pack/` says so.
 | `packages/plugin/agents/orchestrator.md` | `pstack/skills/swarm/SKILL.md` | 2718 | `8558089df5320e4ddf61126ca3d638404341584c8307dd6d20f8984e5ae3bbd1` | region B2 | kept: done predicate, one slice and one writable output per worker, collect all answers and report once, go on with N-1 and say so. Changed: read-only work only, one task to one member who splits it across its own sub-agents, never new members. Left out: the Task tool, cloud environments, the worker model line, racing arms, respawn (D1, D2, D3). |
 | `packages/plugin/agents/orchestrator.md` | `pstack/skills/swarm/SKILL.md` | 2718 | `8558089df5320e4ddf61126ca3d638404341584c8307dd6d20f8984e5ae3bbd1` | region B5 | kept: a measurement brief names the exact SHAs and the method; a result without them does not count. Left out: respawn once (the orchestrator decides). |
 
+## Code, not loaded at launch
+
+`packages/plugin/server/autostart/evidence.ts` (G11 S3) is our own design: when the autostart job logs "paseo unknown" or an opencode server that is slow or silent, it also logs the load,
+the busiest processes and what the server is doing in a one-second `sample` (idle or spinning). Read-only, nothing is signalled. It follows the pin's reading of the process-view idea
+(pin `aa9d1df`); no upstream text or code is copied, so it is not a row of the table. Its header carries the credit and the precedence line.
+
 ## Not taken
 
 `poteto-mode` itself, `worker.md` as a whole, `arena`, `swarm` and `interrogate` as skills, `autonomous-run`, `/setup-pstack`, the hooks, `principle-never-block-on-the-human`
