@@ -65,6 +65,15 @@ export function ownRoots(team: Team, member: RosterMember, folder: string, tmp: 
 }
 
 /**
+ * The part of `ownRoots` that is the member's alone, as real paths: its own worktree and its own temp folder. The team folder and the charter's
+ * repo are shared by many members, so they never decide who owns a directory inside them (insideOwnRoots).
+ */
+export function ownedOnly(team: Team, member: RosterMember, tmp: string = tmpdir()): string[] {
+  const roots = [member.worktree?.path && member.worktree.path.startsWith('/') ? resolveClosed(member.worktree.path) : undefined, memberTempRoot(team.id, member.label, tmp)];
+  return roots.filter((root): root is string => root !== undefined);
+}
+
+/**
  * The directories that belong to someone else: every other member's worktree, checkout and own folder under the OpenCode temp dir (members of the
  * charter that are not on the roster yet too), on this team and on any other, and the other teams' folders. Whatever root of the member matched,
  * a path inside one of them is not the member's unless a root of the member is itself inside it (its own worktree nested there).
@@ -107,17 +116,17 @@ export function requestPaths(request: { input?: unknown; description?: unknown }
 }
 
 /**
- * Whether a request names at least one path and every one is inside one of `roots` and not inside a peer's directory: a path under a
- * peer root counts only when a root of the member is itself inside that peer root (its own worktree nested there).
+ * Whether a request names at least one path and every one is inside one of `roots` and not inside a peer's directory. Ownership wins over every
+ * root: a path inside a peer's recorded directory asks, whichever root matched and even when that root is the peer's directory itself. The one
+ * exception is the member's own recorded directory (`owned`: its worktree or temp folder) lying strictly inside the peer's, and then only that part.
  */
-export function insideOwnRoots(request: { input?: unknown; description?: unknown }, roots: readonly string[], peers: readonly string[] = []): boolean {
+export function insideOwnRoots(request: { input?: unknown; description?: unknown }, roots: readonly string[], peers: readonly string[] = [], owned: readonly string[] = []): boolean {
   const paths = requestPaths(request);
   if (!paths || roots.length === 0) return false;
   return paths.every(path => {
     const real = resolveClosed(path);
     if (real === undefined) return false;
-    const mine = roots.filter(root => inside(real, root));
-    if (mine.length === 0) return false;
-    return peers.every(peer => !inside(real, peer) || mine.some(root => inside(root, peer)));
+    if (!roots.some(root => inside(real, root))) return false;
+    return peers.every(peer => !inside(real, peer) || owned.some(root => root !== peer && inside(root, peer) && inside(real, root)));
   });
 }

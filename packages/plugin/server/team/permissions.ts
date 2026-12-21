@@ -11,7 +11,7 @@ import type { NoticeBox } from '../tasks/NoticeBox';
 import { serviceName, readGrantsOf } from './grants';
 import { Identity, type Principal } from './identity';
 import { readTeamMeta, teamMetaValue } from './meta';
-import { insideOwnRoots, ownRoots, peerRoots } from './ownPaths';
+import { insideOwnRoots, ownedOnly, ownRoots, peerRoots } from './ownPaths';
 import { commandText, decide, rulesOf, type PolicyProvider, type PolicyClass, type Verdict } from './policy';
 import { MCP_AUTH_TOOL, PERMISSION_TOOL } from './prompt';
 import { baseProvider } from './providers';
@@ -188,7 +188,7 @@ export class PermissionPolicy {
     if (member.host) return asks;
     const roots = ownRoots(team, member, this.deps.store.folder(team.id));
     const peers = peerRoots(this.deps.store.list(), team, member, id => this.deps.store.folder(id));
-    if (!insideOwnRoots(request, roots, peers)) return asks;
+    if (!insideOwnRoots(request, roots, peers, ownedOnly(team, member))) return asks;
     return { action: 'allow', class: verdict.class, reason: 'external_directory inside this member\'s own worktree, the team folder, its repo or its own temp dir' };
   }
 

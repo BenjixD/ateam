@@ -260,6 +260,37 @@ describe('external_directory inside a member\'s own roots is answered without th
     expect((await asks('coder-1', dir([`${memberTempDir('guess', 'coder-2', tmp)}/*`]))).verdict?.action).toBe('user');
   });
 
+  test('ownership wins over every root, equal roots included: a charter repo that is a peer\'s worktree, its temp dir, or a worktree both claim', async () => {
+    const tmp = realpathSync(tmpdir());
+    const peerTmp = memberTempDir('guess', 'coder-2', tmp);
+    mkdirSync(peerTmp, { recursive: true });
+    for (const shared of [wt2, peerTmp, join(wt2, 'sub')]) {
+      mkdirSync(shared, { recursive: true });
+      h.store.update('guess', team => { team.charter!.repo = shared; });
+      for (const path of [`${shared}/*`, `${shared}`, `${wt2}/src/file.ts`]) {
+        expect((await asks('coder-1', dir([path]))).verdict?.action, `${shared} ${path}`).toBe('user');
+      }
+      expect((await asks('coder-2', dir([`${wt2}/*`]))).verdict?.action, shared).toBe('allow');
+    }
+    h.store.update('guess', team => { team.charter!.members.find(m => m.label === 'coder-1')!.repo = wt2; });
+    expect((await asks('coder-1', dir([`${wt2}/*`]))).verdict?.action).toBe('user');
+  });
+
+  test('a worktree two members are both recorded in belongs to neither: both ask', async () => {
+    h.store.update('guess', team => { team.members.find(m => m.label === 'coder-2')!.worktree = { path: wt1, branch: 'c2', repo }; });
+    expect((await asks('coder-1', dir([`${wt1}/*`]))).verdict?.action).toBe('user');
+    expect((await asks('coder-2', dir([`${wt1}/*`]))).verdict?.action).toBe('user');
+  });
+
+  test('the one exception: a member\'s own recorded worktree strictly inside a peer\'s directory (another team\'s folder), and only that part', async () => {
+    const nested = join(wt2, 'mine');
+    mkdirSync(nested);
+    h.store.update('guess', team => { team.members.find(m => m.label === 'coder-1')!.worktree = { path: nested, branch: 'c1', repo }; });
+    expect((await asks('coder-1', dir([`${nested}/*`]))).verdict?.action).toBe('allow');
+    expect((await asks('coder-1', dir([`${wt2}/*`]))).verdict?.action).toBe('user');
+    expect((await asks('coder-1', dir([`${wt2}/src/*`]))).verdict?.action).toBe('user');
+  });
+
   test('a member on another host always asks, in every mode but approve-all: a link out of its directory cannot be ruled out from here', async () => {
     for (const mode of ['orchestrator-only', 'everywhere'] as const) {
       h.cleanup();
