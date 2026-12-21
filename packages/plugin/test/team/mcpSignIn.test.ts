@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
 import { mcpAuthTool, McpSignIn, parseMcpList, type AuthRun, type McpCli, type McpServerStatus } from '../../server/team/mcpSignIn';
 import { hookAgent } from '../helpers/fakes';
-import { harness, type Harness } from '../helpers/tasks';
+import { charter, harness, member, type Harness } from '../helpers/tasks';
 
 /** A fake `opencode`: `slack` needs sign-in until `connectAfter` list calls have passed; its auth run prints a link. */
 function fakeCli(options: { connectAfter?: number; exit?: number; link?: string | null; servers?: McpServerStatus[]; byCwd?: (cwd: string | undefined) => McpServerStatus[] } = {}) {
@@ -182,6 +182,16 @@ describe('team_mcp_auth', () => {
     h.store.update('guess', team => { team.readGrants = [{ label: 'comm', agentId: 'a-old', service: 'slack', grantedAt: 'now', anchor: 'm-yes' }]; });
     const { cli } = fakeCli();
     expect(JSON.parse((await run(cli, { service: 'slack' })).text!)).toMatchObject({ service: 'slack', state: 'waiting' });
+  });
+
+  test('F566: where a communicator reads without the user, the sign-in needs no grant; manual still does', async () => {
+    const withCharter = (approval: 'supervised' | 'manual') => h.store.update('guess', team => { team.charter = { ...charter([member('comm', { kind: 'communicator' as const })]), approval }; });
+    withCharter('manual');
+    const refused = fakeCli();
+    expect(await run(refused.cli, { service: 'slack' })).toMatchObject({ isError: true, text: expect.stringContaining('Nothing was started') });
+    expect(refused.state.auths).toEqual([]);
+    withCharter('supervised');
+    expect(JSON.parse((await run(fakeCli().cli, { service: 'slack' })).text!)).toMatchObject({ service: 'slack', state: 'waiting' });
   });
 
   test('only the orchestrator calls it', async () => {

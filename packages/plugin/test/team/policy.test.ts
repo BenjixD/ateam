@@ -442,15 +442,39 @@ describe('a read the user let a member do (G10)', () => {
   const communicator = { provider: 'opencode' as const, policyClass: 'communicator' as const };
   const slack = (name: string): PolicyRequest => ({ name, kind: 'tool' });
 
-  test('a grant lets the communicator read that service, and nothing else', () => {
+  const MANUAL: PolicyRules = { ...DEFAULT_RULES, approval: 'manual' };
+
+  test('a grant lets the communicator read that service, and nothing else (manual: no read is routine)', () => {
     const granted = { ...communicator, readGrants: ['slack'] };
-    expect(decide(slack('slack_slack_read_channel'), communicator, DEFAULT_RULES).action).toBe('user');
-    expect(decide(slack('slack_slack_read_channel'), granted, DEFAULT_RULES).action).toBe('allow');
-    expect(decide(slack('slack_slack_send_message'), granted, DEFAULT_RULES).action).toBe('user');
-    expect(decide(slack('atlassian_getJiraIssue'), granted, DEFAULT_RULES).action).toBe('user');
-    expect(decide(slack('slack_slack_read_new_thing'), granted, DEFAULT_RULES).action).toBe('user');
-    expect(decide(slack('slack_slack_read_channel_and_post'), granted, DEFAULT_RULES).action).toBe('user');
-    expect(decide({ name: 'bash', kind: 'tool', input: { command: 'gh pr comment 1 -b hi' } }, granted, DEFAULT_RULES).action).toBe('user');
+    expect(decide(slack('slack_slack_read_channel'), communicator, MANUAL).action).toBe('user');
+    expect(decide(slack('slack_slack_read_channel'), granted, MANUAL).action).toBe('allow');
+    expect(decide(slack('slack_slack_send_message'), granted, MANUAL).action).toBe('user');
+    expect(decide(slack('atlassian_getJiraIssue'), granted, MANUAL).action).toBe('user');
+    expect(decide(slack('slack_slack_read_new_thing'), granted, MANUAL).action).toBe('user');
+    expect(decide(slack('slack_slack_read_channel_and_post'), granted, MANUAL).action).toBe('user');
+    expect(decide({ name: 'bash', kind: 'tool', input: { command: 'gh pr comment 1 -b hi' } }, granted, MANUAL).action).toBe('user');
+  });
+
+  test.each([['supervised'], ['autopilot']] as const)('F566: a known read of Slack or Atlassian is the communicator\'s without a grant or the user (%s)', approval => {
+    const rules: PolicyRules = { ...DEFAULT_RULES, approval };
+    for (const name of ['slack_slack_read_channel', 'slack_slack_search_channels', 'slack_slack_read_thread', 'atlassian_getJiraIssue', 'atlassian_searchJiraIssuesUsingJql']) {
+      expect(decide(slack(name), communicator, rules)).toMatchObject({ action: 'allow' });
+    }
+    expect(decide({ name: 'mcp__slack__slack_read_channel', kind: 'tool' }, { provider: 'claude', policyClass: 'communicator' }, rules).action).toBe('allow');
+  });
+
+  test.each([['supervised'], ['autopilot'], ['manual']] as const)('F566: a post, a tool not on the list and a gh write still ask the user (%s)', approval => {
+    const rules: PolicyRules = { ...DEFAULT_RULES, approval };
+    for (const name of ['slack_slack_send_message', 'slack_slack_schedule_message', 'slack_slack_add_reaction', 'slack_slack_read_new_thing', 'slack_slack_read_channel_and_post', 'atlassian_createJiraIssue', 'atlassian_addOrEditJiraIssueComment', 'atlassian_executeRead']) {
+      expect(decide(slack(name), communicator, rules).action).toBe('user');
+    }
+    expect(decide({ name: 'bash', kind: 'tool', input: { command: 'gh pr comment 1 -b hi' } }, communicator, rules).action).toBe('user');
+  });
+
+  test('F566: manual still asks for a read, and only the communicator reads: a member is denied, the orchestrator asks', () => {
+    expect(decide(slack('slack_slack_read_channel'), communicator, MANUAL).action).toBe('user');
+    expect(decide(slack('slack_slack_read_channel'), { provider: 'opencode', policyClass: 'member' }, DEFAULT_RULES).action).toBe('deny');
+    expect(decide(slack('slack_slack_read_channel'), { provider: 'opencode', policyClass: 'orchestrator' }, DEFAULT_RULES).action).toBe('user');
   });
 
   test('the service is the server itself: a server that only has slack in its name gets no Slack grant', () => {

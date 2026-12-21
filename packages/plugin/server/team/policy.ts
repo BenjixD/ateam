@@ -240,6 +240,7 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       if (who.policyClass === 'orchestrator') return user('the orchestrator\'s posts always go to the user');
       if (who.policyClass === 'member') return deny('only the communicator may use external tools', EXTERNAL_DENIED(`${cls.server} ${cls.tool}`.trim()));
       if (cls.looksRead && who.readGrants?.includes(cls.service)) return allow('the user let this member read this service');
+      if (cls.looksRead && rules.approval !== 'manual') return allow(`read-only: a known read of ${cls.service} is routine, so it is not the user's to answer (${rules.approval})`);
       return { ...communicatorPosts(rules, cls.services), class: cls };
     case 'gh-write':
       if (who.policyClass === 'orchestrator') return user('the orchestrator\'s posts always go to the user');

@@ -29,7 +29,7 @@ const jiraRead = (id = 'req_j') => ({ id, provider: 'opencode', name: 'atlassian
 
 beforeEach(() => {
   h = harness(['comm', 'coder'], [member('comm', comm), member('coder')]);
-  h.store.update('guess', team => { team.charter = { ...charter([member('comm', comm), member('coder')]), approval: 'supervised', externalTools: ['slack', 'atlassian'], externalRead: [] }; });
+  h.store.update('guess', team => { team.charter = { ...charter([member('comm', comm), member('coder')]), approval: 'manual', externalTools: ['slack', 'atlassian'], externalRead: [] }; });
   hostTakes = true;
   releases = [];
   // The host as Paseo has it: a response it received takes the request off the list it shows. (`hostTakes = false`: the call returns and the response is lost on the way, as when the transport drops after the client wrote it.)
@@ -91,6 +91,26 @@ describe('the notice to the orchestrator (C1)', () => {
     const text = (await import('../../server/team/permissions')).permissionNotice('comm', pending() as never, { action: 'user', class: { kind: 'action', what: 'mcp' }, reason: 'external: ask' }, 'mac-mini');
     expect(text).toContain('or Paseo on mac-mini');
     expect(text).toContain(PERMISSION_TOOL);
+  });
+});
+
+describe('F566: a routine read never reaches the user', () => {
+  const mode = (approval: 'supervised' | 'autopilot') => h.store.update('guess', team => { team.charter = { ...team.charter!, approval }; });
+  const toOrchestrator = () => h.paseo.sends.filter(s => s.agentId === 'a-orchestrator');
+
+  test.each([['supervised'], ['autopilot']] as const)('the communicator\'s Slack and Jira reads are allowed with no grant, no notice and no question (%s)', async approval => {
+    mode(approval);
+    for (const request of [slackRead('r1'), slackRead('r2', '#other'), jiraRead()]) expect((await policy.onPermission(h.paseo.api, hook('comm'), request))?.action).toBe('allow');
+    expect(toOrchestrator()).toEqual([]);
+    expect(readGrantsOf(h.team(), 'comm')).toEqual([]);
+  });
+
+  test('a post still asks, in the same team, right after reads', async () => {
+    mode('supervised');
+    expect((await policy.onPermission(h.paseo.api, hook('comm'), slackRead()))?.action).toBe('allow');
+    expect((await policy.onPermission(h.paseo.api, hook('comm'), slackPost() as never))?.action).toBe('user');
+    expect(toOrchestrator()).toHaveLength(1);
+    expect(toOrchestrator()[0]!.text).toMatch(/slack_slack_send_message/);
   });
 });
 
