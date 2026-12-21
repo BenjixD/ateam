@@ -556,6 +556,17 @@ describe('amend_team', () => {
       expect((await swap('anthropic/claude-sonnet-5-5')).isError).toBeUndefined();
     });
 
+    test('a recorded swap is bound to its own sentence: another follow-up\'s model, a mentioned model or no model is no yes', async () => {
+      retire();
+      const one = { id: 'F560', text: 'Replace old-compact with anthropic/claude-sonnet-5-5' };
+      const two = { id: 'F561', text: 'Replace coder with anthropic/claude-opus-4-5' };
+      const swap = (model: string | undefined, text: string, followUps: { id: string; text: string }[]) => call([{ op: 'replace', id: 'old-compact', ...(model ? { model } : {}) }], reply(text), { followUps });
+      expect((await swap('anthropic/claude-opus-4-5', 'F560 and F561 are done', [one, two])).isError).toBe(true);
+      expect((await swap('anthropic/claude-sonnet-5-5', 'F560 and F561 are done', [one, two])).isError).toBeUndefined();
+      expect((await swap('anthropic/claude-sonnet-5-5', 'F560 is done', [{ id: 'F560', text: 'Replace old-compact with anthropic/claude-sonnet-5-5 (currently anthropic/claude-opus-4-5)' }])).isError).toBe(true);
+      expect((await swap(undefined, 'F560 is done', [one])).isError).toBe(true);
+    });
+
     test('a follow-up that lists members after its verb removes each of them', async () => {
       retire();
       const record = { id: 'F560', text: 'Remove retired old-compact and coder from the charter' };

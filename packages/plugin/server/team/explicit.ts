@@ -370,9 +370,14 @@ export function offerCovers(changes: readonly Change[], said: readonly string[],
   for (const change of changes) {
     const word = roleWord(change.id);
     const verb = change.op === 'add' ? OFFER_ID : change.op === 'remove' ? REMOVE_VERB : change.op === 'replace' || change.model !== undefined || change.provider !== undefined ? SWAP_VERB : /./;
-    // A model the follow-up records binds the swap: a different one is the user's call again.
-    const modelRecorded = !context.recorded || !change.model || modelNamed(said.join('\n'), change.model) === undefined;
-    const actsOn = (sentence: string) => modelRecorded && (context.recorded ? recordedTargets(sentence, verb, known).has(change.id) : idPattern(change.id).test(sentence) && affirmed(sentence, verb));
+    // A swap a follow-up records is bound to the sentence that records it: the model it names is the only one, and a swap that names none is no yes.
+    const swapRecorded = (sentence: string) => {
+      if (!context.recorded || (change.op !== 'replace' && change.model === undefined)) return true;
+      if (!change.model || modelNamed(sentence, change.model) !== undefined) return false;
+      const id = normalise(change.model);
+      return FAMILIES.filter(family => new RegExp(`\\b${family}`, 'i').test(sentence)).every(family => id.includes(family));
+    };
+    const actsOn = (sentence: string) => swapRecorded(sentence) && (context.recorded ? recordedTargets(sentence, verb, known).has(change.id) : idPattern(change.id).test(sentence) && affirmed(sentence, verb));
     const byId = sentences.some(sentence => change.op === 'add' ? offersId(sentence, change.id) : actsOn(sentence));
     // Moving a member that has run to another model, replacing it and removing it are the user's own call; any other change to an existing member needs the offer to name it.
     // Consent to a proposal is consent to all of it, and a yes carries what the user said with it: an exclusion anywhere in either ("Keep coder-2." in the next sentence, "yes, but not coder-2") fails the removal, never just the sentence that offered it.
