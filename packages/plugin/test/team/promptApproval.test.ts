@@ -190,6 +190,14 @@ describe('the team state', () => {
     expect(STATE_RULES).toContain('never carried out is carried out now');
   });
 
+  test('the state is read at the start, after a restart or compaction and for a status question, not for each notice; a task points to its context and does not paste it', () => {
+    expect(STATE_RULES).toContain('Call `team_state` at the start of your work, again after a restart or a compacted conversation, and before you answer a question about where things stand');
+    expect(STATE_RULES).toContain('do not read it for each notice or task update');
+    expect(STATE_RULES).not.toContain('first in every turn');
+    expect(STATE_RULES).toContain('name a goal file, report or PR by its path and let the member read it; do not paste it');
+    expect(STATUS_RULES).toContain('from the team state');
+  });
+
   test('members are not told about it', () => {
     expect(buildTeamPrompt(input('coder-1'))).not.toContain('team_state');
   });
