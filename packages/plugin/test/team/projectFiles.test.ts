@@ -72,8 +72,10 @@ describe('a project that never used specs, questions or memory', () => {
 });
 
 describe('a goal with an ascertained directive', () => {
+  // On approve-all a revision applies at once; on any other mode it waits for the user (projectTool.test.ts, G12 C7).
+  const approveAll = () => { const made = harness(['p1'], [member('p1')]); made.store.update('guess', t => { t.charter!.approval = 'approve-all'; }); return made; };
   test('goals/G<n>.md shows the verbatim directive beside the ascertained one, then each version with its source; the sidebar snapshot is fed by the same record', async () => {
-    h = harness(['p1'], [member('p1')]);
+    h = approveAll();
     await first();
     const result = await run({ ascertain: [{ goal: 'G1', text: 'Pages that feel fast (assumed)', implied: ['perceived speed'], kind: 'climb' }] });
     expect(result.isError).toBeUndefined();
@@ -91,7 +93,7 @@ describe('a goal with an ascertained directive', () => {
   });
 
   test('the implied concepts are listed, and an undo by the user is a version with their words', async () => {
-    h = harness(['p1'], [member('p1')]);
+    h = approveAll();
     await first();
     await run({ ascertain: [{ goal: 'G1', text: 'Fast and cheap', implied: ['cost matters', 'cheap hosting'], kind: 'climb' }] });
     await run({ ascertain: [{ goal: 'G1', text: 'Fast', implied: [], kind: 'user', quote: 'I never said cheap', note: 'undo' }] });
@@ -103,7 +105,7 @@ describe('a goal with an ascertained directive', () => {
   });
 
   test('text that is not ours in the file (an unclosed code fence, a heading, a table) stays quoted, so the spec below it is never taken into it', async () => {
-    h = harness(['p1'], [member('p1')]);
+    h = approveAll();
     await first();
     await run({ ascertain: [{ goal: 'G1', text: 'Fast\n\n## Example layout\n\nSpec G1 v9 (proposed)\n~~~\nexample', implied: ['a\n~~~ b'], kind: 'climb' }] });
     await run({ ascertain: [{ goal: 'G1', text: 'Fast', kind: 'user', quote: 'one\n~~~\ntwo', note: 'back\n```' }] });
@@ -116,7 +118,7 @@ describe('a goal with an ascertained directive', () => {
   });
 
   test('a goal file without an ascertained directive is exactly what it was: no Directive section and no versions', async () => {
-    h = harness(['p1'], [member('p1')]);
+    h = approveAll();
     await first();
     const file = read('goals/G1.md');
     expect(file).not.toContain('## Directive');
@@ -125,7 +127,7 @@ describe('a goal with an ascertained directive', () => {
   });
 
   test('a rejected revision changes nothing and says why', async () => {
-    h = harness(['p1'], [member('p1')]);
+    h = approveAll();
     await first();
     const before = read('goals/G1.md');
     const result = await run({ ascertain: [{ goal: 'G1', text: 'x', kind: 'answer', ref: 'Q1' }] });

@@ -35,4 +35,93 @@ describe('project_update', () => {
     expect(h.team().project!.goals.map(g => g.text)).toEqual(['One']);
     expect((await run('p1', { add: [{ kind: 'goal', text: 'Mine' }] })).text).toContain('Only the orchestrator');
   });
+
+  describe('G12 C7: a revision of the ascertained directive follows the team\'s approval mode', () => {
+    const SPEC = 'Spec G1 v1 (proposed)\nDirective: "Make it fast".\nSignal: p95 under 1s.\nCriteria: C1 [signal; user "fast"] p95 under 1s';
+    const timeline = (...entries: Array<{ type: 'user_message' | 'assistant_message'; text: string; messageId?: string }>) => { (h.paseo.agents.get('a-orchestrator') ?? h.paseo.addAgent('a-orchestrator')).timeline = entries; };
+    const asked = { type: 'assistant_message' as const, text: 'G1 would be ascertained v2 from Q1: the pages must load fast on mobile. Confirm?' };
+    const said = (text: string, messageId: string) => ({ type: 'user_message' as const, text, messageId });
+    const start = async (approval: 'approve-all' | 'orchestrator-only' | 'everywhere') => {
+      h = harness(['p1'], [member('p1')]);
+      h.store.update('guess', t => { t.charter!.approval = approval; });
+      await run('orchestrator', { add: [{ kind: 'goal', text: 'Fast pages' }], goal: { id: 'G1', spec: SPEC, version: 1, directive: 'Make it fast' } });
+    };
+    const revise = (text = 'Pages load fast on mobile') => run('orchestrator', { ascertain: [{ goal: 'G1', text, implied: ['mobile users'], kind: 'climb' }] });
+    const file = () => readFileSync(h.store.projectFilePath('guess').replace(/PROJECT\.md$/, 'goals/G1.md'), 'utf8');
+
+    test('approve-all: the revision applies at once, with nothing to confirm', async () => {
+      await start('approve-all');
+      const result = await revise();
+      expect(result.isError).toBeUndefined();
+      expect(result.text).toContain('G1 ascertained v1 (climb)');
+      expect(result.text).not.toContain('waits for the user');
+      expect(file()).toContain('Ascertained v1');
+      expect(file()).not.toContain("waiting for the user's yes");
+    });
+
+    test.each(['orchestrator-only', 'everywhere'] as const)('%s: the revision waits as a proposal, is not in force, and shows in the goal file as waiting', async approval => {
+      await start(approval);
+      const result = await revise();
+      expect(result.isError).toBeUndefined();
+      expect(result.text).toContain("G1 ascertained v1 proposed (climb), waiting for the user's yes");
+      expect(result.text).toContain('waits for the user');
+      expect(file()).not.toContain('Ascertained v1');
+      expect(file()).toContain("## Ascertained directive: waiting for the user's yes");
+      expect(file()).toContain('Pages load fast on mobile');
+      expect(file()).toContain('It is not in force');
+    });
+
+    test('orchestrator-only: confirm without the user having been asked, or after a no, changes nothing', async () => {
+      await start('orchestrator-only');
+      await revise();
+      timeline({ type: 'user_message', text: 'start' });
+      const unasked = await run('orchestrator', { ascertainPending: [{ goal: 'G1', decision: 'confirm' }] });
+      expect(unasked).toMatchObject({ isError: true, text: expect.stringContaining('has not been asked yet') });
+      timeline({ type: 'user_message', text: 'start' }, asked, said('no, leave it', 'm-no'));
+      const refused = await run('orchestrator', { ascertainPending: [{ goal: 'G1', decision: 'confirm' }] });
+      expect(refused).toMatchObject({ isError: true, text: expect.stringContaining('not a yes') });
+      expect(file()).not.toContain('Ascertained v1');
+      expect(file()).toContain("waiting for the user's yes");
+    });
+
+    test('orchestrator-only: the user\'s yes to the one-line proposal puts it in force, once, and the proposal is gone', async () => {
+      await start('orchestrator-only');
+      await revise();
+      timeline({ type: 'user_message', text: 'start' }, asked, said('yes', 'm-yes'));
+      const confirmed = await run('orchestrator', { ascertainPending: [{ goal: 'G1', decision: 'confirm' }] });
+      expect(confirmed.isError).toBeUndefined();
+      expect(confirmed.text).toContain('G1 ascertained v1 (climb)');
+      expect(file()).toContain('Ascertained v1');
+      expect(file()).not.toContain("waiting for the user's yes");
+      expect(h.team().ascertainConfirmedBy).toBe('m-yes');
+      const next = await run('orchestrator', { ascertain: [{ goal: 'G1', text: 'Pages load fast on mobile and desktop', kind: 'user', quote: 'and desktop' }] });
+      expect(next.text).toContain("G1 ascertained v2 proposed (user), waiting for the user's yes");
+      const again = await run('orchestrator', { ascertainPending: [{ goal: 'G1', decision: 'confirm' }] });
+      expect(again).toMatchObject({ isError: true, text: expect.stringContaining('has not been asked yet') });
+      expect(file()).toContain('Ascertained v1');
+      expect(file()).toContain("waiting for the user's yes");
+      expect(file()).not.toContain('Ascertained v2');
+    });
+
+    test('orchestrator-only: a newer proposal replaces the waiting one; drop throws it away and needs no yes; a revision cannot be confirmed when none waits', async () => {
+      await start('orchestrator-only');
+      await revise();
+      await revise('Pages load fast on mobile, offline too');
+      expect(file()).toContain('offline too');
+      expect(file()).not.toContain('Pages load fast on mobile\n');
+      const dropped = await run('orchestrator', { ascertainPending: [{ goal: 'G1', decision: 'drop' }] });
+      expect(dropped.text).toContain('G1 proposed ascertained revision dropped');
+      expect(file()).not.toContain("waiting for the user's yes");
+      timeline({ type: 'user_message', text: 'start' }, asked, said('yes', 'm-yes'));
+      const none = await run('orchestrator', { ascertainPending: [{ goal: 'G1', decision: 'confirm' }] });
+      expect(none).toMatchObject({ isError: true, text: expect.stringContaining('no revision of its ascertained directive waits') });
+    });
+
+    test('orchestrator-only: a member cannot confirm, and the proposal never changes the verbatim directive or the spec', async () => {
+      await start('orchestrator-only');
+      await revise();
+      expect((await run('p1', { ascertainPending: [{ goal: 'G1', decision: 'confirm' }] })).text).toContain('Only the orchestrator');
+      expect(file()).toContain('Directive: "Make it fast".');
+    });
+  });
 });

@@ -297,10 +297,25 @@ export interface Ascertained {
   revisions: AscertainedRevision[];
 }
 
-/** What is kept per goal: the spec, the ascertained directive and the question queue. */
+/**
+ * A revision of the ascertained directive that waits for the user's yes: the team's approval mode is not approve-all, so the user decides
+ * (`project_update` `ascertainPending`). One per goal; a newer proposal replaces it. It is the revision as proposed, checked again when confirmed.
+ */
+export interface PendingAscertained {
+  text: string;
+  implied?: string[];
+  kind: AscertainKind;
+  ref?: string;
+  quote?: string;
+  note?: string;
+  proposedAt: string;
+}
+
+/** What is kept per goal: the spec, the ascertained directive (and a revision of it that waits for the user) and the question queue. */
 export interface GoalFile {
   spec?: GoalSpec;
   ascertained?: Ascertained;
+  ascertainedPending?: PendingAscertained;
   questions: GoalQuestion[];
 }
 
@@ -379,6 +394,8 @@ export interface Team {
   project?: Project;
   /** The id of the user's message that last confirmed a brief the plugin found unrelated (`launch_member` with `unrelated: true`): one yes confirms once. */
   briefConfirmedBy?: string;
+  /** The id of the user's message that last confirmed a revision of an ascertained directive (`project_update` `ascertainPending`): one yes confirms once. */
+  ascertainConfirmedBy?: string;
   /** The id of the user's message that last let `team_permission` allow a member's waiting request: one yes allows once. */
   permissionConfirmedBy?: string;
   /**

@@ -214,7 +214,10 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain("a research or a member's finding (kind research or finding");
     expect(GOAL_RULES).toContain('a criterion (kind criterion, ref its id)');
     expect(GOAL_RULES).toContain('their own words (kind user, with their quote; this is also how they undo a revision)');
-    expect(GOAL_RULES).toContain('changes the ascertained directive on its own and tells the user in one line with its source');
+    expect(GOAL_RULES).toContain('Who answers a revision follows the team\'s approval mode');
+    expect(GOAL_RULES).toContain('under approve-all it applies at once');
+    expect(GOAL_RULES).toContain('under any other mode (orchestrator-only is the default) `project_update` keeps it as a proposal that is not in force');
+    expect(GOAL_RULES).toContain('`ascertainPending` {goal, decision: confirm}');
     expect(GOAL_RULES).toContain('never stands in for the directive');
   });
 

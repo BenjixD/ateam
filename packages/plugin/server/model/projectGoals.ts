@@ -56,9 +56,15 @@ export interface ForgetOp {
   section: MemorySection;
   id: string;
 }
+/** The user's decision on a revision that waits for their yes: `confirm` applies it, `drop` throws it away. */
+export interface AscertainDecision {
+  goal: string;
+  decision: 'confirm' | 'drop';
+}
 export interface GoalOps {
   goal?: GoalOp;
   ascertain?: AscertainOp[];
+  ascertainPending?: AscertainDecision[];
   ask?: AskOp[];
   asked?: AskedOp[];
   close?: CloseOp[];
@@ -263,7 +269,7 @@ const sourceOf = (rev: { kind: AscertainKind; ref?: string }): string => `${rev.
  * names its source, which is checked against the goal's own records: an answer is an answered question, a criterion is in the spec.
  * The same text again is not a revision; `implied` left out keeps the current concepts (an empty list clears them).
  */
-function ascertain(project: Project, ops: AscertainOp[], at: string, added: string[], did: string[]): void {
+function ascertain(project: Project, ops: AscertainOp[], at: string, added: string[], did: string[], hold = false): void {
   for (const op of ops) {
     const goal = goalRef(project, op.goal, added, 'ascertain');
     const what = `ascertain ${goal}`;
@@ -274,6 +280,7 @@ function ascertain(project: Project, ops: AscertainOp[], at: string, added: stri
     if (implied.length > LIMITS.implied) throw new Error(`${what}: at most ${LIMITS.implied} implied concepts (it has ${implied.length}).`);
     if (!(ASCERTAIN_KINDS as readonly string[]).includes(op.kind)) throw new Error(`${what}: kind is one of ${ASCERTAIN_KINDS.join(', ')}.`);
     if (current && current.text === text && current.implied.join('\n') === implied.join('\n')) {
+      delete file.ascertainedPending;
       did.push(`${goal} ascertained v${current.version} already current`);
       continue;
     }
@@ -299,9 +306,33 @@ function ascertain(project: Project, ops: AscertainOp[], at: string, added: stri
     }
     const version = (current?.version ?? 0) + 1;
     const note = cap(op.note, `${what} note`, LIMITS.note, false) || (op.kind === 'climb' ? 'first draft' : 'revised');
+    if (hold) {
+      file.ascertainedPending = { text, ...(op.implied === undefined ? {} : { implied }), kind: op.kind, ...(ref ? { ref } : {}), ...(quote ? { quote } : {}), ...(op.note?.trim() ? { note } : {}), proposedAt: at };
+      did.push(`${goal} ascertained v${version} proposed (${sourceOf({ kind: op.kind, ...(ref ? { ref } : {}), ...(quote ? { quote } : {}) })}), waiting for the user's yes`);
+      continue;
+    }
+    delete file.ascertainedPending;
     const revision = { version, at, kind: op.kind, ...(ref ? { ref } : {}), ...(quote ? { quote } : {}), note };
     file.ascertained = { text, implied, version, updatedAt: at, revisions: [...(current?.revisions ?? []), revision].slice(-LIMITS.revisions) };
     did.push(`${goal} ascertained v${version} (${sourceOf(revision)})`);
+  }
+}
+
+/** The user's decision on the revisions that wait: `confirm` applies the proposal (checked again against the goal's records now), `drop` throws it away. */
+function decidePending(project: Project, ops: AscertainDecision[], at: string, added: string[], did: string[]): void {
+  for (const op of ops) {
+    const goal = goalRef(project, op.goal, added, 'ascertainPending');
+    const pending = fileFor(project, goal).ascertainedPending;
+    if (!pending) throw new Error(`ascertainPending ${goal}: no revision of its ascertained directive waits for the user.`);
+    if (op.decision === 'drop') {
+      delete fileFor(project, goal).ascertainedPending;
+      did.push(`${goal} proposed ascertained revision dropped`);
+    } else if (op.decision === 'confirm') {
+      const { proposedAt: _at, ...revision } = pending;
+      ascertain(project, [{ goal, ...revision }], at, added, did);
+    } else {
+      throw new Error(`ascertainPending ${goal}: the decision is confirm or drop.`);
+    }
   }
 }
 
@@ -405,12 +436,13 @@ function forget(project: Project, ops: ForgetOp[], did: string[]): void {
 }
 
 /** Applies the goal side of a `project_update`, after the one-liners. `added`: the ids of the goals the same call added. */
-export function applyGoalOps(project: Project, ops: GoalOps, at: string, why: string | undefined, added: string[], did: string[]): void {
+export function applyGoalOps(project: Project, ops: GoalOps, at: string, why: string | undefined, added: string[], did: string[], options: { holdAscertain?: boolean } = {}): void {
   if (ops.goal) setSpec(project, ops.goal, at, why, added, did);
   if (ops.ask?.length) queue(project, ops.ask, at, added, did);
   if (ops.asked?.length) markAsked(project, ops.asked, at, added, did);
   if (ops.close?.length) closeQuestions(project, ops.close, at, added, did);
-  if (ops.ascertain?.length) ascertain(project, ops.ascertain, at, added, did);
+  if (ops.ascertainPending?.length) decidePending(project, ops.ascertainPending, at, added, did);
+  if (ops.ascertain?.length) ascertain(project, ops.ascertain, at, added, did, options.holdAscertain);
   if (ops.note?.length) addNotes(project, ops.note, at, added, did);
   if (ops.forget?.length) forget(project, ops.forget, did);
 }

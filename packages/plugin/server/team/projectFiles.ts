@@ -50,6 +50,23 @@ function directiveLines(project: Project, id: string): string[] {
   ];
 }
 
+/** A revision of the ascertained directive that waits for the user's yes (the team's approval mode is not approve-all). */
+function pendingLines(project: Project, id: string): string[] {
+  const pending = goalFileOf(project, id)?.ascertainedPending;
+  if (!pending) return [];
+  const source = `${pending.kind}${pending.ref ? ` ${pending.ref}` : ''}`;
+  return [
+    "## Ascertained directive: waiting for the user's yes",
+    '',
+    `Proposed (${day(pending.proposedAt)}, from ${source}): ${quoted(pending.text)}`,
+    ...(pending.implied?.length ? ['', 'Implied concepts:', ...pending.implied.map(item => `- ${oneLine(item)}`)] : []),
+    ...(pending.quote ? ['', `The user: "${oneLine(pending.quote)}"`] : []),
+    '',
+    'It is not in force: the user confirms it (or not), and the orchestrator then settles it with `ascertainPending`.',
+    '',
+  ];
+}
+
 /** goals/G<n>.md. */
 export function renderGoalFile(project: Project, id: string): string {
   const goal = project.goals.find(g => g.id === id);
@@ -63,6 +80,7 @@ export function renderGoalFile(project: Project, id: string): string {
     NOTE,
     '',
     ...directiveLines(project, id),
+    ...pendingLines(project, id),
     file?.spec ? `## Spec v${file.spec.version} (${day(file.spec.updatedAt)})` : '## Spec',
     '',
     file?.spec?.text ?? 'None yet.',
