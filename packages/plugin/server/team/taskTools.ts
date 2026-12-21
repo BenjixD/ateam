@@ -1,4 +1,4 @@
-// The task tools every team member gets (design 6.2), and the Agent Card tool for the orchestrator. The caller is the
+// The task tools every team member gets, and the Agent Card tool for the orchestrator. The caller is the
 // agent that makes the call (`execute`'s `agent`), never an argument.
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import type { AgentToolContext, AgentToolDefinition } from '@getpaseo/plugin/server';

@@ -10,7 +10,7 @@ import { PermissionPolicy } from '../../server/team/permissions';
 import { hookAgent } from '../helpers/fakes';
 import { charter, harness, member, type Harness } from '../helpers/tasks';
 
-// T-914: the approval flow of a team whose records are as sparse as the real one's (no repo field in the charter, no worktree on the roster):
+// The approval flow of a team whose records are as sparse as the real one's (no repo field in the charter, no worktree on the roster):
 // what a member does in its own repo and worktrees never asks; what the user allows is remembered for the folder and everything under it.
 let h: Harness;
 let policy: PermissionPolicy;

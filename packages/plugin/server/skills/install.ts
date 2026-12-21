@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 export const SKILL_TARGETS = ['claude', 'opencode', 'codex'] as const;
 export type SkillTarget = (typeof SKILL_TARGETS)[number];
 
-/** The three iterm-mcp skills these replace (design 7); `iterm-spawn` stays, for shell panes only (D8). */
+/** The three iterm-mcp skills these replace; `iterm-spawn` stays, for shell panes only. */
 const REPLACED_SKILLS = ['iterm-fanout', 'iterm-project-status', 'iterm-project-teardown'] as const;
 
 /**

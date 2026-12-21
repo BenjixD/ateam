@@ -27,11 +27,11 @@ interface TeamPluginDeps {
   /** The tools every team member gets (the task tools). */
   memberTools?: () => AgentToolDefinition[];
   templatesDir: () => Promise<string>;
-  /** The user's allowed-models list (G9), shown to an orchestrator. A list that cannot be read is left out of the prompt (the tools report it). */
+  /** The user's allowed-models list, shown to an orchestrator. A list that cannot be read is left out of the prompt (the tools report it). */
   allowedModels?: () => AllowedModels;
   /** Who an agent is on a team (identity.ts). Default: one over `store`. */
   identity?: Identity;
-  /** Retires a member the user archived in Paseo (design 6.4). */
+  /** Retires a member the user archived in Paseo. */
   retirer?: Pick<Retirer, 'onArchived'>;
   log?: (message: string) => void;
   now?: () => Date;

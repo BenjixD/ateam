@@ -1,5 +1,5 @@
 // The teams the plugin keeps: one folder per team with team.json (the state) and TEAM.md (what members read).
-// Written only by the plugin (design 6.1). All writes are synchronous, so two hooks of one process never interleave a read-modify-write;
+// Written only by the plugin. All writes are synchronous, so two hooks of one process never interleave a read-modify-write;
 // `update` also holds a lock file per team, so another process (a second daemon, the adopt helper) cannot read the same record, change
 // it and write it back over this one: it waits its turn and sees the change.
 // The teams live in `~/.agent-teams/teams/<id>`. A team that is only in the old state folder is read from there (read-only) and

@@ -1,4 +1,4 @@
-// What the plugin writes into Paseo's `metadata` so a member can be found from Paseo alone (design 6.1).
+// What the plugin writes into Paseo's `metadata` so a member can be found from Paseo alone.
 import type { JsonValue } from '@getpaseo/protocol/agent-types';
 
 type Metadata = Readonly<Record<string, JsonValue>> | null | undefined;

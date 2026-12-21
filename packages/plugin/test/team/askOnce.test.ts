@@ -9,7 +9,7 @@ import { NoticeBox } from '../../server/tasks/NoticeBox';
 import { hookAgent } from '../helpers/fakes';
 import { charter, harness, member, type Harness } from '../helpers/tasks';
 
-// T-954: the user's yes counts while the question is open, however many messages came in between (the user may have said something else, the orchestrator may have
+// The user's yes counts while the question is open, however many messages came in between (the user may have said something else, the orchestrator may have
 // asked something else), and an answered request is off the waiting list at once.
 let h: Harness;
 let policy: PermissionPolicy;

@@ -1,4 +1,4 @@
-// G8: at most 2 full test runs at once on the machine (scripts/full-run-lock.mjs, the globalSetup of the plugin and tui suites).
+// At most 2 full test runs at once on the machine (scripts/full-run-lock.mjs, the globalSetup of the plugin and tui suites).
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

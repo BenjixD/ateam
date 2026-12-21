@@ -64,7 +64,7 @@ export default function contribute(server: PluginServerContext) {
     log(`settings are invalid (${state.error}); using the defaults`);
     return defaults;
   };
-  // The user's allowed-models list (G9), read each time so an edit applies at once; none: every model is allowed.
+  // The user's allowed-models list, read each time so an edit applies at once; none: every model is allowed.
   const allowedModels = () => readAllowedModels(process.env);
   const folder = async () => templatesDir(process.env, (await read()).templatesFolder);
 
@@ -80,7 +80,7 @@ export default function contribute(server: PluginServerContext) {
   let state: TeamState;
   const notes = new TeamNotes(id => store.folder(id));
   const hosts = new RemoteHosts();
-  // A prompt for a member on a connected host goes through that host's client (design 6.5).
+  // A prompt for a member on a connected host goes through that host's client.
   const deliver: Deliver = async (paseo, target, text, source) => queueDelivery(await hosts.apiFor(paseo, target.serverId), target, text, source);
   const namer = new Namer({ log });
   const tasks = new TaskService({ store: new TaskStore(id => store.folder(id)), teams: store, identity, notices, deliver, wake: { mode: async () => (await read()).wakeOrchestrator, notify: async ({ agentId, title, body, key }) => { await server.notifications.send({ title, body, key, open: { type: 'agent', agentId } }); } }, wakeState: new WakeState(id => store.folder(id)), cursors: new CursorStore(id => store.folder(id)), log, originOf: async (agentId): Promise<TaskOrigin | undefined> => metrics.originOf(agentId), onSent: event => { nameForTask(namer, event); health.taskSent(event.paseo, event.team.id); state.touch(event.paseo, event.team.id); }, onUnreachable: ({ paseo, team, from, to, taskId, reason }) => { void health.unreachable(paseo, team.id, to, { from, taskId, reason }); }, onCompleted: ({ team, label, message }) => { retirer.noteCompleted(team, label, message); state.touch(undefined, team.id); } });
@@ -198,7 +198,7 @@ export default function contribute(server: PluginServerContext) {
     touched(paseo, agent);
   });
 
-  // An allow the user gave in Paseo or in the member's own pane, "once" or not, is kept as an allow always (G10 C8).
+  // An allow the user gave in Paseo or in the member's own pane, "once" or not, is kept as an allow always.
   server.addHook('agent.permission.after', async ({ agent, requestId, resolution }) => {
     await safely('agent.permission.after', () => permissions.onResolved(agent, requestId, resolution));
   });

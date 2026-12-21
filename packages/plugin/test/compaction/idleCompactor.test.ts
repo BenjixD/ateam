@@ -1,4 +1,4 @@
-// Compaction at idle (G7): an always-on team's member that ends a turn with a large context is compacted while the cache is warm.
+// Compaction at idle: an always-on team's member that ends a turn with a large context is compacted while the cache is warm.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';

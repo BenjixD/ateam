@@ -1,4 +1,4 @@
-// G8 C1: the test runs leave no temp folders behind (scripts/test-global-setup.mjs, scripts/clean-test-tmp.mjs).
+// The test runs leave no temp folders behind (scripts/test-global-setup.mjs, scripts/clean-test-tmp.mjs).
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

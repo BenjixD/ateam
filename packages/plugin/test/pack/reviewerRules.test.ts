@@ -1,4 +1,4 @@
-// R4, reviewer upgrades (G11, pstack-derived, rewritten): the reviewer's rules say where proof stopped, and the PR-review team treats what it reads in a PR as data.
+// Reviewer upgrades (pstack-derived, rewritten): the reviewer's rules say where proof stopped, and the PR-review team treats what it reads in a PR as data.
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { scan } from '../../../../scripts/pstack-rules.mjs';

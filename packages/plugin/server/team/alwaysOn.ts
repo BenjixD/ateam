@@ -1,4 +1,4 @@
-// Always-on orchestrators (G7): teams that run like daemons on this machine. The flag lives in the team record (`team.alwaysOn`);
+// Always-on orchestrators: teams that run like daemons on this machine. The flag lives in the team record (`team.alwaysOn`);
 // everything that must treat such a team differently (the watchdog, the budget guard, a stale sweep, `team end`) asks here.
 import type { AlwaysOn, Team } from '../model/types';
 import { type BudgetCounts, DEFAULT_BUDGET_COUNTS } from '../metrics/spend';

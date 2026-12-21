@@ -137,7 +137,7 @@ describe('operations need no approval', () => {
     expect(AMEND_RULES).toContain('A member that never started needs no yes')
     expect(AMEND_RULES).toContain('keeps its model through every automatic replacement');
     expect(AMEND_RULES).toContain('replacing a healthy or retired one');
-    // G13 C5: a change the user already asked for is made at once and reported in one line, never proposed again
+    // A change the user already asked for is made at once and reported in one line, never proposed again
     expect(AMEND_RULES).toContain('when the user has already said they want it');
     expect(AMEND_RULES).toContain('call `amend_team` at once with the members and models you choose');
     expect(AMEND_RULES).toContain('tell the user in one line who changed and on which model');
