@@ -145,7 +145,7 @@ Options:
   --unattended          Nobody will say yes to the team: approve_team does not check with the user (the eval; never for real work)
   --budget <dollars>    aoo enable: the daily budget (default 5)
   --budget-counts <what>  aoo enable: what the budget counts: all turns, the ones you type too (the default), or autonomous (schedule, event, restart) only
-  --yes                 team end: the user's yes to ending an always-on orchestrator; aoo install|uninstall: the yes to the plan
+  --yes                 team end: the user's yes to ending an always-on orchestrator; team approval: the yes to approve-all; aoo install|uninstall: the yes to the plan
   --team <team>         aoo install: the team a watcher is for
   --set <key=value>     aoo install: a setting of the definition (repeatable; a list is comma separated)
   --json                Print the result as JSON
