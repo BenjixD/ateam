@@ -9,7 +9,7 @@ import { typedOnly } from './typedTimeline';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { readTeamMeta } from './meta';
 import { PROJECT_TOOL } from './prompt';
-import { renderProject, renderRead } from './projectFiles';
+import { renderRead } from './projectFiles';
 import { appendHistory } from '../worktrees';
 import { TeamBusyError } from './store';
 import type { TeamStore } from './store';
@@ -166,8 +166,9 @@ export function projectUpdateTool(store: TeamStore, identity: Identity = new Ide
       const long = input.context !== undefined && input.context.trim().length > CONTEXT_ADVISED
         ? `The context is ${input.context.trim().length} characters; about ${CONTEXT_ADVISED} is advised. Keep the detail in the goal specs and the memory. `
         : '';
+      // The description is frozen (a running opencode server has bound it): what a write answers is told here, in the result, and in the README.
       return {
-        text: `${did.length ? `Project updated: ${did.join(', ')}. ` : ''}${waiting}${long}${queued.length ? `Open questions: ${queued.join('; ')}. ` : ''}${store.projectFilePath(team.id)}:\n\n${renderProject(saved)}`,
+        text: `${did.length ? `Project updated: ${did.join(', ')}. ` : ''}${waiting}${long}${queued.length ? `Open questions: ${queued.join('; ')}. ` : ''}(The project is not echoed: call ${PROJECT_TOOL} with no input to read it.)`,
       };
     },
   });
