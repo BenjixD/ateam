@@ -7,6 +7,7 @@ import { TeamStore } from './server/team/store';
 import { type LaunchDeps, launchMember, launchMemberTool } from './server/team/launch';
 import { PermissionPolicy } from './server/team/permissions';
 import { Approvals, permissionTool } from './server/team/approvals';
+import { McpSignIn, mcpAuthTool, opencodeCli } from './server/team/mcpSignIn';
 import { Identity } from './server/team/identity';
 import { agentCardTool, taskTools } from './server/team/taskTools';
 import { readAllowedModels } from './server/models';
@@ -84,8 +85,9 @@ export default function contribute(server: PluginServerContext) {
     for (const ms of LATE_CHARGE_CHECKS_MS) setTimeout(() => void safely('late compaction charges', () => metrics.settleLate(teamId)), ms).unref();
   };
   const compactor = new IdleCompactor({ identity, openTasks: teamId => tasks.store.list(teamId), context: opencodeContext(), compact: opencodeCompact(), abort: opencodeAbort(), record: async (paseo, agent, compaction) => { await metrics.compactionEnded(paseo, agent, compaction); settleLater(compaction.team?.id ?? identity.lookup(agent)?.team.id, compaction.status); }, team: teamId => store.get(teamId), apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), requested: (agent, id, pending) => metrics.compactionRequested(agent.id, id, { ...pending, provider: agent.provider }), log });
-  const approvals = new Approvals({ store, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
-  state = new TeamState({ store, tasks, notes, metrics, notices, allowedModels, pendingPermissions: (paseo, team) => approvals.needsYou(paseo, team), apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log });
+  const mcpSignIn = new McpSignIn({ cli: opencodeCli(), log });
+  const approvals = new Approvals({ store, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log, released: (teamId, label) => permissions.release(teamId, label), serviceStatus: (service, cwd) => mcpSignIn.status(service, cwd) });
+  state = new TeamState({ store, tasks, notes, metrics, notices, allowedModels, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), pendingPermissions: (paseo, team) => approvals.needsYou(paseo, team), log });
   const touched = (paseo: Parameters<TeamState['touch']>[0], agent: { id?: string; metadata?: unknown }) => { aooEnsure(); const meta = readTeamMeta(agent.metadata as never); if (meta) state.touch(paseo, store.idOf(meta.teamId)); if (agent.id) plugin.onTeamHook({ id: agent.id, metadata: agent.metadata }); };
   const permissions = new PermissionPolicy({ store, identity, notices, log });
   const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
@@ -104,7 +106,7 @@ export default function contribute(server: PluginServerContext) {
     templatesDir: folder,
     allowedModels,
     memberTools: () => [...taskTools(tasks), tellUserTool(identity, teller, { folder: id => store.folder(id) })].map(tool => withDryRun(tool, dryRun)),
-    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval, allowedModels), amendTeamTool(store, { replace: (paseo, team, label, why, origin, modelChanged) => health.replaceNow(paseo, team, label, why, { strictModel: modelChanged, origin }), verify: async (paseo, team, label) => { const entry = team.members.find(m => m.label === label); return entry ? (await health.inspect(paseo, team.id, entry))?.reason : undefined; }, impliedApproval: async () => (await read()).impliedApproval, allowedModels }, identity), launchMemberTool(launchDeps), agentCardTool(tasks), teamStateTool(store, state, notes, identity), permissionTool(store, approvals, identity), projectUpdateTool(store, identity), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
+    orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval, allowedModels), amendTeamTool(store, { replace: (paseo, team, label, why, origin, modelChanged) => health.replaceNow(paseo, team, label, why, { strictModel: modelChanged, origin }), verify: async (paseo, team, label) => { const entry = team.members.find(m => m.label === label); return entry ? (await health.inspect(paseo, team.id, entry))?.reason : undefined; }, impliedApproval: async () => (await read()).impliedApproval, allowedModels }, identity), launchMemberTool(launchDeps), agentCardTool(tasks), teamStateTool(store, state, notes, identity), permissionTool(store, approvals, identity), mcpAuthTool(store, mcpSignIn, identity), projectUpdateTool(store, identity), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
     log,
   });
 
