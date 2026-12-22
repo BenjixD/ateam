@@ -96,6 +96,14 @@ function addsByRole(ops: readonly string[] | undefined): Map<string, number> {
   return counts;
 }
 
+// A question that puts the change on this member the other way round ("shall I keep old-compact instead?", "should old-compact remain?"): the user's answer to it is newer than an earlier yes. The member is the object or the subject of the reversal, so "keep the logs old-compact wrote" is not one.
+const reverses = (said: string, id: string): boolean => {
+  const member = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const object = `(?:keep|retain|preserve|leave|restore|cancel|skip|undo|reconsider|(?:do not|don'?t|not)\\s+(?:remove|replace|delete))\\s+(?:(?:the|that|this|retired|old|member)\\s+)*`;
+  const subject = `\\s+(?:(?:should|shall|will|can|could)\\s+)?(?:stay|stays|remain|remains|be\\s+(?:kept|left|retained|preserved)|in\\s+place|still\\s+need(?:ed|s)?)\\b`;
+  return new RegExp(`\\b${object}(?<![\\w-])${member}(?![\\w-])|(?<![\\w-])${member}(?![\\w-])${subject}`, 'i').test(said);
+};
+
 /** A change with `provider`, taken from `agent` (its old name) when only that is given. */
 const withProvider = ({ agent, ...change }: z.infer<typeof changeSchema>): Omit<z.infer<typeof changeSchema>, 'agent'> =>
   change.provider === undefined && agent !== undefined ? { ...change, provider: agent } : change;
@@ -125,8 +133,6 @@ const changeSchema = z.object({
  * members, adds and removes are not covered. Returns the proofs, or nothing when any change is not covered.
  */
 /** A member that is on the roster, or an earlier agent of it ran (retired, or a failed replacement kept its model). */
-// A question that names the member and puts the change the other way round ("shall I keep old-compact instead?"): the user's answer to it is newer than an earlier yes to the change.
-const REVERSAL = /\b(?:keep|kept|stay|stays|retain|preserve|leave|cancel|skip|undo|restore|remain|reconsider|instead|rather|in place|still need(?:ed)?|abort|hold off|never ?mind|do not|don'?t|not (?:remove|replace|delete))\b/i;
 const hasRun = (team: Team, label: string): boolean => {
   const member = team.charter?.members.find(m => m.label === label);
   return team.members.some(m => m.label === label) || !!member?.kept || !!member?.resume || member?.state === 'retired' || member?.state === 'active';
@@ -217,7 +223,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             // Only the first attempt looks back: the one-yes reuse across the cap is for the user's latest message.
             const namedCovering = (text: string) => [...text.matchAll(/(?<![\w-])f(\d+)(?![\w-])/gi)].some(match => { const record = recorded.find(item => item.id.toUpperCase() === `F${match[1]}`); return record !== undefined && (changes as Change[]).some(change => offerCovers([change], [record.text], '', known, { ...context, recorded: true })); });
             const withdrawn = (later: string[]) => later.some(text => (namesFollowUp(text) && answered(text).length === 0 && namedCovering(text)) || (changes as Change[]).some(change => takenOut(text, change.id, known.get(change.id))));
-            const reasked = (said: string) => ((changes as Change[]).some(change => new RegExp(`(?<![\\w-])${change.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(said)) && REVERSAL.test(said)) || namedCovering(said);
+            const reasked = (said: string) => (changes as Change[]).some(change => reverses(said, change.id)) || namedCovering(said);
             const wording = { tool: APPROVE_TOOL, covers, alone: (reply: string) => answered(reply).length > 0, ...(reuse ? {} : { earlier: { withdrawn, reasked } }), yes: (text: string) => (namesFollowUp(text) ? answered(text).length > 0 : isYes(text)) };
             return confirmedByUser(paseo, agent.id, changes.map(change => change.id), boundary, implied, reuse ? undefined : team.charter!.approvedBy, wording);
           };

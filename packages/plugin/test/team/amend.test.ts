@@ -749,6 +749,13 @@ describe('amend_team', () => {
         expect(ids(charter())).toContain('old-compact');
       });
 
+      test('a question with the member and a reversal word that is about other work does not take the yes back', async () => {
+        retire();
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Should I keep the logs old-compact wrote?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }, { type: 'user_message', text: 'what is coder doing?', messageId: 'm-4' }]);
+        expect(result.isError).toBeUndefined();
+        expect(ids(charter())).not.toContain('old-compact');
+      });
+
       test('ordinary reversal words in a question about something else do not take the yes back', async () => {
         retire();
         const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Shall I keep the logs of the report and skip the summary instead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }, { type: 'user_message', text: 'what is coder doing?', messageId: 'm-4' }]);
