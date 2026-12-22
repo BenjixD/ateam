@@ -10,6 +10,7 @@ import { WakeState } from '../../server/tasks/WakeState';
 import type { WindowManager } from '../../server/team/windows';
 import { toTaskStateName } from '../../server/protocol';
 import { settingsSchema } from '../../shared/settings';
+import { noticePrompt, PROGRESS_RULE } from '../../server/tasks/notices';
 import { harness, member, type Harness } from '../helpers/tasks';
 
 let h: Harness;
@@ -20,6 +21,8 @@ let launches: unknown[];
 let launchFails = false;
 /** The `hungAfterMinutes` setting, in ms; undefined: the default (20 min). */
 let hungLimit: number | undefined;
+/** Runs while the plugin reads the setting: progress recorded in that window. */
+let duringSettingsRead: (() => Promise<void>) | undefined;
 /** The agent id the next launch gets (the harness's tool callers are named a-<label>). */
 let nextId: string | undefined;
 let told: unknown[];
@@ -43,6 +46,7 @@ function setup(options: { alwaysOn?: boolean; hungAfterMs?: number } = {}) {
   launches = [];
   launchFails = false;
   hungLimit = options.hungAfterMs;
+  duringSettingsRead = undefined;
   nextId = undefined;
   told = [];
   raised = [];
@@ -76,7 +80,7 @@ function setup(options: { alwaysOn?: boolean; hungAfterMs?: number } = {}) {
       recordMember(h.store, team.id, { label: input.member, serverId: 'srv_1', agentId: id, provider: 'opencode', addedAt: 'now' });
       return { agentId: id, label: input.member, provider: 'opencode' };
     },
-    ...(hungLimit !== undefined ? { noSignOfLifeMs: async () => hungLimit } : {}),
+    noSignOfLifeMs: async () => { await duringSettingsRead?.(); return hungLimit ?? 20 * 60_000; },
     now: () => clock.at,
     sleep: async () => {},
     aliveWithinMs: 3000,
@@ -368,6 +372,43 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     clock.at += 15 * 60_000;
     await sweep();
     expect(h.paseo.calls.reload).toEqual([]);
+  });
+
+  test('progress recorded while the plugin reads the setting still counts', async () => {
+    const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
+    h.service.turnBefore(agent('communicator'));
+    communicator().status = 'running';
+    clock.at += 25 * 60_000;
+    duringSettingsRead = async () => { await h.call('communicator', 'task_update', { taskId: id, state: 'working', message: 'Progress: 7 of 9 channels read.' }); };
+    await sweep();
+    expect(h.paseo.calls.reload).toEqual([]);
+    expect(await stateOf(id)).toBe('working');
+    duringSettingsRead = undefined;
+    clock.at += 21 * 60_000;
+    await sweep();
+    expect(h.paseo.calls.reload).toEqual(['a-communicator']);
+  });
+
+  test('every task the orchestrator gives an always-on member carries the 10-minute progress rule: at first, when sent again, when freed from a hold; not in a team that is not always-on, not from a peer', async () => {
+    const first = (await h.call('orchestrator', 'task_send', { to: 'reviewer', message: 'Review PR 7.' })).json[0].taskId as string;
+    expect(h.paseo.sends.filter(s => s.agentId === 'a-reviewer').map(s => s.text).join('\n')).toContain(`[task ${first} from orchestrator] Review PR 7.\n${PROGRESS_RULE}`);
+    await h.call('orchestrator', 'task_reply', { taskId: first, message: 'Also PR 8.' });
+    const reply = h.paseo.sends.filter(s => s.agentId === 'a-reviewer').map(s => s.text).pop()!;
+    expect(reply).toContain('Also PR 8.');
+    expect(reply).not.toContain(PROGRESS_RULE);
+    // Sent again after a reload: the whole brief with the rule.
+    const open = h.service.store.get('guess', first)!;
+    expect(noticePrompt('reviewer', [open], { whole: true, report: true })).toContain(PROGRESS_RULE);
+    expect(noticePrompt('reviewer', [open], { whole: true })).not.toContain(PROGRESS_RULE);
+    // A task from a peer is not on the orchestrator's schedule.
+    const peer = (await h.call('reviewer', 'task_send', { to: 'communicator', message: 'Hold on PR 7.' })).json[0].taskId as string;
+    expect(toCommunicator().join('\n')).toContain(`[task ${peer} from reviewer] Hold on PR 7.`);
+    expect(toCommunicator().join('\n')).not.toContain(PROGRESS_RULE);
+
+    h.cleanup();
+    setup({ alwaysOn: false });
+    await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' });
+    expect(toCommunicator().join('\n')).not.toContain(PROGRESS_RULE);
   });
 
   test('the limit is the hungAfterMinutes setting', async () => {

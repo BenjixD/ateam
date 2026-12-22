@@ -339,12 +339,14 @@ export class Health {
     if (!team.alwaysOn || isRemote(team, entry)) return;
     const mine = this.deps.tasks.openTasksOf(team.id, entry.label).filter(task => teamMeta(task).from === ORCHESTRATOR_LABEL);
     if (mine.length === 0) return;
+    const limit = (await this.deps.noSignOfLifeMs?.()) ?? HUNG_AFTER_MS;
     const ref = (await this.apiOf(paseo, entry)).agents.ref(entry.agentId);
     await ref.refresh();
     if (ref.status !== 'running' || (ref.pendingPermissions ?? []).length > 0) return;
+    // Read last, with nothing awaited before the comparison: progress recorded while the setting or the agent was being read still counts.
     const started = Date.parse(ref.current()?.updatedAt ?? '');
     const moved = Math.max(Number.isNaN(started) ? 0 : started, this.deps.tasks.lastActivityAt(entry.agentId) ?? 0, this.deps.tasks.lastToolCallAt(entry.agentId) ?? 0);
-    if (moved <= 0 || this.now() - moved < ((await this.deps.noSignOfLifeMs?.()) ?? HUNG_AFTER_MS)) return;
+    if (moved <= 0 || this.now() - moved < limit) return;
     const turn = `${entry.agentId}|${moved}`;
     const key = this.key(team.id, entry.label);
     if (this.longTold.get(key) === turn) return;

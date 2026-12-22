@@ -368,7 +368,7 @@ export class TaskService {
     const tasks = unread.map(item => this.store.get(team.id, item.taskId)).filter((t): t is Task => Boolean(t));
     if (tasks.length === 0) return undefined;
     const remote = isRemote(team, member);
-    const text = noticePrompt(label, tasks);
+    const text = noticePrompt(label, tasks, { report: Boolean(team.alwaysOn) });
     const others = new Set(tasks.map(t => (teamMeta(t).from === label ? teamMeta(t).to : teamMeta(t).from)));
     // A member on another host does not know the sender's agent, so the prompt is not attributed to it.
     const source = others.size === 1 && !remote ? this.refOf(team, [...others][0]) : undefined;
@@ -564,7 +564,7 @@ export class TaskService {
     this.updates.notify(team.id, assignee, task.id);
     this.updates.markRead(team.id, assignee, [task.id]);
     this.updates.pushed(team.id, assignee, [task.id]);
-    return { id: task.id, text: noticePrompt(assignee, [task]) };
+    return { id: task.id, text: noticePrompt(assignee, [task], { report: Boolean(team.alwaysOn) }) };
   }
 
   /** A launch that failed after `openLaunchTask`: the task is canceled, so it does not wait for a member that never started. */
@@ -581,7 +581,7 @@ export class TaskService {
     const member = this.memberOf(team, label);
     if (!member) throw new Error(`${label} is not on the team.`);
     const open = this.openTasksOf(team.id, label).reverse();
-    const prompt = [text, ...(open.length ? [noticePrompt(label, open, { whole: true })] : [])].join('\n\n');
+    const prompt = [text, ...(open.length ? [noticePrompt(label, open, { whole: true, report: Boolean(team.alwaysOn) })] : [])].join('\n\n');
     this.presence.expectTurn(member.agentId, kind, originOfTasks(open));
     await this.deliver(paseo, member, prompt);
     if (open.length) {
