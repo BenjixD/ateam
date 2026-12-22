@@ -457,6 +457,112 @@ describe('healing', () => {
   });
 });
 
+describe('G19 C4: a dead member is archived and resumed with its conversation and branch before any fresh one', () => {
+  const withWorktree = () => {
+    const team = h.team();
+    team.members.find(m => m.label === 'coder')!.worktree = { path: h.root, branch: 'feat/coder', repo: '/repo', workspaceId: 'wks_9' } as never;
+    team.charter!.members[0].checkout = { path: h.root, branch: 'feat/coder', repo: '/repo', workspaceId: 'wks_9' } as never;
+    h.store.save(team);
+  };
+  const withRestore = () => {
+    const retirer: Retirer = new Retirer({ store: h.store, tasks: h.service, windows, health: { revive: (...args) => health.revive(...args) } });
+    health = new Health({ ...(health as any).deps, restore: (paseo: any, team: any, member: any, why: string) => retirer.restore(paseo, team, member, why) });
+  };
+  beforeEach(() => { setup(); withRestore(); });
+
+  test('a closed agent that cannot be reloaded comes back as the same agent: archived, unarchived by a message, tasks handed back, nothing launched', async () => {
+    withWorktree();
+    const id = await sendTask();
+    coder().status = 'closed';
+    coder().reloadError = new Error('cannot load');
+    const result = await health.revive(h.paseo.api, h.team(), 'coder');
+    expect(result).toMatchObject({ agentId: 'a-coder', replaced: false, openTasks: [id] });
+    expect(launches).toEqual([]);
+    expect(h.paseo.calls.archive).toEqual(['a-coder']);
+    expect(h.paseo.calls.unarchive).toEqual(['a-coder']);
+    expect(h.team().members.find(m => m.label === 'coder')).toMatchObject({ agentId: 'a-coder', worktree: { path: h.root, branch: 'feat/coder' } });
+    expect(h.team().charter!.members[0]).toMatchObject({ state: 'active', agentId: 'a-coder' });
+    expect(sendsTo('a-coder').some(text => text.includes(id))).toBe(true);
+    expect(history()).toContain('its session was archived and resumed with its conversation and branch');
+    expect(notes()).not.toContain('Replacing coder');
+  });
+
+  test('the order is reload first, then resume, then a fresh member: a reload that works archives nothing', async () => {
+    coder().status = 'closed';
+    coder().onReload = () => { coder().status = 'idle'; };
+    await expect(health.revive(h.paseo.api, h.team(), 'coder')).resolves.toMatchObject({ agentId: 'a-coder', replaced: false });
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(launches).toEqual([]);
+  });
+
+  test('an agent Paseo no longer has cannot be resumed: the member is on the roster as it was and a fresh one replaces it', async () => {
+    await sendTask();
+    coder().status = 'closed';
+    coder().reloadError = new Error('cannot load');
+    const api = h.paseo.api as any;
+    const ref = api.agents.ref.bind(api.agents);
+    const gone = { ...api, agents: { ...api.agents, ref: (id: string) => (id === 'a-coder' ? { ...ref(id), refresh: async () => { throw new Error('agent not found'); }, archive: async () => { throw new Error('unknown agent a-coder'); } } : ref(id)) } };
+    const team = h.team();
+    team.members.find(m => m.label === 'coder')!.launchedAs = 'opencode/anthropic/claude-sonnet-5-5';
+    h.store.save(team);
+    await expect(health.heal(gone, h.team(), entry(), { kind: 'dead', reason: 'its agent no longer exists' })).resolves.toMatchObject({ replaced: true });
+    expect(launches).toHaveLength(1);
+    expect(h.team().members.find(m => m.label === 'coder')!.agentId).toBe('a-new-1');
+  });
+
+  test('an agent that cannot be archived leaves the member as it was and the replacement goes on', async () => {
+    await sendTask();
+    coder().status = 'closed';
+    coder().reloadError = new Error('cannot load');
+    h.paseo.archiveError = new Error('daemon busy');
+    await expect(health.revive(h.paseo.api, h.team(), 'coder')).resolves.toMatchObject({ replaced: true });
+    expect(h.paseo.calls.unarchive).toEqual([]);
+  });
+
+  test('a member that Paseo archives again after the resume (it could not load it) is not left retired: a fresh member replaces it', async () => {
+    await sendTask();
+    coder().status = 'closed';
+    coder().reloadError = new Error('cannot load');
+    const api = h.paseo.api as any;
+    const ref = api.agents.ref.bind(api.agents);
+    const stubborn = { ...api, agents: { ...api.agents, ref: (id: string) => { const r = ref(id); return id === 'a-coder' ? { ...r, send: async (...args: unknown[]) => { await (r as any).send(...args); coder().archivedAt = 'again'; } } : r; } } };
+    await expect(health.revive(stubborn, h.team(), 'coder')).resolves.toMatchObject({ replaced: true });
+    expect(h.team().members.find(m => m.label === 'coder')!.agentId).toBe('a-new-1');
+  });
+});
+
+describe('G19: reset_member on a member whose model the plugin cannot establish', () => {
+  beforeEach(() => setup());
+
+  test('the charter\'s model is the answer (the default worker model when the charter names none); every other replacement still stops', async () => {
+    const id = await sendTask();
+    await h.call('coder', 'task_update', { taskId: id, state: 'completed', message: 'done' });
+    coder().provider = 'opencode';
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'the user asked')).rejects.toThrow(/cannot be established/);
+    expect(launches).toEqual([]);
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).resolves.toMatchObject({ replaced: true });
+    expect(h.team().charter!.members[0].kept).toEqual({ provider: 'opencode/anthropic/claude-sonnet-5-5' });
+  });
+
+  test('a charter model is used as written, and a recorded model still wins over it', async () => {
+    const team = h.team();
+    team.charter!.members[0].model = 'openrouter/openai/gpt-6.2-sol';
+    h.store.save(team);
+    coder().provider = 'opencode';
+    await health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' });
+    expect(h.team().charter!.members[0].kept).toEqual({ provider: 'opencode/openrouter/openai/gpt-6.2-sol' });
+
+    setup();
+    const again = h.team();
+    again.charter!.members[0].model = 'openrouter/openai/gpt-6.2-sol';
+    again.members.find(m => m.label === 'coder')!.launchedAs = 'opencode/anthropic/claude-sonnet-4-6';
+    h.store.save(again);
+    coder().provider = 'opencode';
+    await health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' });
+    expect(h.team().charter!.members[0].kept).toEqual({ provider: 'opencode/anthropic/claude-sonnet-4-6' });
+  });
+});
+
 describe('noticing', () => {
   beforeEach(() => setup());
 

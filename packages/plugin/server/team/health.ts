@@ -15,7 +15,7 @@ import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
 import { appendHistory, createMemberWorktree, type Git, planWorktree, runGit } from '../worktrees';
 import type { AllowedModels } from '../models/allowed';
-import type { LaunchInput, LaunchOptions, LaunchResult } from './launch';
+import { type LaunchInput, type LaunchOptions, type LaunchResult, memberProvider } from './launch';
 import { clearHung, setHung } from './hungFile';
 import { census as takeCensus, HungWatch, type Run as CensusRun } from './census';
 import { readTeamMeta } from './meta';
@@ -67,6 +67,11 @@ export interface HealthDeps {
   /** Tags the agents and opens the panes the user asks for; shared with the retirer. */
   panes?: Panes;
   remote?: RemoteSupport;
+  /**
+   * A dead member brought back the way resume_member brings back a retired one (Retirer.restore): its agent archived, then unarchived with its conversation, in its worktree on its branch.
+   * Tried after a reload fails and before a fresh member is started; `undefined` means it did not work and nothing was changed.
+   */
+  restore?: (paseo: PaseoApi, team: Team, entry: RosterMember, why: string) => Promise<{ agentId: string; message: string; openTasks: string[] } | undefined>;
   /** Starts the member again (launchMember, with the deps of launch_member). */
   launch: (paseo: PaseoApi, team: Team, input: LaunchInput, options: LaunchOptions) => Promise<LaunchResult>;
   /** The user's allowed-models list. With one, a member that cannot start on its own model is not started on the provider's default instead (it keeps its model until the user changes it). */
@@ -418,9 +423,26 @@ export class Health {
         this.history(team, `${label}: ${problem.reason}; its agent was reloaded and is working again.`);
         return { agentId: entry.agentId, message: `${label}'s agent was reloaded and is back${handed.length ? `; its open tasks were sent to it again: ${handed.join(', ')}` : ''}.`, openTasks: handed, replaced: false };
       }
+      const restored = await this.restoreSession(paseo, team, entry, problem);
+      if (restored) return restored;
       return await this.replace(paseo, team, entry, problem);
     } finally {
       this.healing.delete(key);
+    }
+  }
+
+  /** Before any fresh member: the dead agent's own conversation and branch, archived and unarchived. A failure is logged and the replacement goes on as it always did. */
+  private async restoreSession(paseo: PaseoApi, team: Team, entry: RosterMember, problem: Problem): Promise<Revived | undefined> {
+    if (!this.deps.restore) return undefined;
+    const label = entry.label;
+    try {
+      const back = await this.deps.restore(paseo, team, entry, problem.reason);
+      if (!back) return undefined;
+      this.history(team, `${label}: ${problem.reason}; its agent could not be reloaded, so its session was archived and resumed with its conversation and branch${back.openTasks.length ? `; open tasks handed back: ${back.openTasks.join(', ')}` : ''}.`);
+      return { agentId: back.agentId, message: back.message, openTasks: back.openTasks, replaced: false };
+    } catch (error) {
+      this.log(`${label}: its session could not be resumed (${(error as Error).message}); starting a new member`);
+      return undefined;
     }
   }
 
@@ -468,7 +490,7 @@ export class Health {
         worktree = made;
       }
       const resume = planned.resume;
-      const ran = !options.strictModel && resume ? await this.ranOn(paseo, resume, planned) : undefined;
+      const ran = !options.strictModel && resume ? await this.ranOn(paseo, resume, planned, reset ? this.charterModelFor(team, planned) : undefined) : undefined;
       if (!options.strictModel && resume && !ran) throw new Error(`${label} was not replaced: the model it ran on cannot be established (its agent is gone and none was recorded), and the plugin does not pick another for it: amend ${label} to the model it should run on.`);
       if (reset && this.deps.tasks.openTasksOf(team.id, label).length) return this.notReset(team, label, 'it got a task while it was being checked');
       this.deps.store.update(team.id, current => {
@@ -543,10 +565,11 @@ export class Health {
    * What a member that already exists is replaced on: the provider string its agent really ran on (Paseo, while the agent is still there),
    * else what the plugin recorded when it started (`launchedAs`, on the roster entry or its resume record), else what an earlier failed
    * replacement kept. Never the charter's or the provider's default model: when none of these gives a provider string with its model there
-   * is no answer (`undefined`), whatever the provider, and the replacement stops. A bare provider name (`claude`) is no record of a model.
+   * is no answer (`undefined`), whatever the provider, and the replacement stops. A bare provider name (`claude`) is no record of a model. A reset has one more
+   * answer, the charter's model (`charterModelFor`).
    */
   /** A provider string that names its model (`opencode/anthropic/claude-sonnet-5-5`, `claude/claude-sonnet-4-6`): a bare `codex` lets the launcher pick one. */
-  private async ranOn(paseo: PaseoApi, entry: { agentId: string; serverId: string; launchedAs?: string; provider?: string }, planned: CharterMember | undefined): Promise<{ provider: string } | undefined> {
+  private async ranOn(paseo: PaseoApi, entry: { agentId: string; serverId: string; launchedAs?: string; provider?: string }, planned: CharterMember | undefined, charterFallback?: string): Promise<{ provider: string } | undefined> {
     try {
       const ref = (await this.apiOf(paseo, entry as RosterMember)).agents.ref(entry.agentId);
       await ref.refresh();
@@ -555,8 +578,17 @@ export class Health {
     } catch {
       // The agent is gone: the records below are what is left.
     }
-    const recorded = [entry.launchedAs, planned?.kept?.provider].find(exactProvider);
+    const recorded = [entry.launchedAs, planned?.kept?.provider, charterFallback].find(exactProvider);
     return recorded ? { provider: recorded.trim() } : undefined;
+  }
+
+  /**
+   * reset_member only: the member is started over on purpose, so when nothing records what it ran on (a member started before the plugin kept `launchedAs`, whose
+   * closed agent no longer says) the charter's model is the answer, as at its first start. Every other replacement still stops rather than pick a model (D250).
+   */
+  private charterModelFor(team: Team, planned: CharterMember | undefined, entry?: { provider?: string }): string | undefined {
+    if (!planned) return undefined;
+    return memberProvider(planned, team.members.find(m => m.label === ORCHESTRATOR_LABEL)?.provider ?? entry?.provider);
   }
 
   /**
@@ -594,7 +626,7 @@ export class Health {
 
     // Read before anything is removed or archived: a list that cannot be read stops here, and what the old agent ran on is still to be asked.
     const planned = charterMemberOf(team.charter, label);
-    const ran = options.strictModel ? undefined : await this.ranOn(paseo, entry, planned);
+    const ran = options.strictModel ? undefined : await this.ranOn(paseo, entry, planned, options.reset ? this.charterModelFor(team, planned, entry) : undefined);
     if (options.reset && !ran) return this.notReset(team, label, 'the model it ran on cannot be established');
     if (!options.strictModel && !ran) return this.giveUp(paseo, team, entry, problem, `the model ${label} ran on cannot be established (its agent is gone and none was recorded), and the plugin does not pick another for it: amend ${label} to the model it should run on`);
     const open = this.deps.tasks.openTasksOf(team.id, label).map(task => task.id);

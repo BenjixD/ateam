@@ -508,6 +508,45 @@ export class Retirer {
     }
   }
 
+  /**
+   * A member the roster lists whose agent is dead and could not be reloaded (health.ts): the agent is archived like a retired member's and resumed, so
+   * the same session comes back with its conversation, in its worktree on its branch, with its open tasks handed back. The worktree is never touched.
+   * Nothing is left changed when it does not work: the member is on the roster as it was and `undefined` comes back, so a fresh member can replace it.
+   */
+  async restore(paseo: PaseoApi, team: Team, entry: RosterMember, why: string): Promise<ResumeOutcome | undefined> {
+    const { label } = entry;
+    const key = this.key(team.id, label);
+    if (label === ORCHESTRATOR_LABEL || this.busy.has(key)) return undefined;
+    const planned = charterMemberOf(team.charter, label);
+    if (!planned) return undefined;
+    this.busy.add(key);
+    try {
+      const resume: ResumeInfo = {
+        serverId: entry.serverId, agentId: entry.agentId,
+        ...(entry.launchedAs ? { launchedAs: entry.launchedAs } : {}),
+        ...(entry.worktree ? { branch: entry.worktree.branch } : {}),
+        retiredAt: this.now().toISOString(),
+      };
+      this.markRetired(team.id, label, resume);
+      if (entry.worktree) this.deps.store.update(team.id, current => { const member = current.charter && charterMemberOf(current.charter, label); if (member) member.checkout = entry.worktree; });
+      const { problem } = await this.closeAndArchive(paseo, team, entry);
+      if (problem) {
+        this.markActive(team.id, entry);
+        return undefined;
+      }
+    } finally {
+      this.busy.delete(key);
+    }
+    try {
+      return await this.resume(paseo, team.id, label, `its agent had stopped (${why}); this is the same session, with its conversation`);
+    } catch (error) {
+      this.log(`${label}: its session could not be resumed: ${(error as Error).message}`);
+      const current = this.deps.store.get(team.id);
+      if (current && !current.members.some(m => m.label === label)) this.markActive(team.id, entry);
+      return undefined;
+    }
+  }
+
   /* ---- team end ---- */
 
   /**
