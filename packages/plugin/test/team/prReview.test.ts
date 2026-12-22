@@ -1,4 +1,4 @@
-import { mkdirSync, realpathSync } from 'node:fs';
+import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -8,7 +8,7 @@ import { equivalenceKey, grantableAction, persistsAllow } from '../../server/tea
 import { classifyForMember, decide, DEFAULT_RULES, type PolicyProvider, type PolicyRequest } from '../../server/team/policy';
 import { PermissionPolicy } from '../../server/team/permissions';
 import { buildTeamPrompt } from '../../server/team/prompt';
-import { prReviewTool, REVIEW_REPO, type RunGh } from '../../server/team/prReview';
+import { prReviewTool, REVIEW_REPO, reviewEnv, type RunGh } from '../../server/team/prReview';
 import { hookAgent } from '../helpers/fakes';
 import { charter, harness, member, type Harness } from '../helpers/tasks';
 
@@ -96,6 +96,20 @@ describe('pr_review: a reviewer posts a review to the agent-teams repository, an
   test('a failure of gh is an error result with its reason, not an exception', async () => {
     const { callAs } = setUp({ ok: false });
     expect(await callAs('rev', { pr: 7, event: 'approve', body: '' })).toMatchObject({ isError: true, text: expect.stringContaining('Can not approve your own pull request') });
+  });
+});
+
+describe('the review token is a private file, not an environment variable', () => {
+  test('no file: the daemon login; a private file: GH_TOKEN for gh only; a file others can read: refused', () => {
+    h = harness(['x']);
+    const file = join(h.root, 'review-gh-token');
+    expect(reviewEnv(file)).toMatchObject({ env: expect.not.objectContaining({ GH_TOKEN: 'dummy-token' }) });
+    writeFileSync(file, 'dummy-token\n');
+    chmodSync(file, 0o644);
+    expect(reviewEnv(file)).toMatchObject({ error: expect.stringContaining('owner only') });
+    chmodSync(file, 0o600);
+    expect(reviewEnv(file)).toMatchObject({ env: { GH_TOKEN: 'dummy-token', GH_PROMPT_DISABLED: '1' } });
+    expect(process.env.GH_TOKEN).not.toBe('dummy-token');
   });
 });
 

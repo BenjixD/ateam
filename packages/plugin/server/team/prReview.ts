@@ -2,9 +2,9 @@
 // one way a reviewer posts to GitHub, so that no shell command has to be read to tell a review from anything else. The repository is fixed here, in the
 // plugin's source; the tool has no way to name another repository, to merge, to close or to edit.
 import { execFile } from 'node:child_process';
-import { realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineAgentTool, type AgentToolContext } from '@getpaseo/plugin/server';
 import { z } from 'zod';
@@ -15,8 +15,22 @@ import { repoPathsOf } from './ownPaths';
 import { PR_REVIEW_TOOL } from './prompt';
 
 export { PR_REVIEW_TOOL };
-/** A token for the gh calls of this tool, from the daemon's environment: GitHub does not let a login approve its own pull request, so a reviewer needs a login other than the coder's. Never a tool argument. */
-export const REVIEW_TOKEN_ENV = 'AGENT_TEAMS_REVIEW_GH_TOKEN';
+/** A token for the gh calls of this tool: GitHub does not let a login approve its own pull request, so a reviewer needs a login other than the coder's. It is a file read at each call, never an environment variable (the daemon's environment is inherited by every worker process) and never a tool argument. */
+export const REVIEW_TOKEN_FILE = join(homedir(), '.agent-teams', 'review-gh-token');
+
+/** The environment `gh` gets for a review: the daemon's own, plus GH_TOKEN from the token file when there is one. A file that others can read is refused. */
+export function reviewEnv(file: string = REVIEW_TOKEN_FILE): { env: NodeJS.ProcessEnv } | { error: string } {
+  const base = { ...process.env, GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat', NO_COLOR: '1' };
+  let mode: number;
+  try {
+    mode = statSync(file).mode;
+  } catch {
+    return { env: base };
+  }
+  if (mode & 0o077) return { error: `${file} must be readable by its owner only (chmod 600).` };
+  const token = readFileSync(file, 'utf8').trim();
+  return { env: token ? { ...base, GH_TOKEN: token } : base };
+}
 /** The repository reviews are posted to: this plugin's own. */
 export const REVIEW_REPO = 'BenjixD/agent-teams';
 const MAX_BODY = 60_000;
@@ -28,7 +42,9 @@ export type RunGh = (args: string[]) => Promise<{ ok: boolean; text: string }>;
 
 export const runGh: RunGh = args =>
   new Promise(done => {
-    execFile('gh', args, { cwd: tmpdir(), timeout: GH_TIMEOUT_MS, maxBuffer: 1024 * 1024, env: { ...process.env, ...(process.env[REVIEW_TOKEN_ENV] ? { GH_TOKEN: process.env[REVIEW_TOKEN_ENV] } : {}), GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat', NO_COLOR: '1' } }, (error, stdout, stderr) => {
+    const prepared = reviewEnv();
+    if ('error' in prepared) return done({ ok: false, text: prepared.error });
+    execFile('gh', args, { cwd: tmpdir(), timeout: GH_TIMEOUT_MS, maxBuffer: 1024 * 1024, env: prepared.env }, (error, stdout, stderr) => {
       const text = (error ? stderr || stdout || error.message : stdout || stderr).trim();
       done({ ok: !error, text });
     });
