@@ -554,6 +554,18 @@ export class TaskService {
     return this.store.list(teamId, { to: label }).filter(task => isOpen(task.status.state));
   }
 
+  /** The folders the member named as its worktree in task updates (the `worktree` artifact), the latest first: where it has worked, whether or not they are still there. */
+  worktreesOf(teamId: string, label: string): string[] {
+    const paths: string[] = [];
+    for (const task of this.store.list(teamId, { to: label })) {
+      for (const artifact of [...(task.artifacts ?? [])].reverse()) {
+        const text = artifact.name === 'worktree' ? artifact.parts.map(part => part.text ?? '').join('').trim() : '';
+        if (text && !paths.includes(text)) paths.push(text);
+      }
+    }
+    return paths;
+  }
+
   /** Cancels the open tasks assigned to `label` (it is leaving the team) and tells their senders. Returns the task ids. */
   async cancelOpenTasks(paseo: PaseoApi, team: Team, label: string, reason: string): Promise<string[]> {
     const open = this.openTasksOf(team.id, label);

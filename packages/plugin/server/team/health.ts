@@ -632,10 +632,20 @@ export class Health {
     try {
       const ref = (await this.apiOf(paseo, entry)).agents.ref(entry.agentId);
       await ref.refresh();
-      const cwd = ref.cwd;
+      return await this.worktreeAt(ref.cwd ?? undefined);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * The linked worktree a folder is in, with its main checkout. The agent may work in a folder inside its worktree: git names the worktree's top.
+   * Undefined for a folder that is gone, is not in git, or is in the main checkout.
+   */
+  private async worktreeAt(cwd: string | undefined): Promise<WorktreeInfo | undefined> {
+    try {
       if (!cwd || !existsSync(cwd)) return undefined;
       const git = this.deps.git ?? runGit;
-      // The agent may work in a folder inside its worktree: git names the worktree's top.
       const top = await git(cwd, ['rev-parse', '--show-toplevel']);
       if (!top.ok || !top.stdout.trim()) return undefined;
       const listed = await listWorktrees(git, cwd);
@@ -646,6 +656,18 @@ export class Health {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * The member's own worktree when its agent does not work in one (it made its worktrees itself, from a team folder that is not a repository): the latest the
+   * member named in its task updates that is still there. The ones that are gone say nothing, so an earlier one that exists is the answer.
+   */
+  private async worktreeOfTasks(team: Team, label: string): Promise<WorktreeInfo | undefined> {
+    for (const path of this.deps.tasks.worktreesOf(team.id, label)) {
+      const found = await this.worktreeAt(path);
+      if (found) return found;
+    }
+    return undefined;
   }
 
   /**
@@ -723,7 +745,7 @@ export class Health {
     // The new session's worktree is planned before the old one is closed: a repository that cannot host it leaves the member as it is, not archived.
     let sourceRepo: string | undefined;
     if (options.reset && planned?.worktree && !worktree && !(planned.checkout && existsSync(planned.checkout.path))) {
-      const found = await this.worktreeOfAgent(paseo, entry);
+      const found = (await this.worktreeOfAgent(paseo, entry)) ?? (await this.worktreeOfTasks(team, label));
       // A worktree the roster has no record of is still the member's: unpushed or uncommitted work in it stops the reset, as for a recorded one.
       const blocker = found ? await worktreeBlocker(found, { git: this.deps.git ?? runGit }) : undefined;
       if (blocker) return this.notReset(team, label, `its worktree ${found!.path} is not safe to start over from: ${blocker}`);
