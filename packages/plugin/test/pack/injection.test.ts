@@ -61,12 +61,10 @@ describe('launch_member puts it in the first prompt', () => {
     return ((h.paseo.calls.agentCreate as any[]).at(-1)).prompt as string;
   };
 
-  test('a developer gets the block right after the line that says who it is; the playbook path is a real folder', async () => {
+  test('a developer gets the block first (who it is is in its system prompt); the playbook path is a real folder', async () => {
     h = harness([], [member('coder', { role: 'codes', state: 'planned' }), member('reviewer-x', { role: 'reviews', state: 'planned' }), member('comms', { role: 'posts', kind: 'communicator', state: 'planned' })]);
     const prompt = await launch('coder');
-    const [first, second] = prompt.split('\n\n');
-    expect(first).toMatch(/^You are coder on /);
-    expect(second.startsWith(PRECEDENCE)).toBe(true);
+    expect(prompt.startsWith(PRECEDENCE)).toBe(true);
     expect(prompt).toContain(`${packDir()}/playbooks/principles.md`);
     expect(prompt).not.toContain('{pack}');
     expect(prompt).not.toContain('Derived from pstack');

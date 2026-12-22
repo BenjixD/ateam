@@ -164,8 +164,10 @@ describe('launch_member', () => {
     expect(result.isError).toBeUndefined();
     const [call] = h.paseo.calls.agentCreate as any[];
     expect(call).toMatchObject({ workspaceId: 'wks_1', title: 'p1: Max is 100', config: { provider: 'claude/claude-sonnet-5-5' }, metadata: { team: { id: 'guess', label: 'p1' } } });
-    expect(call.prompt).toContain('You are p1 on Guess: plays the guess.');
-    expect(call.prompt).toContain('Pick a number.');
+    // Who it is, its charter brief and how it finishes a task are in its system prompt (buildTeamPrompt), so the first prompt does not say them again.
+    expect(call.prompt).not.toContain('You are p1 on');
+    expect(call.prompt).not.toContain('Pick a number.');
+    expect(call.prompt).not.toContain('Finish every task');
     expect(call.prompt).toContain('Max is 100.');
     expect(call.prompt).not.toContain('{{');
   });
@@ -193,7 +195,7 @@ describe('launch_member', () => {
       h = harness([], [member('p1', { role: 'plays the guess', state: 'planned' })]);
       await run('orchestrator', { member: 'p1', brief: 'Max is 100.', task: 'Guess the number; keep {{label}} and {{role}} literal, in {{teamName}}.' });
       const prompt = (h.paseo.calls.agentCreate as any[])[0].prompt as string;
-      expect(prompt).toContain('You are p1 on Guess: plays the guess.');
+      expect(prompt).not.toContain('You are p1 on');
       expect(prompt).toContain('[task T-1 from orchestrator] Guess the number; keep {{label}} and {{role}} literal, in {{teamName}}.');
       expect((await h.call('orchestrator', 'task_get', { taskId: 'T-1' })).json.history?.[0]?.text ?? '').toContain('keep {{label}} and {{role}} literal');
     });

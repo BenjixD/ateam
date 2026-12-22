@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { applyProjectUpdate, emptyProject } from '../../server/model';
 import type { Team } from '../../server/model/types';
-import { GOAL_RULES, PROJECT_TOOL, buildTeamPrompt } from '../../server/team/prompt';
+import { GOAL_PROMPT_RULES, GOAL_RULES, PROJECT_TOOL, buildTeamPrompt } from '../../server/team/prompt';
 import { projectFiles, renderProject } from '../../server/team/projectFiles';
 import { projectUpdateTool } from '../../server/team/projectTool';
 import type { Identity } from '../../server/team/identity';
@@ -32,11 +32,13 @@ const ARM_NOTES: Partial<Record<Arm, string>> = {
  * `asknone` and `askall` add one line to `current`: the floor and the ceiling for questions.
  */
 export function drafterSystem(arm: Arm = 'current'): string {
-  const prompt = buildTeamPrompt({ meta: { teamId: 'eval', label: 'orchestrator' }, teamFile: '/eval/TEAM.md', templatesDir: '/eval/templates' });
+  const built = buildTeamPrompt({ meta: { teamId: 'eval', label: 'orchestrator' }, teamFile: '/eval/TEAM.md', templatesDir: '/eval/templates' });
+  // The prompt carries the goal rules that apply on every turn and points at the team-status skill for the rest: a drafter writing a spec has loaded it, so `current` has them whole.
+  const prompt = built.replace(GOAL_PROMPT_RULES, GOAL_RULES);
   const session = 'The team is already approved and running: coder-1, coder-2, reviewer-claude and reviewer-sol are launched; you give them work with task_send. The user reads only what you say in your own messages; tool calls are not shown to them.';
   if (arm === 'norules') {
-    if (!prompt.includes(GOAL_RULES)) throw new Error('GOAL_RULES is not in the orchestrator prompt: the norules arm cannot remove it.');
-    return [prompt.replace(GOAL_RULES, '').replace(', and a goal that needs a spec follows the goals rules', ''), '## This session', session].join('\n\n');
+    if (!built.includes(GOAL_PROMPT_RULES)) throw new Error('GOAL_PROMPT_RULES is not in the orchestrator prompt: the norules arm cannot remove it.');
+    return [built.replace(GOAL_PROMPT_RULES, '').replace(', and a goal that needs a spec follows the goals rules', ''), '## This session', session].join('\n\n');
   }
   return [prompt, '## The team-start skill (loaded)', skill('team-start'), '## This session', session, ...(ARM_NOTES[arm] ? [ARM_NOTES[arm]!] : [])].join('\n\n');
 }

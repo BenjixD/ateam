@@ -30,7 +30,7 @@ describe('no direct OpenAI model in what the product picks or tells a model to p
 
   test('the rule reads the same in the agent file, the skill and the prompt', () => {
     const rule = 'a GPT model is always `openrouter/openai/<name>`, never a direct `openai/<name>` or `opencode/<name>` one';
-    for (const file of [join(plugin, 'agents', 'orchestrator.md'), join(plugin, 'skills', 'team-status', 'SKILL.md')]) expect(readFileSync(file, 'utf8')).toContain(rule);
+    for (const file of [join(plugin, 'skills', 'team-status', 'SKILL.md')]) expect(readFileSync(file, 'utf8')).toContain(rule);
   });
 
   test('the calibration runner and its doc default Sol to openrouter/openai/gpt-6.2-sol (the 5.6 runs stay in the results record)', () => {

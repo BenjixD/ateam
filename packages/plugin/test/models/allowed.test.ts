@@ -255,7 +255,7 @@ describe('the orchestrator is told to pick from the list', () => {
     for (const text of [prompt(), prompt({ models: [] })]) expect(text).not.toMatch(/allows only these models/);
   });
 
-  test('agents/orchestrator.md says the same', () => {
-    expect(readFileSync(join(__dirname, '../../agents/orchestrator.md'), 'utf8')).toMatch(/allowed-models list[\s\S]*by what the member's work needs/);
+  test('agents/orchestrator.md does not repeat it: the team prompt carries it', () => {
+    expect(readFileSync(join(__dirname, '../../agents/orchestrator.md'), 'utf8')).not.toMatch(/allowed-models list[\s\S]*by what the member's work needs/);
   });
 });
