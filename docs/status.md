@@ -1,6 +1,6 @@
 # Migration status
 
-Where the move from iterm-mcp orchestration to agent-teams on Paseo stands, and what is left. Updated 2026-12-17.
+Where the move from iterm-mcp orchestration to A-team (agent-teams) on Paseo stands, and what is left. Updated 2026-12-17.
 
 ## Done
 
@@ -31,7 +31,7 @@ Results: `docs/results/baseline-v1.2.6-2026-12-14.md` (routing 178/180, guess-ga
 
 - Paseo plugin `agent-teams` installed from `~/projects/agent-teams/packages/plugin` (the checkout's `main`; it was `59dbc20` on 2026-12-15; after a `git pull` rebuild and `paseo plugin reload agent-teams`, see the README). The spike plugin `agent-teams-spike` is still installed.
 - Skills `team-start`, `team-status`, `team-end` linked in `~/.claude/skills` (opencode reads it too).
-- `~/.config/opencode/agents/orchestrator.md` is a link to `packages/plugin/agents/orchestrator.md` (`agent-teams agent install`), and `~/.local/bin/agent-teams` runs this checkout's bundle; the old file is `orchestrator.md.bak-20261215`. In a plain session the agent asks for the template and task, then adopts the session with `team adopt` (before 2026-12-15 it asked for a project folder and handed off with `team start`; that is now `team start --spawn`).
+- `~/.config/opencode/agents/orchestrator.md` is a link to `packages/plugin/agents/orchestrator.md` (`ateam agent install`), and `~/.local/bin/ateam` (and the `agent-teams` alias) runs this checkout's bundle; the old file is `orchestrator.md.bak-20261215`. In a plain session the agent asks for the template and task, then adopts the session with `team adopt` (before 2026-12-15 it asked for a project folder and handed off with `team start`; that is now `team start --spawn`).
 - iterm-mcp main checkout is at 2.0 (`72aefcf`, clean build, tagged `v2.0.0`): 11 tools, CLI unchanged.
 - Old skill links removed; `iterm-spawn` (shell panes only) stays.
 - iterm-mcp projects (agent-teams phases, sandbox-stacks, sandbox-stacks-step1, sandbox-stacks-crd-smoke) are deleted; their files are in `~/.iterm-mcp/archive/`. All iterm-mcp event automations and the sandbox-stacks daily reminder are deleted. The `iterm-mcp health` automation is deleted too (it only kept the 1.x event feed alive). Kept: `PR review watch`.
@@ -49,7 +49,7 @@ No importer exists; start a new team with a handoff note:
 
 1. Write the handoff from `~/.iterm-mcp/archive/sandbox-stacks-step1-*/` (`TEAM.md`, task log), `~/projects/worktrees/stacks/PLAN.md` and the state of its branches and PRs: done, in progress (branch, PR), next.
 2. Optionally write a `sandbox-stacks` template in `~/.config/agent-teams/templates/` from step1's roles.
-3. In a plain opencode session, ask for the team and give it the handoff note: the session adopts itself (`agent-teams team adopt <template> --task-file <handoff>.md`, then the move and one more message) and proposes the team in the same conversation; approve it there. (From a script or a Claude Code/Codex session: `agent-teams team start <template> --spawn --dir ~/projects/worktrees/stacks --project sandbox-stacks --task-file <handoff>.md`.)
+3. In a plain opencode session, ask for the team and give it the handoff note: the session adopts itself (`ateam team adopt <template> --task-file <handoff>.md`, then the move and one more message) and proposes the team in the same conversation; approve it there. (From a script or a Claude Code/Codex session: `ateam team start <template> --spawn --dir ~/projects/worktrees/stacks --project sandbox-stacks --task-file <handoff>.md`.)
 
 ## The session is the orchestrator (done)
 

@@ -1,6 +1,6 @@
 # Glossary
 
-The words agent-teams uses, one meaning each. Docs, prompts, tool descriptions and code comments use these words this way. Agreed 2026-12-17.
+The words A-team uses, one meaning each. Docs, prompts, tool descriptions and code comments use these words this way. Agreed 2026-12-17.
 
 The **Today** column gives the names the code uses, and the older words that stored data, old templates or old notes may still carry; read those with the meaning given here. The renames are listed at the end.
 
@@ -18,7 +18,7 @@ The **Today** column gives the names the code uses, and the older words that sto
 | **Agent ref** | The pair `{ serverId, agentId }` that identifies an agent. Always the pair, never the agent id alone. | `fromRef`, `toRef`, "the pair" | |
 | **Provider** | What runs an agent: `claude`, `opencode` or `codex`. The charter field `provider:` (its old name `agent:` is still read). | | |
 | **Team provider** | The provider profiles the plugin adds (`opencode-team`, `claude-team`, `codex-team`): the built-in provider with Paseo's own orchestration tools taken away. Every agent of a team runs on one. | | |
-| **Agent profile** | An opencode agent file that selects behaviour, such as `orchestrator.md` (installed by `agent-teams agent install`). | "the `orchestrator` agent" | Not an agent. |
+| **Agent profile** | An opencode agent file that selects behaviour, such as `orchestrator.md` (installed by `ateam agent install`). | "the `orchestrator` agent" | Not an agent. |
 
 ## Identifying a member
 
@@ -52,7 +52,7 @@ The **Today** column gives the names the code uses, and the older words that sto
 | **Criterion** | One checkable line of a spec: `C<n> [signal\|grader\|human; <by>] text; how: …`. Its check is how it is verified; its `by` says whose it is. Seven at most. | | Not a task's acceptance text. |
 | **`by`** | Whose a criterion is: `user` (the user's own words, quoted verbatim), `approved` (a draft the user accepted with a yes) or `draft` (the orchestrator's guess). Only a `user` criterion, or an `approved` **signal** criterion whose check a reviewer ran and saw fail, can block a review. A `draft` (a draft signal too) and an approved grader or human criterion are notes: graded and reported, never a reason for a fix round. | | Not the author of the text: a drafted criterion the user accepts becomes `approved`. |
 | **Grade** | A reviewer's verdict on each criterion of a spec for a change: `met`, `unmet`, `unknown` or `not checkable`, with evidence (a `signal` criterion shows the check failing on the base and passing on the change). One table in the review report, and a coverage line the orchestrator passes on. At 3 unmet in a row on a criterion that can block, or 5 graded rounds on one PR, fix rounds stop and the user is asked once. | The Criteria table in `reports/T-n-<reviewer>.md` | Not an approval of the change. |
-| **Fast lane** | The review level of a PR: how many reviewers of the pair it needs, `none` (docs only), `one` or `both`, set from its diff by `agent-teams review-level` and the team's `review-level.json`. | `review-level`, "review level" in the rules and the command | Not a skipped review: `both` is the default whenever the command cannot decide. |
+| **Fast lane** | The review level of a PR: how many reviewers of the pair it needs, `none` (docs only), `one` or `both`, set from its diff by `ateam review-level` and the team's `review-level.json`. | `review-level`, "review level" in the rules and the command | Not a skipped review: `both` is the default whenever the command cannot decide. |
 | **Climb** | The orchestrator's step before the spec: from the user's words, ask "so that...?" two or three times (directive, why, why) and stop at the first level that has an observable signal the user could judge at a glance. When the first outcome or signal turns out wrong, that is a climb miss (`climb miss: signal`). | | Not a retry of a task, and not the grading loop. |
 | **Amend** | Change a spec after the user corrects what success means or what to avoid: the version goes up (vN to vN+1), the section is rewritten where the correction touches it, a criterion becomes `user` only if its text is the user's quote (the orchestrator's wording and test stay draft), the diff goes to the open tasks of the goal and to the user in one line. A correction that only fixes the output is a task, not an amend. | `Spec G<n> v2` replaces `v1` in `PROJECT.md` | Not a charter amendment (that changes the team, not the goal). |
 | **Outcome** | A result the project expects to achieve: what it would look like if the goals were met. A project has a set of them; the user or the orchestrator may change them as the work shows more. | | Not a task's result. |
@@ -112,7 +112,7 @@ The **Today** column gives the names the code uses, and the older words that sto
 | **Remote member** | A member whose agent runs on another host (`host:` and `cwd:`). | |
 | **Session** | A provider's conversation: an opencode, Claude or Codex session. | Not a pane. |
 | **Plain session** | A session that is not a team's orchestrator. | |
-| **Pane** | The iTerm view of an opencode session, opened through iterm-mcp when the user clicks the member in the sidebar (the plugin opens none on its own; a spawned orchestrator's is opened with `agent-teams team pane`). A closed or retired member's pane shows its last session read only. Only a view: a member may have none. Stored as `paneSessionId` (iterm-mcp's id). | Not a session. |
+| **Pane** | The iTerm view of an opencode session, opened through iterm-mcp when the user clicks the member in the sidebar (the plugin opens none on its own; a spawned orchestrator's is opened with `ateam team pane`). A closed or retired member's pane shows its last session read only. Only a view: a member may have none. Stored as `paneSessionId` (iterm-mcp's id). | Not a session. |
 | **Worktree** | A member's own git checkout on a branch `feat/<label>`, made as a Paseo workspace. | |
 | **Checkout** | The record of where a member's worktree was (`{ path, branch, repo, workspaceId }`), kept after it retires so it can be resumed. | Not the worktree itself. |
 | **Workspace** | Only Paseo's object: a directory Paseo tracks, a worktree or not. | |
@@ -147,5 +147,6 @@ All the renames agreed with this glossary are made. Old names are still read whe
 - "approval policy", "approvals" → permission policy.
 - "a fresh worker", "reload" → replace, resume. Paseo's own agent reload keeps its name.
 - "Roles" in the permission rules → policy class (`PolicyClass`).
+- The tool's name agent-teams → A-team (G22): the command is `ateam` (`agent-teams` is kept as an alias and writes the same shim), docs, help text and the Paseo plugin's display name say A-team. Not renamed: the plugin id `agent-teams`, Paseo labels and metadata keys, the `[agent-teams]` notice prefix, `~/.agent-teams`, the `AGENT_TEAMS_*` variables, the launchd label, the `dist/agent-teams.mjs` bundle and the repository path.
 
 Each change to a prompt or to the charter format is followed by an eval run (`docs/evals.md`).
