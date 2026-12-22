@@ -462,6 +462,62 @@ describe('amend_team', () => {
       expect(result.isError).toBeUndefined();
     });
 
+    describe('a yes the user gave earlier, before an unrelated message', () => {
+      const talk = (...texts: string[]) => texts.map((text, i) => ({ type: 'user_message', text, messageId: `m-${i + 3}` }));
+      const earlier = (yesText: string, said: string[] = []) => [...approved, ...said.map(t => ({ type: 'assistant_message', text: t })), { type: 'user_message', text: yesText, messageId: 'm-2' }];
+
+      test('F560 is done, then another subject: the removal still goes through, on the message that said it', async () => {
+        retire();
+        const result = await call(remove, [...earlier('F560 is done'), ...talk('What is coder doing now?')], { followUps: [F560] });
+        expect(result.isError).toBeUndefined();
+        expect(ids(charter())).not.toContain('old-compact');
+        expect(charter().approvedBy).toBe('m-2');
+      });
+
+      test('a yes to the orchestrator\'s own question about the removal counts the same way', async () => {
+        retire();
+        const result = await call(remove, [...earlier('yes', ['Remove the retired old-compact from the charter?']), ...talk('thanks')]);
+        expect(result.isError).toBeUndefined();
+        expect(ids(charter())).not.toContain('old-compact');
+      });
+
+      test('a yes to something else is not found for a removal', async () => {
+        retire();
+        const result = await call(remove, [...earlier('yes', ['Add a communicator to post the PR comments?']), ...talk('thanks')]);
+        expect(result.isError).toBe(true);
+        expect(ids(charter())).toContain('old-compact');
+      });
+
+      test('what the orchestrator says the user said is no yes: only the user\'s own messages count', async () => {
+        retire();
+        const result = await call(remove, [...approved, { type: 'assistant_message', text: 'The user said F560 is done (decision D569): removing old-compact.' }, ...talk('What is coder doing now?')], { followUps: [F560] });
+        expect(result.isError).toBe(true);
+        expect(ids(charter())).toContain('old-compact');
+      });
+
+      test('an earlier yes to one follow-up does not cover another member', async () => {
+        retire();
+        const result = await call([{ op: 'remove', id: 'coder' }], [...earlier('F560 is done'), ...talk('What is coder doing now?')], { followUps: [F560] });
+        expect(result.isError).toBe(true);
+        expect(ids(charter())).toContain('coder');
+      });
+
+      test.each(['keep old-compact', "F560 isn't done", 'no, wait'])('"%s" afterwards takes the yes back', async later => {
+        retire();
+        const result = await call(remove, [...earlier('F560 is done'), ...talk(later)], { followUps: [F560] });
+        expect(result.isError).toBe(true);
+        expect(ids(charter())).toContain('old-compact');
+      });
+
+      test('a yes that already approved a change is spent and is not found again', async () => {
+        retire();
+        store.update('big-change', t => { t.charter!.approvedBy = 'm-2'; });
+        const result = await call(remove, [...earlier('F560 is done'), ...talk('What is coder doing now?')], { followUps: [F560] });
+        expect(result.isError).toBe(true);
+        expect(ids(charter())).toContain('old-compact');
+      });
+    });
+
     test('a retired member whose agent the daemon no longer knows is removed like any other', async () => {
       retire();
       const result = await call(remove, reply('Remove the retired old-compact'));
@@ -639,6 +695,101 @@ describe('amend_team', () => {
       const later = [...proposal, { type: 'user_message', text: 'wait, hold on', messageId: 'm-3' }];
       expect((await call([{ op: 'add', id: 'reviewer-b', role: 'r' }], later)).isError).toBe(true);
       expect(ids(charter())).not.toContain('reviewer-b');
+    });
+
+    test('an unrelated message after the yes ends the reuse: only the user\'s latest message carries the rest of the proposal', async () => {
+      const proposal = reply('yes', ['I propose adding reviewer-a and reviewer-b to check the PRs. OK?']);
+      expect((await call([{ op: 'add', id: 'reviewer-a', role: 'r' }], proposal)).isError).toBeUndefined();
+      const later = [...proposal, { type: 'user_message', text: 'thanks, what is coder doing now?', messageId: 'm-3' }];
+      expect((await call([{ op: 'add', id: 'reviewer-b', role: 'r' }], later)).isError).toBe(true);
+      expect(ids(charter())).not.toContain('reviewer-b');
+    });
+
+    describe('an earlier yes is withdrawn only by what concerns its change', () => {
+      const offer = { type: 'assistant_message', text: 'Remove the retired old-compact from the charter?' };
+      const yes = { type: 'user_message', text: 'yes', messageId: 'm-2' };
+
+      test('a later yes to the opposite question (keep it) does not remove the member', async () => {
+        retire();
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Actually, shall I keep old-compact on the charter instead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }]);
+        expect(result.isError).toBe(true);
+        expect(ids(charter())).toContain('old-compact');
+      });
+
+      test('a later question about something else does not take the yes back', async () => {
+        retire();
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Do you want me to start the research pass?' }, { type: 'user_message', text: 'not now', messageId: 'm-3' }, { type: 'user_message', text: 'what is coder doing?', messageId: 'm-4' }]);
+        expect(result.isError).toBeUndefined();
+        expect(ids(charter())).not.toContain('old-compact');
+      });
+
+      test('a later message naming a follow-up that is not about this change does not take it back', async () => {
+        retire();
+        const unrelated = { id: 'F561', text: 'Add a communicator for the PR comments' };
+        const result = await call(remove, [...approved, offer, yes, { type: 'user_message', text: 'Is F561 done?', messageId: 'm-3' }], { followUps: [F560, unrelated] });
+        expect(result.isError).toBeUndefined();
+        expect(ids(charter())).not.toContain('old-compact');
+      });
+
+      test('in a batch, taking back the follow-up of one removal takes the whole yes back', async () => {
+        retire();
+        store.update('big-change', t => { t.charter!.members.push({ label: 'old-two', role: '', provider: 'opencode', worktree: false, checks: [], start: 'now', state: 'retired', serverId: 'srv_gone', agentId: 'gone-agent-2' } as never); });
+        const F570 = { id: 'F570', text: "Remove retired old-two from the charter after user's yes" };
+        const both: Change[] = [{ op: 'remove', id: 'old-compact' }, { op: 'remove', id: 'old-two' }];
+        const said = { type: 'user_message', text: 'F560 and F570 are done', messageId: 'm-2' };
+        const result = await call(both, [...approved, said, { type: 'user_message', text: "F570 isn't done", messageId: 'm-3' }], { followUps: [F560, F570] });
+        expect(result.isError).toBe(true);
+        expect(ids(charter())).toContain('old-two');
+      });
+
+      test.each(['Actually, shall I leave old-compact in place instead?', 'Should old-compact remain on the charter?', 'Is old-compact still needed?'])('"%s" asked of the same member takes the yes back', async question => {
+        retire();
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: question }, { type: 'user_message', text: 'yes', messageId: 'm-3' }]);
+        expect(result.isError).toBe(true);
+        expect(ids(charter())).toContain('old-compact');
+      });
+
+      test('a question with the member and a reversal word that is about other work does not take the yes back', async () => {
+        retire();
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Should I keep the logs old-compact wrote?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }, { type: 'user_message', text: 'what is coder doing?', messageId: 'm-4' }]);
+        expect(result.isError).toBeUndefined();
+        expect(ids(charter())).not.toContain('old-compact');
+      });
+
+      test('ordinary reversal words in a question about something else do not take the yes back', async () => {
+        retire();
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Shall I keep the logs of the report and skip the summary instead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }, { type: 'user_message', text: 'what is coder doing?', messageId: 'm-4' }]);
+        expect(result.isError).toBeUndefined();
+        expect(ids(charter())).not.toContain('old-compact');
+      });
+
+      test('a question about the same member\'s other work does not take the yes back', async () => {
+        retire();
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Shall I check the logs old-compact wrote before it goes?' }, { type: 'user_message', text: 'sure', messageId: 'm-3' }, { type: 'user_message', text: 'what is coder doing?', messageId: 'm-4' }]);
+        expect(result.isError).toBeUndefined();
+        expect(ids(charter())).not.toContain('old-compact');
+      });
+
+      test('a counterproposal the user did not answer, and a reply to a later question, do not take the yes back', async () => {
+        retire();
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Shall I keep old-compact on the charter instead?' }, { type: 'assistant_message', text: 'Meanwhile, should I summarise the report?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }]);
+        expect(result.isError).toBeUndefined();
+        expect(ids(charter())).not.toContain('old-compact');
+      });
+
+      test('a question that only contains a member id inside a longer label is not about that member', async () => {
+        retire();
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Shall I start old-compact-v2 on the research pass?' }, { type: 'user_message', text: 'not now', messageId: 'm-3' }, { type: 'user_message', text: 'what is coder doing?', messageId: 'm-4' }]);
+        expect(result.isError).toBeUndefined();
+      });
+
+      test('a yes that was spent by a change split by the cap is not found again by the continuation', async () => {
+        retire();
+        store.update('big-change', t => { t.charter!.approvedBy = 'm-2'; t.charter!.approvedOps = ['add:reviewer-a']; });
+        const result = await call(remove, [...approved, offer, yes, { type: 'user_message', text: 'thanks', messageId: 'm-3' }]);
+        expect(result.isError).toBe(true);
+        expect(ids(charter())).toContain('old-compact');
+      });
     });
 
     test('two continuations of one yes at once cannot spend the last slot twice', async () => {

@@ -10,7 +10,7 @@ import { basename } from 'node:path';
 import { loadTemplate, templateNames } from '../teams/templates';
 import { membersRefusal, NO_LIST, type AllowedModels } from '../models';
 import { confirmedByUser, isYes } from './confirm';
-import { type Explicit, explicitAmendment, explicitRequest, followUpsAnswered, type FollowUpRecord, namesFollowUp, offerCovers, roleWord } from './explicit';
+import { type Explicit, explicitAmendment, explicitRequest, followUpsAnswered, type FollowUpRecord, namesFollowUp, offerCovers, roleWord, takenOut } from './explicit';
 import { readTeamMeta } from './meta';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { AMEND_TOOL, APPROVE_TOOL } from './prompt';
@@ -95,6 +95,14 @@ function addsByRole(ops: readonly string[] | undefined): Map<string, number> {
   for (const label of (ops ?? []).filter(op => op.startsWith('add:')).map(op => op.slice(4))) counts.set(roleWord(label), (counts.get(roleWord(label)) ?? 0) + 1);
   return counts;
 }
+
+// A question that puts the change on this member the other way round ("shall I keep old-compact instead?", "should old-compact remain?"): the user's answer to it is newer than an earlier yes. The member is the object or the subject of the reversal, so "keep the logs old-compact wrote" is not one.
+const reverses = (said: string, id: string): boolean => {
+  const member = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const object = `(?:keep|retain|preserve|leave|restore|cancel|skip|undo|reconsider|(?:do not|don'?t|not)\\s+(?:remove|replace|delete))\\s+(?:(?:the|that|this|retired|old|member)\\s+)*`;
+  const subject = `\\s+(?:(?:should|shall|will|can|could)\\s+)?(?:stay|stays|remain|remains|be\\s+(?:kept|left|retained|preserved)|in\\s+place|still\\s+need(?:ed|s)?)\\b`;
+  return new RegExp(`\\b${object}(?<![\\w-])${member}(?![\\w-])|(?<![\\w-])${member}(?![\\w-])${subject}`, 'i').test(said);
+};
 
 /** A change with `provider`, taken from `agent` (its old name) when only that is given. */
 const withProvider = ({ agent, ...change }: z.infer<typeof changeSchema>): Omit<z.infer<typeof changeSchema>, 'agent'> =>
@@ -211,7 +219,12 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             // A yes to an offer covers each change on its own: members added by role, but a removal or a replacement only when it was named or the user asked for it.
             // A reply that names a follow-up the orchestrator recorded ("F560 is done") is a yes to what that follow-up says and nothing else; one that names a follow-up and answers none is no yes.
             const covers = (said: string[], reply: string) => { const mine = answered(reply); return mine.length ? offerCovers(changes as Change[], mine.map(record => record.text), '', known, { ...context, recorded: true }) : offerCovers(changes as Change[], said, reply, known, context); };
-            const wording = { tool: APPROVE_TOOL, covers, alone: (reply: string) => answered(reply).length > 0, yes: (text: string) => (namesFollowUp(text) ? answered(text).length > 0 : isYes(text)) };
+            // An earlier yes of the user's stands until a later message of theirs takes the member out ("keep coder-2") or names the follow-up that records the change without answering it ("F560 isn't done").
+            // Only the first attempt looks back: the one-yes reuse across the cap is for the user's latest message.
+            const namedCovering = (text: string) => [...text.matchAll(/(?<![\w-])f(\d+)(?![\w-])/gi)].some(match => { const record = recorded.find(item => item.id.toUpperCase() === `F${match[1]}`); return record !== undefined && (changes as Change[]).some(change => offerCovers([change], [record.text], '', known, { ...context, recorded: true })); });
+            const withdrawn = (later: string[]) => later.some(text => (namesFollowUp(text) && answered(text).length === 0 && namedCovering(text)) || (changes as Change[]).some(change => takenOut(text, change.id, known.get(change.id))));
+            const reasked = (said: string) => (changes as Change[]).some(change => reverses(said, change.id)) || namedCovering(said);
+            const wording = { tool: APPROVE_TOOL, covers, alone: (reply: string) => answered(reply).length > 0, ...(reuse ? {} : { earlier: { withdrawn, reasked } }), yes: (text: string) => (namesFollowUp(text) ? answered(text).length > 0 : isYes(text)) };
             return confirmedByUser(paseo, agent.id, changes.map(change => change.id), boundary, implied, reuse ? undefined : team.charter!.approvedBy, wording);
           };
           let confirmation = await attempt(false);
