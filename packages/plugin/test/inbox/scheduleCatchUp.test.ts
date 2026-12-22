@@ -26,9 +26,9 @@ type Taken = 'succeeded' | 'busy' | 'running' | 'none' | 'throws';
 function fakeApi(held: ScheduleRecord[], now: () => number) {
   const ran: string[] = [];
   const created: Parameters<ScheduleApi['create']>[0][] = [];
-  const state = { held, taken: 'succeeded' as Taken, listError: undefined as Error | undefined, calls: 0, createLost: false };
+  const state = { held, taken: 'succeeded' as Taken, listError: undefined as Error | undefined, calls: 0, createLost: false, onList: undefined as (() => void) | undefined };
   const api: ScheduleApi = {
-    list: async () => { if (state.listError) throw state.listError; return state.held; },
+    list: async () => { if (state.listError) throw state.listError; state.onList?.(); return state.held; },
     create: async input => {
       created.push(input);
       const made = schedule({ id: `new${created.length}`, name: input.name, prompt: input.prompt, cadence: input.cadence, target: { type: 'agent', agentId: input.agentId }, maxRuns: input.maxRuns ?? null, expiresAt: input.expiresAt ?? null, createdAt: iso(now()) });
@@ -177,6 +177,28 @@ describe('a schedule that fires on its orchestrator (G7 C13)', () => {
     between.clock.now = NOW + 3 * 60_000;
     await between.catchUp.run();
     expect([own.fake.ran, between.fake.ran]).toEqual([[], []]);
+  });
+
+  test('a run that failed after the restart does not hide the slot that fell while Paseo was down', async () => {
+    const w = world([schedule({ runs: [run(NOW - 2 * HOUR, 'succeeded')] })]);
+    w.clock.now = NOW - 2 * HOUR + 60_000;
+    await w.catchUp.run();
+    w.restart(NOW - 60_000);
+    w.fake.state.held = w.fake.state.held.map(sch => ({ ...sch, runs: [...sch.runs, run(NOW + 800, 'failed', 'model overloaded', NOW)] }));
+    w.clock.now = NOW + 60_000;
+    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'asked', schedule: 'ff1cf7c1', failed: 0 }]);
+  });
+
+  test('a schedule the user paused before the restart and resumed before the first look: the slots of the pause are dropped', async () => {
+    const w = world([schedule({ status: 'paused', runs: [run(NOW - 2 * HOUR, 'succeeded')] })]);
+    w.clock.now = NOW - 2 * HOUR + 60_000;
+    await w.catchUp.run();
+    w.restart(NOW + 10 * 60_000);
+    w.fake.state.held = w.fake.state.held.map(sch => ({ ...sch, status: 'active' as const, updatedAt: iso(NOW + 5 * 60_000) }));
+    await w.catchUp.run();
+    w.clock.now += 5 * 60_000;
+    await w.catchUp.run();
+    expect(w.fake.ran).toEqual([]);
   });
 
   test('a manual run long after the ask is not the ask either: the missed runs are still asked', async () => {
@@ -373,6 +395,18 @@ describe('a schedule Paseo completed because its orchestrator was archived or re
     await w.catchUp.run();
     expect(w.fake.ran).toEqual(['new1']);
     expect(w.fake.created).toHaveLength(1);
+  });
+
+  test('a slow listing before the dispatch does not make the ask miss its window: a run owed is settled by the run it asked for, not asked again', async () => {
+    const w = await replaced(ok(NOW - HOUR), NOW + 60_000);
+    await w.catchUp.run();
+    w.fake.state.onList = () => { w.clock.now += 40_000; };
+    await w.catchUp.run();
+    w.fake.state.onList = undefined;
+    await w.catchUp.run();
+    w.clock.now += 5 * 60_000;
+    await w.catchUp.run();
+    expect(w.fake.ran).toEqual(['new1']);
   });
 
   test('a create whose answer was lost is found and adopted, not made twice or forgotten: named or not', async () => {

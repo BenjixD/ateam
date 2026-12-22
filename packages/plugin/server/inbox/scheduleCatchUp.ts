@@ -117,6 +117,8 @@ interface Entry {
   /** A run owed that has not been taken yet (a schedule created again after a slot was missed). */
   owed?: boolean;
   pending?: Pending;
+  /** When a pause of the schedule was seen to end: slots before it were dropped on purpose, whatever the plugin was doing then. */
+  floorAt?: string;
   /** Set before a completed schedule is created again, so that a create whose answer was lost is found and adopted, not made twice or forgotten. */
   recreate?: { since: string; owed: boolean };
 }
@@ -299,15 +301,18 @@ export class ScheduleCatchUp {
     const before = new Set(pending.before);
     const at = Date.parse(pending.since);
     const made = schedule.runs.filter(run => !before.has(run.id) && Date.parse(run.startedAt) >= at && Date.parse(run.startedAt) <= at + ASK_WINDOW_MS && run.scheduledFor === run.startedAt);
-    if (!made.length) return 'none';
+    if (!made.length) {
+      // The ask may have been taken after the window (a slow listing before the dispatch): a run of the orchestrator that succeeded since is the catch-up.
+      return schedule.runs.some(run => !before.has(run.id) && run.status === 'succeeded' && Date.parse(run.startedAt) >= at) ? 'taken' : 'none';
+    }
     if (made.some(run => run.status === 'running')) return 'running';
     if (made.every(isBusyFailure)) return 'busy';
     return 'taken';
   }
 
-  /** When the schedule last had its turn: the end of its latest run (now, for one still going), or its creation; no slot before it is missed. */
-  private lastRan(schedule: ScheduleRecord, now: number): number {
-    const ends = schedule.runs.map(run => (run.status === 'running' ? now : Date.parse(run.endedAt ?? run.startedAt)));
+  /** When the schedule last had its turn: the end of its latest run (now, for one still going), or its creation; no slot before it is missed. Only runs that began by `cap` count, and none counts beyond it: a run after an outage did not cover the outage. */
+  private lastRan(schedule: ScheduleRecord, now: number, cap = Infinity): number {
+    const ends = schedule.runs.filter(run => Date.parse(run.startedAt) <= cap).map(run => Math.min(cap, run.status === 'running' ? now : Date.parse(run.endedAt ?? run.startedAt)));
     return Math.max(Date.parse(schedule.createdAt) || 0, ...ends);
   }
 
@@ -337,6 +342,7 @@ export class ScheduleCatchUp {
         const okAt = Math.max(lastSuccess(schedule.runs) ?? 0, known?.okAt ? Date.parse(known.okAt) : 0);
         if (okAt) entry.okAt = new Date(okAt).toISOString();
         entries.set(schedule.id, entry);
+        if (known?.paused && schedule.status === 'active') entry.floorAt = new Date(Date.parse(schedule.updatedAt) || now).toISOString();
         if (schedule.status !== 'active') continue;
 
         if (entry.pending) {
@@ -347,13 +353,13 @@ export class ScheduleCatchUp {
         }
         const since = Math.max(okAt, entry.handledAt ? Date.parse(entry.handledAt) : 0);
         const failed = schedule.runs.filter(run => isMissedRun(run) && Date.parse(run.startedAt) > since);
-        const dropped = saved.down !== undefined && hasSlotBetween(entry.cadence, Math.max(this.lastRan(schedule, now), Date.parse(saved.down.from)), Date.parse(saved.down.to));
+        const dropped = saved.down !== undefined && hasSlotBetween(entry.cadence, Math.max(this.lastRan(schedule, now, Date.parse(saved.down.to)), Date.parse(saved.down.from), entry.handledAt ? Date.parse(entry.handledAt) : 0, entry.floorAt ? Date.parse(entry.floorAt) : 0), Date.parse(saved.down.to));
         if (!failed.length && !entry.owed && !dropped) continue;
         open = true;
         const agentId = schedule.target.agentId!;
         const state = await this.state(agentId);
         if (state !== 'idle') { outcomes.push({ team: team.id, action: state === 'down' ? 'offline' : 'busy', role }); continue; }
-        entry.pending = { since: new Date(now).toISOString(), before: schedule.runs.map(run => run.id) };
+        entry.pending = { since: new Date(this.now()).toISOString(), before: schedule.runs.map(run => run.id) };
         save();
         await this.api.runOnce(schedule.id);
         this.deps.log?.(`schedule catch-up: ${team.name}: ${failed.length || 1} missed run${failed.length > 1 ? 's' : ''} of "${schedule.name ?? schedule.id}" asked for as one run`);
