@@ -370,16 +370,17 @@ export function offerCovers(changes: readonly Change[], said: readonly string[],
   for (const change of changes) {
     const word = roleWord(change.id);
     const verb = change.op === 'add' ? OFFER_ID : change.op === 'remove' ? REMOVE_VERB : change.op === 'replace' || change.model !== undefined || change.provider !== undefined ? SWAP_VERB : /./;
-    // A swap a follow-up records is covered in one form only, "Replace <member> with <model>": the whole record is that sentence, the model it names is the destination, and nothing else (no provider, role or other setting) comes with it.
-    const swapRecorded = (sentence: string) => {
-      if (!context.recorded || (change.op !== 'replace' && change.model === undefined && change.provider === undefined)) return true;
-      if (!said.some(text => sentencesOf(text).length === 1 && sentencesOf(text)[0] === sentence)) return false;
+    // A swap a follow-up records is covered in one form only, "Replace <member> with <model>": the whole record is that one sentence (punctuation included), the model it names is the destination, and nothing else (no provider, role or other setting) comes with it.
+    const swapGuarded = context.recorded === true && (change.op === 'replace' || change.model !== undefined || change.provider !== undefined);
+    const swapRecorded = () => {
       if (!change.model || Object.entries(change).some(([key, value]) => value !== undefined && !['op', 'id', 'model'].includes(key))) return false;
-      const form = new RegExp(`^\\s*(?:please\\s+)?(?:replace|swap|switch|change|upgrade)\\s+(?:the\\s+)?(?:(?:retired|old|dead|idle|stale|unused|stuck)\\s+)*${change.id.replace(/[^\w-]/g, '\\$&')}\\s+(?:with|to)\\s+(?:the\\s+)?(?:model\\s+)?([\\w./:-]+?)\\.?\\s*$`, 'i').exec(sentence);
-      const destination = form?.[1].toLowerCase();
-      return destination !== undefined && (change.model.toLowerCase() === destination || (!destination.includes('/') && change.model.toLowerCase().endsWith(`/${destination}`)));
+      const form = new RegExp(`^\\s*(?:please\\s+)?(?:replace|swap|switch|change|upgrade)\\s+(?:the\\s+)?(?:(?:retired|old|dead|idle|stale|unused|stuck)\\s+)*${change.id.replace(/[^\w-]/g, '\\$&')}\\s+(?:with|to)\\s+(?:the\\s+)?(?:model\\s+)?([\\w./:-]+?)\\.?\\s*$`, 'i');
+      return said.some(text => {
+        const destination = form.exec(text)?.[1].toLowerCase();
+        return destination !== undefined && (change.model!.toLowerCase() === destination || (!destination.includes('/') && change.model!.toLowerCase().endsWith(`/${destination}`)));
+      });
     };
-    const actsOn = (sentence: string) => swapRecorded(sentence) && (context.recorded ? recordedTargets(sentence, verb, known).has(change.id) : idPattern(change.id).test(sentence) && affirmed(sentence, verb));
+    const actsOn = (sentence: string) => swapGuarded ? swapRecorded() : context.recorded ? recordedTargets(sentence, verb, known).has(change.id) : idPattern(change.id).test(sentence) && affirmed(sentence, verb);
     const byId = sentences.some(sentence => change.op === 'add' ? offersId(sentence, change.id) : actsOn(sentence));
     // Moving a member that has run to another model, replacing it and removing it are the user's own call; any other change to an existing member needs the offer to name it.
     // Consent to a proposal is consent to all of it, and a yes carries what the user said with it: an exclusion anywhere in either ("Keep coder-2." in the next sentence, "yes, but not coder-2") fails the removal, never just the sentence that offered it.

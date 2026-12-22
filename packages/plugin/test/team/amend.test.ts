@@ -575,14 +575,24 @@ describe('amend_team', () => {
       ])('%s is no yes', async (_name, text) => {
         for (const model of ['anthropic/claude-sonnet-4-5', 'anthropic/claude-sonnet-5-5']) expect((await swap(model, 'F560 is done', [{ id: 'F560', text }])).isError).toBe(true);
       });
+      test('the "to" form, and a question, a period or a trailing word', async () => {
+        expect((await swap('anthropic/claude-sonnet-5-5', 'F560 is done', [{ id: 'F560', text: 'Switch old-compact to anthropic/claude-sonnet-5-5.' }])).isError).toBeUndefined();
+        for (const text of ['Replace old-compact with anthropic/claude-sonnet-5-5?', 'Replace old-compact with anthropic/claude-sonnet-5-5 later']) {
+          expect((await swap('anthropic/claude-sonnet-5-5', 'F560 is done', [{ id: 'F560', text }])).isError).toBe(true);
+        }
+      });
+      test('a provider-only change, or a swap that also sets the provider, reaches no yes', () => {
+        const members = new Map<string, string | undefined>([['coder-1', 'coder']]);
+        const covers = (change: Change, text: string) => offerCovers([change], [text], '', members, { recorded: true });
+        expect(covers({ op: 'change', id: 'coder-1', provider: 'claude' }, 'Switch coder-1 to opencode')).toBe(false);
+        expect(covers({ op: 'change', id: 'coder-1', model: 'anthropic/claude-sonnet-5-5', provider: 'claude' }, 'Replace coder-1 with anthropic/claude-sonnet-5-5')).toBe(false);
+        expect(covers({ op: 'change', id: 'coder-1', model: 'anthropic/claude-sonnet-5-5' }, 'Replace coder-1 with anthropic/claude-sonnet-5-5')).toBe(true);
+      });
       test('no model, or a field the record does not say, is no yes', async () => {
         expect((await swap(undefined, 'F560 is done', [one])).isError).toBe(true);
         expect((await swap('anthropic/claude-sonnet-5-5', 'F560 is done', [one], { role: 'Something else' })).isError).toBe(true);
         expect((await swap('anthropic/claude-sonnet-5-5', 'F560 is done', [one], { provider: 'claude' })).isError).toBe(true);
         expect((await swap('openrouter/anthropic/claude-sonnet-5-5', 'F560 is done', [one])).isError).toBe(true);
-        retire();
-        const change = await call([{ op: 'change', id: 'old-compact', provider: 'claude' }], reply('F560 is done'), { followUps: [{ id: 'F560', text: 'Switch old-compact to opencode' }] });
-        expect(change.isError).toBe(true);
       });
     });
 
