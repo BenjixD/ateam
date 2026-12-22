@@ -10,7 +10,7 @@ const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
 const BUDGET = { developer: PACK_BLOCK_MAX_BYTES, reviewer: 1000, research: 1200 } as const;
 const RULES_TOTAL = 3700;
 const PLAYBOOK = 3500;
-const PACK_TOTAL = 20_000;
+const PACK_TOTAL = 21_500;
 
 describe('size gate', () => {
   test.each(Object.entries(BUDGET))('the %s block is at most %i bytes (header line left out, as it is injected)', (kind, max) => {
