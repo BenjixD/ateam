@@ -63,6 +63,24 @@ const run = (input: Record<string, unknown>, as = 'a-orchestrator') => {
 };
 
 
+describe('a review post (T-1348): the question to the user shows the exact post, and its yes is the only consent', () => {
+  const post = (body: string, id = 'req_r') => ({ id, provider: 'opencode', name: 'paseo_pr_review', kind: 'tool', title: 'paseo pr_review', mcp: { server: 'paseo', tool: 'pr_review' }, input: { pr: 7, repo: 'acme/mono', event: 'request_changes', body } });
+
+  test('supervised: the notice and the recorded question name the repository, the PR, the verdict and the whole text', async () => {
+    h.store.update('guess', team => {
+      team.charter = { ...charter([member('rev', { kind: 'reviewer' })]), approval: 'supervised' };
+      team.members.push({ label: 'rev', serverId: 'srv_1', agentId: 'a-rev', provider: 'opencode', addedAt: 'now' });
+    });
+    const verdict = await policy.onPermission(h.paseo.api, hook('rev'), post('Missing nil check in x.go:12\nBreaks the retry path') as never);
+    expect(verdict?.action).toBe('user');
+    const text = h.paseo.sends.find(s => s.agentId === 'a-orchestrator')!.text;
+    const exact = 'pr_review: request changes on acme/mono#7, posting this text: "Missing nil check in x.go:12 / Breaks the retry path"';
+    expect(text).toContain(exact);
+    waiting('rev', post('Missing nil check in x.go:12\nBreaks the retry path') as never);
+    expect((await askOf('rev')).question).toContain(exact);
+  });
+});
+
 describe('the notice to the orchestrator (C1)', () => {
   test('a post: says what is asked, to ask the user, to carry the answer with team_permission, never to open the pane', async () => {
     const verdict = await policy.onPermission(h.paseo.api, hook('comm'), slackPost() as never);

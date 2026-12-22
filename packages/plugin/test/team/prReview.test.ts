@@ -51,14 +51,11 @@ describe('pr_review: the reviewer of an always-on PR-review team posts a short v
     }
   });
 
-  test('the repository may be left out when the gate watches exactly one; with two it must be named', async () => {
-    const one = setUp({ gate: { repos: ['acme/mono'] } });
-    expect((await one.callAs('rev', { pr: 7, event: 'comment', body: 'x' })).isError).toBeUndefined();
-    expect(one.calls).toEqual([[...REPO_ARGS, '7', '-R', 'github.com/acme/mono', '--comment', '--body', 'x']]);
-    h.cleanup();
-    const two = setUp();
-    expect(await two.callAs('rev', { pr: 7, event: 'comment', body: 'x' })).toMatchObject({ isError: true, text: expect.stringContaining('Name the repository') });
-    expect(two.calls).toEqual([]);
+  test('the repository is always named, so what the user is asked to allow is the repository that gets the post', async () => {
+    const { calls, tool, callAs } = setUp({ gate: { repos: ['acme/mono'] } });
+    expect(tool.input.safeParse({ pr: 7, event: 'comment', body: 'x' }).success).toBe(false);
+    expect(await callAs('rev', { pr: 7, repo: ' ', event: 'comment', body: 'x' }, true)).toMatchObject({ isError: true });
+    expect(calls).toEqual([]);
   });
 
   test('a repository the gate does not watch, or a malformed one, is refused and nothing runs', async () => {

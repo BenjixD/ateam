@@ -116,6 +116,17 @@ export function teamToolOf(request: Pick<PolicyRequest, 'name' | 'mcp'>): string
 const isReviewPost = (request: Pick<PolicyRequest, 'name' | 'mcp'>): boolean =>
   request.mcp ? request.mcp.server === 'paseo' && request.mcp.tool === PR_REVIEW_TOOL : new RegExp(`^(?:mcp__paseo__|paseo[._])${PR_REVIEW_TOOL}$`).test(request.name);
 
+/**
+ * What a `pr_review` call would post, from the tool's own arguments: the verdict, the repository and PR, and the whole text (at most 3 lines, 400 characters).
+ * The user's question shows this, so a yes is to exactly this post. Undefined for any other request, or one whose arguments are not those of the tool.
+ */
+export function reviewPostText(request: Pick<PolicyRequest, 'name' | 'mcp' | 'input'>): string | undefined {
+  if (!isReviewPost(request)) return undefined;
+  const input = request.input as Record<string, unknown> | undefined;
+  if (typeof input?.pr !== 'number' || typeof input.repo !== 'string' || typeof input.event !== 'string' || typeof input.body !== 'string') return undefined;
+  return `${PR_REVIEW_TOOL}: ${input.event.replace('_', ' ')} on ${input.repo}#${input.pr}, posting this text: "${input.body.trim().replace(/\s*\n\s*/g, ' / ')}"`;
+}
+
 const globToRegExp = (glob: string) => new RegExp(`^${glob.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i');
 
 /** Whether `externalRead` names this tool: a glob against the tool, the full name or `<server>_<tool>`. */

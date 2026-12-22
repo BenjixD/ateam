@@ -46,7 +46,7 @@ export interface PrReviewOptions {
 
 export const prReviewDescription = [
   `Reviewer of an always-on PR-review team only. Posts your verdict on a pull request on GitHub: \`event\` approve, request_changes or comment, and \`body\`: at most ${MAX_BODY_LINES} lines and ${MAX_BODY} characters, the blocking reasons only. The review itself stays in your report.`,
-  '`repo` (owner/name) is one the team\'s PR gate watches; leave it out when the gate watches one. It posts only a review (no merge, no close, no edit). Only post when the orchestrator\'s task says to.',
+  '`repo` (owner/name) is one the team\'s PR gate watches. It posts only a review (no merge, no close, no edit). Only post when the orchestrator\'s task says to; the user is asked first and sees this text.',
 ].join(' ');
 
 export function prReviewTool(identity: Identity, options: PrReviewOptions) {
@@ -57,15 +57,14 @@ export function prReviewTool(identity: Identity, options: PrReviewOptions) {
     description: prReviewDescription,
     input: z.object({
       pr: z.number().int().positive().describe('The pull request number'),
-      repo: z.string().optional().describe('owner/name, one of the repositories the team\'s PR gate watches; optional when it watches one'),
+      repo: z.string().describe('owner/name, one of the repositories the team\'s PR gate watches'),
       event: z.enum(['approve', 'request_changes', 'comment']),
       body: z.string().refine(text => !bodyProblem(text), { message: `At most ${MAX_BODY_LINES} lines and ${MAX_BODY} characters` }).describe(`The verdict's reason: at most ${MAX_BODY_LINES} lines and ${MAX_BODY} characters; required for request_changes and comment`),
     }),
     execute: async (input, context) => {
       const caller = await reviewerCaller(identity, context, options.folder);
       if (failed(caller)) return caller;
-      const repo = input.repo?.trim() || (caller.repos.length === 1 ? caller.repos[0] : undefined);
-      if (!repo) return { isError: true, text: `Name the repository (repo: owner/name): the PR gate of this team watches ${caller.repos.join(', ') || 'none'}.` };
+      const repo = input.repo.trim();
       if (!REPO_NAME.test(repo) || !caller.repos.some(watched => watched.toLowerCase() === repo.toLowerCase())) {
         return { isError: true, text: `${repo} is not a repository this team's PR gate watches (${caller.repos.join(', ') || 'none'}).` };
       }
