@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
 import { Approvals, permissionTool, SEND_SETTLES_MS } from '../../server/team/approvals';
-import { PermissionPolicy } from '../../server/team/permissions';
+import { describeRequest, PermissionPolicy } from '../../server/team/permissions';
 import { PERMISSION_TOOL } from '../../server/team/prompt';
 import { readGrantsOf } from '../../server/team/grants';
 import { TeamStore } from '../../server/team/store';
@@ -62,6 +62,36 @@ const run = (input: Record<string, unknown>, as = 'a-orchestrator') => {
   return t.execute(t.input.parse(input), context);
 };
 
+
+describe('a review post (T-1348): the question to the user shows the exact post, and its yes is the only consent', () => {
+  const post = (body: string, id = 'req_r') => ({ id, provider: 'opencode', name: 'paseo_pr_review', kind: 'tool', title: 'paseo pr_review', mcp: { server: 'paseo', tool: 'pr_review' }, input: { pr: 7, repo: 'acme/mono', event: 'request_changes', body } });
+
+  test('supervised: the notice and the recorded question name the repository, the PR, the verdict and the whole text', async () => {
+    h.store.update('guess', team => {
+      team.charter = { ...charter([member('rev', { kind: 'reviewer' })]), approval: 'supervised' };
+      team.members.push({ label: 'rev', serverId: 'srv_1', agentId: 'a-rev', provider: 'opencode', addedAt: 'now' });
+    });
+    const verdict = await policy.onPermission(h.paseo.api, hook('rev'), post('Missing nil check in x.go:12\nBreaks the retry path') as never);
+    expect(verdict?.action).toBe('user');
+    const text = h.paseo.sends.find(s => s.agentId === 'a-orchestrator')!.text;
+    const exact = 'pr_review: request changes on acme/mono#7, posting exactly this text (a JSON string, so line breaks show as \\n): "Missing nil check in x.go:12\\nBreaks the retry path"';
+    expect(text).toContain(exact);
+    waiting('rev', post('Missing nil check in x.go:12\nBreaks the retry path') as never);
+    expect((await askOf('rev')).question).toContain(exact);
+  });
+
+  test('a line break is not a slash, whitespace around the text and the repository are as the tool uses them, and nothing is clipped at the longest text', async () => {
+    h.store.update('guess', team => {
+      team.charter = { ...charter([member('rev', { kind: 'reviewer' })]), approval: 'supervised' };
+      team.members.push({ label: 'rev', serverId: 'srv_1', agentId: 'a-rev', provider: 'opencode', addedAt: 'now' });
+    });
+    const longest = `${'x'.repeat(130)}\n${'y'.repeat(130)}\n${'z'.repeat(137)}`;
+    const request = { ...post(`  ${longest}\n`), input: { pr: 7, repo: ' acme/mono ', event: 'comment', body: `  ${longest}\n` } };
+    expect(describeRequest(request as never)).toBe(`pr_review: comment on acme/mono#7, posting exactly this text (a JSON string, so line breaks show as \\n): ${JSON.stringify(longest)}`);
+    expect(describeRequest(post('a\nb') as never)).not.toBe(describeRequest(post('a / b') as never));
+    expect(describeRequest(request as never)).toContain('z'.repeat(137));
+  });
+});
 
 describe('the notice to the orchestrator (C1)', () => {
   test('a post: says what is asked, to ask the user, to carry the answer with team_permission, never to open the pane', async () => {

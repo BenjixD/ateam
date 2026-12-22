@@ -11,6 +11,7 @@ import { recordMember } from './roster';
 import { readTeamMeta, readWorkspaceTeam, teamMetaValue, type TeamMeta } from './meta';
 import type { AllowedModels } from '../models';
 import { buildTeamPrompt, PR_REVIEW_TOOL, TELL_USER_TOOL } from './prompt';
+import { reviewReposOf } from './prReview';
 import type { TeamStore } from './store';
 import type { PolicyProvider } from './policy';
 import { baseProvider, ensureTeamProviders, exactProvider, toTeamProvider } from './providers';
@@ -264,6 +265,7 @@ export class TeamPlugin {
       team,
       teamFile: this.deps.store.teamFilePath(team?.id ?? this.deps.store.idOf(meta.teamId)),
       adopted: isOrchestrator && Boolean(team?.orchestrator),
+      postsReviews: !isOrchestrator && this.postsReviews({ team, label: meta.label }),
       templatesDir: await this.deps.templatesDir(),
       ...(isOrchestrator ? { allowedModels: this.listedModels() } : {}),
     });
@@ -288,14 +290,20 @@ export class TeamPlugin {
 
   /**
    * Every tool is in the member's context on every turn (a few hundred tokens each), so a member of a charter does not get what it never calls:
-   * `pr_review` is a reviewer's, and `tell_user` an always-on team's. A member the charter does not name keeps them all.
+   * `pr_review` is the reviewer's of an always-on team whose PR gate watches a repository (a team's own reviewers report in the team's reports), and
+   * `tell_user` an always-on team's. A member the charter does not name keeps `tell_user`.
    */
+  /** Whether the member has `pr_review`: the reviewer of an always-on team whose PR gate watches a repository. Nobody else is offered it. */
+  private postsReviews(member?: { team?: Team; label: string }): boolean {
+    return Boolean(member?.team && reviewReposOf(member.team, member.label, id => this.deps.store.folder(id)).length);
+  }
+
   private toolsFor(orchestrator: boolean, member?: { team?: Team; label: string }) {
     const planned = member?.team ? charterMemberOf(member.team.charter, member.label) : undefined;
-    const reviewer = planned ? resolveRoleKind(planned.kind, planned.label, planned.role) === 'reviewer' : true;
     const alwaysOn = member?.team ? Boolean(member.team.alwaysOn) : true;
+    const postsReviews = this.postsReviews(member);
     return [
-      ...(this.deps.memberTools?.() ?? []).filter(tool => !planned || ((tool.name !== PR_REVIEW_TOOL || reviewer) && (tool.name !== TELL_USER_TOOL || alwaysOn))),
+      ...(this.deps.memberTools?.() ?? []).filter(tool => tool.name === PR_REVIEW_TOOL ? postsReviews : !planned || tool.name !== TELL_USER_TOOL || alwaysOn),
       ...(orchestrator ? this.deps.orchestratorTools({ templatesDir: this.deps.templatesDir }) : []),
     ];
   }
