@@ -13,7 +13,7 @@ import { ORCHESTRATOR_LABEL, sleep as defaultSleep } from '../shared';
 import type { Teller } from '../inbox/tell';
 import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
-import { appendHistory, createMemberWorktree, explainWorktreeError, type Git, planWorktree, runGit, worktreeSource } from '../worktrees';
+import { appendHistory, createMemberWorktree, explainWorktreeError, type Git, listWorktrees, planWorktree, runGit, worktreeSource } from '../worktrees';
 import type { AllowedModels } from '../models/allowed';
 import { type LaunchInput, type LaunchOptions, type LaunchResult, memberProvider } from './launch';
 import { clearHung, setHung } from './hungFile';
@@ -570,6 +570,24 @@ export class Health {
   }
 
   /**
+   * The repository the member's current worktree belongs to, for a worktree member whose charter names no repository (an adopted team, a charter approved
+   * without `repo`): its new worktree is made from the same repository. Undefined when the template or charter names one, or the agent does not work in a git worktree.
+   */
+  private async repoOfWorktree(paseo: PaseoApi, entry: RosterMember, planned: CharterMember, team: Team): Promise<string | undefined> {
+    if (planned.repo ?? team.charter?.repo) return undefined;
+    try {
+      const ref = (await this.apiOf(paseo, entry)).agents.ref(entry.agentId);
+      await ref.refresh();
+      const cwd = ref.cwd;
+      if (!cwd || !existsSync(cwd)) return undefined;
+      const listed = await listWorktrees(this.deps.git ?? runGit, cwd);
+      return 'worktrees' in listed ? listed.worktrees.find(w => w.main)?.path : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * What a member that already exists is replaced on: the provider string its agent really ran on (Paseo, while the agent is still there),
    * else what the plugin recorded when it started (`launchedAs`, on the roster entry or its resume record), else what an earlier failed
    * replacement kept. Never the charter's or the provider's default model: when none of these gives a provider string with its model there
@@ -642,8 +660,10 @@ export class Health {
     // A task that arrived while the reset was being checked: the member is not started over with work in hand. Nothing has changed yet.
     if (options.reset && open.length) return this.notReset(team, label, `it got a task (${open.join(', ')}) while it was being checked`);
     // The new session's worktree is planned before the old one is closed: a repository that cannot host it leaves the member as it is, not archived.
+    let sourceRepo: string | undefined;
     if (options.reset && planned?.worktree && !worktree && !(planned.checkout && existsSync(planned.checkout.path))) {
-      const source = worktreeSource(planned, team.charter, team.directory);
+      sourceRepo = await this.repoOfWorktree(paseo, entry, planned, team);
+      const source = sourceRepo ?? worktreeSource(planned, team.charter, team.directory);
       try {
         await planWorktree({ directory: source, label, teamName: team.name }, this.deps.git ?? runGit);
       } catch (error) {
@@ -678,7 +698,7 @@ export class Health {
     const failures: string[] = [];
     // One attempt, on the model the member has: no automatic path falls back to the provider's default model (D250).
     try {
-      launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label, worktree) }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
+      launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label, worktree) }, { ...(worktree ? { reuseWorktree: worktree } : {}), ...(sourceRepo ? { worktreeRepo: sourceRepo } : {}), defaultModel: false, existing: true });
     } catch (error) {
       failures.push((error as Error).message);
     }

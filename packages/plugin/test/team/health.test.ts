@@ -1424,9 +1424,9 @@ describe('T-1362: a reset of a worktree member that has no worktree on record pl
   beforeEach(() => setup());
   const needsWorktree = () => h.store.update('guess', team => { team.charter!.members[0].worktree = true; });
 
-  test('a team folder that is not a repository: the reset is refused naming how to set one, and the member keeps its session and its place', async () => {
+  test('a team folder that is not a repository, and an agent not in a worktree: the reset is refused naming how to set one, and the member keeps its session and its place', async () => {
     needsWorktree();
-    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/coder was not reset: .*Name the repository coder's worktree is made from.*agent-teams team repo/s);
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/coder was not reset: .*Name the repository coder's worktree is made from/s);
     expect(launches).toEqual([]);
     expect(h.paseo.calls.archive).toEqual([]);
     expect(paneCloses).toEqual([]);
@@ -1442,6 +1442,26 @@ describe('T-1362: a reset of a worktree member that has no worktree on record pl
     await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).resolves.toMatchObject({ replaced: true });
     expect(launches).toHaveLength(1);
     expect(h.paseo.calls.archive).toEqual(['a-coder']);
+  });
+
+  test('a charter that names no repository: the new worktree is made from the repository the member\'s own worktree belongs to', async () => {
+    needsWorktree();
+    const r = makeRepo(h.root);
+    const mine = join(r.worktrees, 'coder-old');
+    git(r.repo, 'worktree', 'add', '-q', '-b', 'coder-old', mine);
+    h.paseo.agents.get('a-coder')!.cwd = mine;
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).resolves.toMatchObject({ replaced: true });
+    expect(launches).toHaveLength(1);
+    expect((launches[0].options as { worktreeRepo?: string }).worktreeRepo).toBe(realPath(r.repo));
+    expect(h.paseo.calls.archive).toEqual(['a-coder']);
+  });
+
+  test('a repository the charter names is used as it is: the agent\'s own is not looked up', async () => {
+    needsWorktree();
+    const r = makeRepo(h.root);
+    h.store.update('guess', team => { team.charter!.repo = r.repo; });
+    await health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' });
+    expect((launches[0].options as { worktreeRepo?: string }).worktreeRepo).toBeUndefined();
   });
 
   test('a task that arrives while the worktree is being planned stops the reset before anything is archived', async () => {

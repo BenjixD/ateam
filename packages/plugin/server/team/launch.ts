@@ -99,6 +99,8 @@ export interface LaunchDeps {
 export interface LaunchOptions {
   /** The worktree of the member this one replaces: it is used as it is, with the earlier work in it. */
   reuseWorktree?: WorktreeInfo;
+  /** The repository a new worktree is made from, when the charter names none: the one the member's earlier worktree belonged to. */
+  worktreeRepo?: string;
   /** Run on the provider's own default model: the charter's model was refused. */
   defaultModel?: boolean;
   /** The member already existed (its dead agent is replaced): it keeps its model even when the user's allowed-models list does not name it. Only a new member is checked. */
@@ -200,7 +202,7 @@ async function startMember(paseo: PaseoApi, deps: LaunchDeps, team: Team, input:
   let worktree: WorktreeInfo | undefined = options.reuseWorktree ?? (kept && !input.branch && planned.checkout && existsSync(planned.checkout.path) ? planned.checkout : undefined);
   if (!worktree && (input.branch || (input.worktree ?? planned.worktree))) {
     // The repository is part of what the user approved (the charter's `repo`): the team's own folder is only one for a team started in a repo.
-    const source = worktreeSource(planned, charter, team.directory);
+    const source = options.worktreeRepo ?? worktreeSource(planned, charter, team.directory);
     const plan = await planWorktree({ directory: source, label: planned.label, teamName: team.name, ...(input.branch ? { continueBranch: input.branch } : {}) }, deps.git ?? runGit).catch(error => { throw explainWorktreeError(error, source, team.directory, planned.label); });
     worktree = await createMemberWorktree(paseo, plan, { teamId: team.id, teamName: team.name, label: planned.label, directory: source });
   }
