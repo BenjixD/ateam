@@ -1,5 +1,5 @@
 import { readHung } from '../../server/team/hungFile';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -1454,6 +1454,21 @@ describe('T-1362: a reset of a worktree member that has no worktree on record pl
     expect(launches).toHaveLength(1);
     expect((launches[0].options as { worktreeRepo?: string }).worktreeRepo).toBe(realPath(r.repo));
     expect(h.paseo.calls.archive).toEqual(['a-coder']);
+  });
+
+  test('the worktree the roster has no record of is guarded like a recorded one: unpushed work in it stops the reset, nothing archived', async () => {
+    needsWorktree();
+    const r = makeRepo(h.root);
+    const mine = join(r.worktrees, 'coder-old');
+    git(r.repo, 'worktree', 'add', '-q', '-b', 'coder-old', mine);
+    writeFileSync(join(mine, 'work.txt'), 'x\n');
+    git(mine, 'add', '.');
+    git(mine, 'commit', '-qm', 'work');
+    h.paseo.agents.get('a-coder')!.cwd = mine;
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/coder was not reset: its worktree .*coder-old is not safe to start over from: .*push/s);
+    expect(launches).toEqual([]);
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(entry().agentId).toBe('a-coder');
   });
 
   test('a repository the charter names is used as it is: the agent\'s own is not looked up', async () => {

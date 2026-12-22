@@ -13,7 +13,7 @@ import { ORCHESTRATOR_LABEL, sleep as defaultSleep } from '../shared';
 import type { Teller } from '../inbox/tell';
 import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
-import { appendHistory, createMemberWorktree, explainWorktreeError, type Git, listWorktrees, planWorktree, runGit, worktreeSource } from '../worktrees';
+import { appendHistory, createMemberWorktree, explainWorktreeError, type Git, listWorktrees, planWorktree, realPath, runGit, worktreeBlocker, worktreeSource } from '../worktrees';
 import type { AllowedModels } from '../models/allowed';
 import { type LaunchInput, type LaunchOptions, type LaunchResult, memberProvider } from './launch';
 import { clearHung, setHung } from './hungFile';
@@ -570,18 +570,20 @@ export class Health {
   }
 
   /**
-   * The repository the member's current worktree belongs to, for a worktree member whose charter names no repository (an adopted team, a charter approved
-   * without `repo`): its new worktree is made from the same repository. Undefined when the template or charter names one, or the agent does not work in a git worktree.
+   * The linked git worktree the member's agent works in, for a worktree member the roster has no worktree for (an adopted team): its main checkout is the
+   * repository a fresh worktree is made from, and it is what a reset must not close over unsaved work. Undefined when the agent is not in a linked worktree.
    */
-  private async repoOfWorktree(paseo: PaseoApi, entry: RosterMember, planned: CharterMember, team: Team): Promise<string | undefined> {
-    if (planned.repo ?? team.charter?.repo) return undefined;
+  private async worktreeOfAgent(paseo: PaseoApi, entry: RosterMember): Promise<WorktreeInfo | undefined> {
     try {
       const ref = (await this.apiOf(paseo, entry)).agents.ref(entry.agentId);
       await ref.refresh();
       const cwd = ref.cwd;
       if (!cwd || !existsSync(cwd)) return undefined;
       const listed = await listWorktrees(this.deps.git ?? runGit, cwd);
-      return 'worktrees' in listed ? listed.worktrees.find(w => w.main)?.path : undefined;
+      if (!('worktrees' in listed)) return undefined;
+      const main = listed.worktrees.find(w => w.main);
+      const here = listed.worktrees.find(w => w.path === realPath(cwd));
+      return main && here && !here.main ? { path: here.path, branch: here.branch ?? 'HEAD', repo: main.path } : undefined;
     } catch {
       return undefined;
     }
@@ -662,7 +664,11 @@ export class Health {
     // The new session's worktree is planned before the old one is closed: a repository that cannot host it leaves the member as it is, not archived.
     let sourceRepo: string | undefined;
     if (options.reset && planned?.worktree && !worktree && !(planned.checkout && existsSync(planned.checkout.path))) {
-      sourceRepo = await this.repoOfWorktree(paseo, entry, planned, team);
+      const found = await this.worktreeOfAgent(paseo, entry);
+      // A worktree the roster has no record of is still the member's: unpushed or uncommitted work in it stops the reset, as for a recorded one.
+      const blocker = found ? await worktreeBlocker(found, { git: this.deps.git ?? runGit }) : undefined;
+      if (blocker) return this.notReset(team, label, `its worktree ${found!.path} is not safe to start over from: ${blocker}`);
+      if (!planned.repo && !team.charter?.repo && found) sourceRepo = found.repo;
       const source = sourceRepo ?? worktreeSource(planned, team.charter, team.directory);
       try {
         await planWorktree({ directory: source, label, teamName: team.name }, this.deps.git ?? runGit);
