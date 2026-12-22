@@ -1,0 +1,56 @@
+{
+  "lineLimit": 100,
+  "docs": [
+    "docs/**/*.md",
+    "README*",
+    "OVERVIEW.md",
+    "CHANGELOG*",
+    "CONTRIBUTING.md",
+    "NOTICE"
+  ],
+  "tests": [
+    "packages/plugin/test/**/*.ts",
+    "packages/plugin/test/**/*.tsx",
+    "packages/tui/test/**/*.ts",
+    "packages/tui/test/**/*.tsx"
+  ],
+  "lowRisk": [
+    "packages/plugin/eval/**/*.ts",
+    "packages/plugin/eval/**/*.tsx",
+    "packages/plugin/server/compaction/**/*.ts",
+    "packages/plugin/server/inbox/**/*.ts",
+    "packages/plugin/server/metrics/**/*.ts",
+    "packages/plugin/server/worktrees/**/*.ts",
+    "packages/plugin/server/team/census.ts",
+    "packages/plugin/server/team/health.ts",
+    "packages/plugin/server/team/hungFile.ts",
+    "packages/plugin/server/team/windows.ts",
+    "packages/tui/src/**/*.ts",
+    "packages/tui/src/**/*.tsx"
+  ],
+  "alwaysBoth": [
+    "packages/plugin/server/team/tools.ts",
+    "*confirm*",
+    "*explicit*",
+    "*shellcommands*",
+    "*prreview*",
+    "*reviewlevel*",
+    "*reviewconfig*",
+    "*amend*",
+    "*identity*",
+    "*gate*",
+    "*grant*",
+    "*ownpaths*",
+    "*destination*",
+    "*allowed*",
+    "*charter*",
+    "*packrules*",
+    "*budget*",
+    "*prompt*",
+    "*tasktools*",
+    "*taskservice*",
+    "*rolekind*",
+    "*retire*",
+    "*adopt*"
+  ]
+}
