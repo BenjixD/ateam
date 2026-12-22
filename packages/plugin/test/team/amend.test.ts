@@ -731,6 +731,23 @@ describe('amend_team', () => {
         expect(ids(charter())).not.toContain('old-compact');
       });
 
+      test('in a batch, taking back the follow-up of one removal takes the whole yes back', async () => {
+        retire();
+        store.update('big-change', t => { t.charter!.members.push({ label: 'old-two', role: '', provider: 'opencode', worktree: false, checks: [], start: 'now', state: 'retired', serverId: 'srv_gone', agentId: 'gone-agent-2' } as never); });
+        const F570 = { id: 'F570', text: "Remove retired old-two from the charter after user's yes" };
+        const both: Change[] = [{ op: 'remove', id: 'old-compact' }, { op: 'remove', id: 'old-two' }];
+        const said = { type: 'user_message', text: 'F560 and F570 are done', messageId: 'm-2' };
+        const result = await call(both, [...approved, said, { type: 'user_message', text: "F570 isn't done", messageId: 'm-3' }], { followUps: [F560, F570] });
+        expect(result.isError).toBe(true);
+        expect(ids(charter())).toContain('old-two');
+      });
+
+      test('a question that only contains a member id inside a longer label is not about that member', async () => {
+        retire();
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Shall I start old-compact-v2 on the research pass?' }, { type: 'user_message', text: 'not now', messageId: 'm-3' }, { type: 'user_message', text: 'what is coder doing?', messageId: 'm-4' }]);
+        expect(result.isError).toBeUndefined();
+      });
+
       test('a yes that was spent by a change split by the cap is not found again by the continuation', async () => {
         retire();
         store.update('big-change', t => { t.charter!.approvedBy = 'm-2'; t.charter!.approvedOps = ['add:reviewer-a']; });
