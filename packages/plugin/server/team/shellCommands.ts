@@ -147,8 +147,12 @@ export function isProcessListing(text: string): boolean {
 
 const GH_FLAGS = String.raw`(?:\s+-{1,2}[\w-]+(?:[=\s]+[^\s-]\S*)?)*`;
 const GH_COMMENT = new RegExp(String.raw`\bgh${GH_FLAGS}\s+pr${GH_FLAGS}\s+(?:comment|review)\b`);
+const GH_MERGE = new RegExp(String.raw`\bgh${GH_FLAGS}\s+pr${GH_FLAGS}\s+merge\b`);
 const GH_ISSUE = new RegExp(String.raw`\bgh${GH_FLAGS}\s+issue\b`);
 const GH_API = /\bgh\s+api\b([^\n;|&]*)/g;
+
+/** Whether a command merges a pull request (`gh pr merge`, also inside `bash -c '...'`). */
+export const isGhMerge = (text: string): boolean => GH_MERGE.test(text);
 
 /**
  * Whether a command posts to GitHub: `gh pr comment|review`, `gh issue ...`, or `gh api` with a method other than GET or

@@ -9,7 +9,7 @@ import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
 import { AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PROJECT_TOOL } from './prompt';
 import { TEAM_STATE_TOOL } from './teamState';
-import { isGhWrite, isProcessListing, isReadOnlyShell } from './shellCommands';
+import { isGhMerge, isGhWrite, isProcessListing, isReadOnlyShell } from './shellCommands';
 
 export type PolicyProvider = 'opencode' | 'claude' | 'codex';
 
@@ -222,7 +222,7 @@ function forMember(found: RequestClass): RequestClass {
 }
 
 /** What happens to one request. */
-export function decide(request: PolicyRequest, who: { provider: PolicyProvider; policyClass: PolicyClass; /** The services the user let this member read (`team_permission`). */ readGrants?: readonly string[] }, rules: PolicyRules): Verdict {
+export function decide(request: PolicyRequest, who: { provider: PolicyProvider; policyClass: PolicyClass; /** The services the user let this member read (`team_permission`). */ readGrants?: readonly string[]; /** A charter reviewer: it approves or requests changes, it does not merge. */ reviewer?: boolean }, rules: PolicyRules): Verdict {
   const found = classify(request, who.provider, rules);
   // The safe list is the orchestrator's: it is the user's own session, whose own permission settings decide the rest. For a member a read-only command is an action like any other.
   const cls: RequestClass = who.policyClass !== 'orchestrator' ? forMember(found) : found;
@@ -251,6 +251,7 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       if (who.policyClass === 'member') return deny('only the communicator may post to GitHub', EXTERNAL_DENIED('This gh command'));
       return { ...communicatorPosts(rules, ['github']), class: cls };
     case 'action':
+      if (who.reviewer && isGhMerge(commandText(request))) return deny('a reviewer does not merge', 'A reviewer approves or requests changes (pr_review); the merge is the coder\'s, after the reviewers\' approval. Do not run gh pr merge.');
       switch (rules.approval) {
         case 'autopilot':
           return allow('autopilot');

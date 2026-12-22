@@ -52,6 +52,12 @@ function policyClassOf(team: Team | undefined, principal: Principal | undefined)
   return member && resolveRoleKind(member.kind, member.label, member.role) === 'communicator' ? 'communicator' : 'member';
 }
 
+/** Whether the charter's member of this label is a reviewer (its kind, or the one its label and role say). */
+const isReviewer = (team: Team, label: string): boolean => {
+  const member = charterMemberOf(team.charter, label);
+  return Boolean(member) && resolveRoleKind(member!.kind, member!.label, member!.role) === 'reviewer';
+};
+
 /** One key for all of a member's reads of a service that wait on the user. */
 const readAskKey = (teamId: string, label: string, service: string) => `${teamId}:${label}:${service}:read`;
 
@@ -167,7 +173,7 @@ export class PermissionPolicy {
     const label = principal?.label ?? meta!.label;
     const policyClass = policyClassOf(team, principal);
     const rules = rulesOf(team?.charter);
-    const decided = decide(request, { provider: provider as PolicyProvider, policyClass, ...(policyClass === 'communicator' ? { readGrants: readGrantsOf(team, label) } : {}) }, rules);
+    const decided = decide(request, { provider: provider as PolicyProvider, policyClass, ...(policyClass === 'communicator' ? { readGrants: readGrantsOf(team, label) } : {}), ...(team && principal?.kind === 'member' && policyClass === 'member' && isReviewer(team, principal.label) ? { reviewer: true } : {}) }, rules);
     const own = this.ownDirectory(decided, request, provider, principal, policyClass, rules.approval);
     const verdict: Verdict = own.action === 'user' && policyClass !== 'orchestrator' && grantableAction(own.class, request) && insideActionGrants(team, label, request)
       ? { action: 'allow', class: own.class, reason: 'the user let this member run this request' }
