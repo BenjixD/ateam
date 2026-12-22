@@ -5,7 +5,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { teamsDir } from '../shared';
 import { TeamStore } from './store';
-import { teamIdForSession } from '../adopt/ids';
 import { teamOf } from '../adopt/state';
 
 export const REVIEW_CONFIG_FILE = 'review-level.json';
@@ -25,23 +24,33 @@ export interface ReviewConfig {
 
 export const DEFAULT_REVIEW_CONFIG: ReviewConfig = {
   lineLimit: 100,
-  docs: ['*.md', '*.mdx', '*.rst', 'docs/**/*.txt', 'README*', 'CHANGELOG*', 'LICENSE*'],
+  docs: ['*.md', '*.mdx', '*.rst', 'docs/**/*.txt', 'README', 'README.*', 'CHANGELOG', 'CHANGELOG.*', 'LICENSE', 'LICENSE.*'],
   tests: ['test/', 'tests/', '__tests__/', '*.test.*', '*.spec.*', '*_test.*'],
   lowRisk: [],
   alwaysBoth: [],
 };
 
-/** Words in a path that always need both reviewers, in every config: a config can add to them and never remove one. */
-export const SENSITIVE_WORDS = ['auth', 'permission', 'policy', 'consent', 'secret', 'token', 'crypto', 'payment', 'billing', 'migration', 'deploy', 'credential', 'password', 'security', 'privacy', 'approv', 'merge', 'signin', 'login'];
+/**
+ * Words in a path that always need both reviewers, in every config: a config can add to them and never remove one. The first line is
+ * what any project guards; the rest is this tool's own gate, config, consent and standing-rule code, which a team's file must not be
+ * able to lower.
+ */
+export const SENSITIVE_WORDS = [
+  'auth', 'permission', 'policy', 'consent', 'secret', 'token', 'crypto', 'payment', 'billing', 'migration', 'deploy', 'credential', 'password', 'security', 'privacy', 'approv', 'merge', 'signin', 'login',
+  'reviewlevel', 'review-level', 'reviewconfig', 'prompt', 'briefcheck', 'typedtimeline', 'confirm', 'explicit', 'shellcommands', 'prreview', 'amend', 'identity', 'gate', 'grant', 'ownpaths', 'destination', 'allowed', 'charter', 'packrules',
+  'tasktools', 'taskservice', 'rolekind', 'retire', 'adopt', 'budget',
+];
 
 /** Paths that always need both reviewers, in every config: CI, lockfiles, secrets, infrastructure, and the files that tell an agent what to do. */
 export const SENSITIVE_PATHS = [
   '.github/', '.gitlab-ci*', '.circleci/', 'Jenkinsfile*', 'azure-pipelines*', 'Dockerfile*', 'docker-compose*', 'terraform/', '*.tf', 'infra/',
   '*.lock', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'bun.lock*', 'go.sum', '.env*', '*.pem', '*.key', 'CODEOWNERS',
-  'agents/', 'skills/', 'templates/', 'pack/', 'aoo/', '.claude/', '.opencode/', '.cursor/', 'AGENTS.md', 'CLAUDE.md',
+  '**/server/team/tools.ts', 'agents/', 'skills/', 'templates/', 'pack/', 'aoo/', '.claude/', '.opencode/', '.cursor/', 'AGENTS.md', 'CLAUDE.md',
 ];
 
 const MAX_LINE_LIMIT = 1000;
+/** Files with these extensions are code or configuration, never documentation, whatever a docs pattern says. */
+const CODE_EXTENSION = /\.(c|cc|cpp|cs|css|go|h|hpp|html|java|js|jsx|json|kt|lua|mjs|cjs|php|pl|py|rb|rs|scala|scss|sh|bash|zsh|sql|svelte|swift|ts|tsx|toml|vue|xml|yaml|yml|gradle|ini|cfg|mk|ps1|bat|cmd|tf|proto|graphql)$/i;
 const KEYS = ['lineLimit', 'docs', 'tests', 'lowRisk', 'alwaysBoth'] as const;
 
 /** A glob over a path from the repository root: `*` within a segment, `**` across them, `?` one character. No slash: the file name, anywhere. A trailing slash: that folder, anywhere (or from the root when the pattern has another slash). Case does not matter. */
@@ -97,7 +106,11 @@ export function parseReviewConfig(text: string): { config: ReviewConfig } | { er
 
 export type FileClass = 'sensitive' | 'doc' | 'test' | 'low' | 'other';
 
-/** Sorts a path: sensitive first (built-in words and paths, then the config's alwaysBoth), then documentation, tests, low-risk code, and everything else. */
+/**
+ * Sorts a path: sensitive first (built-in words and paths, then the config's alwaysBoth), then low-risk code (so a path a config
+ * lists as code is never counted as zero lines by a test or docs pattern that also covers it), then documentation (never a code or
+ * config file), tests, and everything else.
+ */
 export function fileClassifier(config: ReviewConfig): (path: string) => FileClass {
   const compile = (patterns: string[]) => patterns.map(globToRegExp);
   const sensitive = compile([...SENSITIVE_PATHS, ...config.alwaysBoth]);
@@ -108,9 +121,9 @@ export function fileClassifier(config: ReviewConfig): (path: string) => FileClas
   return path => {
     const lower = path.toLowerCase();
     if (SENSITIVE_WORDS.some(word => lower.includes(word)) || any(sensitive, path)) return 'sensitive';
-    if (any(docs, path)) return 'doc';
-    if (any(tests, path)) return 'test';
     if (any(low, path)) return 'low';
+    if (any(docs, path)) return CODE_EXTENSION.test(path) ? 'other' : 'doc';
+    if (any(tests, path)) return 'test';
     return 'other';
   };
 }
@@ -158,8 +171,9 @@ export function loadReviewConfig(options: LoadOptions = {}): LoadedConfig {
   } else {
     const session = env.OPENCODE_SESSION_ID?.trim();
     const agent = env.PASEO_AGENT_ID?.trim();
-    const bySession = session ? teamOf(store, teamIdForSession(session))?.id : undefined;
-    id = bySession ?? (agent ? store.list().find(team => team.orchestrator?.agentId === agent || team.members?.some(member => member.agentId === agent))?.id : undefined);
+    const found = (session || agent) ? store.list().filter(team => !team.endedAt && ((session && team.orchestrator?.sessionId === session) || (agent && (team.orchestrator?.agentId === agent || team.members?.some(member => member.agentId === agent))))) : [];
+    if (found.length > 1) return { config: DEFAULT_REVIEW_CONFIG, source: 'the teams this session or agent belongs to', error: `this session or agent belongs to ${found.length} teams (${found.map(team => team.id.slice(0, 8)).join(', ')}): say which with --team` };
+    id = found[0]?.id;
   }
   if (!id) return { config: DEFAULT_REVIEW_CONFIG, source: 'the built-in default (no team found)' };
   const path = join(store.folder(id), REVIEW_CONFIG_FILE);

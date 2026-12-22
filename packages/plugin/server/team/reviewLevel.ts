@@ -83,8 +83,8 @@ export function parseDiff(text: string): DiffStat {
     } else if (!record) {
       if (line !== '') unreadable = true;
     } else if (oldLeft || newLeft) {
-      if (line.startsWith('+')) { newLeft -= 1; lines += 1; record.lines += 1; }
-      else if (line.startsWith('-')) { oldLeft -= 1; lines += 1; record.lines += 1; }
+      if (line.startsWith('+')) { newLeft -= 1; lines += 1; record.lines += 1; record.change = true; }
+      else if (line.startsWith('-')) { oldLeft -= 1; lines += 1; record.lines += 1; record.change = true; }
       else if (line.startsWith(' ') || line === '') { oldLeft -= 1; newLeft -= 1; }
       else if (!line.startsWith('\\')) unreadable = true;
       if (oldLeft < 0 || newLeft < 0) unreadable = true;
@@ -96,7 +96,6 @@ export function parseDiff(text: string): DiffStat {
       else {
         oldLeft = Number(hunk[1] ?? 1);
         newLeft = Number(hunk[2] ?? 1);
-        record.change = true;
       }
     } else if (/^Binary files .* differ$/.test(line)) { binary = true; record.change = true; }
     else if (line === 'GIT binary patch') { binary = true; record.change = true; inBinary = true; }

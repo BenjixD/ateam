@@ -96,6 +96,53 @@ describe('G19 C7: a team config', () => {
   });
 });
 
+describe('G19 C7: a config cannot hide code or lower the gate (reviewer findings)', () => {
+  test('README, CHANGELOG and LICENSE are file names, not prefixes of source files', () => {
+    for (const path of ['src/READMEHelper.ts', 'src/ChangelogParser.ts', 'src/LICENSEcheck.ts', 'README.ts']) expect(byDefault(patch(path, 1))).toBe('both');
+    expect(byDefault(patch('README', 1), patch('pkg/README.rst', 1), patch('CHANGELOG', 1), patch('LICENSE.txt', 1))).toBe('none');
+  });
+
+  test('a docs pattern never makes a code or config file documentation', () => {
+    const wide = config({ docs: ['src/**', 'packages/**/*', 'conf/*'] });
+    for (const path of ['src/a.ts', 'src/b.py', 'src/c.sh', 'conf/x.json', 'conf/x.yml', 'packages/a/b.tsx']) expect(withConfig(wide, patch(path, 1))).toBe('both');
+    expect(withConfig(wide, patch('src/notes.md', 1))).toBe('none');
+  });
+
+  test('a path a config lists as code is counted as code, whatever a tests or docs pattern says about it', () => {
+    const tricky = config({ lineLimit: 10, tests: ['src/**'], docs: ['src/**/*.ts'], lowRisk: ['src/**/*.ts'] });
+    expect(withConfig(tricky, patch('src/a.ts', 10))).toBe('one');
+    expect(withConfig(tricky, patch('src/a.ts', 11))).toBe('both');
+    expect(withConfig(tricky, patch('src/a.ts', 500))).toBe('both');
+    expect(withConfig(config({ lineLimit: 10, tests: ['src/**'] }), patch('src/a.ts', 500))).toBe('one');
+  });
+
+  test.each([
+    'packages/plugin/server/team/reviewLevel.ts', 'packages/plugin/server/team/reviewConfig.ts', 'review-level.json', 'teams/x/review-level.json', 'packages/plugin/server/team/prompt.ts',
+    'packages/plugin/server/team/briefCheck.ts', 'packages/plugin/server/team/typedTimeline.ts', 'packages/plugin/server/team/tools.ts', 'packages/plugin/server/team/confirm.ts',
+    'packages/plugin/server/team/explicit.ts', 'packages/plugin/server/team/shellCommands.ts', 'packages/plugin/server/team/prReview.ts', 'packages/plugin/server/team/policy.ts',
+    'packages/plugin/test/team/reviewLevel.test.ts', 'packages/plugin/test/team/typedTimeline.test.ts',
+  ])('both: %s, even when the config calls it documentation, a test and low-risk code', path => {
+    const everything = config({ docs: [path], tests: [path], lowRisk: [path, '**/*.ts', '**/*.json'], alwaysBoth: [] });
+    expect(withConfig(everything, patch(path, 1))).toBe('both');
+    expect(withConfig(config({ docs: ['**/*.md', '**/*.ts', '**/*.json'], tests: ['**/*'].filter(() => false), lowRisk: ['x/*'] }), patch(path, 1))).toBe('both');
+  });
+});
+
+describe('G19 C7: a patch with no change in it is not a readable change', () => {
+  const doc = (hunk: string) => `diff --git a/docs/a.md b/docs/a.md\nindex 1..2 100644\n--- a/docs/a.md\n+++ b/docs/a.md\n${hunk}`;
+  const code = (hunk: string) => `diff --git a/src/ui/a.ts b/src/ui/a.ts\nindex 1..2 100644\n--- a/src/ui/a.ts\n+++ b/src/ui/a.ts\n${hunk}`;
+  const team = config({ lowRisk: ['src/ui/**/*.ts'] });
+
+  test('both: a zero-length or context-only hunk, for documentation and for code', () => {
+    for (const hunk of ['@@ -0,0 +0,0 @@\n', '@@ -1 +1 @@\n a\n', '@@ -1,2 +1,2 @@\n a\n b\n']) {
+      expect(withConfig(team, doc(hunk))).toBe('both');
+      expect(withConfig(team, code(hunk))).toBe('both');
+    }
+    expect(withConfig(team, doc('@@ -1 +1 @@\n-a\n+b\n'))).toBe('none');
+    expect(withConfig(team, code('@@ -1 +1 @@\n-a\n+b\n'))).toBe('one');
+  });
+});
+
 describe('G19 C7: the config file is checked, and a bad one is never read as the default', () => {
   const good = { lineLimit: 50, docs: ['*.md'], tests: ['t/'], lowRisk: ['a/*.ts'], alwaysBoth: ['b/'] };
 
@@ -169,6 +216,22 @@ describe('G19 C7: which config the command uses', () => {
     expect(none.error).toBeUndefined();
     expect(none.source).toContain('built-in default');
     expect(loadReviewConfig({ env: env() })).toMatchObject({ config: DEFAULT_REVIEW_CONFIG, source: expect.stringContaining('built-in default') });
+  });
+
+  test('the recorded identity decides, not an id derived from a session: a rehomed team, an ended team, and two teams', () => {
+    const oldSession = 'ses_oldoldoldoldoldoldoldold';
+    const newSession = 'ses_newnewnewnewnewnewnewnew';
+    makeTeam(teamIdForSession(oldSession), { orchestrator: { sessionId: newSession, agentId: 'agent-new' }, members: [] }, JSON.stringify({ lineLimit: 8 }));
+    expect(loadReviewConfig({ env: env({ OPENCODE_SESSION_ID: oldSession }) }).source).toContain('built-in default');
+    expect(loadReviewConfig({ env: env({ OPENCODE_SESSION_ID: newSession }) }).config.lineLimit).toBe(8);
+    expect(loadReviewConfig({ env: env({ PASEO_AGENT_ID: 'agent-new' }) }).config.lineLimit).toBe(8);
+    makeTeam(ID, { endedAt: '2026-01-02', orchestrator: { sessionId: 'ses_endedendedendedendedend', agentId: 'agent-ended' }, members: [] }, JSON.stringify({ lineLimit: 9 }));
+    expect(loadReviewConfig({ env: env({ PASEO_AGENT_ID: 'agent-ended' }) }).source).toContain('built-in default');
+    expect(loadReviewConfig({ team: ID, env: env() }).config.lineLimit).toBe(9);
+    makeTeam('99999999-2222-4333-8444-555555555555', { members: [{ label: 'x', agentId: 'agent-new' }] }, JSON.stringify({ lineLimit: 50 }));
+    const both = loadReviewConfig({ env: env({ PASEO_AGENT_ID: 'agent-new' }) });
+    expect(both.error).toContain('2 teams');
+    expect(describeReviewLevel(patch('docs/a.md', 1), false, both)).toMatch(/^both:/);
   });
 
   test('--config names a file, and wins over the team', () => {
