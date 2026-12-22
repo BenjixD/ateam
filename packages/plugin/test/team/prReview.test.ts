@@ -210,4 +210,12 @@ describe('what a reviewer is told', () => {
     expect(buildTeamPrompt(input('rev', { kind: 'reviewer' }))).not.toContain('pr_review');
     expect(buildTeamPrompt(input('coder-1', {}, true))).not.toContain('pr_review');
   });
+
+  test('G21 C4: a team reviewer is told its verdict is its task_update and report and never to ask for a post; a coder keeps the generic line', () => {
+    const text = buildTeamPrompt(input('rev', { kind: 'reviewer' }));
+    expect(text).toContain('Your verdict is your task_update and your report: never ask for it to be posted.');
+    expect(text).not.toContain('If something must be posted');
+    expect(buildTeamPrompt(input('coder-1', {}))).toContain('If something must be posted, say so in your task_update');
+    expect(buildTeamPrompt(input('rev', { kind: 'reviewer' }, true))).toContain('If something must be posted, say so in your task_update');
+  });
 });

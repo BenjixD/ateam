@@ -257,8 +257,8 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     }
   });
 
-  test('G12 C6: in both modes a blocking ascertained point cites its source (the user\'s words, a project rule, an earlier answer, or a failure a reviewer reproduced); one that cites neither is a note, as is a gap against an item that cannot block', () => {
-    const rule = 'In both modes a blocking ascertained point must cite its source, either the user\'s own words (a quote, a project rule or an earlier answer) or a failure a reviewer reproduced; one that cites neither is a note, and a reviewer reports a gap against an ascertained item that cannot block as a note.';
+  test('G12 C6: in both modes a blocking ascertained point cites its source (the user\'s words, a project rule, an earlier answer, or a failure shown at this head (the coder\'s output or a reviewer\'s probe)); one that cites neither is a note, as is a gap against an item that cannot block', () => {
+    const rule = 'In both modes a blocking ascertained point must cite its source, either the user\'s own words (a quote, a project rule or an earlier answer) or a failure shown at this head (the coder\'s output or a reviewer\'s probe); one that cites neither is a note, and a reviewer reports a gap against an ascertained item that cannot block as a note (a Criteria table line, never a separate list).';
     for (const text of [GOAL_RULES, read('skills/team-status/SKILL.md')]) expect(text).toContain(rule);
     expect(GOAL_RULES).toContain('A reviewer\'s task says which mode the team is in and whether the ascertained version is in force.');
     expect(GOAL_RULES).not.toContain('an ascertained item blocks only once the user has approved it');
@@ -267,7 +267,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
   test('grading: a Criteria table and coverage line, who may block, the round cap, the unverifiable outcome', () => {
     expect(GOAL_RULES).toContain('Criteria table');
     expect(GOAL_RULES).toContain('coverage line');
-    expect(GOAL_RULES).toContain('draft criteria (a draft signal too) and grader judgements are notes, reported but never a reason for a fix round');
+    expect(GOAL_RULES).toContain('draft criteria (a draft signal too) and grader judgements are notes, a verdict line in the Criteria table and never a reason for a fix round');
     expect(GOAL_RULES).toContain('unverifiable: no executable signal');
     expect(GOAL_RULES).toContain('At 3 unmet in a row on one criterion, or 5 graded rounds on one PR, stop sending fix rounds and ask the user once');
     expect(GOAL_RULES).toContain('graded against my proposed spec; nothing in it blocked a review');
