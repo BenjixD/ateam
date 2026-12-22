@@ -6,6 +6,7 @@ import { harness, type Harness } from '../helpers/tasks';
 let h: Harness;
 afterEach(() => h?.cleanup());
 
+const tick = (ms = 15) => new Promise(resolve => setTimeout(resolve, ms));
 const ids = (result: { json: { changed: Array<{ id: string }> } }) => result.json.changed.map(task => task.id);
 const wait = (label: string, args: Record<string, unknown> = {}) => h.call(label, 'task_wait', { timeoutSeconds: 0, ...args });
 const finish = (label: string, taskId: string) => h.call(label, 'task_update', { taskId, state: 'completed', message: `${label} done` });
@@ -89,5 +90,30 @@ describe('task_wait with no cursor returns news only (G21 C2)', () => {
     expect(ids(await wait('p2'))).toEqual([]);
     expect(ids(await wait('p1', { taskIds: ['T-1'] }))).toEqual(['T-1']);
     expect(ids(await wait('orchestrator', { taskIds: ['T-1'] }))).toEqual([]);
+  });
+
+  test('a task handed over by another wait of the caller is not delivered again by one that was buffering it', async () => {
+    h = harness(['p1', 'p2'], undefined, { service: { cursors: new CursorStore() } });
+    await h.call('orchestrator', 'task_send', { to: ['p1', 'p2'], message: 'a' });
+    const buffering = wait('orchestrator', { taskIds: ['T-1', 'T-2'], returnWhen: 'all', timeoutSeconds: 1 });
+    await tick();
+    await finish('p1', 'T-1');
+    await tick(30);
+    expect(ids(await wait('orchestrator', { taskIds: ['T-1'] }))).toEqual(['T-1']);
+    const late = (await buffering).json;
+    expect(late.timedOut).toBe(true);
+    expect(ids({ json: late })).toEqual([]);
+    expect(late.pending).toEqual(['T-2']);
+  });
+
+  test('a cursor the caller names is replayed: what happened after it is returned again, handed over or not', async () => {
+    h = harness(['p1'], undefined, { service: { cursors: new CursorStore() } });
+    await h.call('orchestrator', 'task_send', { to: 'p1', message: 'a' });
+    const before = (await wait('orchestrator')).json.cursor;
+    await finish('p1', 'T-1');
+    expect(ids(await wait('orchestrator'))).toEqual(['T-1']);
+    expect(ids(await wait('orchestrator', { cursor: before }))).toEqual(['T-1']);
+    expect(ids(await wait('orchestrator', { cursor: before, taskIds: ['T-1'] }))).toEqual(['T-1']);
+    expect(ids(await wait('orchestrator'))).toEqual([]);
   });
 });

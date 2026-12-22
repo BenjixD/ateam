@@ -248,10 +248,18 @@ function checkedDirective(id: string, spec: string, directive: string): string {
   return directive;
 }
 
+/** The directive a goal has stored: the one the writer gave, or for a spec written before that, the quoted `Directive:` it holds. */
+function storedDirective(spec: GoalSpec | undefined): string | undefined {
+  if (!spec) return undefined;
+  if (spec.directive !== undefined) return spec.directive;
+  const span = directiveSpan(spec.text);
+  return span ? spec.text.slice(span.open + 1, span.close) : undefined;
+}
+
 function setSpec(project: Project, op: GoalOp, at: string, why: string | undefined, added: string[], did: string[]): void {
   const id = goalRef(project, op.id, added, 'goal');
   const text = cap(op.spec, `goal ${id} spec`, LIMITS.spec);
-  const stored = project.goalFiles?.[id]?.spec?.directive;
+  const stored = storedDirective(project.goalFiles?.[id]?.spec);
   let given = op.directive;
   if (given?.startsWith(DIRECTIVE_TOKEN)) {
     if (stored === undefined) throw new Error(`goal ${id} directive: it starts with ${DIRECTIVE_TOKEN} but no directive is stored yet; send the user's whole message.`);

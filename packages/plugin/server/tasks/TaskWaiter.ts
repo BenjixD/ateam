@@ -96,9 +96,12 @@ export class TaskWaiter {
     let seen = start;
     const truncatedFlag = truncated ? { truncated: true } : {};
 
+    // News is told once; a caller that names a cursor asks for what happened after it, and gets that again.
+    const isNews = (taskId: string) => given !== undefined || !this.alreadyHanded(caller, taskId);
+
     // A named task that is already settled is an update on the first call without a cursor.
     const alreadySettled = given === undefined && watch.named
-      ? [...watch.named].map(id => store.get(teamId, id)).filter(exists).filter(settled).filter(task => !this.alreadyHanded(caller, task.id))
+      ? [...watch.named].map(id => store.get(teamId, id)).filter(exists).filter(settled).filter(task => isNews(task.id))
       : [];
     const changedIds = alreadySettled.map(task => task.id);
     let current: Task[] | undefined;
@@ -107,16 +110,18 @@ export class TaskWaiter {
       const fresh = events.after(seen);
       const cursor = encodeCursor(fresh.length ? fresh[fresh.length - 1].seq : seen);
       for (const id of this.changedIds(watch, fresh)) {
-        if (this.alreadyHanded(caller, id)) continue;
         const at = changedIds.indexOf(id);
         if (at >= 0) changedIds.splice(at, 1);
         changedIds.push(id);
       }
 
+      // Another wait of the caller may have handed one of these over since it was noted.
+      for (let at = changedIds.length - 1; at >= 0; at--) if (!isNews(changedIds[at])) changedIds.splice(at, 1);
+
       if (watchedAtStart) {
         if (!current || fresh.some(event => event.name === 'task.updated')) current = watchedAtStart.map(task => store.get(teamId, task.id) ?? task);
         if (current.every(settled)) {
-          const news = current.filter(task => !this.alreadyHanded(caller, task.id));
+          const news = current.filter(task => isNews(task.id));
           this.markHanded(caller, news);
           const none = news.length === 0 && current.length > 0 ? { message: 'Nothing new: every task you watch is settled and was already reported to you.' } : {};
           return { changed: news.map(compactTask), ...none, cursor, ...truncatedFlag };

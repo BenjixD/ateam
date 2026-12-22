@@ -82,4 +82,13 @@ describe('the directive is stored once (G21 C1)', () => {
     up(project, { goal: { id: 'G1', spec: reference(1), version: 1, directive: words } });
     expect(project.goalFiles!.G1.spec!.directive).toBe(words);
   });
+
+  test('a goal whose spec was written before directive was stored (a quoted Directive: and no field) can be extended too', () => {
+    const project = fresh();
+    up(project, { goal: { id: 'G1', spec: literal(FIRST, 1), version: 1 } });
+    expect(project.goalFiles!.G1.spec!.directive).toBeUndefined();
+    up(project, { goal: { id: 'G1', spec: reference(2), version: 2, directive: `{directive}\n${FOLLOW}` } });
+    expect(project.goalFiles!.G1.spec!.directive).toBe(`${FIRST}\n${FOLLOW}`);
+    expect(goalFile(project)).toContain(`Directive: \"${FIRST}\n${FOLLOW}\".`);
+  });
 });
