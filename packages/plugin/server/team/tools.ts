@@ -104,10 +104,12 @@ const reverses = (said: string, id: string): boolean => {
   return new RegExp(`\\b${object}(?<![\\w-])${member}(?![\\w-])|(?<![\\w-])${member}(?![\\w-])${subject}`, 'i').test(said);
 };
 const OP_WORDS: Record<string, string> = { add: 'add|adding|added', remove: 'remove|removed|removing|removal|drop|dropping|delete|deleting|retire|retiring', replace: 'replace|replaced|replacing|replacement|swap|swapping', change: 'change|changing|edit|editing' };
-// A question that names this member and the op asked of it, in any wording ("shall I go ahead and remove old-compact?"): its answer is newer than an earlier yes.
+// A question that names this member and the op asked of it, close together in any wording ("shall I go ahead and remove old-compact?", "do you still want old-compact removed?"): its answer is newer than an earlier yes. Far apart ("remove coder from the pass and check old-compact") they are two subjects.
 const namesOp = (said: string, change: { op: string; id: string }): boolean => {
-  const member = change.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![\\w-])${member}(?![\\w-])`, 'i').test(said) && new RegExp(`\\b(?:${OP_WORDS[change.op] ?? change.op})\\b`, 'i').test(said);
+  const member = `(?<![\\w-])${change.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`;
+  const op = `\\b(?:${OP_WORDS[change.op] ?? change.op})\\b`;
+  const between = `(?:[ ]+[\\w'-]+){0,2}[ ]+`;
+  return new RegExp(`${op}${between}${member}|${member}${between}${op}`, 'i').test(said);
 };
 
 /** A change with `provider`, taken from `agent` (its old name) when only that is given. */
