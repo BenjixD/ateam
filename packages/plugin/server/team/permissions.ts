@@ -13,6 +13,7 @@ import { allowResponse, applyActionGrant, equivalenceKey, grantableAction, insid
 import { Identity, type Principal } from './identity';
 import { readTeamMeta, teamMetaValue } from './meta';
 import { applyFolderGrants, folderGrantsOf, grantedDirs, insideFolders, insideGrants, insideOwnRoots, otherTeamRoots, ownedOnly, ownRoots, namedPaths, peerRoots, repoPathsOf, touchesRoots, worktreeHomes, type HomeNames } from './ownPaths';
+import { withProvenCommand } from './shellProof';
 import { classifyForMember, commandText, decide, rulesOf, type PolicyProvider, type PolicyClass, type Verdict } from './policy';
 import { MCP_AUTH_TOOL, PERMISSION_TOOL } from './prompt';
 import { baseProvider } from './providers';
@@ -175,7 +176,8 @@ export class PermissionPolicy {
     const label = principal?.label ?? meta!.label;
     const policyClass = policyClassOf(team, principal);
     const rules = rulesOf(team?.charter);
-    const decided = decide(request, { provider: provider as PolicyProvider, policyClass, ...(policyClass === 'communicator' ? { readGrants: readGrantsOf(team, label) } : {}), ...(team && principal?.kind === 'member' && policyClass === 'member' && isReviewer(team, principal.label) ? { reviewer: true } : {}) }, rules);
+    const shown = provider === 'opencode' ? await withProvenCommand(paseo, agent.id, request) : request;
+    const decided = decide(shown, { provider: provider as PolicyProvider, policyClass, ...(policyClass === 'communicator' ? { readGrants: readGrantsOf(team, label) } : {}), ...(team && principal?.kind === 'member' && policyClass === 'member' && isReviewer(team, principal.label) ? { reviewer: true } : {}) }, rules);
     const own = await this.templatesFolder(decided, request, provider, policyClass) ?? this.ownDirectory(decided, request, provider, principal, policyClass, rules.approval);
     const verdict: Verdict = own.action === 'user' && policyClass !== 'orchestrator' && grantableAction(own.class, request) && insideActionGrants(team, label, request)
       ? { action: 'allow', class: own.class, reason: 'the user let this member run this request' }

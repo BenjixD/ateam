@@ -406,30 +406,10 @@ describe('the orchestrator\'s safe list', () => {
     expect(decide(shell('git rev-parse HEAD', provider), { provider, policyClass: 'communicator' }, mode('manual')).action).toBe('user');
   });
 
-  // What a live opencode shell request carries: id, kind, name, description (the permission's patterns, one line per command) and actions; no input.
-  const live = (description: string): PolicyRequest => ({ name: 'shell', kind: 'tool', description });
-
-  test('an opencode shell request is its description: a read-only command is safe in every mode, for the orchestrator only', () => {
-    for (const m of MODES) {
-      for (const command of ['git branch --show-current', 'git rev-parse HEAD', 'gh pr view 12', 'agent-teams templates show g17-e1 --templates /t/templates', 'agent-teams templates list']) {
-        expect(decide(live(command), { provider: 'opencode', policyClass: 'orchestrator' }, mode(m)).action, `${m} ${command}`).toBe('allow');
-      }
-      expect(decide(live('git rev-parse HEAD'), { provider: 'opencode', policyClass: 'member' }, mode('manual')).action).toBe('user');
+  test('opencode with no command field (only a description or title) is never safe', () => {
+    for (const request of [{ name: 'shell', kind: 'tool', description: 'git rev-parse HEAD' }, { name: 'shell', kind: 'tool', title: 'git rev-parse HEAD' }] as PolicyRequest[]) {
+      expect(decide(request, { provider: 'opencode', policyClass: 'orchestrator' }, mode('manual')).action).toBe('user');
     }
-  });
-
-  test('an opencode description that is not one safe command is not safe: a write, a chain (one line each), an agent-teams copy, any other text', () => {
-    for (const command of ['rm -rf x', 'git status\nrm x', 'git status\ngit log --oneline', 'agent-teams templates copy g17-e1 x', 'agent-teams team approve', 'Show the repository state', 'cat > f <<\'EOF\'\nx\nEOF', 'git status > out.txt']) {
-      expect(decide(live(command), { provider: 'opencode', policyClass: 'orchestrator' }, mode('manual')).action, command).toBe('user');
-    }
-  });
-
-  test('only opencode, and only a request with no input or detail, is read from its description', () => {
-    const only = (request: object, provider: PolicyProvider) => decide(request as PolicyRequest, { provider, policyClass: 'orchestrator' }, mode('manual')).action;
-    expect(only({ name: 'shell', kind: 'tool', title: 'git rev-parse HEAD' }, 'opencode')).toBe('user');
-    expect(only({ name: 'shell', kind: 'tool', input: { patterns: ['git rev-parse HEAD'] }, description: 'git rev-parse HEAD' }, 'opencode')).toBe('user');
-    expect(only({ name: 'Bash', kind: 'tool', description: 'git rev-parse HEAD' }, 'claude')).toBe('user');
-    expect(only({ name: 'CodexBash', kind: 'tool', description: 'git rev-parse HEAD' }, 'codex')).toBe('user');
   });
 
   test('a command field outranks a description that looks safe', () => {

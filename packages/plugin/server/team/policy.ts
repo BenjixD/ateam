@@ -164,17 +164,12 @@ export function commandText(request: Pick<PolicyRequest, 'input' | 'detail' | 'd
 const isShellRequest = (name: string, provider: PolicyProvider) =>
   (provider === 'opencode' && (name === 'shell' || name === 'bash')) || (provider === 'claude' && name === 'Bash') || (provider === 'codex' && name === 'CodexBash');
 
-/**
- * The command a shell request runs, from a field that holds the command itself. An opencode request carries none (its keys are the id, kind,
- * name, description and actions): its description is the permission's patterns, one line per command, redirects and heredocs included, so
- * that is the command; a chained or piped command is several lines, which the safe list never accepts. For any other request that has no
- * command field, its description or title may be any text and is not trusted.
- */
-function shellCommand(request: Pick<PolicyRequest, 'input' | 'detail' | 'description'>, provider: PolicyProvider): string {
+/** The command a shell request runs, from a field that holds the command itself. A request without one is not trusted: its description or title may be any text. */
+function shellCommand(request: Pick<PolicyRequest, 'input' | 'detail'>): string {
   const input = request.input as Record<string, unknown> | undefined;
   const detail = request.detail as Record<string, unknown> | undefined;
   const found = [input?.command, input?.cmd, detail?.command].find(value => typeof value === 'string' || Array.isArray(value));
-  if (found === undefined) return provider === 'opencode' && !input && !detail && typeof request.description === 'string' ? request.description : '';
+  if (found === undefined) return '';
   return Array.isArray(found) ? found.filter(part => typeof part === 'string').join(' ') : (found as string);
 }
 
@@ -193,7 +188,7 @@ export function classify(request: PolicyRequest, provider: PolicyProvider, rules
   if (identity) return { kind: 'action', what: 'mcp' };
   if (QUIET[provider].has(request.name)) return { kind: 'quiet' };
   if (isShellRequest(request.name, provider)) {
-    const command = shellCommand(request, provider);
+    const command = shellCommand(request);
     if (isProcessListing(command)) return { kind: 'safe-read', what: 'process' };
     if (isReadOnlyShell(command)) return { kind: 'safe-read', what: 'shell' };
   }
@@ -265,7 +260,7 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       if (who.policyClass === 'member') return deny('only the communicator may post to GitHub', EXTERNAL_DENIED('This gh command'));
       return { ...communicatorPosts(rules, ['github']), class: cls };
     case 'action':
-      if (who.reviewer && isShellRequest(request.name, who.provider) && isGhMerge(shellCommand(request, who.provider))) return deny('a reviewer does not merge', 'A reviewer approves or requests changes (pr_review); the merge is the coder\'s, after the reviewers\' approval. Do not run gh pr merge.');
+      if (who.reviewer && isShellRequest(request.name, who.provider) && isGhMerge(shellCommand(request))) return deny('a reviewer does not merge', 'A reviewer approves or requests changes (pr_review); the merge is the coder\'s, after the reviewers\' approval. Do not run gh pr merge.');
       switch (rules.approval) {
         case 'autopilot':
           return allow('autopilot');
