@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
-import { ADOPTED_RULES, ALWAYS_ON_RULES, buildTeamPrompt, GOAL_RULES, PROJECT_RULES, projectFileOf, REPORTING_RULES, ROUTING_RULES } from '../../server/team/prompt';
+import { ADOPTED_RULES, ALWAYS_ON_RULES, buildTeamPrompt, GOAL_PROMPT_RULES, GOAL_RULES, PROJECT_RULES, projectFileOf, REPORTING_RULES, ROUTING_RULES } from '../../server/team/prompt';
 
 const plugin = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const read = (file: string) => readFileSync(join(plugin, file), 'utf8');
@@ -84,10 +84,23 @@ describe('the project in the prompts', () => {
 
 describe('goals engineering (phase 1a, prompt only)', () => {
   test('the orchestrator gets the goal rules in its prompt, the agent definition and the team-status skill, and members do not', () => {
-    for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(GOAL_RULES);
-    expect(read('agents/orchestrator.md')).toContain(GOAL_RULES);
+    for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(GOAL_PROMPT_RULES);
+    expect(read('agents/orchestrator.md')).not.toContain(GOAL_RULES);
     expect(read('skills/team-status/SKILL.md')).toContain(GOAL_RULES);
     expect(buildTeamPrompt(input('coder-1'))).not.toContain('Spec G<n>');
+    expect(buildTeamPrompt(input('orchestrator'))).not.toContain('The climb.');
+  });
+
+  test('G19 C3: the prompt carries the goal rules that apply on every turn and points at the skill for the rest, which holds the same text whole', () => {
+    for (const start of ['Goals engineering:', 'The directive is binding.', 'Read before you ask.', 'Tasks carry the criteria.']) expect(GOAL_PROMPT_RULES, start).toContain(start);
+    for (const start of ['The climb.', 'The ascertained directive.', 'The spec is the goal\'s record', 'Questions are queued', 'Hand-over.', 'Grading.', 'Amend.']) {
+      expect(GOAL_PROMPT_RULES, start).not.toContain(start);
+      expect(GOAL_RULES, start).toContain(start);
+      expect(read('skills/team-status/SKILL.md'), start).toContain(start);
+    }
+    expect(GOAL_PROMPT_RULES).toContain('load it before you write, answer, grade or amend a goal spec');
+    expect(GOAL_PROMPT_RULES).toContain('Name in every task the tests you know already fail on the base');
+    expect(GOAL_PROMPT_RULES.length).toBeLessThan(GOAL_RULES.length / 2);
     expect(PROJECT_RULES('/p')).toContain('follows the goals rules');
   });
 
@@ -238,7 +251,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     ['autopilot', 'under autopilot it blocks once written'],
     ['supervised (any other mode)', 'under any other mode (supervised is the default) it is a note until the user has confirmed that ascertained version'],
   ])('G12 C6, %s: the rule for an ascertained point that can block is in the goal rules, the orchestrator prompt and the team-status skill', (_mode, sentence) => {
-    for (const text of [GOAL_RULES, read('agents/orchestrator.md'), read('skills/team-status/SKILL.md')]) {
+    for (const text of [GOAL_RULES, read('skills/team-status/SKILL.md')]) {
       expect(text).toContain('An ascertained point can block under the same approval mode as a revision of it');
       expect(text).toContain(sentence);
     }
@@ -246,7 +259,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
 
   test('G12 C6: in both modes a blocking ascertained point cites its source (the user\'s words, a project rule, an earlier answer, or a failure a reviewer reproduced); one that cites neither is a note, as is a gap against an item that cannot block', () => {
     const rule = 'In both modes a blocking ascertained point must cite its source, either the user\'s own words (a quote, a project rule or an earlier answer) or a failure a reviewer reproduced; one that cites neither is a note, and a reviewer reports a gap against an ascertained item that cannot block as a note.';
-    for (const text of [GOAL_RULES, read('agents/orchestrator.md'), read('skills/team-status/SKILL.md')]) expect(text).toContain(rule);
+    for (const text of [GOAL_RULES, read('skills/team-status/SKILL.md')]) expect(text).toContain(rule);
     expect(GOAL_RULES).toContain('A reviewer\'s task says which mode the team is in and whether the ascertained version is in force.');
     expect(GOAL_RULES).not.toContain('an ascertained item blocks only once the user has approved it');
   });
@@ -295,7 +308,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     const start = read('skills/team-start/SKILL.md');
     expect(start).toContain('| approved | draft]');
     expect(start).toContain('a drafted signal too');
-    expect(read('agents/orchestrator.md')).toContain(GOAL_RULES);
+    expect(read('agents/orchestrator.md')).not.toContain(GOAL_RULES);
     expect(read('skills/team-status/SKILL.md')).toContain(GOAL_RULES);
   });
 });

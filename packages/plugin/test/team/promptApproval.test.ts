@@ -67,7 +67,7 @@ describe('the watcher is told only what it can see', () => {
 describe('the orchestrator repairs a stuck member quietly', () => {
   test('the same rules are in the prompt (spawned and adopted), the agent and the team-status skill', () => {
     for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(RECOVERY_RULES);
-    expect(read('agents/orchestrator.md')).toContain(RECOVERY_RULES);
+    expect(read('agents/orchestrator.md')).not.toContain(RECOVERY_RULES);
     expect(read('skills/team-status/SKILL.md')).toContain(RECOVERY_RULES);
   });
 
@@ -96,7 +96,7 @@ describe('an unreachable peer', () => {
 
   test('the orchestrator treats that task as a stuck member: the quiet recovery, nothing for the user but the one line', () => {
     expect(RECOVERY_RULES).toContain('another member sent you a task saying a peer is unreachable');
-    expect(read('agents/orchestrator.md')).toContain('another member sent you a task saying a peer is unreachable');
+    expect(read('agents/orchestrator.md')).not.toContain('another member sent you a task saying a peer is unreachable');
     expect(read('skills/team-status/SKILL.md')).toContain('another member sent you a task saying a peer is unreachable');
   });
 });
@@ -119,7 +119,7 @@ describe('progress is visible without inspecting git', () => {
 
   test('the orchestrator answers where-are-we from task state and treats a running, silent agent as working', () => {
     for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(STATUS_RULES);
-    expect(read('agents/orchestrator.md')).toContain(STATUS_RULES);
+    expect(read('agents/orchestrator.md')).not.toContain(STATUS_RULES);
     expect(read('skills/team-status/SKILL.md')).toContain(STATUS_RULES);
     expect(STATUS_RULES).toContain('never from git, gh, a worktree or a subagent');
     expect(STATUS_RULES).toContain('working, not dead');
@@ -129,7 +129,7 @@ describe('progress is visible without inspecting git', () => {
 describe('operations need no approval', () => {
   test('the orchestrator does them itself and reports one line, in the prompt, the agent and the skill', () => {
     for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(OPERATIONS_RULES);
-    expect(read('agents/orchestrator.md')).toContain(OPERATIONS_RULES);
+    expect(read('agents/orchestrator.md')).not.toContain(OPERATIONS_RULES);
     expect(read('skills/team-status/SKILL.md')).toContain(OPERATIONS_RULES);
     for (const word of ['replacing a member that is dead, silent or never started', '`opencode models`', 'closest match', 'reloading the plugin', 're-sending work', 'one line']) expect(OPERATIONS_RULES).toContain(word);
     expect(OPERATIONS_RULES).toContain('Ask the user only about scope');
@@ -151,7 +151,7 @@ describe('operations need no approval', () => {
   });
   test('T-870: the orchestrator agent file and the team-status skill carry the same running-member rule', () => {
     const rule = 'The same goes for a member that is running: when the user\'s own message asks to remove or replace it, even with open work, do it.';
-    for (const file of ['agents/orchestrator.md', 'skills/team-status/SKILL.md']) expect(readFileSync(join(__dirname, '..', '..', file), 'utf8'), file).toContain(rule);
+    for (const file of ['skills/team-status/SKILL.md']) expect(readFileSync(join(__dirname, '..', '..', file), 'utf8'), file).toContain(rule);
     expect(AMEND_RULES).toContain(rule);
   });
   test('members are not told about it', () => {
@@ -163,7 +163,7 @@ describe('the approved team can be changed', () => {
   test('the orchestrator is told to call amend_team, in the prompt (with a charter), the agent and the skill, and never that the charter is fixed', () => {
     const withCharter = buildTeamPrompt(input('orchestrator', { adopted: true, team: { charter: buildCharter(parseTemplate(BUILTIN_TEMPLATES['full-team.md']).template!) } }));
     expect(withCharter).toContain(AMEND_RULES);
-    expect(read('agents/orchestrator.md')).toContain(AMEND_RULES);
+    expect(read('agents/orchestrator.md')).not.toContain(AMEND_RULES);
     expect(read('skills/team-status/SKILL.md')).toContain(AMEND_RULES);
     expect(AMEND_RULES).toContain('`amend_team`');
     expect(AMEND_RULES).toContain('Never tell the user the charter cannot be changed');
@@ -178,9 +178,9 @@ describe('the team state', () => {
       expect(text).toContain(STATUS_RULES);
       expect(text).toContain(STATE_RULES);
     }
-    expect(read('agents/orchestrator.md')).toContain(STATE_RULES);
+    expect(read('agents/orchestrator.md')).not.toContain(STATE_RULES);
     expect(read('skills/team-status/SKILL.md')).toContain(STATE_RULES);
-    expect(read('agents/orchestrator.md')).toContain(STATUS_RULES);
+    expect(read('agents/orchestrator.md')).not.toContain(STATUS_RULES);
     expect(STATUS_RULES).toContain('`team_state`');
     expect(STATUS_RULES).toContain('never from git, gh, a worktree or a subagent');
     expect(STATE_RULES).toContain('`team_state` with what changed');
@@ -213,7 +213,7 @@ describe('G18: the orchestrator starts a member over before unrelated work', () 
       expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(RESET_RULES);
       expect(buildTeamPrompt(input('coder', { adopted }))).not.toContain('reset_member');
     }
-    expect(read('agents/orchestrator.md')).toContain(RESET_RULES);
+    expect(read('agents/orchestrator.md')).not.toContain(RESET_RULES);
   });
 
   test('C1, C2, C4, C5: it names the tool, keeps the same goal or series, names its refusals, and asks and tells the user nothing', () => {

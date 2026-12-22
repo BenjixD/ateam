@@ -422,6 +422,31 @@ describe('agent.open.before: the team in the prompt', () => {
     expect((await plugin.onOpenBefore(openRequest({ agentId: 'c1', metadata: teamMeta('coder'), reason: 'resume' }), paseo.api)).appendSystemPrompt!.at(-1)).toContain('## Charter');
   });
 
+  test('G19 C3: the charter brief in a local member\'s system prompt has its placeholders filled in', async () => {
+    await plugin.onCreateAfter(member('c1', 'opencode', 'coder'), paseo.api);
+    store.update('big-change', team => { team.charter = buildCharter(solo()); team.charter!.members.find(m => m.label === 'coder')!.context = 'Put the result in {{label}}.md for {{teamName}}; keep {{unknown}}.'; });
+    const text = (await plugin.onOpenBefore(openRequest({ agentId: 'c1', metadata: teamMeta('coder') }), paseo.api)).appendSystemPrompt!.at(-1)!;
+    expect(text).toContain('Put the result in coder.md for Big change; keep {{unknown}}.');
+  });
+
+  test('G19 C3: a member of a charter gets pr_review only as a reviewer and tell_user only on an always-on team; the orchestrator and an unnamed member keep every tool', async () => {
+    const tool = (name: string) => defineAgentTool({ name, description: 'x', input: z.object({}), execute: () => ({ text: '' }) });
+    const all = new TeamPlugin({
+      store, windows: new WindowManager({ run: async () => '', poll: { attempts: 1, intervalMs: 0 }, sleep: async () => {} }),
+      templatesDir: async () => join(root, 'templates'), memberTools: () => ['task_send', 'tell_user', 'pr_review'].map(tool), orchestratorTools: () => [tool('approve_team')],
+    });
+    await all.onCreateAfter(member('c1', 'opencode', 'coder'), paseo.api);
+    const names = async (label: string) => (await all.onOpenBefore(openRequest({ agentId: 'c1', metadata: teamMeta(label) }), paseo.api)).tools.map(t => t.name);
+    expect(await names('coder')).toEqual(['task_send', 'tell_user', 'pr_review']);
+    store.update('big-change', team => { team.charter = buildCharter(solo()); });
+    expect(await names('coder')).toEqual(['task_send']);
+    expect(await names('reviewer')).toEqual(['task_send', 'pr_review']);
+    store.update('big-change', team => { team.alwaysOn = { dailyBudget: 5, budgetCounts: 'autonomous' } as never; });
+    expect(await names('coder')).toEqual(['task_send', 'tell_user']);
+    await all.onCreateAfter(member('o1', 'opencode', 'orchestrator'), paseo.api);
+    expect((await all.onOpenBefore(openRequest({ agentId: 'o1', metadata: teamMeta('orchestrator') }), paseo.api)).tools.map(t => t.name)).toEqual(['task_send', 'tell_user', 'pr_review', 'approve_team']);
+  });
+
   test('agents that are not on a team, and background agents, are untouched', async () => {
     const plain = openRequest({ metadata: {} });
     expect(await plugin.onOpenBefore(plain, paseo.api)).toBe(plain);
