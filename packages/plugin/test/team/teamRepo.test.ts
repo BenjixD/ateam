@@ -64,6 +64,12 @@ describe('setting the repository of an approved team', () => {
     expect(readFileSync(join(h.store.folder('guess'), 'team.json'), 'utf8')).not.toContain('"repo"');
   });
 
+  test('a path that is not absolute is refused: the daemon would read it from its own directory', async () => {
+    const notes = setUp();
+    for (const path of ['.', '../proj', 'repo']) await expect(setTeamRepo(h.store, notes, 'guess', path)).rejects.toThrow(/is not an absolute path/);
+    expect(h.team().charter!.repo).toBeUndefined();
+  });
+
   test('the rpc takes a team and a path, and names the change', () => {
     expect(setRepoRpc.input.safeParse({ project: 'x', repo: '/r' }).success).toBe(true);
     expect(setRepoRpc.input.safeParse({ project: 'x' }).success).toBe(false);

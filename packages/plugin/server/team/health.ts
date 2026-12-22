@@ -650,6 +650,8 @@ export class Health {
         return this.notReset(team, label, explainWorktreeError(error, source, team.directory, label).message.replace(/\.$/, ''));
       }
     }
+    // The planning was awaited: a task that arrived meanwhile is checked for again, with no await before the member leaves the roster.
+    if (options.reset && this.deps.tasks.openTasksOf(team.id, label).length > open.length) return this.notReset(team, label, 'it got a task while its new worktree was being checked');
     this.deps.store.update(team.id, current => {
       current.members = current.members.filter(m => m.label !== label);
       if (current.charter) {

@@ -9,7 +9,7 @@ import { launchMember, type LaunchDeps } from '../../server/team/launch';
 import { Retirer } from '../../server/team/retire';
 import { recordMember } from '../../server/team/roster';
 import type { WindowManager } from '../../server/team/windows';
-import { realPath } from '../../server/worktrees';
+import { realPath, runGit } from '../../server/worktrees';
 import { git, makeRepo } from '../helpers/repo';
 import { harness, member, type Harness } from '../helpers/tasks';
 
@@ -1442,6 +1442,21 @@ describe('T-1362: a reset of a worktree member that has no worktree on record pl
     await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).resolves.toMatchObject({ replaced: true });
     expect(launches).toHaveLength(1);
     expect(h.paseo.calls.archive).toEqual(['a-coder']);
+  });
+
+  test('a task that arrives while the worktree is being planned stops the reset before anything is archived', async () => {
+    h.cleanup();
+    let arrived = false;
+    setup({ git: async (cwd, args) => { if (!arrived) { arrived = true; await sendTask(); } return runGit(cwd, args); } });
+    needsWorktree();
+    const r = makeRepo(h.root);
+    h.store.update('guess', team => { team.charter!.repo = r.repo; });
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/coder was not reset: it got a task while its new worktree was being checked/);
+    expect(arrived).toBe(true);
+    expect(launches).toEqual([]);
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(entry().agentId).toBe('a-coder');
+    expect(h.team().charter!.members[0].state).toBe('active');
   });
 
   test('a member with a worktree on record, or none wanted, is not checked: nothing changes for them', async () => {

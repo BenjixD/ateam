@@ -19,7 +19,7 @@ import { callTimeoutMs, closeQuietly, connectTimeoutMs, connectWithin, withDeadl
 import { checkProjectDir } from '../server/adopt/dirs';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { projectDir, safeMessage, slugify } from '../server/shared';
+import { expandHome, projectDir, safeMessage, slugify } from '../server/shared';
 import { runTemplates } from '../server/teams/command';
 import { startTeam, type OrchestratorProvider } from '../server/team/start';
 import { AOO_ACTIONS, type AooAction, runAoo } from '../server/aoo/command';
@@ -318,7 +318,7 @@ async function setApproval(team: string, mode: string, url: string, json: boolea
 /** `team repo <team> <path>`: the repository new worktrees of an approved team are made from, recorded through the plugin in the daemon. */
 async function setRepo(team: string, repo: string, url: string, json: boolean): Promise<number> {
   try {
-    const change = await setRepoViaDaemon(team, repo, url);
+    const change = await setRepoViaDaemon(team, resolve(expandHome(repo)), url);
     process.stdout.write(json ? JSON.stringify(change) + '\n' : describeRepo(change));
     return 0;
   } catch (error) {
