@@ -30,7 +30,6 @@ const QUARTER_MS = 15 * MINUTE_MS;
 const LOOKBACK_MS = 5 * 366 * 24 * 3600_000;
 /** How long after a catch-up was asked for a run started by hand is taken for the ask's. */
 const ASK_WINDOW_MS = 30_000;
-const MAX_UNSURE = 3;
 /** Paseo serves the slots held at its recovery once the plugin has started, so such a run starts after the plugin was constructed (a little before, for clocks). */
 const SERVED_MARGIN_MS = 60_000;
 
@@ -123,8 +122,6 @@ interface Entry {
   /** A run owed that has not been taken yet (a schedule created again after a slot was missed). */
   owed?: boolean;
   pending?: Pending;
-  /** Asks in a row whose run failed and may not have been the ask's: asked again, a few times (MAX_UNSURE), and then taken as theirs. */
-  tries?: number;
   /** When a pause of the schedule was seen to end: slots before it were dropped on purpose, whatever the plugin was doing then. */
   floorAt?: string;
   /** Set before a completed schedule is created again, so that a create whose answer was lost is found and adopted, not made twice or forgotten. */
@@ -306,7 +303,7 @@ export class ScheduleCatchUp {
   }
 
   /** What became of a run that was asked for: nothing recorded (it was not taken), still going, or ended. Only a run started by hand (its slot is the moment it started) in the moments after the ask is the ask's: a run the schedule fired on its own is not. */
-  private settle(entry: Entry, schedule: ScheduleRecord): 'none' | 'running' | 'busy' | 'taken' | 'unsure' {
+  private settle(entry: Entry, schedule: ScheduleRecord): 'none' | 'running' | 'busy' | 'taken' {
     const pending = entry.pending!;
     const before = new Set(pending.before);
     const at = Date.parse(pending.since);
@@ -322,8 +319,8 @@ export class ScheduleCatchUp {
     }
     if (made.some(run => run.status === 'running')) return 'running';
     if (made.every(isBusyFailure)) return 'busy';
-    // Without the daemon's answer (it carries no id of the request) one run in these moments is the ask's; two are not told apart unless one succeeded.
-    return made.length === 1 || made.some(run => run.status === 'succeeded') ? 'taken' : 'unsure';
+    // Without the daemon's answer (it carries no id of the request) a run in these moments, however it ended, is taken as the ask's: a request that reached Paseo ran once, and is not sent again.
+    return 'taken';
   }
 
   /** The first slot Paseo served once the plugin was up: it recovers (skips the slots passed) before the plugin starts, and serves the slots after it, so a slot from that one on was not dropped, though it may fall before the plugin came up. A run before that, however recent, is from before the outage. */
@@ -371,9 +368,7 @@ export class ScheduleCatchUp {
         if (entry.pending) {
           const settled = this.settle(entry, schedule);
           if (settled === 'running') continue;
-          const tries = settled === 'unsure' ? (entry.tries ?? 0) + 1 : 0;
-          if (settled === 'taken' || tries >= MAX_UNSURE) { entry.handledAt = entry.pending.since; delete entry.owed; }
-          if (tries) entry.tries = tries; else delete entry.tries;
+          if (settled === 'taken') { entry.handledAt = entry.pending.since; delete entry.owed; }
           delete entry.pending;
         }
         const since = Math.max(okAt, entry.handledAt ? Date.parse(entry.handledAt) : 0);

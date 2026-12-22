@@ -239,7 +239,7 @@ describe('a schedule that fires on its orchestrator (G7 C13)', () => {
     expect(w.fake.ran).toEqual(['ff1cf7c1']);
   });
 
-  test('no answer from the daemon and two runs failing in the same moments (the ask\'s and someone else\'s): they are not told apart, so it is asked again, a few times at most', async () => {
+  test('no answer from the daemon and two runs failing in the same moments (the ask\'s and someone else\'s): the ask reached Paseo and ran, so it is not sent again', async () => {
     const w = world([schedule({ runs: [run(NOW - HOUR, 'failed', BUSY)] })]);
     w.fake.state.taken = 'timeoutFailed';
     w.fake.state.alsoManual = true;
@@ -247,8 +247,7 @@ describe('a schedule that fires on its orchestrator (G7 C13)', () => {
       await w.catchUp.run();
       w.clock.now += 5 * 60_000;
     }
-    expect(w.fake.ran.length).toBeGreaterThanOrEqual(2);
-    expect(w.fake.ran.length).toBeLessThanOrEqual(4);
+    expect(w.fake.ran).toEqual(['ff1cf7c1']);
   });
 
   test('a slot Paseo served between its recovery and the plugin starting is not dropped: the run it made (slot 11:00, started 11:00:02) covers it', async () => {
