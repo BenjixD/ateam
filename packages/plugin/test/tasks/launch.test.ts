@@ -170,6 +170,68 @@ describe('launch_member', () => {
     expect(call.prompt).not.toContain('{{');
   });
 
+  describe('G19 C5: the first task rides in the launch', () => {
+    const seen = () => (h.service as any).updates.unread('guess', 'p1');
+
+    test('the task is in the member\'s first prompt with its id, the result has the id, nothing is queued after it, and it is not unread', async () => {
+      h = harness([], [member('p1', { role: 'plays the guess', state: 'planned' })]);
+      const result = await run('orchestrator', { member: 'p1', brief: 'Max is 100.', task: 'Guess the number, then report.' });
+      expect(result.isError).toBeUndefined();
+      const out = JSON.parse(result.text!);
+      expect(out.taskId).toBe('T-1');
+      const [call] = h.paseo.calls.agentCreate as any[];
+      expect(call.prompt).toContain('Max is 100.');
+      expect(call.prompt).toContain('[task T-1 from orchestrator] Guess the number, then report.');
+      expect(call.prompt.indexOf('Max is 100.')).toBeLessThan(call.prompt.indexOf('[task T-1'));
+      expect(h.paseo.sends).toEqual([]);
+      expect(seen()).toEqual([]);
+      const task = await h.call('orchestrator', 'task_get', { taskId: 'T-1' });
+      expect(task.json).toMatchObject({ id: 'T-1', state: 'submitted' });
+    });
+
+    test('a member launched with no task is as before: no task, no taskId', async () => {
+      h = harness([], [member('p1', { state: 'planned' })]);
+      const out = JSON.parse((await run('orchestrator', { member: 'p1', brief: 'Max is 100.' })).text!);
+      expect(out.taskId).toBeUndefined();
+      expect(((h.paseo.calls.agentCreate as any[])[0].prompt as string)).not.toContain('[task');
+      expect((await h.call('orchestrator', 'task_list', {})).json.tasks ?? []).toEqual([]);
+    });
+
+    test('taskFile is read, and it may stand alone with no brief', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'agent-teams-task-'));
+      try {
+        writeFileSync(join(dir, 'task.md'), 'Guess the number.\nSecond line.');
+        h = harness([], [member('p1', { role: 'plays the guess', state: 'planned' })]);
+        expect((await run('orchestrator', { member: 'p1', taskFile: join(dir, 'task.md') })).isError).toBeUndefined();
+        expect(((h.paseo.calls.agentCreate as any[])[0].prompt as string)).toContain('[task T-1 from orchestrator] Guess the number.\nSecond line.');
+        expect((await run('orchestrator', { member: 'p1', taskFile: join(dir, 'missing.md') })).isError).toBe(true);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test('a start that fails cancels the task, and a member already on the team is refused the task before one is made', async () => {
+      h = harness(['p1'], [member('p1'), member('p2', { state: 'planned' })]);
+      const refused = await run('orchestrator', { member: 'p1', task: 'again' });
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toMatch(/already on the team.*task_send/);
+      expect(h.service.store.list('guess')).toEqual([]);
+      const real = h.paseo.api.workspaces.ref.bind(h.paseo.api.workspaces);
+      h.paseo.api.workspaces.ref = ((id: string) => ({ ...real(id), agents: { create: async () => { throw new Error('no such provider'); } } })) as never;
+      const failed = await run('orchestrator', { member: 'p2', task: 'work' });
+      expect(failed.isError).toBe(true);
+      expect(h.service.store.list('guess').map(t => t.status.state)).toEqual(['TASK_STATE_CANCELED']);
+    });
+
+    test('the task counts for the brief check: one that shares nothing with the project is refused and nothing starts', async () => {
+      h = harness([], [member('p1', { state: 'planned' })]);
+      const result = await run('orchestrator', { member: 'p1', task: 'Quarterly xylophone tuning for the zebra choir' });
+      expect(result.isError).toBe(true);
+      expect(h.paseo.calls.agentCreate).toEqual([]);
+      expect(h.service.store.list('guess')).toEqual([]);
+    });
+  });
+
   test('its name says what its brief says: a briefFile (which wins over brief) is read, and an unreadable one is still an error', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'agent-teams-brief-'));
     try {

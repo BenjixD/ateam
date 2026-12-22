@@ -550,6 +550,27 @@ export class TaskService {
     return open.map(task => task.id);
   }
 
+  /**
+   * A task for a member that is about to start (launch_member `task`): created from the orchestrator and marked as told, because its text goes in the member's
+   * first prompt, so the member starts on it at once and has its id to answer with task_update. `text` is that prompt block.
+   */
+  openLaunchTask(team: Team, assignee: string, message: string): { id: string; text: string } {
+    const task = this.store.create(team.id, { from: ORCHESTRATOR_LABEL, to: assignee, fromRef: this.refOf(team, ORCHESTRATOR_LABEL), message });
+    this.updates.notify(team.id, assignee, task.id);
+    this.updates.markRead(team.id, assignee, [task.id]);
+    this.updates.pushed(team.id, assignee, [task.id]);
+    return { id: task.id, text: noticePrompt(assignee, [task]) };
+  }
+
+  /** A launch that failed after `openLaunchTask`: the task is canceled, so it does not wait for a member that never started. */
+  dropLaunchTask(teamId: string, taskId: string, reason: string): void {
+    try {
+      this.store.update(teamId, taskId, { by: ORCHESTRATOR_LABEL, state: toTaskState('canceled'), message: reason });
+    } catch (error) {
+      this.log(`could not cancel ${taskId} after a failed launch: ${(error as Error).message}`);
+    }
+  }
+
   /** Queues `text` for `label` as the plugin's own prompt, followed by the tasks still open for it. Throws if it cannot be queued. */
   async welcomeBack(paseo: PaseoApi, team: Team, label: string, text: string, kind: PluginTurn = 'task'): Promise<string[]> {
     const member = this.memberOf(team, label);
