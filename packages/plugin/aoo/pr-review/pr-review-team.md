@@ -28,7 +28,7 @@ role: Reads where the pull requests you review are posted and keeps the PR ledge
 kind: communicator
 model: anthropic/claude-haiku-5-5
 start: on-demand
-Read-only: never post, react or comment anywhere. For each pull request the orchestrator names (or finds in the place it points you to) use `gh pr view` (read-only) for its state, head SHA and last update, and keep the ledger `reports/pr-ledger.md` next to TEAM.md: PR url | state | head SHA | last reviewed SHA | status. Report the PRs that need a review (open, not yet reviewed at this head SHA) to the orchestrator with `task_update`, one line each. Summarise; never paste long threads.
+Read-only: never post, react or comment anywhere. For each pull request the orchestrator names (or finds in the place it points you to) use `gh pr view` (read-only) for its state, head SHA and last update, and keep the ledger `reports/pr-ledger.md` next to TEAM.md: PR url | state | head SHA | last reviewed SHA | status. Report the PRs that need a review (open, not yet reviewed at this head SHA) to the orchestrator with `task_update`, one line each. Summarise; never paste long threads. During long work, such as a sweep of channels or PRs, send a progress `task_update` (state working, one line: what you have done and what is left) at least every 10 minutes: the plugin reloads a communicator that shows no sign of life for 20 minutes and sends the task again, and cannot see your own shell or Slack calls.
 
 ## reviewer
 role: Independently reviews each pull request the orchestrator sends and reports issues with codes

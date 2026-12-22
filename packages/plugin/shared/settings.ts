@@ -17,6 +17,12 @@ export const settingsSchema = z.object({
   wakeOrchestrator: z.enum(['idle', 'notify', 'off']).default('idle'),
   /** `approve_team` accepts the user's own explicit request (the template or the roles, counts and models named) as approval, without a proposal and a yes. */
   impliedApproval: z.boolean().default(true),
+  /**
+   * Minutes an always-on member can go with an orchestrator task open and no sign of life the plugin can see (a call of any plugin tool, a task_update with
+   * progress included, or a turn start or end) before the plugin heals it: reload, restore or replace, and send the task again. The member's own shell and
+   * Slack calls are not seen, so the communicator's rules have it send a progress task_update at least every 10 minutes during long work.
+   */
+  hungAfterMinutes: z.number().int().min(5).default(20),
   /** Every team tool answers without acting (the routing eval). Never for real work. */
   dryRun: z.boolean().default(false),
 });

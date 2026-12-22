@@ -88,8 +88,8 @@ export interface HealthDeps {
   schedule?: (fn: () => void, ms: number) => () => void;
   log?: (message: string) => void;
   silentMs?: number;
-  /** How long an always-on member's turn runs, with an orchestrator task open, before the orchestrator is told (default 60 min). */
-  longTurnMs?: number;
+  /** How long an always-on member can show no sign of life with an orchestrator task open before it is healed (the `hungAfterMinutes` setting, default 20 min). */
+  noSignOfLifeMs?: () => number | Promise<number>;
   peerSilentMs?: number;
   sweepMs?: number;
   firstLookMs?: number;
@@ -118,11 +118,11 @@ const defaultSchedule = (fn: () => void, ms: number) => {
 
 const RESTORE_AGAIN_MS = 10 * 60_000;
 /**
- * An always-on team's member this long without a turn start or end, a call of a plugin tool (task_update progress included) or a change Paseo shows,
- * with a task from the orchestrator open, is stuck, not slow: it is healed. Tool calls of its own (shell, Slack) are not seen (Paseo's `updatedAt` does
- * not move during one), so the limit is well above the longest sweep seen (122 min, the pilot's Slack and GitHub sweep).
+ * An always-on team's member this long without a sign of life the plugin can see (a call of any plugin tool, a task_update with progress included, a
+ * turn start or end, a change Paseo shows) with a task from the orchestrator open is stuck, not slow: it is healed. Its own shell and Slack calls are not
+ * seen (Paseo's `updatedAt` does not move during one), so the communicator's rules have it report progress at least every 10 minutes during long work.
  */
-const LONG_TURN_MS = 4 * 3_600_000;
+const HUNG_AFTER_MS = 20 * 60_000;
 
 export class Health {
   private readonly now: () => number;
@@ -328,11 +328,12 @@ export class Health {
   }
 
   /**
-   * An always-on member four hours past its last sign of life (its turn's start, a call of any plugin tool such as a task_update with progress) with a
-   * task from the orchestrator open: the plugin does not see its own shell or Slack calls, but a member that reports nothing for four hours is not
-   * on a sweep (the longest seen, 122 min, reported along the way). It is healed like a silent member, once per turn: reloaded, else restored, else
-   * replaced, and the open tasks are sent to it again with their briefs (G7 C12). Nobody is told; if nothing can bring it back the tasks are held and
-   * the orchestrator is woken (`giveUp`). The orchestrator never does the member's work. A turn that keeps reporting is never healed.
+   * An always-on member 20 minutes (the `hungAfterMinutes` setting) past its last sign of life (its turn's start, a call of any plugin tool such as a
+   * task_update with progress) with a task from the orchestrator open: the plugin does not see its own shell or Slack calls, so the communicator's
+   * rules have it report at least every 10 minutes during long work, and one that reports nothing for twice that is stuck. It is healed like a silent
+   * member, once per turn: reloaded, else restored, else replaced, and the open tasks are sent to it again with their briefs (G7 C12). Nobody is told;
+   * if nothing can bring it back the tasks are held and the orchestrator is woken (`giveUp`). The orchestrator never does the member's work. A turn
+   * that keeps reporting is never healed.
    */
   private async checkLongTurn(paseo: PaseoApi, team: Team, entry: RosterMember): Promise<void> {
     if (!team.alwaysOn || isRemote(team, entry)) return;
@@ -343,7 +344,7 @@ export class Health {
     if (ref.status !== 'running' || (ref.pendingPermissions ?? []).length > 0) return;
     const started = Date.parse(ref.current()?.updatedAt ?? '');
     const moved = Math.max(Number.isNaN(started) ? 0 : started, this.deps.tasks.lastActivityAt(entry.agentId) ?? 0, this.deps.tasks.lastToolCallAt(entry.agentId) ?? 0);
-    if (moved <= 0 || this.now() - moved < (this.deps.longTurnMs ?? LONG_TURN_MS)) return;
+    if (moved <= 0 || this.now() - moved < ((await this.deps.noSignOfLifeMs?.()) ?? HUNG_AFTER_MS)) return;
     const turn = `${entry.agentId}|${moved}`;
     const key = this.key(team.id, entry.label);
     if (this.longTold.get(key) === turn) return;

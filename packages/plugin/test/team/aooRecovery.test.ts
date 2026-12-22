@@ -9,6 +9,7 @@ import { NoticeBox } from '../../server/tasks/NoticeBox';
 import { WakeState } from '../../server/tasks/WakeState';
 import type { WindowManager } from '../../server/team/windows';
 import { toTaskStateName } from '../../server/protocol';
+import { settingsSchema } from '../../shared/settings';
 import { harness, member, type Harness } from '../helpers/tasks';
 
 let h: Harness;
@@ -17,6 +18,8 @@ let clock: { at: number };
 let timers: Array<{ run: () => void; ms: number }>;
 let launches: unknown[];
 let launchFails = false;
+/** The `hungAfterMinutes` setting, in ms; undefined: the default (20 min). */
+let hungLimit: number | undefined;
 /** The agent id the next launch gets (the harness's tool callers are named a-<label>). */
 let nextId: string | undefined;
 let told: unknown[];
@@ -34,11 +37,12 @@ const notes = () => h.service.drainNotes({ team: h.team(), label: 'orchestrator'
 const stateOf = async (taskId: string) => toTaskStateName(h.service.store.get('guess', taskId)!.status.state);
 const sweep = async () => { health.watch(h.paseo.api, 'guess', 1); await (health as unknown as { sweep(id: string): Promise<void> }).sweep('guess'); };
 
-function setup(options: { alwaysOn?: boolean } = {}) {
+function setup(options: { alwaysOn?: boolean; hungAfterMs?: number } = {}) {
   clock = { at: Date.now() };
   timers = [];
   launches = [];
   launchFails = false;
+  hungLimit = options.hungAfterMs;
   nextId = undefined;
   told = [];
   raised = [];
@@ -72,6 +76,7 @@ function setup(options: { alwaysOn?: boolean } = {}) {
       recordMember(h.store, team.id, { label: input.member, serverId: 'srv_1', agentId: id, provider: 'opencode', addedAt: 'now' });
       return { agentId: id, label: input.member, provider: 'opencode' };
     },
+    ...(hungLimit !== undefined ? { noSignOfLifeMs: async () => hungLimit } : {}),
     now: () => clock.at,
     sleep: async () => {},
     aliveWithinMs: 3000,
@@ -304,22 +309,17 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     expect(toOrchestrator()).toEqual(['[team] communicator stopped.']);
   });
 
-  test('a communicator in one turn for five hours with the orchestrator\'s task open is reloaded and sent the task again with its brief, quietly, once; a turn of two hours is left alone', async () => {
+  test('a communicator with no sign of life for 20 minutes with the orchestrator\'s task open is reloaded and sent the task again with its brief, quietly, once', async () => {
     const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
     await h.call('orchestrator', 'task_reply', { taskId: id, message: 'Also check mono-go#1.' });
     h.service.turnBefore(agent('communicator'));
     communicator().status = 'running';
     // Back from the reload it takes up the task it is sent again.
     communicator().onReload = () => { communicator().status = 'running'; };
-    clock.at += 30 * 60_000;
+    clock.at += 19 * 60_000;
     await sweep();
     expect(h.paseo.calls.reload).toEqual([]);
-    // The pilot's sweep ran 122 minutes: a long turn is not a stuck one.
-    clock.at += 92 * 60_000;
-    await sweep();
-    expect(h.paseo.calls.reload).toEqual([]);
-    expect(await stateOf(id)).toBe('working');
-    clock.at += 3 * 3_600_000;
+    clock.at += 2 * 60_000;
     const delivered = toCommunicator().length;
     await sweep();
     await sweep();
@@ -334,36 +334,66 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     expect(notified).toEqual([]);
   });
 
-  test('a turn that keeps reporting is never healed: a progress update just before the limit restarts the clock', async () => {
+  test('a turn that reports every 10 minutes for two hours is never healed, and one silent for 20 minutes then is', async () => {
     const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
     h.service.turnBefore(agent('communicator'));
     communicator().status = 'running';
     communicator().onReload = () => { communicator().status = 'running'; };
-    clock.at += 3.9 * 3_600_000;
-    await h.call('communicator', 'task_update', { taskId: id, state: 'working', message: 'Progress: 5 of 9 channels read.' });
-    clock.at += 0.6 * 3_600_000;
-    await sweep();
+    for (let minute = 10; minute <= 120; minute += 10) {
+      clock.at += 10 * 60_000;
+      await h.call('communicator', 'task_update', { taskId: id, state: 'working', message: `Progress at ${minute} min.` });
+      await sweep();
+    }
     expect(h.paseo.calls.reload).toEqual([]);
     expect(await stateOf(id)).toBe('working');
-    // Any plugin tool counts, not only task_update.
+    // Any plugin tool counts as a sign of life, not only task_update.
+    clock.at += 15 * 60_000;
     await h.call('communicator', 'task_list', {});
-    clock.at += 3.9 * 3_600_000;
+    clock.at += 15 * 60_000;
     await sweep();
     expect(h.paseo.calls.reload).toEqual([]);
-    // Four hours of silence after the last call: stuck.
-    clock.at += 0.2 * 3_600_000;
+    // Silent for 20 minutes after its last call: stuck.
+    clock.at += 6 * 60_000;
     await sweep();
     expect(h.paseo.calls.reload).toEqual(['a-communicator']);
     expect(told).toEqual([]);
   });
 
-  test('a communicator that stays in one turn and cannot be reloaded keeps its task: held, the orchestrator is woken, and its launch and task_reply carry the brief', async () => {
+  test('a progress update just before the limit restarts the clock', async () => {
+    const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
+    h.service.turnBefore(agent('communicator'));
+    communicator().status = 'running';
+    clock.at += 19 * 60_000;
+    await h.call('communicator', 'task_update', { taskId: id, state: 'working', message: 'Progress: 5 of 9 channels read.' });
+    clock.at += 15 * 60_000;
+    await sweep();
+    expect(h.paseo.calls.reload).toEqual([]);
+  });
+
+  test('the limit is the hungAfterMinutes setting', async () => {
+    h.cleanup();
+    setup({ hungAfterMs: 45 * 60_000 });
+    await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' });
+    h.service.turnBefore(agent('communicator'));
+    communicator().status = 'running';
+    communicator().onReload = () => { communicator().status = 'running'; };
+    clock.at += 40 * 60_000;
+    await sweep();
+    expect(h.paseo.calls.reload).toEqual([]);
+    clock.at += 6 * 60_000;
+    await sweep();
+    expect(h.paseo.calls.reload).toEqual(['a-communicator']);
+    expect(settingsSchema.parse({}).hungAfterMinutes).toBe(20);
+    expect(settingsSchema.safeParse({ hungAfterMinutes: 1 }).success).toBe(false);
+  });
+
+  test('a communicator that stays silent and cannot be reloaded keeps its task: held, the orchestrator is woken, and its launch and task_reply carry the brief', async () => {
     const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
     h.service.turnBefore(agent('communicator'));
     communicator().status = 'running';
     communicator().reloadError = new Error('session cannot be loaded');
     launchFails = true;
-    clock.at += 5 * 3_600_000;
+    clock.at += 25 * 60_000;
     await sweep();
     expect(await stateOf(id)).toBe('input-required');
     const { result, prompts } = await wake();
