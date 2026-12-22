@@ -240,7 +240,7 @@ The plugin writes `snapshot.json` into the team's folder (`~/.agent-teams/teams/
 | `cost.budget.goal` | string | The goal that records it. |
 | `cost.today` | object, optional | Only an always-on team: what it spent today against its daily budget (the sidebar shows this, not the lifetime total). |
 | `cost.today.day` | string | The local day, `YYYY-MM-DD`. |
-| `cost.today.usd` | number | The dollars the daily budget counts for that day since the team went always-on: the figure `agent-teams aoo status` prints and the budget gate compares (`counts` says which turns). |
+| `cost.today.usd` | number | The dollars the daily budget counts for that day since the team went always-on: the figure `ateam aoo status` prints and the budget gate compares (`counts` says which turns). |
 | `cost.today.budgetUsd` | number | The team's daily budget in dollars. |
 | `cost.today.counts` | `"all"` or `"autonomous"` | Which turns the budget counts: every turn, or only the ones nobody asked for. |
 | `cost.today.lowerBound` | `true`, optional | Some turns of the day have no price, so `usd` is at least that. |
