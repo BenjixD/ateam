@@ -7,7 +7,7 @@ import { readStoredApproval } from '../model/approvalNames';
 import { serviceOf } from './grants';
 import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
-import { AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PR_REVIEW_TOOL, PROJECT_TOOL } from './prompt';
+import { AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PR_REVIEW_TOOL, PR_VERDICT_TOOL, PROJECT_TOOL } from './prompt';
 import { TEAM_STATE_TOOL } from './teamState';
 import { isGhMerge, isGhWrite, isProcessListing, isReadOnlyShell } from './shellCommands';
 
@@ -60,7 +60,7 @@ export type Verdict =
   | { action: 'deny'; class: RequestClass; reason: string; message: string }
   | { action: 'user'; class: RequestClass; reason: string };
 
-export const TEAM_TOOLS: ReadonlySet<string> = new Set([...TASK_TOOL_NAMES, AGENT_CARD_TOOL, LAUNCH_TOOL, APPROVE_TOOL, AMEND_TOOL, TEAM_STATE_TOOL, PROJECT_TOOL, PERMISSION_TOOL, MCP_AUTH_TOOL]);
+export const TEAM_TOOLS: ReadonlySet<string> = new Set([...TASK_TOOL_NAMES, AGENT_CARD_TOOL, LAUNCH_TOOL, APPROVE_TOOL, AMEND_TOOL, TEAM_STATE_TOOL, PROJECT_TOOL, PERMISSION_TOOL, MCP_AUTH_TOOL, PR_VERDICT_TOOL]);
 
 /** opencode's own tools: any other action name is an MCP tool (`<server>_<tool>`). */
 const OPENCODE_BUILTINS: ReadonlySet<string> = new Set([
@@ -117,15 +117,15 @@ const isReviewPost = (request: Pick<PolicyRequest, 'name' | 'mcp'>): boolean =>
   request.mcp ? request.mcp.server === 'paseo' && request.mcp.tool === PR_REVIEW_TOOL : new RegExp(`^(?:mcp__paseo__|paseo[._])${PR_REVIEW_TOOL}$`).test(request.name);
 
 /**
- * What a `pr_review` call would post, from the tool's own arguments as the tool uses them (trimmed): the verdict, the repository and PR, and the whole text
+ * What a `pr_review` call would post, from the tool's own arguments as the tool uses them (trimmed): the repository and PR, that it is a request for changes (the only review it posts), and the whole text
  * (at most 3 lines, 400 characters), as a JSON string so that two texts that differ only in their line breaks read differently. It is never clipped.
  * The user's question shows this, so a yes is to exactly this post. Undefined for any other request, or one whose arguments are not those of the tool.
  */
 export function reviewPostText(request: Pick<PolicyRequest, 'name' | 'mcp' | 'input'>): string | undefined {
   if (!isReviewPost(request)) return undefined;
   const input = request.input as Record<string, unknown> | undefined;
-  if (typeof input?.pr !== 'number' || typeof input.repo !== 'string' || typeof input.event !== 'string' || typeof input.body !== 'string') return undefined;
-  return `${PR_REVIEW_TOOL}: ${input.event.replace('_', ' ')} on ${input.repo.trim()}#${input.pr}, posting exactly this text (a JSON string, so line breaks show as \\n): ${JSON.stringify(input.body.trim())}`;
+  if (typeof input?.pr !== 'number' || typeof input.repo !== 'string' || typeof input.body !== 'string') return undefined;
+  return `${PR_REVIEW_TOOL}: request changes on ${input.repo.trim()}#${input.pr}, posting exactly this text (a JSON string, so line breaks show as \\n): ${JSON.stringify(input.body.trim())}`;
 }
 
 const globToRegExp = (glob: string) => new RegExp(`^${glob.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i');

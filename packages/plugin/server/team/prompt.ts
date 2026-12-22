@@ -18,8 +18,10 @@ export const PERMISSION_TOOL = 'team_permission';
 /** The orchestrator's tool that signs an MCP service in (`opencode mcp auth`), for a member's read the user said yes to (mcpSignIn.ts). */
 export const MCP_AUTH_TOOL = 'team_mcp_auth';
 export const RESUME_TOOL = 'resume_member';
-/** A reviewer's tool that posts its review of a pull request of the plugin's own repository (prReview.ts). */
+/** An always-on PR-review team reviewer's tool that posts the joint verdict on a pull request of a repository its PR gate watches (prReview.ts). */
 export const PR_REVIEW_TOOL = 'pr_review';
+/** The same reviewers' tool that records the blocking issues each found, for the joint verdict pr_review posts (prVerdicts.ts). */
+export const PR_VERDICT_TOOL = 'pr_verdict';
 export const RESET_TOOL = 'reset_member';
 export const END_TOOL = 'end_team';
 
@@ -203,7 +205,7 @@ function memberPrompt({ meta, team, teamFile, remoteHost, postsReviews }: Prompt
     ...(coder ? [CODER_MERGE_RULE] : []),
     ...(communicator
       ? ['You are the only member that may post outside the team (Slack, Jira, Confluence, GitHub comments and reviews). Post only where the charter allows; the user may be asked first, and you wait for their answer.']
-      : [`Posting outside the team (Slack, Jira, Confluence, \`gh pr comment\`, \`gh pr review\`, \`gh issue\`, \`gh api\` writes) is denied to you; only the communicator does it. ${reviewer && !postsReviews ? `Your verdict is your ${remoteHost ? 'final message' : 'task_update and your report'}: never ask for it to be posted.` : `If something must be posted, say so in ${remoteHost ? 'your final message' : 'your task_update'}.`} Your own push and pull request are fine.${reviewer && postsReviews && !remoteHost ? ' A verdict you are told to post on a pull request goes with pr_review (pr, repo, event approve|request_changes|comment, body of at most 3 lines: the blocking reasons only), not with gh, and the user is asked first; the whole review stays in your report. You do not merge.' : ''}`]),
+      : [`Posting outside the team (Slack, Jira, Confluence, \`gh pr comment\`, \`gh pr review\`, \`gh issue\`, \`gh api\` writes) is denied to you; only the communicator does it. ${reviewer && !postsReviews ? `Your verdict is your ${remoteHost ? 'final message' : 'task_update and your report'}: never ask for it to be posted.` : `If something must be posted, say so in ${remoteHost ? 'your final message' : 'your task_update'}.`} Your own push and pull request are fine.${reviewer && postsReviews && !remoteHost ? ' When you are told to post a verdict on a pull request: record your blocking issues (major ones only) with pr_verdict (pr, repo, sha, issues; the first reviewer to record is the anchor, the others confirm the issues of the anchor that they also found). Only the blocking issues every reviewer raised are posted, by pr_review with exactly the text pr_verdict gives you (at most 3 lines), as one request for changes, not with gh, and the user is asked first; nothing is posted, not even an approval, when no issue is raised by all. The whole review stays in your report. You do not merge.' : ''}`]),
     'If the user has to allow something you asked for, wait for their answer; do not try another way around it.',
     remoteHost
       ? 'Your work arrives as prompts starting "[task T-n from ...]". You have no task tools here: do the work, then end your turn with your result as your final message, one sentence of at most 200 characters (what was done, the PR or commit; it is recorded as the result of the task and the orchestrator is told). If you need an answer first, make your final message the question; the orchestrator answers with a new task.'

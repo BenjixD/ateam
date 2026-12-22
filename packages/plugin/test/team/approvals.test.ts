@@ -64,7 +64,7 @@ const run = (input: Record<string, unknown>, as = 'a-orchestrator') => {
 
 
 describe('a review post (T-1348): the question to the user shows the exact post, and its yes is the only consent', () => {
-  const post = (body: string, id = 'req_r') => ({ id, provider: 'opencode', name: 'paseo_pr_review', kind: 'tool', title: 'paseo pr_review', mcp: { server: 'paseo', tool: 'pr_review' }, input: { pr: 7, repo: 'acme/mono', event: 'request_changes', body } });
+  const post = (body: string, id = 'req_r') => ({ id, provider: 'opencode', name: 'paseo_pr_review', kind: 'tool', title: 'paseo pr_review', mcp: { server: 'paseo', tool: 'pr_review' }, input: { pr: 7, repo: 'acme/mono', body } });
 
   test('supervised: the notice and the recorded question name the repository, the PR, the verdict and the whole text', async () => {
     h.store.update('guess', team => {
@@ -86,8 +86,8 @@ describe('a review post (T-1348): the question to the user shows the exact post,
       team.members.push({ label: 'rev', serverId: 'srv_1', agentId: 'a-rev', provider: 'opencode', addedAt: 'now' });
     });
     const longest = `${'x'.repeat(130)}\n${'y'.repeat(130)}\n${'z'.repeat(137)}`;
-    const request = { ...post(`  ${longest}\n`), input: { pr: 7, repo: ' acme/mono ', event: 'comment', body: `  ${longest}\n` } };
-    expect(describeRequest(request as never)).toBe(`pr_review: comment on acme/mono#7, posting exactly this text (a JSON string, so line breaks show as \\n): ${JSON.stringify(longest)}`);
+    const request = { ...post(`  ${longest}\n`), input: { pr: 7, repo: ' acme/mono ', body: `  ${longest}\n` } };
+    expect(describeRequest(request as never)).toBe(`pr_review: request changes on acme/mono#7, posting exactly this text (a JSON string, so line breaks show as \\n): ${JSON.stringify(longest)}`);
     expect(describeRequest(post('a\nb') as never)).not.toBe(describeRequest(post('a / b') as never));
     expect(describeRequest(request as never)).toContain('z'.repeat(137));
   });

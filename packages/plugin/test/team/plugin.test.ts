@@ -429,11 +429,11 @@ describe('agent.open.before: the team in the prompt', () => {
     expect(text).toContain('Put the result in coder.md for Big change; keep {{unknown}}.');
   });
 
-  test('G19 C3: tell_user only on an always-on team; pr_review only to a charter reviewer of an always-on team whose PR gate watches a repository (T-1348)', async () => {
+  test('G19 C3: tell_user only on an always-on team; pr_verdict and pr_review only to a charter reviewer of an always-on team whose PR gate watches a repository (T-1348)', async () => {
     const tool = (name: string) => defineAgentTool({ name, description: 'x', input: z.object({}), execute: () => ({ text: '' }) });
     const all = new TeamPlugin({
       store, windows: new WindowManager({ run: async () => '', poll: { attempts: 1, intervalMs: 0 }, sleep: async () => {} }),
-      templatesDir: async () => join(root, 'templates'), memberTools: () => ['task_send', 'tell_user', 'pr_review'].map(tool), orchestratorTools: () => [tool('approve_team')],
+      templatesDir: async () => join(root, 'templates'), memberTools: () => ['task_send', 'tell_user', 'pr_verdict', 'pr_review'].map(tool), orchestratorTools: () => [tool('approve_team')],
     });
     await all.onCreateAfter(member('c1', 'opencode', 'coder'), paseo.api);
     const open = async (label: string, agentId = 'c1') => all.onOpenBefore(openRequest({ agentId, metadata: teamMeta(label) }), paseo.api);
@@ -450,7 +450,7 @@ describe('agent.open.before: the team in the prompt', () => {
     writeFileSync(join(store.folder('big-change'), 'gate.json'), JSON.stringify({ repos: [] }));
     expect(await names('reviewer')).toEqual(['task_send', 'tell_user']);
     writeFileSync(join(store.folder('big-change'), 'gate.json'), JSON.stringify({ repos: ['acme/mono'] }));
-    expect(await names('reviewer')).toEqual(['task_send', 'tell_user', 'pr_review']);
+    expect(await names('reviewer')).toEqual(['task_send', 'tell_user', 'pr_verdict', 'pr_review']);
     expect(await names('coder')).toEqual(['task_send', 'tell_user']);
     expect(await prompt('reviewer')).toContain('pr_review');
     expect(await prompt('coder')).not.toContain('pr_review');
