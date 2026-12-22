@@ -349,7 +349,7 @@ describe('amend_team', () => {
       verify: async () => options.verify,
       impliedApproval: async () => options.implied ?? true,
       followUps: () => options.followUps ?? [],
-    }, undefined, () => new Date('2026-12-16T10:00:00Z'));
+    });
     const paseo = fakePaseo('srv_1');
     paseo.addAgent('o1').timeline = conversation;
     const label = options.label ?? 'orchestrator';
@@ -825,7 +825,7 @@ describe('amend_team', () => {
     ];
     const allowed = { models: [{ id: 'anthropic/claude-sonnet-5-5' }, { id: 'openrouter/openai/gpt-6.2-sol' }] };
     const run = async (changes: Change[], conversation: Array<{ type: string; text: string; messageId?: string }>, options: { label?: string } = {}) => {
-      const tool = amendTeamTool(store, { replace: async () => ({ agentId: 'r2', message: 'replaced' }), verify: async () => undefined, impliedApproval: async () => true, allowedModels: () => allowed }, undefined, () => new Date('2026-12-16T10:00:00Z'));
+      const tool = amendTeamTool(store, { replace: async () => ({ agentId: 'r2', message: 'replaced' }), verify: async () => undefined, impliedApproval: async () => true, allowedModels: () => allowed });
       const paseo = fakePaseo('srv_1');
       paseo.addAgent('o1').timeline = conversation;
       const label = options.label ?? 'orchestrator';
@@ -1067,7 +1067,7 @@ describe('amend_team', () => {
       const tool = amendTeamTool(store, {
         replace: async (_p, _t, label, _why, _origin, modelChanged) => { seen.push(modelChanged); return { agentId: 'r2', message: `${label} replaced` }; },
         verify: async () => undefined, impliedApproval: async () => true,
-      }, undefined, () => new Date('2026-12-16T10:00:00Z'));
+      });
       const paseo = fakePaseo('srv_1');
       paseo.addAgent('o1').timeline = [...approved, { type: 'user_message', text: 'Replace the reviewer, same model', messageId: 'm-same' }];
       const run = (changes: Change[]) => tool.execute({ changes } as never, { agent: hookAgent({ id: 'o1', metadata: { team: { id: 'Big change', label: 'orchestrator' } } }), paseo: paseo.api, signal: new AbortController().signal } as never);

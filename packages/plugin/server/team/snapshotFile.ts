@@ -8,11 +8,11 @@
 export const SNAPSHOT_FILE = 'snapshot.json';
 export const SNAPSHOT_SCHEMA = 1 as const;
 
-export type SnapshotMemberState = 'active' | 'retired' | 'planned';
-export type SnapshotAgentStatus = 'running' | 'idle' | 'closed' | 'error' | 'initializing' | 'archived' | 'unknown';
+type SnapshotMemberState = 'active' | 'retired' | 'planned';
+type SnapshotAgentStatus = 'running' | 'idle' | 'closed' | 'error' | 'initializing' | 'archived' | 'unknown';
 export type SnapshotPrSource = 'recorded' | 'artifact' | 'message';
-export type SnapshotQuestionStatus = 'open' | 'asked';
-export type SnapshotCost = 'high' | 'med' | 'low';
+type SnapshotQuestionStatus = 'open' | 'asked';
+type SnapshotCost = 'high' | 'med' | 'low';
 
 export interface SnapshotMember {
   label: string;
@@ -46,13 +46,13 @@ export interface SnapshotPr {
   taskId?: string;
 }
 
-export type SnapshotDecision = { id: string; text: string; at: string };
-export type SnapshotFollowUp = { id: string; text: string; for?: string; at: string };
+type SnapshotDecision = { id: string; text: string; at: string };
+type SnapshotFollowUp = { id: string; text: string; for?: string; at: string };
 
 /** Only what waits on the user's answer or action: nothing here is the team's own business. */
 export type SnapshotGoalStatus = 'active' | 'done';
-export type SnapshotCriterionKind = 'signal' | 'grader' | 'human';
-export type SnapshotCriterionBy = 'user' | 'approved' | 'draft';
+type SnapshotCriterionKind = 'signal' | 'grader' | 'human';
+type SnapshotCriterionBy = 'user' | 'approved' | 'draft';
 
 /** A criterion of a goal's spec, as the spec text says it. There is no verdict: grades are not recorded anywhere the plugin keeps. */
 export interface SnapshotCriterion {
@@ -102,7 +102,7 @@ export interface SnapshotGoalQuestion {
 }
 
 /** One revision of a goal's ascertained directive and what moved it. */
-export interface SnapshotAscertainedRevision {
+interface SnapshotAscertainedRevision {
   version: number;
   at: string;
   /** `climb` (the first draft), `answer`, `research`, `finding`, `criterion` or `user`. */
@@ -232,7 +232,7 @@ export interface SnapshotFile {
   };
 }
 
-export type SnapshotRead = { ok: true; snapshot: SnapshotFile } | { ok: false; reason: 'unreadable' | 'unsupported'; schema?: unknown };
+type SnapshotRead = { ok: true; snapshot: SnapshotFile } | { ok: false; reason: 'unreadable' | 'unsupported'; schema?: unknown };
 
 /** Reads the text of a snapshot.json. A schema other than the one this file describes is `unsupported`: show that, not a guess. */
 export function readSnapshotFile(text: string): SnapshotRead {

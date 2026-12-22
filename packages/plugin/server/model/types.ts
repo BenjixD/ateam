@@ -1,9 +1,9 @@
 // The shapes of the team state the plugin keeps. Ported from iterm-mcp's projects/types.ts; the members are Paseo agents
-// (`serverId` + `agentId`), the pane is only a view of one (design 6.6).
+// (`serverId` + `agentId`), the pane is only a view of one.
 import type { Retire, RoleKind } from './roleKind';
 import type { ApprovalMode } from './approvalNames';
 
-/** How workers' permission prompts are handled; one mode per team (design 6.3, approvalNames.ts). */
+/** How workers' permission prompts are handled; one mode per team (approvalNames.ts). */
 export type { ApprovalMode };
 
 /** Which Paseo provider runs a member (the glossary's provider). */
@@ -20,7 +20,7 @@ export interface StartFailure {
   at: string;
 }
 
-/** How to bring a retired member back: Paseo's unarchive of this agent, the same for every provider (design 6.4). */
+/** How to bring a retired member back: Paseo's unarchive of this agent, the same for every provider. */
 export interface ResumeInfo {
   serverId: string;
   agentId: string;
@@ -32,7 +32,7 @@ export interface ResumeInfo {
   summary?: string;
 }
 
-/** A member's own git worktree: a Paseo workspace of kind worktree on a branch of the repository (design 6.4). */
+/** A member's own git worktree: a Paseo workspace of kind worktree on a branch of the repository. */
 export interface WorktreeInfo {
   /** The worktree's directory, where the member works. */
   path: string;
@@ -68,7 +68,7 @@ export interface CharterMember {
   retire?: Retire;
   /** The template's text for this member: placed at the top of its brief. */
   context?: string;
-  /** A connected Paseo host (its label or server id) to run the member on, instead of this machine (design 6.5). Absent: here. */
+  /** A connected Paseo host (its label or server id) to run the member on, instead of this machine. Absent: here. */
   host?: string;
   /** The directory on `host` it works in; the host's filesystem, not this one. */
   cwd?: string;
@@ -99,7 +99,6 @@ export type Destinations = Partial<Record<DestinationService, Record<string, str
 
 /** The team the user approved: a copy of a template's settings and members, kept in the plugin's state and rendered into TEAM.md. */
 export interface Charter {
-  /** The template's name. */
   template: string;
   approval: ApprovalMode;
   retire: Retire;
@@ -352,7 +351,6 @@ export interface PendingAscertained {
   quote?: string;
   note?: string;
   proposedAt: string;
-  /** The version it would make. */
   version: number;
   /** The question the plugin made for it, and its ref: the user's yes counts only as the reply to a message of the orchestrator's that is this question, word for word. */
   question: string;
@@ -374,7 +372,6 @@ export interface MemoryEntry {
   /** `A1`, `P1`, `L1`, `W1`. */
   id: string;
   section: MemorySection;
-  /** The answer, rule, lesson or term. */
   text: string;
   quote?: string;
   goal?: string;
@@ -390,12 +387,12 @@ export interface MemoryEntry {
   usedGoal: number;
 }
 
-export interface ProjectMemory {
+interface ProjectMemory {
   entries: MemoryEntry[];
 }
 
 /** What is kept per project beyond the one-liners; absent in a project that never used goal specs or memory. */
-export interface ProjectGoalState {
+interface ProjectGoalState {
   goalFiles?: Record<string, GoalFile>;
   memory?: ProjectMemory;
   /** The turn clock: how many times the orchestrator read the project since the files began. */
@@ -424,7 +421,6 @@ export interface AlwaysOn {
   pausedAt?: string;
   /** Who paused it: the user, or the budget guard. */
   pausedBy?: 'user' | 'budget';
-  /** Why, in a few words. */
   pauseReason?: string;
 }
 

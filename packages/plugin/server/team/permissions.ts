@@ -21,9 +21,6 @@ import type { TeamStore } from './store';
 /** Starts the notice that tells the orchestrator a member waits for the user's yes or no to a permission request. */
 const PERMISSION_NOTICE = '[permission]';
 
-/** Marks the prompts the plugin queues for an agent, so that they are never taken for the user's own words. */
-export const PLUGIN_PROMPT = /^\[(?:task|team|permission)\b/;
-
 /** A block the harness or a plugin adds to a user message (a background result, a system update, a paseo-message, a notice to the orchestrator). Unclosed: it runs to the end. */
 const INJECTED_BLOCK = /<(background-result|system-update|paseo-message|system-reminder|tool-result)\b[\s\S]*?(?:<\/\1>|\/>|$)/gi;
 const SENT_BY_PLUGIN = /\(Sent by the plugin, not typed by the user\.[\s\S]*$/i;

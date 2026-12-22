@@ -77,13 +77,13 @@ export function approveTeamTool(store: TeamStore, templatesDir: () => Promise<st
   });
 }
 
-export interface AmendDeps {
+interface AmendDeps {
   /** Replaces a running member's agent with a new one with the charter's settings (Health.replaceNow). */
   replace: (paseo: PaseoApi, team: Team, label: string, why: string, origin: ReplaceOrigin, modelChanged: boolean) => Promise<{ agentId: string; message: string }>;
   /** Why a member's agent is dead or silent, from the plugin's own look at it (Health.inspect); nothing when it is healthy or unknown. */
   verify?: (paseo: PaseoApi, team: Team, label: string) => Promise<string | undefined>;
   impliedApproval?: () => Promise<boolean>;
-  /** The user's allowed-models list (G9). Default: none, so every model is allowed. */
+  /** The user's allowed-models list. Default: none, so every model is allowed. */
   allowedModels?: () => AllowedModels;
   /** The follow-ups the orchestrator recorded for the team, open and recently closed: a reply that names one by its id ("F560 is done") answers what it says. Default: none. */
   followUps?: (teamId: string) => FollowUpRecord[];
@@ -138,7 +138,7 @@ const hasRun = (team: Team, label: string): boolean => {
   return team.members.some(m => m.label === label) || !!member?.kept || !!member?.resume || member?.state === 'retired' || member?.state === 'active';
 };
 
-async function recoveryProof(team: Team, changes: readonly Change[], deps: AmendDeps, paseo: PaseoApi): Promise<string[] | undefined> {
+async function recoveryProof(team: Team, changes: readonly Change[]): Promise<string[] | undefined> {
   if (!team.charter) return undefined;
   const proofs: string[] = [];
   for (const change of changes) {
@@ -147,7 +147,7 @@ async function recoveryProof(team: Team, changes: readonly Change[], deps: Amend
     if (settings.length === 0 || settings.some(([key]) => key !== 'model' && key !== 'provider')) return undefined;
     const member = team.charter.members.find(m => m.label === change.id);
     if (!member) return undefined;
-    // A member that has been launched (it is on the roster, or an earlier agent of it ran) keeps its model until the user says otherwise (G9 C6): a dead agent
+    // A member that has been launched (it is on the roster, or an earlier agent of it ran) keeps its model until the user says otherwise: a dead agent
     // or a failed replacement of it is no reason to move it. Only a member whose model never started can be moved without the user's yes.
     if (team.members.some(m => m.label === change.id) || member.kept) return undefined;
     {
@@ -168,7 +168,7 @@ async function recoveryProof(team: Team, changes: readonly Change[], deps: Amend
  * mode, outside posting and destinations are not part of it. Only a recovery the plugin has verified (`recoveryProof`) needs no yes.
  * Only the orchestrator may call it.
  */
-export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Identity = new Identity({ store }), now: () => Date = () => new Date()) {
+export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Identity = new Identity({ store })) {
   return defineAgentTool({
     name: AMEND_TOOL,
     title: 'Amend the team',
@@ -195,7 +195,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
         if (refused) return { isError: true, text: `Not amended: ${refused}` };
         const known = new Map(team.charter.members.map(m => [m.label, m.kind] as [string, string | undefined]));
         const unattended = team.orchestrator === undefined && readTeamMeta(agent.metadata)?.unattended;
-        // Nobody is there to say yes: a member that has run is not moved to another model either (D250).
+        // Nobody is there to say yes: a member that has run is not moved to another model either.
         const moved = unattended ? (changes as Change[]).find(c => (c.model !== undefined || c.provider !== undefined) && hasRun(team, c.id)) : undefined;
         if (moved) return { isError: true, text: `Not amended: ${moved.id} has run, so only the user can move it to another model, and this team has no user to ask.` };
         let anchor: string | undefined;
@@ -204,7 +204,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
         const checkedOps = JSON.stringify(team.charter.approvedOps ?? null);
         const checkedBy = team.charter.approvedBy;
         const keys = (changes as Change[]).map(change => `${change.op}:${change.id}`);
-        const recovery = unattended ? undefined : await recoveryProof(team, changes as Change[], deps, paseo);
+        const recovery = unattended ? undefined : await recoveryProof(team, changes as Change[]);
         const operational = recovery !== undefined;
         if (!unattended && !operational) {
           const { orchestrator } = team;

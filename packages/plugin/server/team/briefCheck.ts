@@ -39,7 +39,7 @@ export function teamText(team: Team, request?: string): string {
   ].filter(Boolean).join('\n');
 }
 
-export type BriefCheck = { related: true; shared: string[] } | { related: false; reason: string };
+type BriefCheck = { related: true; shared: string[] } | { related: false; reason: string };
 
 /** Whether `brief` shares a meaningful word with `reference`. A brief with no meaningful word of its own passes: nothing to judge. */
 export function checkBrief(brief: string, reference: string): BriefCheck {

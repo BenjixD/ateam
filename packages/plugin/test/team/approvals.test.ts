@@ -889,7 +889,7 @@ describe('T-789: one question for every waiting request (member "all")', () => {
       const slow = go(asked);
       await new Promise(resolve => setTimeout(resolve, 20));
       await new Promise(resolve => setTimeout(resolve, 100));
-      const second = await go(asked);
+      await go(asked);
       expect(answered().filter(r => r.startsWith('a-comm:'))).toEqual(['a-comm:req_2:allow']);
       release();
       expect((await slow).isError).toBeUndefined();
