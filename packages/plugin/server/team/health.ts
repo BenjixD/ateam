@@ -652,7 +652,8 @@ export class Health {
     });
     await this.deps.windows.close(entry.agentId, entry.paneSessionId).catch(() => undefined);
     const archiveError = await (await this.apiOf(paseo, entry)).agents.ref(entry.agentId).archive().then(() => undefined, error => error as Error);
-    if (options.reset && archiveError) {
+    // An agent Paseo does not know is gone already (as when retiring): there is nothing to roll back to.
+    if (options.reset && archiveError && !/unknown agent/i.test(archiveError.message)) {
       // The old agent is still running: it goes back on the roster, and nothing else has started.
       this.deps.store.update(team.id, current => {
         if (!current.members.some(m => m.label === label)) current.members.push({ ...entry, paneSessionId: undefined });

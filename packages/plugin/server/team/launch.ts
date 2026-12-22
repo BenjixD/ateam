@@ -137,9 +137,10 @@ function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'b
     member.context,
     given,
     destinations,
-    taskPrompt,
   ].filter(Boolean).join('\n\n');
-  return render(text, { label: memberId, teamName: team.name, projectName: team.name /* the old name, still filled in */, role: member.role, teamFile });
+  const rendered = render(text, { label: memberId, teamName: team.name, projectName: team.name /* the old name, still filled in */, role: member.role, teamFile });
+  // The task is the orchestrator's text as sent: it is not a template, so a `{{label}}` in it stays as written, as in task_get.
+  return taskPrompt ? `${rendered}\n\n${taskPrompt}` : rendered;
 }
 
 /**

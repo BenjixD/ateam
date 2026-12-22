@@ -73,7 +73,7 @@ describe('external_directory for the templates folder', () => {
       h.store.update('guess', team => { team.charter = { ...charter(members), approval: 'supervised' }; });
       const policy = new PermissionPolicy({ store: h.store, templatesDir: async () => templates });
       const agent = hookAgent({ id: 'a-orchestrator', provider: 'opencode', metadata: { team: { id: 'Guess', label: 'orchestrator' } } });
-      const request = { id: 'r1', provider: 'opencode', name, kind: 'tool', input: { command: `rm ${templates}/x.md`, filePath: `${templates}/x.md` } } as never;
+      const request = { id: 'r1', provider: 'opencode', name, kind: 'tool', input: { command: `rm ${templates}/x.md`, filePath: `${templates}/x.md`, patterns: [`${templates}/*`], metadata: { filepath: `${templates}/x.md` } } } as never;
       expect((await policy.onPermission(h.paseo.api, agent, request))?.action, name).toBe('user');
       h.cleanup();
     }

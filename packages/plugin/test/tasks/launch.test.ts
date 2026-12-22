@@ -189,6 +189,15 @@ describe('launch_member', () => {
       expect(task.json).toMatchObject({ id: 'T-1', state: 'submitted' });
     });
 
+    test('the task text reaches the member as stored: a placeholder in it is not filled in', async () => {
+      h = harness([], [member('p1', { role: 'plays the guess', state: 'planned' })]);
+      await run('orchestrator', { member: 'p1', brief: 'Max is 100.', task: 'Guess the number; keep {{label}} and {{role}} literal, in {{teamName}}.' });
+      const prompt = (h.paseo.calls.agentCreate as any[])[0].prompt as string;
+      expect(prompt).toContain('You are p1 on Guess: plays the guess.');
+      expect(prompt).toContain('[task T-1 from orchestrator] Guess the number; keep {{label}} and {{role}} literal, in {{teamName}}.');
+      expect((await h.call('orchestrator', 'task_get', { taskId: 'T-1' })).json.history?.[0]?.text ?? '').toContain('keep {{label}} and {{role}} literal');
+    });
+
     test('a member launched with no task is as before: no task, no taskId', async () => {
       h = harness([], [member('p1', { state: 'planned' })]);
       const out = JSON.parse((await run('orchestrator', { member: 'p1', brief: 'Max is 100.' })).text!);

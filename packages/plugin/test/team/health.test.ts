@@ -579,6 +579,25 @@ describe('G19: reset_member on a member whose model the plugin cannot establish'
   });
 });
 
+describe('G19: reset_member when Paseo no longer has the old agent', () => {
+  beforeEach(() => setup());
+
+  test('a stale roster entry is reset: the missing agent counts as archived, and any other archive failure still rolls the reset back', async () => {
+    const id = await sendTask();
+    await h.call('coder', 'task_update', { taskId: id, state: 'completed', message: 'done' });
+    h.paseo.archiveError = new Error('daemon busy');
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/could not be archived/);
+    expect(launches).toEqual([]);
+    expect(entry().agentId).toBe('a-coder');
+
+    h.paseo.archiveError = new Error('unknown agent a-coder');
+    h.paseo.agents.delete('a-coder');
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).resolves.toMatchObject({ replaced: true });
+    expect(launches).toHaveLength(1);
+    expect(h.team().charter!.members[0].kept).toEqual({ provider: 'opencode/anthropic/claude-sonnet-5-5' });
+  });
+});
+
 describe('noticing', () => {
   beforeEach(() => setup());
 
