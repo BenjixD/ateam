@@ -65,7 +65,7 @@ export class NoticeBox {
 
 const NOTICE_MAX = 200;
 
-const isTeamNotice = (text: string) => text.startsWith('[team') || text.startsWith('[permission]');
+export const isTeamNotice = (text: string) => text.startsWith('[team') || text.startsWith('[permission]');
 const DIGEST_MAX = 800;
 
 /**

@@ -87,6 +87,8 @@ export interface HealthDeps {
   schedule?: (fn: () => void, ms: number) => () => void;
   log?: (message: string) => void;
   silentMs?: number;
+  /** How long an always-on member's turn runs, with an orchestrator task open, before the orchestrator is told (default 60 min). */
+  longTurnMs?: number;
   peerSilentMs?: number;
   sweepMs?: number;
   firstLookMs?: number;
@@ -114,6 +116,8 @@ const defaultSchedule = (fn: () => void, ms: number) => {
 };
 
 const RESTORE_AGAIN_MS = 10 * 60_000;
+/** An always-on team's member in one turn this long with a task from the orchestrator open is told to the orchestrator: a turn that long is not a sweep, it is stuck. */
+const LONG_TURN_MS = 60 * 60_000;
 
 export class Health {
   private readonly now: () => number;
@@ -123,6 +127,8 @@ export class Health {
   private readonly panes: Panes;
   private readonly sweeps = new Map<string, { cancel: () => void; due: number }>();
   private readonly healing = new Set<string>();
+  /** `<team>/<label>` -> the turn (agent and start) the orchestrator was told is too long. */
+  private readonly longTold = new Map<string, string>();
   /** When each member's session was last archived and resumed: one that dies again soon after is replaced, not resumed in a loop. */
   private readonly restoredAt = new Map<string, number>();
   /** Members (by team and label: a replacement inherits it) whose last turns failed on a provider limit: until when they are left alone, how many failures in a row, and whether the user was told. */
@@ -193,11 +199,17 @@ export class Health {
     const team = this.deps.store.get(teamId);
     const entry = team?.members.find(m => m.label === label);
     if (!team || !entry || label === ORCHESTRATOR_LABEL || this.deps.busy?.(teamId, label) || this.healing.has(this.key(teamId, label))) return;
-    if (info.from !== ORCHESTRATOR_LABEL) this.deps.tasks.noteOrchestrator(team, `[team] peer unreachable: ${label} (${info.from} could not send it ${info.taskId}). The plugin is checking it and brings it back or replaces it; ${info.from} was told to carry on.`);
+    if (info.from !== ORCHESTRATOR_LABEL) await this.tellOrchestrator(paseo, team, `[team] peer unreachable: ${label} (${info.from} could not send it ${info.taskId}). The plugin is checking it and brings it back or replaces it; ${info.from} was told to carry on.`);
     // The task just sent is `submitted`, so an idle agent that did not take it is silent at once; a running one is left to finish its turn.
     const problem = await this.inspect(paseo, teamId, entry, { silentMs: 0 });
     if (!problem || problem.kind === 'blocked') return;
-    await this.heal(paseo, team, entry, problem).catch(error => this.log(`could not heal ${label}: ${(error as Error).message}`));
+    await this.heal(paseo, team, entry, problem, { takeOver: true }).catch(error => this.log(`could not heal ${label}: ${(error as Error).message}`));
+  }
+
+  /** A note for the orchestrator that waits for its next tool call; an always-on orchestrator is woken for it (nobody types in its session). */
+  private async tellOrchestrator(paseo: PaseoApi, team: Team, text: string): Promise<void> {
+    if (team.alwaysOn) await this.deps.tasks.notifyOrchestrator(paseo, team, text).catch(error => this.log(`could not tell the orchestrator: ${(error as Error).message}`));
+    else this.deps.tasks.noteOrchestrator(team, text);
   }
 
   /** `agent.close.after` for a member: closed by the plugin (retire), by the user, or it died. The next look is soon. */
@@ -303,10 +315,34 @@ export class Health {
         continue;
       }
       if (!problem) await this.checkHung(paseo, current, entry).catch(error => this.log(`${entry.label}: hung check failed: ${(error as Error).message}`));
-      if (problem?.waitedOnBy?.length) this.deps.tasks.noteOrchestrator(current, `[team] peer unreachable: ${entry.label} (${problem.waitedOnBy.join(', ')} waits on it). The plugin is bringing it back or replacing it.`);
-      if (problem) await this.heal(paseo, current, entry, problem).catch(error => this.log(`could not heal ${entry.label}: ${(error as Error).message}`));
+      if (problem?.waitedOnBy?.length) await this.tellOrchestrator(paseo, current, `[team] peer unreachable: ${entry.label} (${problem.waitedOnBy.join(', ')} waits on it). The plugin is bringing it back or replacing it.`);
+      if (!problem) await this.checkLongTurn(paseo, current, entry).catch(error => this.log(`${entry.label}: long-turn check failed: ${(error as Error).message}`));
+      if (problem) await this.heal(paseo, current, entry, problem, { takeOver: true }).catch(error => this.log(`could not heal ${entry.label}: ${(error as Error).message}`));
     }
     if (again) this.watch(paseo, teamId, delay);
+  }
+
+  /**
+   * An always-on member in one turn for an hour with a task from the orchestrator open: the orchestrator is told, once per turn, and woken
+   * (the hung-member check above needs a worktree and a process under it, so a member that waits on a stuck tool call is never flagged by it).
+   * Nothing is stopped: the orchestrator decides (take the task over, or reset_member).
+   */
+  private async checkLongTurn(paseo: PaseoApi, team: Team, entry: RosterMember): Promise<void> {
+    if (!team.alwaysOn || isRemote(team, entry)) return;
+    const mine = this.deps.tasks.openTasksOf(team.id, entry.label).filter(task => teamMeta(task).from === ORCHESTRATOR_LABEL);
+    if (mine.length === 0) return;
+    const ref = (await this.apiOf(paseo, entry)).agents.ref(entry.agentId);
+    await ref.refresh();
+    if (ref.status !== 'running' || (ref.pendingPermissions ?? []).length > 0) return;
+    const started = Date.parse(ref.current()?.updatedAt ?? '');
+    const moved = Math.max(Number.isNaN(started) ? 0 : started, this.deps.tasks.lastActivityAt(entry.agentId) ?? 0);
+    if (moved <= 0 || this.now() - moved < (this.deps.longTurnMs ?? LONG_TURN_MS)) return;
+    const turn = `${entry.agentId}|${moved}`;
+    const key = this.key(team.id, entry.label);
+    if (this.longTold.get(key) === turn) return;
+    this.longTold.set(key, turn);
+    const hours = Math.round(((this.now() - moved) / 3_600_000) * 10) / 10;
+    await this.deps.tasks.notifyOrchestrator(paseo, team, `[team] hung? ${entry.label} has been in one turn for ${hours} h with ${mine.map(task => task.id).join(', ')} open and no update. Do not keep waiting: task_cancel the task and do the work yourself, or reset_member ${entry.label} and send it again.`);
   }
 
   /**
@@ -339,7 +375,8 @@ export class Health {
     if (!team) return;
     // The record first: team_state and `aoo status` read it, and they must show the member whatever happens to the notices.
     try { setHung(this.deps.store.folder(team.id), { label, agentId: who.agentId, turnStartedAt: who.turnStartedAt, toldAt: this.now(), line }); } catch (error) { this.log(`${label}: could not record that it may be hung: ${(error as Error).message}`); }
-    this.deps.tasks.noteOrchestrator(team, `[team] hung? ${line}`);
+    if (this.paseo && team.alwaysOn) await this.deps.tasks.notifyOrchestrator(this.paseo, team, `[team] hung? ${line}`).catch(error => this.log(`${label}: could not tell the orchestrator it may be hung: ${(error as Error).message}`));
+    else this.deps.tasks.noteOrchestrator(team, `[team] hung? ${line}`);
     try {
       await this.deps.teller?.tell({ team: team.id, name: team.name, kind: 'notice', title: `${label} may be hung`, text: `${line} Tell it, wait, or reload it; the plugin does nothing on its own.` });
     } catch (error) {
@@ -413,12 +450,21 @@ export class Health {
     return problem && problem.kind !== 'blocked' ? this.heal(paseo, team, entry, problem) : undefined;
   }
 
-  async heal(paseo: PaseoApi, team: Team, entry: RosterMember, problem: Problem): Promise<Revived> {
+  /**
+   * `takeOver`: the plugin found the member stopped on its own (a sweep, or a send that could not be queued). In an always-on team the
+   * orchestrator's tasks are taken off it first, so the orchestrator is woken and does them at once, and the member is brought back in the
+   * background without them. Not when the orchestrator itself asked for the member back (`revive`): it wants the tasks to go on.
+   */
+  async heal(paseo: PaseoApi, team: Team, entry: RosterMember, problem: Problem, options: { takeOver?: boolean } = {}): Promise<Revived> {
     const label = entry.label;
     const key = this.key(team.id, label);
     if (this.healing.has(key)) throw new Error(`${label} is being brought back already.`);
     this.healing.add(key);
     try {
+      if (options.takeOver && team.alwaysOn) {
+        const taken = await this.deps.tasks.takeOverTasks(paseo, team, label, problem.reason).catch(error => { this.log(`${label}: could not hand its tasks to the orchestrator: ${(error as Error).message}`); return [] as string[]; });
+        if (taken.length) this.history(team, `${label}: ${problem.reason}; ${taken.join(', ')} taken over by the orchestrator while ${label} is brought back.`);
+      }
       this.log(`${label}: ${problem.reason}; reloading its agent`);
       const open = this.deps.tasks.openTasksOf(team.id, label);
       if (await this.reload(paseo, team, entry, open.length > 0)) {

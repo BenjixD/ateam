@@ -41,6 +41,13 @@ prompt cache is still warm (a cold wake would rewrite the whole history; see the
 a definition can change it: `{ "type": "always-on", "compact": false }` opts out, `{ "type": "always-on", "compactAt": 90000 }` moves the
 threshold (tokens of the last prompt). A team that is already marked keeps what it has; `aoo status` shows the setting.
 
+### A member that stops
+
+An always-on orchestrator is a daemon: nobody types in its session, so it never calls a tool by itself. What the plugin has to tell it (a member
+stopped, may be hung, was replaced) wakes it like a task update. When a member stops with a task the orchestrator gave it, that task is
+canceled with its brief repeated, so the orchestrator is woken and does the work itself at once, while the member is brought back in the
+background without it (G21). A member that stays in one turn for an hour with such a task open is flagged to the orchestrator.
+
 ## Legacy
 
 A machine that already ran an always-on team before this (the launchd job installed by hand, a team with a `gate.json`) is recognised the first
