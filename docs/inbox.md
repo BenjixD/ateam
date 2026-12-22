@@ -27,6 +27,15 @@ One JSON line per entry: exactly `{at, team, kind, title, text?, url?, read?}` (
 
 A budget pause is recorded before Paseo is asked for the schedules, and the inbox is told once they are handled: if Paseo is down on that pass, the next pass pauses the schedules and tells then, once.
 
+## Missed scheduled runs (`server/inbox/scheduleCatchUp.ts`, G7 C13)
+
+A scheduled run of an always-on team either runs on time or, when its orchestrator could not take it, all the runs it missed become one run when the orchestrator is back. Nothing missed, nothing runs. Findings: `reports/G7-C13-schedules.md`.
+
+- **Paseo already does the collapsing for a daemon that was down** (a reboot, a Paseo restart): a schedule whose slot passed while it was off fires once and moves its next run past now, so ten missed hours are one run, none is none. The pass does not repeat that.
+- **What Paseo drops** and this pass catches up (every 5 minutes, first at 2 minutes, for each live always-on team that is not paused): a run that failed with "already has an active run" (the orchestrator was in a turn) or "Daemon restarted before the scheduled run completed" is lost, and the schedule only moves on. All such failures since the schedule's last success are one missed run: `paseo schedule run-once` is asked once, when Paseo says the agent is up (idle or running), and recorded (`schedule-catchup.json` in the team folder, `handledAt`) so the next pass does not run it again. A run that failed another way (a turn that errored, a wait for permission) is not a missed run.
+- **A schedule Paseo completed because its orchestrator was archived or replaced** (Paseo ends a schedule for good with its agent) is created again, as a cron schedule of the same name, prompt and cadence on the team's current agent of that role, and run once if a slot fell after its last success (or after it was first seen). The pass keeps a copy of each schedule it saw alive (`schedule-catchup.json`); one the user deleted, paused, or that reached its run limit or expiry is not brought back.
+- **A pause is not offline:** a team the user or the budget paused has its schedules paused, and `resume` counts from now: what fell in the pause is dropped and not run once (a pause says do not run).
+
 ## The PR gate (`server/gate/prGate.ts`)
 
 A model-free watch for an always-on team that reviews pull requests. It runs every 5 minutes inside the daemon (first at 90 s), for each live always-on team (one the user paused is skipped; one the daily budget paused is not, because the gate costs nothing) whose folder holds a `gate.json` (`{ "repos": [], "titlePattern": "", "ignoreAuthors": [...] }`, all optional; the file may be `{}`). It reads GitHub with `gh` only (`gh api user`, `gh search prs --review-requested/--reviewed-by @me`, `gh pr view`, the PR's inline comments) and posts nothing.

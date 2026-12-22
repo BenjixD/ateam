@@ -35,7 +35,7 @@ import { repairAfterLoad, REPAIR_AFTER_LOAD_MS } from './server/reload/repair';
 import { aooActive, gateOn } from './server/aoo/legacy';
 import { AooRuntime } from './server/aoo/runtime';
 import { watchAoo } from './server/aoo/signal';
-import { BudgetGuard, RoutedNoticeBox, Teller, tellUserTool } from './server/inbox';
+import { BudgetGuard, RoutedNoticeBox, ScheduleCatchUp, Teller, tellUserTool } from './server/inbox';
 import { WakeState } from './server/tasks/WakeState';
 import { CursorStore } from './server/tasks/CursorStore';
 import { RemoteHosts, RemoteWatcher, remoteTranscript } from './server/team/remote';
@@ -52,6 +52,8 @@ const LATE_CHARGE_CHECKS_MS = [2 * 60_000, 10 * 60_000];
 const STARTUP_SETTLE_MS = 30_000;
 const BUDGET_FIRST_CHECK_MS = 60_000;
 const BUDGET_CHECK_MS = 5 * 60_000;
+const CATCH_UP_FIRST_MS = 120_000;
+const CATCH_UP_EVERY_MS = 5 * 60_000;
 const GATE_FIRST_MS = 90_000;
 const GATE_EVERY_MS = 5 * 60_000;
 
@@ -210,11 +212,13 @@ export default function contribute(server: PluginServerContext) {
   // A compaction asked for before this process started and not recorded (the plugin stopped meanwhile) is charged once its session can be read.
   setTimeout(() => { for (const team of store.list()) void safely('late compaction charges', () => metrics.settleLate(team.id)); }, STARTUP_SETTLE_MS).unref();
   const budget = new BudgetGuard({ teller, store, log, settle: teamId => metrics.settleLate(teamId) });
+  const catchUp = new ScheduleCatchUp({ store, log });
   const always = { store };
   const aoo = new AooRuntime({
     active: () => aooActive(always),
     jobs: [
       { name: 'budget guard', firstMs: BUDGET_FIRST_CHECK_MS, everyMs: BUDGET_CHECK_MS, run: () => budget.run() },
+      { name: 'schedule catch-up', firstMs: CATCH_UP_FIRST_MS, everyMs: CATCH_UP_EVERY_MS, run: () => catchUp.run() },
       { name: 'pr gate', firstMs: GATE_FIRST_MS, everyMs: GATE_EVERY_MS, run: async () => { if (gateOn(always)) await runGates({ store, teller, log }); } },
     ],
     onError: (name, error) => log(`${name} failed: ${(error as Error).stack ?? error}`),

@@ -1,0 +1,237 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, test } from 'vitest';
+import { CATCH_UP_FILE, hasSlotBetween, isMissedRun, ScheduleCatchUp, type ScheduleApi, type ScheduleRecord, type ScheduleRun } from '../../server/inbox/scheduleCatchUp';
+import { pauseAlwaysOn } from '../../server/team/alwaysOn';
+import { makeTeam, NOW, teamStore, tmp } from './helpers';
+
+const HOUR = 3_600_000;
+const ORCH = '8143e86e-7bef-4131-9097-c89a243d3de6';
+const NEW_ORCH = 'aaaaaaaa-7bef-4131-9097-c89a243d3de6';
+const iso = (ms: number) => new Date(ms).toISOString();
+const hourly = { type: 'cron' as const, expression: '0 * * * *', timezone: 'UTC' };
+
+const run = (at: number, status: ScheduleRun['status'], error: string | null = null): ScheduleRun => ({ id: `r${at}`, scheduledFor: iso(at), startedAt: iso(at), status, error });
+const schedule = (extra: Partial<ScheduleRecord> = {}): ScheduleRecord => ({
+  id: 'ff1cf7c1', name: 'pr-review-hourly', prompt: 'check the PRs', cadence: hourly, target: { type: 'agent', agentId: ORCH }, status: 'active',
+  updatedAt: iso(NOW), expiresAt: null, maxRuns: null, runs: [], ...extra,
+});
+const BUSY = 'Agent x already has an active run';
+const RESTART = 'Daemon restarted before the scheduled run completed';
+
+/** The daemon's schedule calls, in memory: what it holds, and what the pass created and ran. */
+function fakeApi(held: ScheduleRecord[]) {
+  const ran: string[] = [];
+  const created: ScheduleRecord[] = [];
+  const state = { held, runOnceError: undefined as Error | undefined, listError: undefined as Error | undefined };
+  const api: ScheduleApi = {
+    list: async () => { if (state.listError) throw state.listError; return state.held; },
+    create: async input => {
+      const made = schedule({ id: `new${created.length + 1}`, name: input.name, prompt: input.prompt, cadence: input.cadence, target: { type: 'agent', agentId: input.agentId } });
+      created.push(made);
+      state.held = [...state.held, made];
+      return made;
+    },
+    runOnce: async id => { if (state.runOnceError) throw state.runOnceError; ran.push(id); },
+  };
+  return { api, ran, created, state };
+}
+
+function world(held: ScheduleRecord[], opts: { up?: Set<string>; alwaysOn?: boolean } = {}) {
+  const root = tmp('catchup');
+  const team = makeTeam('t1t1t1t1-0000-4000-8000-000000000001', {}, opts.alwaysOn === false ? null : {});
+  const store = teamStore(root, [team]);
+  const fake = fakeApi(held);
+  const clock = { now: NOW };
+  const up = opts.up ?? new Set([ORCH, NEW_ORCH]);
+  const catchUp = new ScheduleCatchUp({ store, api: fake.api, agentUp: async id => up.has(id), now: () => clock.now });
+  const entries = () => JSON.parse(readFileSync(join(store.folder(team.id), CATCH_UP_FILE), 'utf8')).schedules as { id: string }[];
+  return { team, store, fake, clock, up, catchUp, entries };
+}
+
+describe('hasSlotBetween: a slot of the cadence in (after, now]', () => {
+  const at = (hh: number, mm = 0) => Date.parse(`2026-12-17T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00.000Z`);
+  test('none missed: the last run was in this slot; one: the next slot has passed; many: several have', () => {
+    expect(hasSlotBetween(hourly, at(10), at(10, 59))).toBe(false);
+    expect(hasSlotBetween(hourly, at(10), at(11))).toBe(true);
+    expect(hasSlotBetween(hourly, at(10), at(11, 30))).toBe(true);
+    expect(hasSlotBetween(hourly, at(2), at(12))).toBe(true);
+    expect(hasSlotBetween(hourly, at(12), at(12))).toBe(false);
+    expect(hasSlotBetween(hourly, at(13), at(12))).toBe(false);
+  });
+  test('a fixed time of day in a time zone, a day of the week, and a rolling interval', () => {
+    const nine = { type: 'cron' as const, expression: '0 9 * * *', timezone: 'America/New_York' };
+    expect(hasSlotBetween(nine, at(13, 59), at(14, 1))).toBe(true);
+    expect(hasSlotBetween(nine, at(14, 1), at(23))).toBe(false);
+    const mondays = { type: 'cron' as const, expression: '0 9 * * 1', timezone: 'UTC' };
+    expect(hasSlotBetween(mondays, at(0), at(23))).toBe(false);
+    expect(hasSlotBetween(mondays, at(0) - 2 * 24 * HOUR, at(23))).toBe(false);
+    expect(hasSlotBetween(mondays, at(0) - 2 * 24 * HOUR, at(23) + 5 * 24 * HOUR)).toBe(true);
+    expect(hasSlotBetween({ type: 'every', everyMs: 30 * 60_000 }, at(10), at(10, 29))).toBe(false);
+    expect(hasSlotBetween({ type: 'every', everyMs: 30 * 60_000 }, at(10), at(10, 31))).toBe(true);
+  });
+});
+
+describe('isMissedRun: only the runs the orchestrator could not take', () => {
+  test('busy and daemon-restart failures are missed runs; a turn that errored, a permission wait and a success are not', () => {
+    expect(isMissedRun(run(NOW, 'failed', BUSY))).toBe(true);
+    expect(isMissedRun(run(NOW, 'failed', RESTART))).toBe(true);
+    expect(isMissedRun(run(NOW, 'failed', 'Scheduled agent x is waiting for permission'))).toBe(false);
+    expect(isMissedRun(run(NOW, 'failed', 'model overloaded'))).toBe(false);
+    expect(isMissedRun(run(NOW, 'succeeded'))).toBe(false);
+    expect(isMissedRun(run(NOW, 'running'))).toBe(false);
+  });
+});
+
+describe('a schedule that fires on its orchestrator (G7 C13)', () => {
+  test('on time: every run succeeded, so nothing is run', async () => {
+    const w = world([schedule({ runs: [run(NOW - 3 * HOUR, 'succeeded'), run(NOW - 2 * HOUR, 'succeeded'), run(NOW - HOUR, 'succeeded')] })]);
+    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'ok' }]);
+    expect(w.fake.ran).toEqual([]);
+  });
+
+  test('none missed: a schedule that has not run yet, or one whose failure was no missed run, runs nothing', async () => {
+    const w = world([schedule(), schedule({ id: 'b2', runs: [run(NOW - HOUR, 'failed', 'model overloaded')] })]);
+    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'ok' }]);
+    expect(w.fake.ran).toEqual([]);
+  });
+
+  test('one missed (the orchestrator was busy at the slot): it is run once, and not again on the next passes', async () => {
+    const w = world([schedule({ runs: [run(NOW - 3 * HOUR, 'succeeded'), run(NOW - HOUR, 'failed', BUSY)] })]);
+    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'ran-missed', schedule: 'ff1cf7c1', failed: 1 }]);
+    expect(w.fake.ran).toEqual(['ff1cf7c1']);
+    w.clock.now += 10 * 60_000;
+    await w.catchUp.run();
+    await w.catchUp.run();
+    expect(w.fake.ran).toEqual(['ff1cf7c1']);
+  });
+
+  test('many missed (Paseo restarted over several slots, or the orchestrator was busy for hours): exactly one run', async () => {
+    const failures = [4, 3, 2, 1].map(h => run(NOW - h * HOUR, 'failed', h % 2 ? RESTART : BUSY));
+    const w = world([schedule({ runs: [run(NOW - 5 * HOUR, 'succeeded'), ...failures] })]);
+    expect(await w.catchUp.run()).toMatchObject([{ action: 'ran-missed', failed: 4 }]);
+    expect(w.fake.ran).toHaveLength(1);
+    await w.catchUp.run();
+    expect(w.fake.ran).toHaveLength(1);
+  });
+
+  test('a run that succeeds after the failures settles them: a later pass has nothing to catch up', async () => {
+    const w = world([schedule({ runs: [run(NOW - 3 * HOUR, 'failed', BUSY), run(NOW - 2 * HOUR, 'succeeded'), run(NOW - HOUR, 'succeeded')] })]);
+    await w.catchUp.run();
+    expect(w.fake.ran).toEqual([]);
+  });
+
+  test('a failure after the catch-up is a new missed run, and is run once again', async () => {
+    const w = world([schedule({ runs: [run(NOW - 2 * HOUR, 'failed', BUSY)] })]);
+    await w.catchUp.run();
+    w.clock.now += HOUR;
+    w.fake.state.held = [schedule({ runs: [run(NOW - 2 * HOUR, 'failed', BUSY), run(NOW + 30 * 60_000, 'failed', RESTART)] })];
+    await w.catchUp.run();
+    expect(w.fake.ran).toEqual(['ff1cf7c1', 'ff1cf7c1']);
+  });
+
+  test('the orchestrator is offline: nothing is run until it is up, and then once', async () => {
+    const w = world([schedule({ runs: [run(NOW - HOUR, 'failed', RESTART)] })], { up: new Set() });
+    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'offline', role: 'orchestrator' }]);
+    w.clock.now += HOUR;
+    await w.catchUp.run();
+    expect(w.fake.ran).toEqual([]);
+    w.up.add(ORCH);
+    expect(await w.catchUp.run()).toMatchObject([{ action: 'ran-missed' }]);
+    await w.catchUp.run();
+    expect(w.fake.ran).toEqual(['ff1cf7c1']);
+  });
+
+  test('a run that could not be started is not marked as done: the next pass tries it again', async () => {
+    const w = world([schedule({ runs: [run(NOW - HOUR, 'failed', BUSY)] })]);
+    w.fake.state.runOnceError = new Error('daemon unreachable');
+    expect(await w.catchUp.run()).toMatchObject([{ action: 'error', error: 'daemon unreachable' }]);
+    w.fake.state.runOnceError = undefined;
+    await w.catchUp.run();
+    expect(w.fake.ran).toEqual(['ff1cf7c1']);
+  });
+
+  test('a paused schedule (the user\'s) and a paused team are left alone; a team that is not always-on is not looked at', async () => {
+    const missed = [run(NOW - HOUR, 'failed', BUSY)];
+    const user = world([schedule({ status: 'paused', runs: missed })]);
+    await user.catchUp.run();
+    const budget = world([schedule({ runs: missed })]);
+    pauseAlwaysOn(budget.store, budget.team.id, { by: 'budget', reason: 'daily budget', now: new Date(NOW) });
+    await budget.catchUp.run();
+    const plain = world([schedule({ runs: missed })], { alwaysOn: false });
+    await plain.catchUp.run();
+    expect([user.fake.ran, budget.fake.ran, plain.fake.ran]).toEqual([[], [], []]);
+  });
+
+  test('a schedule of another agent is not the team\'s', async () => {
+    const w = world([schedule({ target: { type: 'agent', agentId: 'ffffffff-0000-0000-0000-000000000000' }, runs: [run(NOW - HOUR, 'failed', BUSY)] }), schedule({ id: 'n', target: { type: 'new-agent' }, runs: [run(NOW - HOUR, 'failed', BUSY)] })]);
+    await w.catchUp.run();
+    expect(w.fake.ran).toEqual([]);
+  });
+
+  test('a failing look at one team does not stop another, and says so', async () => {
+    const w = world([]);
+    w.fake.state.listError = new Error('daemon down');
+    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'error', error: 'daemon down' }]);
+  });
+});
+
+describe('a schedule Paseo completed because its orchestrator was archived or replaced (G7 C13)', () => {
+  /** The pass that saw the schedule alive, then the orchestrator replaced and Paseo having completed the schedule. */
+  async function replaced(last: number | null, now: number, extra: Partial<ScheduleRecord> = {}) {
+    const alive = schedule({ runs: last === null ? [] : [run(last, 'succeeded')] });
+    const w = world([alive]);
+    await w.catchUp.run();
+    w.fake.state.held = [{ ...alive, status: 'completed', ...extra }];
+    w.store.save({ ...w.team, orchestrator: { ...w.team.orchestrator!, agentId: NEW_ORCH }, members: [{ ...w.team.members[0]!, agentId: NEW_ORCH }, w.team.members[1]!] });
+    w.clock.now = now;
+    return w;
+  }
+
+  test('it is created again on the new orchestrator, and run once when a slot fell in between', async () => {
+    const w = await replaced(NOW - HOUR, NOW + 2 * HOUR + 30 * 60_000);
+    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'recreated', schedule: 'new1', ran: true }]);
+    expect(w.fake.created).toMatchObject([{ name: 'pr-review-hourly', prompt: 'check the PRs', cadence: hourly, target: { agentId: NEW_ORCH } }]);
+    expect(w.fake.ran).toEqual(['new1']);
+    await w.catchUp.run();
+    await w.catchUp.run();
+    expect(w.fake.created).toHaveLength(1);
+    expect(w.fake.ran).toEqual(['new1']);
+  });
+
+  test('no slot fell in between: it is created again and nothing is run', async () => {
+    const w = await replaced(NOW, NOW + 20 * 60_000);
+    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'recreated', schedule: 'new1', ran: false }]);
+    expect(w.fake.ran).toEqual([]);
+  });
+
+  test('a schedule that never ran is counted from when it was first seen', async () => {
+    const w = await replaced(null, NOW + 3 * HOUR);
+    expect(await w.catchUp.run()).toMatchObject([{ action: 'recreated', ran: true }]);
+  });
+
+  test('the new orchestrator is not up yet: nothing is created, and it is once it is', async () => {
+    const w = await replaced(NOW - HOUR, NOW + 3 * HOUR);
+    w.up.delete(NEW_ORCH);
+    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'offline', role: 'orchestrator' }]);
+    expect(w.fake.created).toEqual([]);
+    w.up.add(NEW_ORCH);
+    await w.catchUp.run();
+    expect(w.fake.created).toHaveLength(1);
+  });
+
+  test('one that the user deleted, or that reached its run limit or expiry, is not brought back; nor is one already replaced by name', async () => {
+    const deleted = await replaced(NOW - HOUR, NOW + 3 * HOUR);
+    deleted.fake.state.held = [];
+    await deleted.catchUp.run();
+    const limited = await replaced(NOW - HOUR, NOW + 3 * HOUR, { maxRuns: 1, runs: [run(NOW - HOUR, 'succeeded')] });
+    await limited.catchUp.run();
+    const expired = await replaced(NOW - HOUR, NOW + 3 * HOUR, { expiresAt: iso(NOW), updatedAt: iso(NOW + HOUR) });
+    await expired.catchUp.run();
+    const again = await replaced(NOW - HOUR, NOW + 3 * HOUR);
+    again.fake.state.held = [...again.fake.state.held, schedule({ id: 'same', target: { type: 'agent', agentId: NEW_ORCH } })];
+    await again.catchUp.run();
+    expect([deleted, limited, expired, again].map(w => w.fake.created.length)).toEqual([0, 0, 0, 0]);
+    expect(deleted.entries()).toEqual([]);
+  });
+});
