@@ -41,6 +41,15 @@ prompt cache is still warm (a cold wake would rewrite the whole history; see the
 a definition can change it: `{ "type": "always-on", "compact": false }` opts out, `{ "type": "always-on", "compactAt": 90000 }` moves the
 threshold (tokens of the last prompt). A team that is already marked keeps what it has; `aoo status` shows the setting.
 
+### What every always-on orchestrator gets
+
+Some things run for every always-on team, whichever definition made it (or `aoo enable`): a definition does not list them and cannot turn
+them off, and a new one (`aoo new`) has them from the start. They are the plugin's timer jobs in `server/aoo/jobs.ts`: the daily budget
+guard, the PR gate (for a team with a `gate.json`) and the **missed-run catch-up**. A scheduled run of an always-on orchestrator either runs on
+time or, when the orchestrator or Paseo was offline, all the runs it missed become one run when it is back (nothing missed, nothing runs): see
+`docs/inbox.md`, "Missed scheduled runs". The only thing that makes a team get them is being marked always-on, which the `always-on` step does.
+A new always-on behaviour for every orchestrator goes in `aooJobs`, with a test in `test/aoo/catchUpDefault.test.ts`.
+
 ## Legacy
 
 A machine that already ran an always-on team before this (the launchd job installed by hand, a team with a `gate.json`) is recognised the first
