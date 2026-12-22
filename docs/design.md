@@ -9,7 +9,7 @@ Status: built (phases 0 to 7 and the adoption of 6.7; what is left is in [status
 iterm-mcp grew from an iTerm driver into an agent orchestrator: launching agents, reading their screens to tell their state, a task daemon, tokens, charters, approvals, worktrees. Paseo already does the bottom half of that with structured events instead of screen reading, on every platform. The user's direction (2026-12-12):
 
 1. **iterm-mcp becomes the iTerm shim again.** Keep the pane tools; above all, creating and closing panes and windows.
-2. **The orchestration layer moves out**, to its own repo, [`BenjixD/agent-teams`](https://github.com/BenjixD/agent-teams), and is built on Paseo.
+2. **The orchestration layer moves out**, to its own repo, [`BenjixD/ateam`](https://github.com/BenjixD/ateam), and is built on Paseo.
 3. **Every Paseo provider coordinates; only opencode gets iTerm (2026-12-14).** The orchestrator and members can be Claude Code, opencode or Codex agents: charter, roles, tasks, approvals and retire work the same for all three, through Paseo. The iTerm layer (a live pane per agent, typing into it) is built for opencode only for now; Claude and Codex agents are followed in Paseo (section 5.1), and a click on one in the sidebar opens a read-only pane that follows it through `paseo attach` (`paseo logs` for a closed one).
 4. **The team layer sits on the orchestration layer:** starting the orchestrator, making a team from a template, roles, permissions and A2A tasks.
 5. **iTerm is how the user manages it:** every opencode worker gets a pane (point 3), so the user can follow the conversations they care about, review alongside the orchestrator, and type into a worker directly.
@@ -454,7 +454,7 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
-| D1 | Shape of the orchestration layer | A Paseo plugin in `BenjixD/agent-teams`, over a separate service using `@getpaseo/client`: hooks and agent tools come with identity and lifecycle built in |
+| D1 | Shape of the orchestration layer | A Paseo plugin in `BenjixD/ateam`, over a separate service using `@getpaseo/client`: hooks and agent tools come with identity and lifecycle built in |
 | D2 | Who opens panes | The user, by clicking a member in the sidebar (5.2, changed 2026-12-18): the plugin serves it (`team.pane`); the orchestrator keeps the pane tools for ad-hoc layout |
 | D3 | Remote members | Paseo agents on other machines: option a is built (6.5: members identified by `serverId` plus `agentId`, one task writer, tasks answered with the final message). Option b is blocked on Paseo (S8); option c is the way to task tools. Agents outside Paseo over A2A HTTP: defer, keeping the A2A types so it can come back |
 | D4 | Does iterm-mcp know about Paseo? | No: it stays a generic iTerm shim with a CLI |
