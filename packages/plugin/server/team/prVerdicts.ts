@@ -2,6 +2,7 @@
 // posted on GitHub is only the blocking issues every reviewer raised. The first reviewer to record is the anchor: its issues are the candidates, and every
 // other reviewer says which of them it also found. Nothing is posted when there are none, or while a reviewer has not recorded: not even an approval.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 
 /** What a posted review may say: the agreed blocking issues, a couple of lines, not the review itself. */
@@ -18,6 +19,10 @@ export function bodyProblem(text: string): string | undefined {
   return undefined;
 }
 
+/** A short fingerprint of a list of issues (codes and wording): what a reviewer names to say which wording it checked its confirmation against. */
+export const revisionOf = (issues: readonly Issue[]): string =>
+  createHash('sha256').update(JSON.stringify(issues.map(issue => [issue.code, issue.text]))).digest('hex').slice(0, 8);
+
 export interface Issue {
   /** The reviewer's own code for it (`mono#12-S2`): what another reviewer names to say it found the same. */
   code: string;
@@ -28,8 +33,6 @@ export interface Verdict {
   issues: Issue[];
   /** Codes of the anchor's issues this reviewer also found on its own. */
   confirms: string[];
-  /** The anchor's issues as this reviewer was last shown them (code to text): a confirmation counts only for wording the reviewer has seen. */
-  shown?: Record<string, string>;
   /** When the reviewer first recorded for this head: it keeps its place when it records again. */
   at: string;
 }
@@ -126,6 +129,6 @@ export function record(verdicts: Verdicts, key: string, sha: string, label: stri
       verdict.confirms = kept;
     }
   }
-  entry.verdicts[label] = { issues, confirms, ...(before?.shown ? { shown: before.shown } : {}), at: before?.at ?? now };
+  entry.verdicts[label] = { issues, confirms, at: before?.at ?? now };
   return { entry, withdrawn };
 }

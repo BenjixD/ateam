@@ -49,7 +49,7 @@ describe('member tool definitions', () => {
   // Redefined again (T-1348 follow-up: only what every reviewer raised, no `event`) and `pr_verdict` added: both new to a running opencode server until it is restarted.
   test('pr_verdict and pr_review are what the opencode server will bind', () => {
     expect(fingerprint(prReviewTool({} as never, { folder: () => '' }))).toBe('e1d7754f6bd87030');
-    expect(fingerprint(prVerdictTool({} as never, { folder: () => '' }))).toBe('0391d7a12c51a409');
+    expect(fingerprint(prVerdictTool({} as never, { folder: () => '' }))).toBe('e07ae4e1e3643a2c');
   });
 
   // The orchestrator's tools are bound the same way, by name, in each orchestrator session.

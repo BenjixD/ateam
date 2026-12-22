@@ -11,7 +11,7 @@ import { resolveRoleKind } from '../model/roleKind';
 import { gateRepos } from '../gate/prGate';
 import { failed, type Identity } from './identity';
 import { PR_REVIEW_TOOL, PR_VERDICT_TOOL } from './prompt';
-import { agreedBody, bodyProblem, judge, keyOf, MAX_BODY, MAX_BODY_LINES, MAX_ISSUE_TEXT, MAX_ISSUES, readVerdicts, record, writeVerdicts, type Issue } from './prVerdicts';
+import { agreedBody, bodyProblem, judge, keyOf, MAX_BODY, MAX_BODY_LINES, MAX_ISSUE_TEXT, MAX_ISSUES, readVerdicts, record, revisionOf, writeVerdicts, type Issue } from './prVerdicts';
 
 export { PR_REVIEW_TOOL, PR_VERDICT_TOOL, bodyProblem, MAX_BODY, MAX_BODY_LINES };
 
@@ -41,7 +41,7 @@ export interface PrReviewOptions {
 export const prVerdictDescription = [
   'Reviewer of an always-on PR-review team only. Records the BLOCKING issues you found in a pull request, for the joint verdict (nothing is posted by this call, and it needs no yes from the user).',
   'Only post-worthy, major issues: a bug, a break, a way past a rule. `sha` is the full head commit you reviewed; `repo` (owner/name) is one the team\'s PR gate watches.',
-  '`issues`: each with your own `code` and a one-line `text`. The first reviewer to record is the anchor: the other reviewers are shown its issues in the answer and name, in `confirms`, the codes they also found on their own review (record again with `confirms` after reading them; confirm only what you found or have now checked in the code; a confirmation counts only for the wording you were shown, and the call says so when an issue changed since).',
+  '`issues`: each with your own `code` and a one-line `text`. The first reviewer to record is the anchor: the other reviewers are shown its issues in the answer and name, in `confirms`, the codes they also found on their own review (record again with `confirms` after reading them; confirm only what you found or have now checked in the code; a confirmation carries the revision (the `revision` field) of the anchor\'s issues you checked, and counts only while that is the current one).',
   'Only the anchor\'s issues that every reviewer confirmed can be posted; if there are none, or reviewers disagree, nothing is posted, not even an approval. Record when the orchestrator\'s task says the user wants a verdict posted. The whole review stays in your report.',
 ].join(' ');
 
@@ -83,6 +83,7 @@ export function prVerdictTool(identity: Identity, options: PrReviewOptions) {
         text: z.string().trim().min(1).max(MAX_ISSUE_TEXT).regex(ONE_LINE).describe(`One line, at most ${MAX_ISSUE_TEXT} characters`),
       })).max(MAX_ISSUES).describe('Your blocking issues, none if there are none'),
       confirms: z.array(z.string().max(40)).max(MAX_ISSUES).optional().describe('Codes of the anchor\'s issues you also found on your own'),
+      revision: z.string().max(16).optional().describe('The revision of the anchor\'s issues you checked, as the last answer gave it: required with confirms'),
     }),
     execute: async (input, context) => {
       const caller = await reviewerCaller(identity, context, options.folder);
@@ -104,25 +105,20 @@ export function prVerdictTool(identity: Identity, options: PrReviewOptions) {
       const candidates = entry.verdicts[anchor].issues;
       const unknown = confirms.filter(code => !candidates.some(issue => issue.code === code));
       if (unknown.length) return bad(`${unknown.join(', ')} ${unknown.length === 1 ? 'is' : 'are'} not an issue ${anchor} recorded (${candidates.map(issue => issue.code).join(', ') || 'none'}).`);
-      const mine = entry.verdicts[caller.label];
-      const snapshot = Object.fromEntries(candidates.map(issue => [issue.code, issue.text]));
-      const unseen = confirms.filter(code => mine.shown?.[code] !== snapshot[code]);
-      if (caller.label !== anchor && unseen.length) {
-        mine.shown = snapshot;
-        writeVerdicts(folder, all);
-        return bad(`${unseen.join(', ')} ${unseen.length === 1 ? 'was' : 'were'} not shown to you in this wording, so nothing is confirmed. ${anchor}'s blocking issues now (call again with confirms for the ones you also found):\n${listed(candidates)}`);
+      const revision = revisionOf(candidates);
+      if (caller.label !== anchor && confirms.length && input.revision?.trim() !== revision) {
+        return bad(`Nothing is confirmed: ${input.revision ? `revision ${input.revision.trim().slice(0, 16)} is not the current one` : 'no revision given'}. ${anchor}'s blocking issues now (revision ${revision}); call again with confirms for the ones you also found and revision ${revision}:\n${listed(candidates)}`);
       }
-      mine.confirms = confirms;
+      entry.verdicts[caller.label].confirms = confirms;
       const joint = judge(entry, reviewersOf(caller.team));
       const firstShow = caller.label !== anchor && !confirms.length && candidates.length > 0 && !seenBefore;
-      if (firstShow || (caller.label !== anchor && candidates.length > 0 && joint.pending.length > 0)) mine.shown = snapshot;
       writeVerdicts(folder, all);
 
       const head = `${withdrawn.length ? `You changed issues the others had confirmed: ${withdrawn.join(', ')} must be confirmed again. ` : ''}Recorded for ${where.repo}#${input.pr} at ${where.sha.slice(0, 8)}: your ${input.issues.length} blocking issue${input.issues.length === 1 ? '' : 's'}${caller.label === anchor ? ' (you are the anchor)' : `, and ${confirms.length} of ${anchor}'s confirmed`}.`;
       if (firstShow) {
-        return { text: `${head} ${anchor}'s blocking issues, to check against your own review of the code (call again with confirms for the ones you also found; confirms empty if none; this call is recorded as it is until then):\n${listed(candidates)}` };
+        return { text: `${head} ${anchor}'s blocking issues, to check against your own review of the code (revision ${revisionOf(candidates)}; call again with confirms for the ones you also found and that revision; confirms empty if none; this call is recorded as it is until then):\n${listed(candidates)}` };
       }
-      if (joint.pending.length) return { text: `${head} Waiting for ${joint.pending.join(', ')} to record. Nothing is posted unless every reviewer raised the same blocking issue.${caller.label !== anchor && candidates.length ? ` ${anchor}'s issues:\n${listed(candidates)}` : ''}` };
+      if (joint.pending.length) return { text: `${head} Waiting for ${joint.pending.join(', ')} to record. Nothing is posted unless every reviewer raised the same blocking issue.${caller.label !== anchor && candidates.length ? ` ${anchor}'s issues (revision ${revisionOf(candidates)}):\n${listed(candidates)}` : ''}` };
       if (!joint.agreed.length) return { text: `${head} Every reviewer has recorded and no blocking issue is raised by all of them: nothing will be posted, not even an approval.` };
       return { text: `${head} Every reviewer has recorded. Raised by all of them:\n${listed(joint.agreed)}\nTo post them call ${PR_REVIEW_TOOL} (repo ${where.repo}, pr ${input.pr}, sha ${where.sha}) with this body, exactly:\n${agreedBody(joint.agreed)}` };
     },
