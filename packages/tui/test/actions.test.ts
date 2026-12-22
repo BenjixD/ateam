@@ -1,3 +1,4 @@
+import { approvalFailure } from '../src/approval';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_ITERM_CLI, focusPane, openMemberPane, openPr, paneFailure, paneToast, plainReason, type Exec } from '../src/actions';
 
@@ -140,6 +141,14 @@ describe('a failure never reaches the user raw', () => {
     const raw = 'agent-teams: Request failed: communicator is a claude member: only opencode sessions have a pane. requestType=plugin.rpc.invoke.request code=handler_error';
     expect(plainReason(raw)).toBe('communicator is a claude member: only opencode sessions have a pane');
     expect(paneFailure('communicator', new Error(raw))).toBe("Could not open communicator's pane: communicator is a claude member: only opencode sessions have a pane.");
+  });
+
+  it('strips the CLI prefix under either name, with the daemon wrapper behind it', () => {
+    const tail = 'Request failed: coder is busy. requestType=plugin.rpc.invoke.request code=handler_error';
+    for (const raw of [`ateam: agent-teams: ${tail}`, `agent-teams: agent-teams: ${tail}`, `ateam: ${tail}`, `Command failed: ateam team pane t1 coder --json\nateam: agent-teams: ${tail}\n`]) {
+      expect(plainReason(raw)).toBe('coder is busy');
+    }
+    expect(approvalFailure(new Error('ateam: Team T has no approved charter yet.'))).toBe('Could not change the permission mode: Team T has no approved charter yet.');
   });
 
   it("takes the last line of a shell failure and drops the echoed command", () => {

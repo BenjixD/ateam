@@ -1,4 +1,4 @@
-// `agent-teams aoo install <name>` and `aoo uninstall <name>`: what an always-on definition adds to the machine, and the undoing of it.
+// `ateam aoo install <name>` and `aoo uninstall <name>`: what an always-on definition adds to the machine, and the undoing of it.
 // Install shows the plan and needs the user's yes (`--yes`, or a prompt on a terminal) before it changes anything; it records what it added and
 // what was already there. Uninstall undoes exactly what was added (never a team, never a file the user edited since) and leaves the rest.
 import { createHash } from 'node:crypto';
@@ -216,7 +216,7 @@ export async function installAoo(args: InstallArgs, ctx: InstallContext): Promis
   for (const def of chain) {
     const entry = registry[def.name];
     const needsTeam = def.steps.some(s => s.type === 'always-on' || s.type === 'team-file');
-    if (entry?.team && team && entry.team !== team.id && needsTeam) return { code: 1, err: `${def.name} is installed for another team (${entry.team}). Uninstall it first: agent-teams aoo uninstall ${def.name}\n` };
+    if (entry?.team && team && entry.team !== team.id && needsTeam) return { code: 1, err: `${def.name} is installed for another team (${entry.team}). Uninstall it first: ateam aoo uninstall ${def.name}\n` };
     const steps = plan(def, entry, args, settings, needsTeam ? team ?? (entry?.team ? ctx.store.get(entry.team) : undefined) : undefined, ctx);
     if (typeof steps === 'string') return { code: 2, err: steps + '\n' };
     planned.push(...steps);
@@ -250,7 +250,7 @@ export async function installAoo(args: InstallArgs, ctx: InstallContext): Promis
         done.push(`${def.name}: ${p.key} ${p.action === 'add' ? 'added' : 'was already there'}`);
       } catch (error) {
         writeRegistry(registry, ctx.env);
-        return { code: 1, err: lines([`${def.name}: ${p.key} failed: ${(error as Error).message}`, ...(done.length ? ['What was done before it is recorded; `agent-teams aoo uninstall ' + args.name + '` undoes it.'] : [])]), out: done.length ? lines(done) : undefined };
+        return { code: 1, err: lines([`${def.name}: ${p.key} failed: ${(error as Error).message}`, ...(done.length ? ['What was done before it is recorded; `ateam aoo uninstall ' + args.name + '` undoes it.'] : [])]), out: done.length ? lines(done) : undefined };
       }
     }
     entry.pending = mine.filter(p => p.action === 'pending').map(p => p.key);
@@ -287,8 +287,8 @@ export async function uninstallAoo(args: UninstallArgs, ctx: InstallContext): Pr
     } else if (key === 'gate:pr') undo.push({ text: 'gate:pr: turn the PR gate off (the team\'s gate.json and pr-gate.json stay)', confirm: false, run: async () => {} });
   }
   const keepGate = args.name !== KEPT && entry.adopted.some(item => item.key === 'gate:pr');
-  if (args.name === KEPT) undo.push({ text: 'gate:pr: stop running the PR gate (it was on before agent-teams recorded it; the teams\' gate.json files stay)', run: async () => {} });
-  else for (const item of entry.adopted) kept.push(item.key === 'gate:pr' ? `gate:pr: the PR gate was already on before the install, so it stays on (\`agent-teams aoo uninstall ${KEPT}\` turns it off)` : `${item.key}: was there before the install; left as it is${item.key === 'launchd' ? ' (remove it with `agent-teams autostart uninstall`)' : ''}`);
+  if (args.name === KEPT) undo.push({ text: 'gate:pr: stop running the PR gate (it was on before A-team recorded it; the teams\' gate.json files stay)', run: async () => {} });
+  else for (const item of entry.adopted) kept.push(item.key === 'gate:pr' ? `gate:pr: the PR gate was already on before the install, so it stays on (\`ateam aoo uninstall ${KEPT}\` turns it off)` : `${item.key}: was there before the install; left as it is${item.key === 'launchd' ? ' (remove it with `ateam autostart uninstall`)' : ''}`);
   const rows = [`Uninstalling ${args.name}:`, ...undo.map(u => `  ${u.text}`), ...kept.map(k => `  kept: ${k}`)];
   if (args.dryRun) return { code: 0, out: lines([...rows, '(dry run: nothing changed)']) };
   if (undo.some(u => u.confirm !== false) && !args.yes) {
@@ -318,7 +318,7 @@ export function availableAoo(ctx: Pick<InstallContext, 'env' | 'store' | 'home'>
     const entry = registry[def.name];
     return { name: def.name, source: def.source, state: entry ? (entry.pending.length ? 'installed, waiting for a team' : 'installed') : 'not installed', requires: def.requires, description: def.description };
   });
-  const keptGate = registry[KEPT] ? `${KEPT}  the PR gate stays on: it was on before agent-teams recorded it (\`agent-teams aoo uninstall ${KEPT}\` turns it off)\n` : '';
+  const keptGate = registry[KEPT] ? `${KEPT}  the PR gate stays on: it was on before A-team recorded it (\`ateam aoo uninstall ${KEPT}\` turns it off)\n` : '';
   const text = keptGate + (rows.length
     ? rows.map(r => `${r.name}  ${r.state}  (${r.source}${r.requires.length ? `, needs ${r.requires.join(' and ')}` : ''})\n    ${r.description}`).join('\n') + '\n'
     : 'No definitions found.\n');

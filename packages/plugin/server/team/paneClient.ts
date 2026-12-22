@@ -1,4 +1,4 @@
-// What `agent-teams team pane` (and so a click on a member in the sidebar) uses: ask the plugin in the daemon, which holds the team's
+// What `ateam team pane` (and so a click on a member in the sidebar) uses: ask the plugin in the daemon, which holds the team's
 // state and the Paseo client, to open the member's pane or bring it to the front.
 import { callTimeoutMs, closeQuietly, connectDaemonClient, withDeadline } from '../adopt/connect';
 import { openPaneRpc, type ShownPane } from './panes';

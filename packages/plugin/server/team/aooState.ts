@@ -27,12 +27,12 @@ type AooStateWord = (typeof AOO_STATES)[number];
 
 /** What each state means and what the user should do; README.md lists the same. `<name>` is the team's name. */
 export const AOO_STATE_DOCS: Readonly<Record<AooStateWord, { meaning: string; todo: string }>> = {
-  paused: { meaning: 'you paused it', todo: 'Nothing, until you want it back: `agent-teams aoo resume <name>`.' },
-  capped: { meaning: 'the daily budget was reached and the budget guard paused it', todo: 'Nothing: it resumes by itself on the next day. To go on now: `agent-teams aoo resume <name>`.' },
+  paused: { meaning: 'you paused it', todo: 'Nothing, until you want it back: `ateam aoo resume <name>`.' },
+  capped: { meaning: 'the daily budget was reached and the budget guard paused it', todo: 'Nothing: it resumes by itself on the next day. To go on now: `ateam aoo resume <name>`.' },
   recovering: { meaning: 'the agent is not running and the watchdog is bringing it back', todo: 'Nothing: the watchdog looks every 2 minutes. If it stays this way for long, read `~/.agent-teams/logs/autostart.log`.' },
-  down: { meaning: 'the agent or the opencode server is not running and nothing is bringing it back', todo: 'Check that the watchdog is installed (`agent-teams autostart status`) and read `~/.agent-teams/logs/autostart.log`; reopen it by hand with `agent-teams team attach <name>`.' },
-  blocked: { meaning: 'it needs you: a member waits for your yes or no, or it left you a notice that asks something', todo: 'Open it with `agent-teams aoo attach <name>`: it prints the inbox first, and answering unblocks it.' },
-  stuck: { meaning: 'a task failed lately or has not moved for hours, or a member\'s turn has run 30 minutes with no change (it may be hung)', todo: 'Look at it with `agent-teams aoo attach <name>` and tell the orchestrator what to do with the task.' },
+  down: { meaning: 'the agent or the opencode server is not running and nothing is bringing it back', todo: 'Check that the watchdog is installed (`ateam autostart status`) and read `~/.agent-teams/logs/autostart.log`; reopen it by hand with `ateam team attach <name>`.' },
+  blocked: { meaning: 'it needs you: a member waits for your yes or no, or it left you a notice that asks something', todo: 'Open it with `ateam aoo attach <name>`: it prints the inbox first, and answering unblocks it.' },
+  stuck: { meaning: 'a task failed lately or has not moved for hours, or a member\'s turn has run 30 minutes with no change (it may be hung)', todo: 'Look at it with `ateam aoo attach <name>` and tell the orchestrator what to do with the task.' },
   unknown: { meaning: 'Paseo did not answer, so the agent\'s state is not known', todo: 'Nothing, usually: the machine is busy. If it lasts, check `paseo daemon status`.' },
   working: { meaning: 'doing a task now', todo: 'Nothing.' },
   idle: { meaning: 'on, with nothing to do', todo: 'Nothing.' },
@@ -107,7 +107,7 @@ export function aooState(s: AooSignals): AooState {
   if (s.paused?.by === 'user') return done('paused', `you paused it on ${stampIso(s.paused.at)}`);
   if (s.paused) return done('capped', `the daily budget of $${s.dailyBudget} was reached${s.paused.reason ? ` (${s.paused.reason})` : ''}; paused on ${stampIso(s.paused.at)}`);
 
-  if (s.agent === 'none') return done('down', 'it has no orchestrator session recorded: run `agent-teams team attach` first');
+  if (s.agent === 'none') return done('down', 'it has no orchestrator session recorded: run `ateam team attach` first');
   if (s.agent === 'closed' || s.agent === 'error' || s.agent === 'archived' || s.agent === 'absent') {
     const what = s.agent === 'absent' ? 'Paseo has no such agent' : `its agent is ${s.agent}`;
     const repair = s.watchdog.repair;

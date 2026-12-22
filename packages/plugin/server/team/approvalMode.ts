@@ -1,4 +1,4 @@
-// The team's approval mode, changed while it runs: the sidebar's "permission mode" modal calls `agent-teams team approval`, which asks
+// The team's approval mode, changed while it runs: the sidebar's "permission mode" modal calls `ateam team approval`, which asks
 // the plugin in the daemon to do it here. The mode lives in the charter and `rulesOf(team.charter)` reads it from the store on every request, so
 // the next request a member raises is decided under the new mode. The change is recorded as a team note (the sidebar's "Team notes").
 import { z } from 'zod';
@@ -11,7 +11,7 @@ const modeSchema = z.enum(['autopilot', 'supervised', 'manual']);
 /** The old names still arrive from an older client or a person typing them. */
 const spellingSchema = z.enum([...APPROVAL_MODES, ...(Object.keys(APPROVAL_ALIASES) as Array<keyof typeof APPROVAL_ALIASES>)]);
 
-/** `agent-teams team approval <team> <mode>` (what choosing a mode in the sidebar's modal runs). */
+/** `ateam team approval <team> <mode>` (what choosing a mode in the sidebar's modal runs). */
 export const setApprovalRpc = defineRpc({
   name: 'team.approval',
   input: z.object({

@@ -1,5 +1,5 @@
 // What the plugin told about a hung member, kept in the team's folder (`hung.json`) so that every reader sees it: team_state in the
-// plugin, and `agent-teams aoo status` and `aoo list` in a terminal, which have no access to the plugin's memory (G11, N1b).
+// plugin, and `ateam aoo status` and `aoo list` in a terminal, which have no access to the plugin's memory (G11, N1b).
 // A record is only a report: a reader shows it while the member's agent is still `running` and is still the one named, and ignores it
 // otherwise, so a record that was not cleared (a reload, a team that stopped being swept) never shows a member that moved on.
 import { readFileSync } from 'node:fs';

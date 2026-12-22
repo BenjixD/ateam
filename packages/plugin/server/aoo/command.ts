@@ -1,4 +1,4 @@
-// `agent-teams aoo list|status|pause|resume|enable|disable|attach`: always-on orchestrators from a terminal. Everything but the
+// `ateam aoo list|status|pause|resume|enable|disable|attach`: always-on orchestrators from a terminal. Everything but the
 // state of the orchestrator's agent comes from the team records on disk; nothing here posts outside, stops an agent or deletes anything.
 import { readHung } from '../team/hungFile';
 import { runCommand, type Exec } from '../autostart/exec';
@@ -80,7 +80,7 @@ function findAooTeam(store: TeamStore, name: string | undefined, always = true):
   const pool = (always ? listAlwaysOnTeams(store) : store.list().filter(team => !team.endedAt));
   if (!name) {
     if (pool.length === 1) return { team: pool[0]! };
-    return { error: pool.length ? `Which one? ${pool.map(t => t.name).join(', ')}.` : 'There is no always-on orchestrator. Mark a team with `agent-teams aoo enable <team>`.' };
+    return { error: pool.length ? `Which one? ${pool.map(t => t.name).join(', ')}.` : 'There is no always-on orchestrator. Mark a team with `ateam aoo enable <team>`.' };
   }
   const lower = name.toLowerCase();
   const exact = pool.filter(team => team.id === name || team.name.toLowerCase() === lower);
@@ -89,7 +89,7 @@ function findAooTeam(store: TeamStore, name: string | undefined, always = true):
   if (hits.length > 1) return { error: `"${name}" is ${hits.length} teams: ${hits.map(t => `${t.name} (${t.id})`).join(', ')}. Use the id.` };
   const other = store.list().find(team => team.id === name || team.name.toLowerCase() === lower);
   if (other?.endedAt) return { error: `${other.name} has ended.` };
-  if (other && !isAlwaysOn(other)) return { error: `${other.name} is not an always-on orchestrator. Mark it with \`agent-teams aoo enable ${shellArg(other.name)}\`.` };
+  if (other && !isAlwaysOn(other)) return { error: `${other.name} is not an always-on orchestrator. Mark it with \`ateam aoo enable ${shellArg(other.name)}\`.` };
   return { error: `No always-on orchestrator "${name}".${pool.length ? ` Known: ${pool.map(t => t.name).join(', ')}.` : ''}` };
 }
 
@@ -141,7 +141,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
     const rows = teams.map(team => ({ id: team.id, name: team.name, state: healthOf(team, states, store, inbox, ctx.env, now()).state, dailyBudget: dailyBudgetOf(team), since: team.alwaysOn!.since, sessionId: team.orchestrator?.sessionId }));
     if (args.json) return { code: 0, json: rows };
     const table = listTable([['NAME', 'STATE', 'BUDGET', 'TEAM ID'], ...rows.map(r => [r.name, r.state, `$${r.dailyBudget}/day`, r.id])]);
-    if (!rows.length) return { code: 0, out: `${table}No always-on orchestrators. Mark a team with \`agent-teams aoo enable <team>\`.\n` };
+    if (!rows.length) return { code: 0, out: `${table}No always-on orchestrators. Mark a team with \`ateam aoo enable <team>\`.\n` };
     return { code: 0, out: table };
   }
 
@@ -158,7 +158,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
     };
     const install: InstallContext = { env: ctx.env, store, launchd, findTeam: name => findAooTeam(store, name, false), home, now, ...(ctx.confirm ? { confirm: ctx.confirm } : {}) };
     if (action === 'available') return availableAoo(install);
-    if (!args.name) return { code: 2, err: `aoo ${action} <name>: see \`agent-teams aoo available\` for the names.\n` };
+    if (!args.name) return { code: 2, err: `aoo ${action} <name>: see \`ateam aoo available\` for the names.\n` };
     const done = (result: Result): Result => {
       if (result.code === 0 && !args.dryRun) signalAoo(ctx.env);
       return result;
@@ -173,7 +173,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
     if ('error' in found) return { code: 1, err: found.error + '\n' };
     try {
       const team = markAlwaysOn(store, found.team.id, { ...(args.budget !== undefined ? { dailyBudget: args.budget } : {}), ...(args.budgetCounts ? { budgetCounts: args.budgetCounts } : {}), now: now() });
-      const out = `${team.name} is an always-on orchestrator: $${dailyBudgetOf(team)}/day${', retire keep, external ask'}. Attach with \`agent-teams aoo attach ${shellArg(team.name)}\`.\n`;
+      const out = `${team.name} is an always-on orchestrator: $${dailyBudgetOf(team)}/day${', retire keep, external ask'}. Attach with \`ateam aoo attach ${shellArg(team.name)}\`.\n`;
       signalAoo(ctx.env);
       return { code: 0, out, json: { id: team.id, name: team.name, alwaysOn: team.alwaysOn } };
     } catch (error) {
@@ -192,7 +192,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
   }
   if (action === 'pause') {
     const paused = pauseAlwaysOn(store, team.id, { by: 'user', now: now() });
-    return { code: 0, out: `${team.name} is paused since ${day(paused.alwaysOn!.pausedAt!)}: it is not brought back and its schedules stay off. Resume with \`agent-teams aoo resume ${shellArg(team.name)}\`.\n`, json: { id: team.id, paused: true } };
+    return { code: 0, out: `${team.name} is paused since ${day(paused.alwaysOn!.pausedAt!)}: it is not brought back and its schedules stay off. Resume with \`ateam aoo resume ${shellArg(team.name)}\`.\n`, json: { id: team.id, paused: true } };
   }
   if (action === 'resume') {
     resumeAlwaysOn(store, team.id);
@@ -232,7 +232,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
 
   // attach
   const sessionId = team.orchestrator?.sessionId;
-  if (!sessionId) return { code: 1, err: `${team.name} has no orchestrator session recorded: run \`agent-teams team attach ${team.id}\` first.\n` };
+  if (!sessionId) return { code: 1, err: `${team.name} has no orchestrator session recorded: run \`ateam team attach ${team.id}\` first.\n` };
   const print = ctx.print ?? ((text: string) => void process.stdout.write(text));
   const folder = store.folder(team.id);
   // The marker first: from now on a notice for the user goes to the terminal, not the inbox. It is removed whenever this process ends.
@@ -245,7 +245,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
       : `Inbox for ${team.name}: nothing unread.\n\n`);
     // Shown, so read: a terminal that dies in the TUI must not show them twice.
     if (entries.length) await inbox.markRead({ team: team.id, upTo: entries[entries.length - 1]!.at });
-    if (isPaused(team)) print(`(${team.name} is paused: it will not wake by itself until \`agent-teams aoo resume ${shellArg(team.name)}\`.)\n\n`);
+    if (isPaused(team)) print(`(${team.name} is paused: it will not wake by itself until \`ateam aoo resume ${shellArg(team.name)}\`.)\n\n`);
     const code = await (ctx.openSession ?? openOpencode)(sessionId, ctx.env, team.directory);
     return { code, ...(code === 0 ? {} : { err: `opencode exited with ${code}. ${team.name} keeps running.\n` }) };
   } finally {

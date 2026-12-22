@@ -1,4 +1,4 @@
-// The user's global list of models a team may use: `~/.config/agent-teams/models.json`, edited by hand or with `agent-teams models`.
+// The user's global list of models a team may use: `~/.config/agent-teams/models.json`, edited by hand or with `ateam models`.
 // No file, or an empty list, means every model is allowed (nothing changes for a user who sets none). A model off the list is refused
 // when a member is added, changed or launched; members already running on one keep running.
 import { existsSync, readFileSync } from 'node:fs';
@@ -24,7 +24,7 @@ export const allowedModelsFile = (env: NodeJS.ProcessEnv = process.env): string 
 export function readAllowedModels(env: NodeJS.ProcessEnv = process.env): AllowedModels {
   const file = allowedModelsFile(env);
   if (!existsSync(file)) return { models: [] };
-  const bad = (why: string) => new Error(`${file} is not a valid allowed-models list (${why}): fix it, or run \`agent-teams models list\`. Expected {"models": [{"id": "anthropic/claude-sonnet-5-5", "hint": "general work"}]}.`);
+  const bad = (why: string) => new Error(`${file} is not a valid allowed-models list (${why}): fix it, or run \`ateam models list\`. Expected {"models": [{"id": "anthropic/claude-sonnet-5-5", "hint": "general work"}]}.`);
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(file, 'utf8'));
@@ -75,7 +75,7 @@ export function modelRefusal(model: string | undefined, allowed: AllowedModels, 
   const id = listId(named, provider);
   if (allowed.models.some(m => m.id === id)) return undefined;
   const as = id === named ? '' : ` (${id} on the list)`;
-  return `${who ? `${who}: ` : ''}the model "${named}"${as} is not on the user's allowed-models list (${allowedModelsFile()}). Allowed: ${allowed.models.map(m => m.id).join(', ')}. Pick one of them, or ask the user to add it (\`agent-teams models add ${id}\`).`;
+  return `${who ? `${who}: ` : ''}the model "${named}"${as} is not on the user's allowed-models list (${allowedModelsFile()}). Allowed: ${allowed.models.map(m => m.id).join(', ')}. Pick one of them, or ask the user to add it (\`ateam models add ${id}\`).`;
 }
 
 /** The same for a Paseo provider string (`opencode/anthropic/claude-haiku-5-5`, `claude/claude-haiku-5-5`, `codex/gpt-5.5`); one with no model named is not checked. */

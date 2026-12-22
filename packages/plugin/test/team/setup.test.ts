@@ -185,7 +185,7 @@ describe('agent.create.before applies the setup, and fails closed', () => {
   test('a manual team puts Codex members in the read-only sandbox, and refuses Claude\'s acceptEdits', async () => {
     withCharter('manual');
     expect((await create({ provider: 'codex' })).config.providerOptions).toEqual({ sandbox_mode: 'read-only' });
-    await expect(create({ provider: 'claude', modeId: 'acceptEdits' })).rejects.toThrow('agent-teams did not start coder-1: Claude mode "acceptEdits" is refused');
+    await expect(create({ provider: 'claude', modeId: 'acceptEdits' })).rejects.toThrow('A-team did not start coder-1: Claude mode "acceptEdits" is refused');
   });
 
   test('a member that cannot be made to ask is not started, in every approval mode', async () => {

@@ -1,4 +1,4 @@
-// The patterns `agent-teams review-level` sorts a diff's files by: one config file per team (review-level.json, in the team's folder
+// The patterns `ateam review-level` sorts a diff's files by: one config file per team (review-level.json, in the team's folder
 // beside PROJECT.md), and a built-in default for a team that has none. reviewLevel.ts decides from them; anything this file cannot
 // read or validate is never guessed at: the caller gets an error and answers `both`.
 import { existsSync, readFileSync } from 'node:fs';

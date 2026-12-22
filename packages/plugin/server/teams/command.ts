@@ -1,7 +1,7 @@
-// `agent-teams templates list|show|copy`: what the CLI does with the built-in and the user's templates.
+// `ateam templates list|show|copy`: what the CLI does with the built-in and the user's templates.
 import { copyTemplate, findTemplate, listTemplates, templatesDir } from './templates';
 
-const USAGE = 'Usage: agent-teams templates list | show <name> | copy <name> [--to <folder>] [--force] [--templates <folder>]\n';
+const USAGE = 'Usage: ateam templates list | show <name> | copy <name> [--to <folder>] [--force] [--templates <folder>]\n';
 
 interface TemplatesOptions { to?: string; force?: boolean; templates?: string }
 

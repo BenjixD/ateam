@@ -1,4 +1,4 @@
-// `agent-teams autostart install | uninstall | status`: the launchd job (macOS) that brings Paseo up at login.
+// `ateam autostart install | uninstall | status`: the launchd job (macOS) that brings Paseo up at login.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { safeMessage } from '../shared/redact';

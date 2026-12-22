@@ -165,7 +165,7 @@ describe('G19 C1, C2: the rules', () => {
 
   test('the term is the same in the CLI help and the glossary: fast lane', () => {
     const cli = readFileSync(join(__dirname, '../../bin/agent-teams.ts'), 'utf8');
-    expect(cli).toMatch(/agent-teams review-level \[[^\n]*\(the fast lane: how many reviewers a PR needs, none \/ one \/ both;/);
+    expect(cli).toMatch(/ateam review-level \[[^\n]*\(the fast lane: how many reviewers a PR needs, none \/ one \/ both;/);
     expect(cli).toContain('review-level (the fast lane): the team whose review-level.json to use');
     expect(readFileSync(join(__dirname, '../../../../docs/glossary.md'), 'utf8')).toMatch(/\| \*\*Fast lane\*\* \|[^\n]*`none`[^\n]*`one`[^\n]*`both`/);
   });

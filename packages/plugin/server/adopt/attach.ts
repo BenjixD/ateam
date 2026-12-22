@@ -55,11 +55,11 @@ export interface AttachOutcome {
 export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<AttachOutcome> {
   const { store } = deps;
   const team = input.teamId ? teamOf(store, input.teamId) : input.sessionId ? teamOf(store, teamIdForSession(input.sessionId)) : undefined;
-  if (!team?.orchestrator && input.sessionId && readRequest(store, teamIdForSession(input.sessionId))) throw new Error('the adoption of this session is unfinished (it was started, but team.json has no orchestrator yet): run `agent-teams team adopt` with no arguments to finish it; it picks up what was imported.');
+  if (!team?.orchestrator && input.sessionId && readRequest(store, teamIdForSession(input.sessionId))) throw new Error('the adoption of this session is unfinished (it was started, but team.json has no orchestrator yet): run `ateam team adopt` with no arguments to finish it; it picks up what was imported.');
   if (!team?.orchestrator) {
     if (input.teamId) throw new Error(`no adopted team ${input.teamId}`);
     const teams = liveTeamsHint(store);
-    throw new Error(`this session has no adopted team. To make it the orchestrator of a NEW team run \`agent-teams team adopt\`.${teams ? ` To make it the orchestrator of a team that already exists (its own session was lost or replaced), do not adopt: run \`agent-teams team rehome <team id>\`. Teams:\n${teams}` : ''}`);
+    throw new Error(`this session has no adopted team. To make it the orchestrator of a NEW team run \`ateam team adopt\`.${teams ? ` To make it the orchestrator of a team that already exists (its own session was lost or replaced), do not adopt: run \`ateam team rehome <team id>\`. Teams:\n${teams}` : ''}`);
   }
   const sessionId = team.orchestrator.sessionId;
   if (input.sessionId && input.sessionId !== sessionId) throw new Error(await otherSession(deps, team, input.sessionId));
@@ -138,7 +138,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
         }
         const outcome = back && !left.length
           ? `${old.id} is active again and team.json ${teamJson}`
-          : `recovery is only partial: team.json ${teamJson}, but ${back ? `${old.id} is active again` : `${old.id} stays archived`}${why ? ` (${why})` : ''}${left.length ? `, and these agents could not be archived: ${left.join(', ')}` : ''}. Run \`agent-teams team attach\` to repair it`;
+          : `recovery is only partial: team.json ${teamJson}, but ${back ? `${old.id} is active again` : `${old.id} stays archived`}${why ? ` (${why})` : ''}${left.length ? `, and these agents could not be archived: ${left.join(', ')}` : ''}. Run \`ateam team attach\` to repair it`;
         throw new Error(`the orchestrator ${old.id} is ${old.status} and could not be reopened: ${reload}; restoring it failed too (${safeMessage(restoreError)}); ${outcome}. If the bridge cannot bind, the opencode server may still hold an old Paseo tool definition: see "Recovery" in the README.`);
       }
     };
@@ -159,7 +159,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
           action = 'reloaded';
         } catch (reloadError) {
           if (!input.recover) {
-            throw new Error(`the orchestrator ${agent.id} is ${agent.status} and Paseo could not reload it (${safeMessage(reloadError)}). Nothing was changed. If the bridge could not bind, the opencode server may still hold an old Paseo tool definition: see "Recovery" in the README. To archive the record and import the session again, run \`agent-teams team attach --recover\`.`);
+            throw new Error(`the orchestrator ${agent.id} is ${agent.status} and Paseo could not reload it (${safeMessage(reloadError)}). Nothing was changed. If the bridge could not bind, the opencode server may still hold an old Paseo tool definition: see "Recovery" in the README. To archive the record and import the session again, run \`ateam team attach --recover\`.`);
           }
           agent = await recover(agent, reloadError);
         }
@@ -198,7 +198,7 @@ async function otherSession(deps: AttachDeps, team: AdoptedTeam, named: string):
   } catch {
     // no daemon to ask: the plain message
   }
-  return `team ${team.id} belongs to session ${sessionId}, not ${named}: attach from that session.${live} To make ${named} the orchestrator of this team instead, run \`agent-teams team rehome ${team.id} --session ${named}\`.`;
+  return `team ${team.id} belongs to session ${sessionId}, not ${named}: attach from that session.${live} To make ${named} the orchestrator of this team instead, run \`ateam team rehome ${team.id} --session ${named}\`.`;
 }
 
 function requestOf(store: TeamStore, team: AdoptedTeam, sessionId: string) {

@@ -308,7 +308,7 @@ describe('aoo list and status show the state (G7 C9), each one forced through th
     expect(await row()).toBe('blocked');
     const text = await status();
     expect(text).toContain('state: blocked: 1 unread inbox entry asks for you: [permission] coder-1 asks to run npm publish');
-    expect(text).toContain('to do: Open it with `agent-teams aoo attach "PR watcher"`');
+    expect(text).toContain('to do: Open it with `ateam aoo attach "PR watcher"`');
     const json = (await runAoo('status', { name: 'pr', json: true }, ctx())).json as Record<string, string>;
     expect(json).toMatchObject({ state: 'blocked', reason: expect.stringContaining('coder-1 asks to run npm publish'), todo: expect.stringContaining('aoo attach') });
   });

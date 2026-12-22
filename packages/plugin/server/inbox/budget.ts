@@ -244,8 +244,8 @@ export class BudgetGuard {
       title: `Daily budget reached: ${usd(current.spentUsd)} of ${usd(current.capUsd)}`,
       text: `${this.spendNote(team, current.day)}. The budget counts ${budgetCountsOf(team) === 'all' ? 'every turn' : 'only autonomous turns (schedule, event, restart), not what you asked for'}. `
         + (ids.length
-        ? `Paused ${team.name} and ${plural(ids.length)} (${ids.join(', ')}). It resumes tomorrow; resume sooner with agent-teams aoo resume ${team.name}.`
-        : `Paused ${team.name}. It has no active schedule to pause; events from PR subscriptions still wake it. It resumes tomorrow, or sooner with agent-teams aoo resume ${team.name}.`),
+        ? `Paused ${team.name} and ${plural(ids.length)} (${ids.join(', ')}). It resumes tomorrow; resume sooner with ateam aoo resume ${team.name}.`
+        : `Paused ${team.name}. It has no active schedule to pause; events from PR subscriptions still wake it. It resumes tomorrow, or sooner with ateam aoo resume ${team.name}.`),
     });
     const { told: _told, ...rest } = this.readState(team) ?? current;
     this.writeState(team, rest);
