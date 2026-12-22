@@ -146,7 +146,7 @@ describe('INDEX.md', () => {
 
   test('says how to read and copy a template', () => {
     writeIndex(dir, {});
-    expect(readFileSync(join(dir, 'INDEX.md'), 'utf8')).toMatch(/agent-teams templates show[\s\S]*agent-teams templates copy/);
+    expect(readFileSync(join(dir, 'INDEX.md'), 'utf8')).toMatch(/ateam templates show[\s\S]*ateam templates copy/);
   });
 });
 

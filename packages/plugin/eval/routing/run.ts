@@ -3,11 +3,11 @@
 //
 // It starts a daemon of its own (`paseo daemon run --home <tmp>` on another port) with this checkout's plugin installed and the
 // plugin's `dryRun` setting on, so every team tool answers "not executed" and nothing real is launched, and none of the user's
-// teams, skills or config is touched. Each run is a team started with `startTeam` (the call `agent-teams team start` makes) in a
+// teams, skills or config is touched. Each run is a team started with `startTeam` (the call `ateam team start` makes) in a
 // fresh clone of iterm-mcp v1.2.6 (so the 30 prompts stay valid), whose orchestrator gets the scenario's prompt. The runner answers
 // its permission requests, reads its timeline (`paseo logs`), and grades the route it took (classify.ts).
 //
-// The orchestrator sees: the plugin's tools, the agent-teams skills (and the D8 `iterm-spawn`, shell panes only), and a dry-run
+// The orchestrator sees: the plugin's tools, the ateam skills (and the D8 `iterm-spawn`, shell panes only), and a dry-run
 // iterm-mcp limited to the pane tools iterm-mcp 2.0 keeps. Claude Code, opencode and Codex each get a config of their own, so the
 // user's own skills (the old iterm-fanout and friends) cannot reach them.
 import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';

@@ -39,7 +39,7 @@ export const shellArg = (name: string): string => (/^[\w.-]+$/.test(name) ? name
 
 /** The message when something that ends or archives a team meets an always-on one without the user's yes. */
 export const alwaysOnEndRefusal = (team: Team): string =>
-  `${team.name} is an always-on orchestrator: it is meant to run for good. Ending it stops its watches. Ask the user, and only on their yes run \`agent-teams team end ${shellArg(team.name)} --yes\` (the end_team tool: confirmAlwaysOn: true). To stop it for now use \`agent-teams aoo pause ${shellArg(team.name)}\`.`;
+  `${team.name} is an always-on orchestrator: it is meant to run for good. Ending it stops its watches. Ask the user, and only on their yes run \`ateam team end ${shellArg(team.name)} --yes\` (the end_team tool: confirmAlwaysOn: true). To stop it for now use \`ateam aoo pause ${shellArg(team.name)}\`.`;
 
 /**
  * Marks the team always-on (or changes its daily budget when it already is). Only a team with a charter (the one the user approved) can

@@ -10,5 +10,5 @@
     { "type": "always-on", "budget": 5 },
     { "type": "team-file", "file": "watch.json", "json": { "topic": "{{topic}}" } }
   ],
-  "next": "Next: from an opencode session run `agent-teams team start my-watcher-team`, approve the team, then `agent-teams aoo install my-watcher --team <the team's name> --set topic=...`."
+  "next": "Next: from an opencode session run `ateam team start my-watcher-team`, approve the team, then `ateam aoo install my-watcher --team <the team's name> --set topic=...`."
 }

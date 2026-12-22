@@ -106,8 +106,8 @@ export function writeIndex(dir: string = templatesDir(), builtin: BuiltinTemplat
   const lines = [
     '# Team templates',
     '',
-    'Generated; do not edit. Pass a template name when you start or adopt a team (`agent-teams templates show <name>` prints one). Built-in templates ship with the plugin; a file of the same `name` in this folder overrides one.',
-    'Read one with `agent-teams templates show <name>`. Adapt a copy in a drafts folder, never these files: `agent-teams templates copy <name> --to <folder>`.',
+    'Generated; do not edit. Pass a template name when you start or adopt a team (`ateam templates show <name>` prints one). Built-in templates ship with the plugin; a file of the same `name` in this folder overrides one.',
+    'Read one with `ateam templates show <name>`. Adapt a copy in a drafts folder, never these files: `ateam templates copy <name> --to <folder>`.',
     '',
     ...found.map(f => `- ${f.template.name}: ${f.template.description || '(no description)'} [${f.source}]`),
     ...(found.length ? [] : ['_No templates yet._']),
