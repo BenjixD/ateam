@@ -65,6 +65,20 @@ describe('external_directory for the templates folder', () => {
     expect((await asks('manual', 'orchestrator', 'opencode', [templates], async () => { throw new Error('no settings'); }))?.action).toBe('user');
   });
 
+  test('only the directory boundary is lifted: an edit inside the folder, and a shell that removes there, are still asked', async () => {
+    const { templates } = folders();
+    for (const name of ['edit', 'shell']) {
+      const members = [member('coder-1')];
+      h = harness(['coder-1'], members);
+      h.store.update('guess', team => { team.charter = { ...charter(members), approval: 'supervised' }; });
+      const policy = new PermissionPolicy({ store: h.store, templatesDir: async () => templates });
+      const agent = hookAgent({ id: 'a-orchestrator', provider: 'opencode', metadata: { team: { id: 'Guess', label: 'orchestrator' } } });
+      const request = { id: 'r1', provider: 'opencode', name, kind: 'tool', input: { command: `rm ${templates}/x.md`, filePath: `${templates}/x.md` } } as never;
+      expect((await policy.onPermission(h.paseo.api, agent, request))?.action, name).toBe('user');
+      h.cleanup();
+    }
+  });
+
   test('a member is not given it: its own boundary rules stay as they were', async () => {
     const { templates } = folders();
     const verdict = await asks('manual', 'coder-1', 'opencode', [templates], async () => templates);

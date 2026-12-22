@@ -519,6 +519,22 @@ describe('G19 C4: a dead member is archived and resumed with its conversation an
     expect(h.paseo.calls.unarchive).toEqual([]);
   });
 
+  test('a member resumed and dead again within ten minutes is replaced, not resumed in a loop; after that it is resumed again', async () => {
+    const die = () => { coder().status = 'closed'; coder().reloadError = new Error('cannot load'); };
+    die();
+    await expect(health.revive(h.paseo.api, h.team(), 'coder')).resolves.toMatchObject({ agentId: 'a-coder', replaced: false });
+    die();
+    await expect(health.revive(h.paseo.api, h.team(), 'coder')).resolves.toMatchObject({ replaced: true });
+    expect(h.paseo.calls.archive).toEqual(['a-coder', 'a-coder']);
+    expect(launches).toHaveLength(1);
+    const fresh = h.team().members.find(m => m.label === 'coder')!.agentId;
+    offset = 11 * 60_000;
+    h.paseo.agents.get(fresh)!.status = 'closed';
+    h.paseo.agents.get(fresh)!.reloadError = new Error('cannot load');
+    await expect(health.revive(h.paseo.api, h.team(), 'coder')).resolves.toMatchObject({ agentId: fresh, replaced: false });
+    expect(launches).toHaveLength(1);
+  });
+
   test('a member that Paseo archives again after the resume (it could not load it) is not left retired: a fresh member replaces it', async () => {
     await sendTask();
     coder().status = 'closed';

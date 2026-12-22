@@ -113,6 +113,8 @@ const defaultSchedule = (fn: () => void, ms: number) => {
   return () => clearTimeout(timer);
 };
 
+const RESTORE_AGAIN_MS = 10 * 60_000;
+
 export class Health {
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -121,6 +123,8 @@ export class Health {
   private readonly panes: Panes;
   private readonly sweeps = new Map<string, { cancel: () => void; due: number }>();
   private readonly healing = new Set<string>();
+  /** When each member's session was last archived and resumed: one that dies again soon after is replaced, not resumed in a loop. */
+  private readonly restoredAt = new Map<string, number>();
   /** Members (by team and label: a replacement inherits it) whose last turns failed on a provider limit: until when they are left alone, how many failures in a row, and whether the user was told. */
   /** How many sweeps in a row found a member in error because its model is unavailable: a reload does not help, so after two the member is left alone for a while. */
   private readonly modelFaults = new Map<string, number>();
@@ -435,9 +439,13 @@ export class Health {
   private async restoreSession(paseo: PaseoApi, team: Team, entry: RosterMember, problem: Problem): Promise<Revived | undefined> {
     if (!this.deps.restore) return undefined;
     const label = entry.label;
+    const key = `${team.id}:${label}`;
+    const last = this.restoredAt.get(key);
+    if (last !== undefined && this.now() - last < RESTORE_AGAIN_MS) return undefined;
     try {
       const back = await this.deps.restore(paseo, team, entry, problem.reason);
       if (!back) return undefined;
+      this.restoredAt.set(key, this.now());
       this.history(team, `${label}: ${problem.reason}; its agent could not be reloaded, so its session was archived and resumed with its conversation and branch${back.openTasks.length ? `; open tasks handed back: ${back.openTasks.join(', ')}` : ''}.`);
       return { agentId: back.agentId, message: back.message, openTasks: back.openTasks, replaced: false };
     } catch (error) {
