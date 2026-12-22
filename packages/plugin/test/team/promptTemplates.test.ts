@@ -30,10 +30,13 @@ describe('the reviewers grade against a goal\'s criteria', () => {
     expect(text).toContain('Do not edit code.');
     expect(text).toContain('a `signal` criterion marked `user` or `approved` whose check fails at this head (your probe or the coder\'s output)');
     expect(text).not.toMatch(/or a `signal` check you ran/);
-    expect(text).toContain('P10 reserves test runs to the coder: never run the suite or a base worktree');
+    expect(text).toContain('P10 reserves the full suite to the coder: never run it or a base worktree');
     expect(text).toContain('A finding blocks only on a failing command at this head or a bug a user would hit');
     expect(text).toContain('only their count is reported, and no list of minor notes is kept');
     expect(text).not.toContain('Run the checks yourself');
+    const reviewerPart = text.slice(text.indexOf('Grade from evidence at this head'));
+    expect(reviewerPart).toContain('never run the full suite (the coder runs it once, P10)');
+    expect(reviewerPart).not.toContain('run the full suite at most once');
   });
 
   test('the templates still parse, keep their members and who each checks', () => {
