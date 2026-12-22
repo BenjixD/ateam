@@ -99,9 +99,18 @@ function addsByRole(ops: readonly string[] | undefined): Map<string, number> {
 // A question that puts the change on this member the other way round ("shall I keep old-compact instead?", "should old-compact remain?"): the user's answer to it is newer than an earlier yes. The member is the object or the subject of the reversal, so "keep the logs old-compact wrote" is not one.
 const reverses = (said: string, id: string): boolean => {
   const member = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const object = `(?:keep|retain|preserve|leave|restore|cancel|skip|undo|reconsider|(?:do not|don'?t|not)\\s+(?:remove|replace|delete))\\s+(?:(?:the|that|this|retired|old|member)\\s+)*`;
+  const object = `(?:keep|retain|preserve|leave|restore|cancel|skip|undo|reconsider|(?:do not|don'?t|not)\\s+(?:remove|replace|delete))\\s+(?:(?:the|of|that|this|retired|old|member)\\s+)*`;
   const subject = `\\s+(?:(?:should|shall|will|can|could)\\s+)?(?:stay|stays|remain|remains|be\\s+(?:kept|left|retained|preserved)|in\\s+place|still\\s+need(?:ed|s)?)\\b`;
   return new RegExp(`\\b${object}(?<![\\w-])${member}(?![\\w-])|(?<![\\w-])${member}(?![\\w-])${subject}`, 'i').test(said);
+};
+const OP_WORDS: Record<string, string> = { add: 'add|adding|added', remove: 'remove|removed|removing|removal|drop|dropping|delete|deleting|retire|retiring', replace: 'replace|replaced|replacing|replacement|swap|swapping', change: 'change|changing|edit|editing' };
+// A question that names this member and the op asked of it, close together in any wording ("shall I go ahead and remove old-compact?", "do you still want old-compact removed?"): its answer is newer than an earlier yes. Only filler words may stand between them, and the member is the whole target, not a possessive or the start of another object ("remove old-compact's logs", "remove the old-compact logs"), so "remove coder from the pass and check old-compact" and "remove the logs old-compact wrote" are other subjects.
+const namesOp = (said: string, change: { op: string; id: string }): boolean => {
+  const member = `(?<![\\w-])${change.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`;
+  const op = `\\b(?:${OP_WORDS[change.op] ?? change.op})\\b`;
+  const between = `(?:[ ]+(?:the|of|that|this|should|shall|will|can|could|must|retired|old|member|agent|now|it|to|be|been|being|still|also|please|really|go|ahead|and)){0,3}[ ]+`;
+  const target = `${member}(?!['\u2019]s?\\b)(?![ ]+(?!(?:member|agent|now|from|too|and|or|please|today|then|as|before|after|for|so|if|when|because|since|to|with|on|in|at|but|while|until)\\b)\\w)`;
+  return new RegExp(`${op}${between}${target}|${member}${between}${op}`, 'i').test(said.replace(/[`*"\u201c\u201d]/g, ''));
 };
 
 /** A change with `provider`, taken from `agent` (its old name) when only that is given. */
@@ -223,7 +232,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             // Only the first attempt looks back: the one-yes reuse across the cap is for the user's latest message.
             const namedCovering = (text: string) => [...text.matchAll(/(?<![\w-])f(\d+)(?![\w-])/gi)].some(match => { const record = recorded.find(item => item.id.toUpperCase() === `F${match[1]}`); return record !== undefined && (changes as Change[]).some(change => offerCovers([change], [record.text], '', known, { ...context, recorded: true })); });
             const withdrawn = (later: string[]) => later.some(text => (namesFollowUp(text) && answered(text).length === 0 && namedCovering(text)) || (changes as Change[]).some(change => takenOut(text, change.id, known.get(change.id))));
-            const reasked = (said: string) => (changes as Change[]).some(change => reverses(said, change.id)) || namedCovering(said);
+            const reasked = (said: string) => (changes as Change[]).some(change => reverses(said, change.id) || namesOp(said, change)) || namedCovering(said);
             const wording = { tool: APPROVE_TOOL, covers, alone: (reply: string) => answered(reply).length > 0, ...(reuse ? {} : { earlier: { withdrawn, reasked } }), yes: (text: string) => (namesFollowUp(text) ? answered(text).length > 0 : isYes(text)) };
             return confirmedByUser(paseo, agent.id, changes.map(change => change.id), boundary, implied, reuse ? undefined : team.charter!.approvedBy, wording);
           };
