@@ -20,7 +20,7 @@ describe('parseDiff', () => {
 
   test('a binary file is flagged and an empty text has no files', () => {
     expect(parseDiff('diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n').binary).toBe(true);
-    expect(parseDiff('')).toEqual({ files: [], lines: 0, binary: false });
+    expect(parseDiff('')).toEqual({ files: [], lines: 0, binary: false, unreadable: false });
   });
 });
 
@@ -58,19 +58,42 @@ describe('G19 C1: the review level comes from the diff', () => {
   test('both: documentation with code, a binary file, and nothing to read', () => {
     expect(level(patch('docs/design.md', 3), patch('packages/plugin/server/team/health.ts', 3, 3))).toBe('one');
     expect(level(patch('docs/design.md', 3), patch('packages/plugin/server/team/policy.ts', 1))).toBe('both');
+    expect(level('diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n')).toBe('both');
     expect(level('diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\ndiff --git a/a.ts b/a.ts\n')).toBe('both');
     expect(level('')).toBe('both');
   });
 
+  test('both: rule files that are Markdown but not documentation, and source that is not ordinary', () => {
+    for (const path of ['packages/plugin/aoo/pr-review/pr-review-team.md', 'packages/plugin/eval/scenarios/x/worker-brief.md', 'packages/plugin/package.json', 'packages/plugin/scripts/gen-pack.mjs', 'packages/plugin/pack/rules/a.md', 'packages/plugin/templates/full-team.md', '.github/workflows/ci.yml']) expect(level(patch(path, 1))).toBe('both');
+  });
+
+  test.each(['grants', 'actionGrants', 'ownPaths', 'packRules'])('both: server/team/%s.ts holds permissions or rule text', name => {
+    expect(level(patch(`packages/plugin/server/team/${name}.ts`, 2))).toBe('both');
+  });
+  test.each(['server/model/destinations.ts', 'server/models/allowed.ts', 'server/teams/charter.ts', 'server/inbox/budget.ts'])('both: %s', path => {
+    expect(level(patch(`packages/plugin/${path}`, 2))).toBe('both');
+  });
+
+  test('both: a header git quoted (a non-ASCII path) or one that names two paths with no rename is never guessed at', () => {
+    const quoted = 'diff --git "a/server/team/policy\\303\\251.ts" "b/server/team/policy\\303\\251.ts"\n@@ -1 +1 @@\n-a\n+b\n';
+    expect(level(patch('README.md', 3), quoted)).toBe('both');
+    expect(level(patch('packages/plugin/server/team/health.ts', 3), quoted)).toBe('both');
+    expect(level(patch('docs/a.md', 1), 'diff --git a/docs/a.md b/server/team/policy.ts\n@@ -1 +1 @@\n-a\n+b\n')).toBe('both');
+  });
+
+  test('none: documentation with a rename between docs is read from the rename lines', () => {
+    expect(level('diff --git a/docs/a.md b/docs/b.md\nsimilarity index 100%\nrename from docs/a.md\nrename to docs/b.md\n')).toBe('none');
+  });
+
   test('the command prints the level, the reason, and the short brief for one only', () => {
     expect(describeReviewLevel(patch('docs/a.md', 9), false)).toMatch(/^none: no reviewer/);
-    const one = describeReviewLevel(patch('server/team/health.ts', 9), false);
+    const one = describeReviewLevel(patch('packages/plugin/server/team/health.ts', 9), false);
     expect(one).toMatch(/^one: one reviewer of the pair approves the exact head \(9 changed lines in 1 files/);
     expect(one).toContain(SHORT_BRIEF);
-    const both = describeReviewLevel(patch('server/team/policy.ts', 9), false);
+    const both = describeReviewLevel(patch('packages/plugin/server/team/policy.ts', 9), false);
     expect(both).toMatch(/^both: both reviewers/);
     expect(both).not.toContain('Short brief');
-    expect(JSON.parse(describeReviewLevel(patch('server/team/health.ts', 9), true))).toMatchObject({ level: 'one', lines: 9 });
+    expect(JSON.parse(describeReviewLevel(patch('packages/plugin/server/team/health.ts', 9), true))).toMatchObject({ level: 'one', lines: 9 });
   });
 });
 

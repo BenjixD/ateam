@@ -13,42 +13,60 @@ export interface DiffStat {
   files: string[];
   lines: number;
   binary: boolean;
+  /** A header the parser could not read to two paths, or a rename it could not see both sides of: never guessed at. */
+  unreadable: boolean;
 }
 
 /** What the reviewer of a small diff is told: the task carries the directive and the criteria, this is the rest. */
 export const SHORT_BRIEF = 'Short brief: review only what the diff changes against the criteria; do not rerun the full suite; answer in at most five lines (verdict, the evidence for it, any criterion that fails).';
 
-/** Rule text, not documentation: a Markdown file here changes what an agent does. */
-const RULE_TEXT = /(^|\/)(agents|skills|templates|pack)\/|(^|\/)prompt\.ts$/;
-const RISKY = /(^|\/)team\/tools\.ts$|permission|policy|consent|confirm|approv|explicit|shellcommands|prreview|reviewlevel|amend|identity|signin|auth|gate|merge/i;
+/** Documentation: Markdown under docs/, and the README-like files. Nothing else is `none`, so a new kind of file is never skipped by default. */
+const DOC = /^docs\/.+\.md$|(^|\/)(README|OVERVIEW|CHANGELOG|CONTRIBUTING|NOTICE)(\.md)?$/i;
+/** Code that may be `one`: ordinary source and tests. Anything else (aoo definitions, scripts, config, rule folders) needs both. */
+const ORDINARY = /^packages\/(plugin\/(server|bin|test|shared|eval)|tui\/(src|test))\/.+\.tsx?$/;
+/** Names that mark permission, policy, consent, merge-gate or standing-rule code, wherever it is. */
+const RISKY = /(^|\/)team\/tools\.ts$|permission|policy|consent|confirm|approv|explicit|shellcommands|prreview|reviewlevel|amend|identity|signin|auth|gate|merge|grant|ownpaths|destination|allowed|charter|packrules|budget|prompt/i;
 
-const isDoc = (path: string): boolean => /\.md$/i.test(path) && !RULE_TEXT.test(path);
+const isDoc = (path: string): boolean => DOC.test(path);
 
 /** The files and changed lines of a unified diff (`git diff`, `gh pr diff`). A rename counts both of its paths. */
 export function parseDiff(text: string): DiffStat {
   const files = new Set<string>();
   let lines = 0;
   let binary = false;
+  let unreadable = false;
   let inHunk = false;
+  let pair = false;
+  const end = () => { if (pair) unreadable = true; pair = false; };
   for (const line of text.split('\n')) {
-    const header = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
-    if (header) {
+    if (line.startsWith('diff --git ')) {
+      end();
       inHunk = false;
-      files.add(header[1]!);
-      files.add(header[2]!);
+      const header = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
+      if (!header) unreadable = true;
+      else {
+        files.add(header[1]!);
+        files.add(header[2]!);
+        pair = header[1] !== header[2];
+      }
+    } else if (!inHunk && /^(rename|copy) (from|to) /.test(line)) {
+      files.add(line.replace(/^(rename|copy) (from|to) /, ''));
+      pair = false;
     } else if (line.startsWith('@@')) inHunk = true;
     else if (/^(Binary files .* differ|GIT binary patch)/.test(line)) binary = true;
     else if (inHunk && (line.startsWith('+') || line.startsWith('-'))) lines += 1;
   }
-  return { files: [...files], lines, binary };
+  end();
+  return { files: [...files], lines, binary, unreadable };
 }
 
 export function reviewLevel(diff: DiffStat): { level: ReviewLevel; reason: string } {
   if (!diff.files.length) return { level: 'both', reason: 'no diff to read' };
+  if (diff.unreadable) return { level: 'both', reason: 'a file header could not be read' };
   if (diff.files.every(isDoc)) return { level: 'none', reason: 'documentation only' };
   if (diff.binary) return { level: 'both', reason: 'a binary file changed' };
-  const risky = diff.files.find(path => RISKY.test(path) || RULE_TEXT.test(path));
-  if (risky) return { level: 'both', reason: `${risky} is permission, policy, consent, merge-gate or rule code` };
+  const risky = diff.files.filter(path => !isDoc(path)).find(path => RISKY.test(path) || !ORDINARY.test(path));
+  if (risky) return { level: 'both', reason: `${risky} is not ordinary source or tests, or is permission, policy, consent, merge-gate or rule code` };
   if (diff.lines > SMALL_DIFF_LINES) return { level: 'both', reason: `${diff.lines} changed lines, more than ${SMALL_DIFF_LINES}` };
   return { level: 'one', reason: `${diff.lines} changed lines in ${diff.files.length} files, none of them risky` };
 }
