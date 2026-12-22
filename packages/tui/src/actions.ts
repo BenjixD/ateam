@@ -1,6 +1,6 @@
 // The two things the sidebar does besides show: open a PR in the browser, and open a member's iTerm pane (or bring it to the front).
 import { execFile } from 'node:child_process';
-import { defaultCli } from './cli';
+import { cliName, defaultCli } from './cli';
 
 export type Exec = (file: string, args: string[]) => Promise<string>;
 
@@ -82,7 +82,7 @@ export const paneToast = (label: string, shown: OpenedPane): string | undefined 
  * The reason in a failure, as plain text: the daemon's RPC wrapper ("agent-teams: Request failed: ... requestType=plugin.rpc.invoke.request
  * code=handler_error"), the shell's "Command failed: ..." echo and a missing CLI never reach the user as they are.
  */
-export function plainReason(raw: string): string {
+export function plainReason(raw: string, cli: string = defaultCli()): string {
   if (/ENOENT|not found/i.test(raw) && /\b(?:agent-teams|ateam)\b/.test(raw) && !/Request failed/.test(raw)) return 'the `ateam` command was not found: install it with `node dist/agent-teams.mjs agent install` in the agent-teams repo';
   const lines = raw.split('\n').map(line => line.trim()).filter(line => line && !/^Command failed:/i.test(line));
   const line = (lines.length ? lines[lines.length - 1]! : '')
@@ -91,11 +91,11 @@ export function plainReason(raw: string): string {
     .replace(/\s*requestType=\S+.*$/i, '')
     .replace(/\s*code=\S+\s*$/i, '')
     .trim();
-  return line.replace(/[.\s]+$/, '') || 'the plugin gave no reason: run `ateam team pane <team> <member>` in a terminal to see why';
+  return line.replace(/[.\s]+$/, '') || 'the plugin gave no reason: run `' + cliName(cli) + ' team pane <team> <member>` in a terminal to see why';
 }
 
 /** What the user is told when a click opened nothing: the plugin's one-line reason, in plain words. */
-export const paneFailure = (label: string, error: unknown): string => `Could not open ${label}'s pane: ${plainReason(error instanceof Error ? error.message : String(error))}.`;
+export const paneFailure = (label: string, error: unknown, cli?: string): string => `Could not open ${label}'s pane: ${plainReason(error instanceof Error ? error.message : String(error), cli)}.`;
 
 /**
  * A click on a member, whatever its state (running, idle, closed, retired): its pane, in front. The pane the snapshot names is

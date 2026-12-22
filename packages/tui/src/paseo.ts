@@ -20,7 +20,7 @@ import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { defaultCli } from './cli';
+import { cliName, defaultCli } from './cli';
 import type { TeamRef } from './locate';
 
 export const TOOLS_FILE = 'orchestrator-tools.json';
@@ -301,7 +301,7 @@ export interface Reconnect {
 }
 
 /**
- * `ateam team attach --session <id>` (`agent-teams` where `ateam` is not this CLI's); when it fails and says `--recover` (a closed orchestrator Paseo cannot reload), the user is
+ * `ateam team attach --session <id>` (`agent-teams` where `ateam` is not this CLI's, see `defaultCli`); when it fails and says `--recover` (a closed orchestrator Paseo cannot reload), the user is
  * asked once more and `--recover` is added: that archives the orchestrator record and imports the session again.
  */
 export async function reconnect(sessionID: string, runIt: Run, cli: string, confirmRecover: (why: string) => Promise<boolean>): Promise<Reconnect> {
@@ -324,9 +324,9 @@ export function paseoRow(state: PaseoState | undefined, busy?: string): { glyph:
 }
 
 /** What the confirm dialog behind a click says: why the dot is red (or that it is green), and what the click will run. */
-export function reconnectMessage(state: PaseoState | undefined, sessionID: string): string {
+export function reconnectMessage(state: PaseoState | undefined, sessionID: string, cli: string = defaultCli()): string {
   const why = !state ? 'Paseo has not been checked yet.' : state.ok ? `Paseo looks connected (${state.detail}).` : `Paseo is disconnected: ${state.detail}.`;
-  return `${why}\n\nReconnect runs \`ateam team attach --session ${sessionID}\`; if that needs it, you are asked once more before \`--recover\`.`;
+  return `${why}\n\nReconnect runs \`${cliName(cli)} team attach --session ${sessionID}\`; if that needs it, you are asked once more before \`--recover\`.`;
 }
 
 export interface MonitorOptions {

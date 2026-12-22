@@ -4,19 +4,34 @@ import * as path from 'node:path';
 /** What `agent install` writes as `ateam` (and `agent-teams`): `exec node "<checkout>/dist/agent-teams.mjs" "$@"`, the whole file. */
 const SHIM = /^#!\/bin\/sh\nexec node "[^"\n]+agent-teams\.mjs" "\$@"\n$/;
 
+const runnable = (file: string): boolean => {
+  try {
+    if (!fs.statSync(file).isFile()) return false;
+    fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /**
- * The plugin's command when none is named: `ateam` if the `ateam` first on PATH is this CLI's shim, else the `agent-teams` alias. A foreign
- * `ateam` (another tool, or a link to one) is never run in its place, and a command that starts and fails is never retried under the other name.
+ * The plugin's command when none is named: the absolute path of the `ateam` the system would run (the first executable file called `ateam` on
+ * PATH, an empty entry meaning the current folder, as `execvp` reads it) if that file is this CLI's shim; else the `agent-teams` alias. A
+ * foreign `ateam`, a link to one, or a shim that is not executable is never taken for it, and the path means no second lookup can land elsewhere.
+ * A command that starts and fails is never retried under the other name.
  */
-export function defaultCli(pathEnv: string | undefined = process.env.PATH): 'ateam' | 'agent-teams' {
-  for (const dir of (pathEnv ?? '').split(path.delimiter).filter(Boolean)) {
-    const file = path.join(dir, 'ateam');
+export function defaultCli(pathEnv: string | undefined = process.env.PATH): string {
+  for (const entry of (pathEnv ?? '').split(path.delimiter)) {
+    const file = path.resolve(entry || '.', 'ateam');
+    if (!runnable(file)) continue;
     try {
-      if (!fs.statSync(file).isFile()) continue;
-      return SHIM.test(fs.readFileSync(file, 'utf8')) ? 'ateam' : 'agent-teams';
+      return SHIM.test(fs.readFileSync(file, 'utf8')) ? file : 'agent-teams';
     } catch {
-      // not in this folder
+      return 'agent-teams';
     }
   }
   return 'agent-teams';
 }
+
+/** The command as the user types it: `ateam`, not the path `defaultCli` found it at. */
+export const cliName = (cli: string): string => path.basename(cli);

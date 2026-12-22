@@ -56,7 +56,7 @@ export default Plugin.define({
         if (!team) return toast(`${label}: this session has no team`, 'info');
         void openMemberPane(team.id, label, paneId, { itermCli, agentTeamsCli: typeof options.agentTeamsCli === 'string' ? options.agentTeamsCli : undefined })
           .then(shown => { const message = paneToast(label, shown); if (message) toast(message, 'info'); })
-          .catch(error => toast(paneFailure(label, error)));
+          .catch(error => toast(paneFailure(label, error, typeof options.agentTeamsCli === 'string' ? options.agentTeamsCli : undefined)));
       },
     };
 
@@ -83,7 +83,7 @@ export default Plugin.define({
         sessionID,
         () => context.ui.dialog.confirm({
           title: 'Reconnect to Paseo',
-          message: reconnectMessage(link.state, sessionID),
+          message: reconnectMessage(link.state, sessionID, typeof options.agentTeamsCli === 'string' ? options.agentTeamsCli : undefined),
           label: { confirm: 'Reconnect', cancel: 'Cancel' },
         }).then(answer => !!answer),
         why => context.ui.dialog.confirm({

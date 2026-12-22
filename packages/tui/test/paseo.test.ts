@@ -93,12 +93,14 @@ describe('the Paseo row: text capture of the dots, within 36 columns', () => {
     for (const state of [green, unknown, red, noTools, undefined]) expect(capture(state).length).toBeLessThanOrEqual(ROW_WIDTH);
   });
   it('the explanation and what the click runs are in the confirm dialog, not the row', () => {
-    const text = reconnectMessage(red, SESSION);
+    const text = reconnectMessage(red, SESSION, 'ateam');
+    expect(reconnectMessage(red, SESSION, 'agent-teams')).toContain(`agent-teams team attach --session ${SESSION}`);
+    expect(reconnectMessage(red, SESSION, '/Users/me/.local/bin/ateam')).toContain(`\`ateam team attach --session ${SESSION}`);
     expect(text).toContain(`the orchestrator ${AGENT} is closed`);
     expect(text).toContain(`ateam team attach --session ${SESSION}`);
     expect(text).toContain('--recover');
-    expect(reconnectMessage(green, SESSION)).toMatch(/looks connected/);
-    expect(reconnectMessage(undefined, SESSION)).toMatch(/not been checked/);
+    expect(reconnectMessage(green, SESSION, 'ateam')).toMatch(/looks connected/);
+    expect(reconnectMessage(undefined, SESSION, 'ateam')).toMatch(/not been checked/);
   });
 });
 
