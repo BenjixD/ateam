@@ -5,7 +5,7 @@ import { describeLinks, isAdopted, isRemote, linksOf, orchestratorMember, type R
 import { type Args, ORCHESTRATOR_LABEL, sleep, str, textOrFile, truncate } from '../shared';
 import {
   isInterruptedState, isTerminalState, type MemberRef, type Task, TASK_STATE_NAMES, type TaskOrigin, type TaskState, type TaskStateName,
-  teamMeta, toTaskState, toTaskStateName, UPDATE_STATES,
+  TEAM_EXTENSION_URI, teamMeta, type TeamArtifactMeta, toTaskState, toTaskStateName, UPDATE_STATES,
 } from '../protocol';
 import { Identity } from '../team/identity';
 import { readTeamMeta } from '../team/meta';
@@ -554,16 +554,20 @@ export class TaskService {
     return this.store.list(teamId, { to: label }).filter(task => isOpen(task.status.state));
   }
 
-  /** The folders the member named as its worktree in task updates (the `worktree` artifact), the latest first: where it has worked, whether or not they are still there. */
+  /**
+   * The folders the member named as its worktree in task updates (the `worktree` artifact), the latest reported first: where it has worked, whether or not
+   * they are still there. By when each was reported, not by when its task last changed.
+   */
   worktreesOf(teamId: string, label: string): string[] {
-    const paths: string[] = [];
+    const reported: Array<{ path: string; at: number }> = [];
     for (const task of this.store.list(teamId, { to: label })) {
       for (const artifact of [...(task.artifacts ?? [])].reverse()) {
-        const text = artifact.name === 'worktree' ? artifact.parts.map(part => part.text ?? '').join('').trim() : '';
-        if (text && !paths.includes(text)) paths.push(text);
+        const path = artifact.name === 'worktree' ? artifact.parts.map(part => part.text ?? '').join('').trim() : '';
+        if (path) reported.push({ path, at: Date.parse((artifact.metadata?.[TEAM_EXTENSION_URI] as TeamArtifactMeta | undefined)?.at ?? '') || 0 });
       }
     }
-    return paths;
+    reported.sort((a, b) => b.at - a.at);
+    return [...new Set(reported.map(item => item.path))];
   }
 
   /** Cancels the open tasks assigned to `label` (it is leaving the team) and tells their senders. Returns the task ids. */
