@@ -64,7 +64,7 @@ describe('G19 C1: the review level comes from the diff', () => {
   });
 
   test('both: rule files that are Markdown but not documentation, and source that is not ordinary', () => {
-    for (const path of ['packages/plugin/aoo/pr-review/pr-review-team.md', 'packages/plugin/eval/scenarios/x/worker-brief.md', 'packages/plugin/package.json', 'packages/plugin/scripts/gen-pack.mjs', 'packages/plugin/pack/rules/a.md', 'packages/plugin/templates/full-team.md', '.github/workflows/ci.yml']) expect(level(patch(path, 1))).toBe('both');
+    for (const path of ['packages/plugin/aoo/pr-review/pr-review-team.md', 'packages/plugin/eval/scenarios/x/worker-brief.md', 'packages/plugin/package.json', 'packages/plugin/scripts/gen-pack.mjs', 'packages/plugin/pack/rules/a.md', 'packages/plugin/agents/README.md', 'packages/plugin/skills/team-start/README.md', 'packages/plugin/server/team/taskTools.ts', 'packages/plugin/server/team/retire.ts', 'packages/plugin/server/adopt/command.ts', 'packages/plugin/templates/full-team.md', '.github/workflows/ci.yml']) expect(level(patch(path, 1))).toBe('both');
   });
 
   test.each(['grants', 'actionGrants', 'ownPaths', 'packRules'])('both: server/team/%s.ts holds permissions or rule text', name => {

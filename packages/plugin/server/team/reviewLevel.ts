@@ -25,9 +25,10 @@ const DOC = /^docs\/.+\.md$|(^|\/)(README|OVERVIEW|CHANGELOG|CONTRIBUTING|NOTICE
 /** Code that may be `one`: ordinary source and tests. Anything else (aoo definitions, scripts, config, rule folders) needs both. */
 const ORDINARY = /^packages\/(plugin\/(server|bin|test|shared|eval)|tui\/(src|test))\/.+\.tsx?$/;
 /** Names that mark permission, policy, consent, merge-gate or standing-rule code, wherever it is. */
-const RISKY = /(^|\/)team\/tools\.ts$|permission|policy|consent|confirm|approv|explicit|shellcommands|prreview|reviewlevel|amend|identity|signin|auth|gate|merge|grant|ownpaths|destination|allowed|charter|packrules|budget|prompt/i;
+const RISKY = /(^|\/)team\/tools\.ts$|permission|policy|consent|confirm|approv|explicit|shellcommands|prreview|reviewlevel|amend|identity|signin|auth|gate|merge|grant|ownpaths|destination|allowed|charter|packrules|budget|prompt|tasktools|taskservice|rolekind|retire|adopt/i;
 
-const isDoc = (path: string): boolean => DOC.test(path);
+const RULE_FOLDER = /(^|\/)(agents|skills|templates|pack|aoo)\//;
+const isDoc = (path: string): boolean => DOC.test(path) && !RULE_FOLDER.test(path);
 
 /** The files and changed lines of a unified diff (`git diff`, `gh pr diff`). A rename counts both of its paths. */
 export function parseDiff(text: string): DiffStat {
