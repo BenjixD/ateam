@@ -1,4 +1,4 @@
-// What `agent-teams team adopt|attach|activate|migrate` do for the CLI: run the step, and say what happened (exit code and text).
+// What `ateam team adopt|attach|activate|migrate` do for the CLI: run the step, and say what happened (exit code and text).
 import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
@@ -60,7 +60,7 @@ export function describeAdopt(outcome: AdoptOutcome, options: { helper?: boolean
       `folder: ${outcome.directory}`,
       `Team ${outcome.teamId} is prepared. One thing is left for you, and the rest happens by itself:`,
       `1. In this turn, call the opencode session.move tool with directory "${outcome.directory}" (in execute: \`await tools.opencode.session.move({ directory: ${JSON.stringify(outcome.directory)} })\`) and do nothing that depends on the new folder in that call. The move takes effect when this turn ends.`,
-      '2. End this turn with one short line to the user, for example: "Moving into the team folder; the team continues by itself in a moment. If nothing happens in about a minute, say continue." Do not run `agent-teams team adopt` again unless the user says continue: a helper is already waiting for the move, imports the session and sends you the request, with no message from the user.',
+      '2. End this turn with one short line to the user, for example: "Moving into the team folder; the team continues by itself in a moment. If nothing happens in about a minute, say continue." Do not run `ateam team adopt` again unless the user says continue: a helper is already waiting for the move, imports the session and sends you the request, with no message from the user.',
       '',
     ].join('\n');
   }
@@ -70,7 +70,7 @@ export function describeAdopt(outcome: AdoptOutcome, options: { helper?: boolean
       `folder: ${outcome.directory}`,
       `Team ${outcome.teamId} is prepared. Two things are left:`,
       `1. In this turn, call the opencode session.move tool with directory "${outcome.directory}" (in execute: \`await tools.opencode.session.move({ directory: ${JSON.stringify(outcome.directory)} })\`) and do nothing that depends on the new folder in that call. The move takes effect when this turn ends.`,
-      '2. End this turn with one short line to the user, saying that the team continues when they write next. In that next turn run `agent-teams team adopt` again, with no arguments: it continues from here.',
+      '2. End this turn with one short line to the user, saying that the team continues when they write next. In that next turn run `ateam team adopt` again, with no arguments: it continues from here.',
       '',
     ].join('\n');
   }
@@ -79,10 +79,10 @@ export function describeAdopt(outcome: AdoptOutcome, options: { helper?: boolean
     outcome.status === 'adopted'
       ? `Adopted: this session is the orchestrator of team ${outcome.teamId} (agent ${outcome.agentId}, folder ${outcome.directory}).`
       : `Already adopted: this session is the orchestrator of team ${outcome.teamId} (agent ${outcome.agentId}, folder ${outcome.directory}).`,
-    failed.length ? `These checks failed, run \`agent-teams team attach\` to repair:\n${failed.join('\n')}` : 'The checks the CLI can make passed.',
+    failed.length ? `These checks failed, run \`ateam team attach\` to repair:\n${failed.join('\n')}` : 'The checks the CLI can make passed.',
     ...(notChecked(outcome.checks).length ? [`Not checked:\n${notChecked(outcome.checks).join('\n')}`] : []),
     outcome.activation === 'scheduled'
-      ? 'End your turn now and run nothing else. A helper reopens this session once it is idle (a few seconds) and sends you the request; the orchestrator tools arrive with it. If they do not, reopen the session or run `agent-teams team attach`.'
+      ? 'End your turn now and run nothing else. A helper reopens this session once it is idle (a few seconds) and sends you the request; the orchestrator tools arrive with it. If they do not, reopen the session or run `ateam team attach`.'
       : 'Nothing more to do.',
     '',
   ].join('\n');
@@ -91,7 +91,7 @@ export function describeAdopt(outcome: AdoptOutcome, options: { helper?: boolean
 export function describeAttach(outcome: AttachOutcome): string {
   const lines = [`Team ${outcome.teamId}: ${outcome.action === 'none' ? 'nothing needed doing' : outcome.action.replace('-', ' ')}${outcome.agentId ? ` (agent ${outcome.agentId})` : ''}.`];
   for (const check of outcome.checks) lines.push(check.notChecked ? `  n/a  ${check.name}: NOT CHECKED, ${check.notChecked}` : `  ${check.ok ? 'ok  ' : 'FAIL'} ${check.name}${check.ok || !check.detail ? '' : `: ${check.detail}`}`);
-  if (outcome.callerSessionId) lines.push(`Note: this command ran in session ${outcome.callerSessionId}, but the orchestrator of team ${outcome.teamId} is session ${outcome.sessionId}: the tools arrive THERE, not here. Open it with \`opencode -s ${outcome.sessionId}\` from the team's folder, or make this session the orchestrator with \`agent-teams team rehome ${outcome.teamId.slice(0, 8)}\`.`);
+  if (outcome.callerSessionId) lines.push(`Note: this command ran in session ${outcome.callerSessionId}, but the orchestrator of team ${outcome.teamId} is session ${outcome.sessionId}: the tools arrive THERE, not here. Open it with \`opencode -s ${outcome.sessionId}\` from the team's folder, or make this session the orchestrator with \`ateam team rehome ${outcome.teamId.slice(0, 8)}\`.`);
   if (outcome.action === 'reload-scheduled') lines.push('The session is busy: a helper reopens it when it is idle. Run attach again afterwards to confirm.');
   if (outcome.action === 'reloaded' || outcome.action === 'restored' || outcome.action === 'imported') lines.push('The orchestrator tools should be there on the next message; the CLI cannot confirm it.');
   return lines.join('\n') + '\n';
@@ -160,7 +160,7 @@ export function describeRehome(outcome: RehomeOutcome): string {
       `folder: ${outcome.directory}`,
       `Session ${outcome.sessionId} has to be in the team's folder first (the orchestrator tools only bind there). Two things are left:`,
       `1. In this turn, call the opencode session.move tool with directory "${outcome.directory}" (in execute: \`await tools.opencode.session.move({ directory: ${JSON.stringify(outcome.directory)} })\`) and do nothing that depends on the new folder in that call. The move takes effect when this turn ends.`,
-      `2. End this turn with one short line to the user, saying that the team moves here when they write next. In that next turn run \`agent-teams team rehome ${outcome.teamId.slice(0, 8)}\` again.`,
+      `2. End this turn with one short line to the user, saying that the team moves here when they write next. In that next turn run \`ateam team rehome ${outcome.teamId.slice(0, 8)}\` again.`,
       '',
     ].join('\n');
   }
@@ -169,16 +169,16 @@ export function describeRehome(outcome: RehomeOutcome): string {
     `Team ${outcome.teamId} now has session ${outcome.sessionId} as its orchestrator (agent ${outcome.agentId}, folder ${outcome.directory}).`,
     `Before: session ${outcome.previous.sessionId} (agent ${outcome.previous.agentId}), ${outcome.previous.archived ? 'unbound: it is a plain session again (its history stays)' : 'still bound'}.`,
     ...outcome.warnings.map(w => `Warning: ${w}`),
-    failed.length ? `These checks failed, run \`agent-teams team attach ${outcome.teamId.slice(0, 8)}\` to repair:\n${failed.join('\n')}` : 'The checks the CLI can make passed.',
+    failed.length ? `These checks failed, run \`ateam team attach ${outcome.teamId.slice(0, 8)}\` to repair:\n${failed.join('\n')}` : 'The checks the CLI can make passed.',
     ...(notChecked(outcome.checks).length ? [`Not checked:\n${notChecked(outcome.checks).join('\n')}`] : []),
-    'End your turn now and run nothing else. A helper reopens this session once it is idle (a few seconds); the orchestrator tools arrive with it. If they do not, say so and run `agent-teams team attach`.',
+    'End your turn now and run nothing else. A helper reopens this session once it is idle (a few seconds); the orchestrator tools arrive with it. If they do not, say so and run `ateam team attach`.',
     '',
   ].join('\n');
 }
 
 export async function runRehome(args: { team?: string; session?: string }, ctx: CommandContext): Promise<CliResult> {
   const sessionId = sessionOf(args.session, ctx.env);
-  if (!args.team) return { code: 2, err: 'Usage: agent-teams team rehome <team id> [--session <ses_...>]  (run it in the session that should become the orchestrator)\n' };
+  if (!args.team) return { code: 2, err: 'Usage: ateam team rehome <team id> [--session <ses_...>]  (run it in the session that should become the orchestrator)\n' };
   if (!sessionId) return { code: 2, err: `${NO_SESSION}\n` };
   if (!SESSION_ID.test(sessionId)) return { code: 2, err: `"${sessionId}" is not an opencode session id (ses_...)\n` };
   try {
@@ -209,7 +209,7 @@ export async function runAttach(args: { team?: string; session?: string; recover
 
 /** The detached helper `team proceed <id>`, started by adopt run 1: waits for the session to move into the team's folder, imports it and activates it. */
 export async function runProceed(args: { team?: string }, ctx: CommandContext): Promise<CliResult> {
-  if (!args.team) return { code: 2, err: 'Usage: agent-teams team proceed <team id>\n' };
+  if (!args.team) return { code: 2, err: 'Usage: ateam team proceed <team id>\n' };
   const stamp = (m: string) => process.stdout.write(`${new Date().toISOString()} ${m}\n`);
   const result = await proceed({ store: adoptStore(ctx.env), readSession, connect: () => connectPaseo(ctx.url), teamId: args.team, env: ctx.env, log: stamp });
   stamp(result);
@@ -218,7 +218,7 @@ export async function runProceed(args: { team?: string }, ctx: CommandContext): 
 
 /** The detached helper (`team activate <id>`): waits for idle, reloads, sends the request. Quiet; its log is activate.log. */
 export async function runActivate(args: { team?: string; sendRequest: boolean }, ctx: CommandContext): Promise<CliResult> {
-  if (!args.team) return { code: 2, err: 'Usage: agent-teams team activate <team id> [--no-request]\n' };
+  if (!args.team) return { code: 2, err: 'Usage: ateam team activate <team id> [--no-request]\n' };
   const paseo = await connectPaseo(ctx.url);
   try {
     const result = await activate({ store: adoptStore(ctx.env), paseo, teamId: args.team, sendRequest: args.sendRequest, log: m => process.stdout.write(`${new Date().toISOString()} ${m}\n`) });
@@ -230,14 +230,14 @@ export async function runActivate(args: { team?: string; sendRequest: boolean },
 }
 
 export function runMigrate(args: { team?: string; all?: boolean; dryRun?: boolean }, ctx: CommandContext): CliResult {
-  if (!args.team && !args.all) return { code: 2, err: 'Usage: agent-teams team migrate <team id> | --all [--dry-run]\n' };
+  if (!args.team && !args.all) return { code: 2, err: 'Usage: ateam team migrate <team id> | --all [--dry-run]\n' };
   const results = migrateTeams({ from: legacyTeamsDir(ctx.env), to: teamsDir(ctx.env), ids: args.team ? [args.team] : undefined, dryRun: args.dryRun });
   return { code: results.some(r => r.action === 'missing' || r.action === 'unsafe') ? 1 : 0, out: describeMigrate(results), json: results };
 }
 
 /** The helper `team unbind <id>`: waits for the orchestrator's session to be idle, then archives its agent. */
 export async function runUnbind(args: { team?: string }, ctx: CommandContext): Promise<CliResult> {
-  if (!args.team) return { code: 2, err: 'Usage: agent-teams team unbind <team id>\n' };
+  if (!args.team) return { code: 2, err: 'Usage: ateam team unbind <team id>\n' };
   const paseo = await connectPaseo(ctx.url);
   try {
     const result = await unbind({ store: adoptStore(ctx.env), paseo, teamId: args.team, log: m => process.stdout.write(`${new Date().toISOString()} ${m}\n`) });
@@ -265,7 +265,7 @@ export async function unbindAfterEnd(teamName: string, ctx: CommandContext): Pro
   const paseo = await connectPaseo(ctx.url);
   try {
     const result = await unbind({ store, paseo, teamId: team.id });
-    return result === 'unbound' ? 'The orchestrator session is unbound from Paseo: a plain session again (the folder and history stay).' : result === 'already' ? undefined : 'The orchestrator session is busy, so it is still bound: run `agent-teams team unbind` when it is idle.';
+    return result === 'unbound' ? 'The orchestrator session is unbound from Paseo: a plain session again (the folder and history stay).' : result === 'already' ? undefined : 'The orchestrator session is busy, so it is still bound: run `ateam team unbind` when it is idle.';
   } finally {
     await paseo.close();
   }

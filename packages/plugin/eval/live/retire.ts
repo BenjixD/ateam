@@ -1,5 +1,5 @@
 // Phase 5 live check: members in their own worktrees (opencode, Claude, Codex), automatic retire, a member that is not retired
-// because it has uncommitted work, resume, a member archived by hand, and ending the team (`agent-teams team end`).
+// because it has uncommitted work, resume, a member archived by hand, and ending the team (`ateam team end`).
 //   npm run build && npm run live:retire [-- --keep]
 // Run it from a terminal on your Mac after `paseo plugin install "$PWD"`. It works in a throwaway git repository whose `origin` is
 // a local bare repository, so nothing is pushed anywhere. The orchestrator is an opencode agent told exactly what to do;

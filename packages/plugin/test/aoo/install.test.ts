@@ -164,7 +164,7 @@ describe('install', () => {
     expect(members.filter(member => member.model).map(member => member.model).filter(model => !/^(anthropic|openrouter)\//.test(model!))).toEqual([]);
     expect(members.some(member => /^openai\//.test(member.model ?? ''))).toBe(false);
     expect(parsed.template!.rules).toContain('anthropic/claude-sonnet-5-5');
-    expect(JSON.parse(readFileSync(join(dir, 'aoo.json'), 'utf8')).next).toMatch(/`agent-teams team start pr-review-team --spawn`/);
+    expect(JSON.parse(readFileSync(join(dir, 'aoo.json'), 'utf8')).next).toMatch(/`ateam team start pr-review-team --spawn`/);
     expect(readFileSync(join(dir, '..', 'README.md'), 'utf8')).toMatch(/team start pr-review-team --spawn.*orchestrator-model.*anthropic\/claude-sonnet-5-5.*anthropic\/claude-haiku-5-5/);
   });
 

@@ -255,9 +255,9 @@ describe('the routing rules', () => {
     const agent = readFileSync(join(__dirname, '..', '..', 'agents', 'orchestrator.md'), 'utf8');
     const skill = readFileSync(join(__dirname, '..', '..', 'skills', 'team-start', 'SKILL.md'), 'utf8');
     for (const text of [agent, skill]) {
-      expect(text).toContain('agent-teams team adopt');
+      expect(text).toContain('ateam team adopt');
       expect(text).toContain('session.move');
-      expect(text).toContain('agent-teams team attach');
+      expect(text).toContain('ateam team attach');
       expect(text).toContain('--spawn');
       expect(text).toContain('~/.agent-teams/projects/<id>');
       expect(text).not.toContain('.local/state/agent-teams');

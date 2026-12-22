@@ -13,4 +13,4 @@ argument-hint: "[team]"
 3. **End.** `end_team`. Each member retires under the same checks as `retire_member`; the answer lists what closed and what stayed.
 4. **Report** what closed and, for each member that stayed, why (for example "coder-2: unpushed commits"). The team keeps running then: fix it (ask the member, or the user) and call `end_team` again. Nothing is lost: worktrees with uncommitted or unpushed work and every branch are kept. A branch squash-merged and deleted on origin looks unpushed; once the user confirms it is merged they remove the worktree by hand (`git worktree remove <path>`).
 
-From a terminal the user can end it too: `agent-teams team end [<team>]` (exit 1 when something stays).
+From a terminal the user can end it too: `ateam team end [<team>]` (exit 1 when something stays).

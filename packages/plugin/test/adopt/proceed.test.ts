@@ -148,7 +148,7 @@ describe('what the session is told, and `team adopt` while the helper runs', () 
 
   test('without the helper (no bundle) it still says to run adopt again, and no longer claims it will continue', () => {
     const text = describeAdopt(outcome);
-    expect(text).toMatch(/run `agent-teams team adopt` again/);
+    expect(text).toMatch(/run `ateam team adopt` again/);
     expect(text).not.toMatch(/continues by itself/);
   });
 

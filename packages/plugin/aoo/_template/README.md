@@ -1,10 +1,10 @@
 # my-watcher: your own always-on definition
 
-`aoo.json` says what `agent-teams aoo install my-watcher` adds to the machine, from a fixed list of steps (a definition is data: it cannot
+`aoo.json` says what `ateam aoo install my-watcher` adds to the machine, from a fixed list of steps (a definition is data: it cannot
 run a command of its own). Edit it, then check it:
 
-    agent-teams aoo available                    # your definition is listed, or the problem with it is
-    agent-teams aoo install my-watcher --dry-run # the plan: what would be added, what is already there
+    ateam aoo available                    # your definition is listed, or the problem with it is
+    ateam aoo install my-watcher --dry-run # the plan: what would be added, what is already there
 
 Fields: `name` (the folder's name), `description`, `requires` (other definitions, installed first), `settings` (values the user gives with
 `--set key=value`; a `list` is comma separated), `steps`, and `next` (what to tell the user when a step waits for a team).

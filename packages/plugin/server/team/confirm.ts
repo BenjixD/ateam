@@ -204,7 +204,7 @@ const plain = (text: string) => text.toLowerCase().replace(/[*_`"'\u2018\u2019\u
  */
 export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: readonly string[], boundary?: AdoptionBoundary, implied?: ImpliedApproval, spent?: string, wording: ConfirmWording = { tool: APPROVE_TOOL }): Promise<Confirmation> {
   if (boundary && boundary.seq === undefined) {
-    return { ok: false, reason: `This team has no record of where the adopted session's earlier conversation ends, so nothing in it can count as the user's yes. Run \`agent-teams team attach\` to record it, then put the proposal to the user again.` };
+    return { ok: false, reason: `This team has no record of where the adopted session's earlier conversation ends, so nothing in it can count as the user's yes. Run \`ateam team attach\` to record it, then put the proposal to the user again.` };
   }
   const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 400 });
   const all = ([...(page.entries as unknown as Entry[])]).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));

@@ -173,7 +173,7 @@ describe('G19 C1, C2: the rules', () => {
   test('a coder is told to run the check and name the level; a reviewer is not', () => {
     expect(buildTeamPrompt(input('coder-1'))).toContain(CODER_MERGE_RULE);
     expect(CODER_MERGE_RULE).toContain('fast lane');
-    expect(CODER_MERGE_RULE).toContain('agent-teams review-level');
+    expect(CODER_MERGE_RULE).toContain('ateam review-level');
     expect(CODER_MERGE_RULE).toContain('review-level.json only if your task says so');
     expect(buildTeamPrompt(input('reviewer-1'))).not.toContain(CODER_MERGE_RULE);
   });
