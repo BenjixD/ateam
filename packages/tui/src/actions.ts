@@ -86,7 +86,7 @@ export function plainReason(raw: string, cli: string = defaultCli()): string {
   if (/ENOENT|not found/i.test(raw) && /\b(?:agent-teams|ateam)\b/.test(raw) && !/Request failed/.test(raw)) return `the \`${cliName(cli)}\` command was not found: install it with \`node dist/agent-teams.mjs agent install\` in the agent-teams repo`;
   const lines = raw.split('\n').map(line => line.trim()).filter(line => line && !/^Command failed:/i.test(line));
   const line = (lines.length ? lines[lines.length - 1]! : '')
-    .replace(/^(?:error:\s*)?agent-teams:\s*/i, '')
+    .replace(/^(?:(?:error:\s*)?(?:agent-teams|ateam):\s*)+/i, '')
     .replace(/^Request failed:\s*/i, '')
     .replace(/\s*requestType=\S+.*$/i, '')
     .replace(/\s*code=\S+\s*$/i, '')
