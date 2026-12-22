@@ -268,7 +268,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   const yes = wording.yes ?? (asked !== undefined ? isClearYes : isYes);
   // A yes that another agent sent (`paseo send` from an agent's shell) is a tool call in the timeline, never a user message: it does not count, and the refusal says so.
   const fromAgent = agentYes(entries, reply, yes);
-  const agentNote = fromAgent ? ` A message that says yes came from ${fromAgent}, not from the user, so it does not count: only the user's own message does. Ask the user to answer in this conversation, or have it sent as the user, not from an agent.` : '';
+  const agentNote = fromAgent ? ` A message that says yes came from ${fromAgent}, not from the user, so it does not count: only the user's own message does. Ask the user to reply directly in this conversation.` : '';
   const unproposed = reply < 0 || !proposed;
   const impliedByRequest = implied && (unproposed || !yes(spoken(entries[reply], 'user_message')!)) ? approvedByRequest(all, entries, boundary, implied) : undefined;
   if (impliedByRequest?.ok) return { ...impliedByRequest, byRequest: true };
@@ -279,6 +279,9 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     if (found) return found;
   }
 
+  if (unproposed && fromAgent) {
+    return { ok: false, reason: `The user has not answered yet: a message that says yes came from ${fromAgent}, not from the user, so it does not count; only the user's own message does. Ask the user to reply directly in this conversation (put the proposal to them first if you have not), then end your turn. Call ${wording.tool} again after they answer.${impliedByRequest?.reason ? ` ${impliedByRequest.reason}` : ''}` };
+  }
   if (unproposed) {
     return { ok: false, reason: `The user has not been asked yet. ${wording.ask ?? `Tell the user in the conversation who is on ${names[0] ?? 'the team'} and what you would change, ask whether to go ahead, then end your turn.`} Call ${wording.tool} again after they answer.${why}` };
   }

@@ -134,6 +134,10 @@ describe('approve_team on an explicit request', () => {
       const result = await call('solo-review', [proposal as never, agentYes({ id: '17594b83-396b' })], false);
       expect(result).toMatchObject({ isError: true, text: expect.stringContaining('came from the agent 17594b83-396b, not from the user') });
       expect(result.text).toContain('only the user\'s own message does');
+      expect(result.text).toMatch(/^Not approved: The user has not answered yet/);
+      expect(result.text).not.toContain('has not been asked yet');
+      expect(result.text).toContain('reply directly in this conversation');
+      expect(result.text).not.toContain('sent as the user');
       expect(store.get('big-change')!.charter).toBeUndefined();
       expect(await call('solo-review', [proposal as never, agentYes({ id: 'x1', label: 'coder-2' })], false)).toMatchObject({ text: expect.stringContaining('came from the agent coder-2, not from the user') });
       expect(await call('solo-review', [proposal as never, agentYes({})], false)).toMatchObject({ text: expect.stringContaining('came from another agent, not from the user') });
