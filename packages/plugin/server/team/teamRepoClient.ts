@@ -3,10 +3,10 @@ import { callTimeoutMs, closeQuietly, connectDaemonClient, withDeadline } from '
 import { setRepoRpc, type RepoChange } from './teamRepo';
 
 /** Connects to the daemon at `url`, runs the plugin's `team.repo` and disconnects. */
-export async function setRepoViaDaemon(project: string, repo: string, url: string): Promise<RepoChange> {
+export async function setRepoViaDaemon(project: string, repo: string, url: string, confirm = false): Promise<RepoChange> {
   const client = await connectDaemonClient(url);
   try {
-    const raw = await withDeadline(() => client.invokePluginRpc('agent-teams', setRepoRpc.name, setRepoRpc.input.parse({ project, repo })), callTimeoutMs('call'), 'the repository change', url);
+    const raw = await withDeadline(() => client.invokePluginRpc('agent-teams', setRepoRpc.name, setRepoRpc.input.parse({ project, repo, ...(confirm ? { confirm } : {}) })), callTimeoutMs('call'), 'the repository change', url);
     return setRepoRpc.output.parse(raw);
   } finally {
     await closeQuietly(() => client.close());

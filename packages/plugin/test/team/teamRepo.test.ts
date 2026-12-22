@@ -13,6 +13,7 @@ import { makeRepo } from '../helpers/repo';
 let h: Harness;
 afterEach(() => h?.cleanup());
 
+const YES = { confirmed: true };
 const setUp = () => {
   h = harness(['coder-1'], [member('coder-1', { worktree: true })]);
   return new TeamNotes(id => h.store.folder(id));
@@ -24,7 +25,7 @@ describe('setting the repository of an approved team', () => {
     const r = makeRepo(h.root);
     const inside = join(r.repo, 'sub');
     mkdirSync(inside);
-    const change = await setTeamRepo(h.store, notes, 'guess', inside);
+    const change = await setTeamRepo(h.store, notes, 'guess', inside, YES);
     expect(change).toEqual({ team: expect.any(String), repo: realPath(r.repo), changed: true });
     expect(h.team().charter!.repo).toBe(realPath(r.repo));
     expect(JSON.stringify(notes.read('guess'))).toContain(repoNote(undefined, realPath(r.repo)));
@@ -35,9 +36,9 @@ describe('setting the repository of an approved team', () => {
     const notes = setUp();
     const a = makeRepo(join(h.root, 'a'));
     const b = makeRepo(join(h.root, 'b'));
-    await setTeamRepo(h.store, notes, 'guess', a.repo);
-    expect(await setTeamRepo(h.store, notes, 'guess', a.repo)).toMatchObject({ changed: false });
-    const moved = await setTeamRepo(h.store, notes, 'guess', b.repo);
+    await setTeamRepo(h.store, notes, 'guess', a.repo, YES);
+    expect(await setTeamRepo(h.store, notes, 'guess', a.repo, YES)).toMatchObject({ changed: false });
+    const moved = await setTeamRepo(h.store, notes, 'guess', b.repo, YES);
     expect(moved).toMatchObject({ changed: true, from: realPath(a.repo), repo: realPath(b.repo) });
     expect(describeRepo(moved)).toContain(`(was ${realPath(a.repo)})`);
     expect(describeRepo({ ...moved, changed: false })).toContain('already');
@@ -47,27 +48,35 @@ describe('setting the repository of an approved team', () => {
     const notes = setUp();
     h.store.update('guess', team => { team.charter!.members[0].repo = '/elsewhere/repo'; });
     const r = makeRepo(h.root);
-    await setTeamRepo(h.store, notes, 'guess', r.repo);
+    await setTeamRepo(h.store, notes, 'guess', r.repo, YES);
     expect(worktreeSource(h.team().charter!.members[0], h.team().charter, '/team')).toContain('/elsewhere/repo');
     expect(h.team().members.map(m => m.label)).toEqual(['orchestrator', 'coder-1']);
   });
 
   test('a folder that is not in a git repository, an unknown team, a team with no charter and an ended team are refused and nothing changes', async () => {
     const notes = setUp();
-    await expect(setTeamRepo(h.store, notes, 'guess', h.root)).rejects.toThrow(/is not in a git repository/);
-    await expect(setTeamRepo(h.store, notes, 'nobody', h.root)).rejects.toThrow(/No team nobody/);
+    await expect(setTeamRepo(h.store, notes, 'guess', h.root, YES)).rejects.toThrow(/is not in a git repository/);
+    await expect(setTeamRepo(h.store, notes, 'nobody', h.root, YES)).rejects.toThrow(/No team nobody/);
     expect(h.team().charter!.repo).toBeUndefined();
     h.store.update('guess', team => { delete team.charter; });
-    await expect(setTeamRepo(h.store, notes, 'guess', h.root)).rejects.toThrow(/no approved charter/);
+    await expect(setTeamRepo(h.store, notes, 'guess', h.root, YES)).rejects.toThrow(/no approved charter/);
     h.store.update('guess', team => { team.charter = charter([member('coder-1')]); team.endedAt = 'now'; });
-    await expect(setTeamRepo(h.store, notes, 'guess', h.root)).rejects.toThrow(/has ended/);
+    await expect(setTeamRepo(h.store, notes, 'guess', h.root, YES)).rejects.toThrow(/has ended/);
     expect(readFileSync(join(h.store.folder('guess'), 'team.json'), 'utf8')).not.toContain('"repo"');
   });
 
   test('a path that is not absolute is refused: the daemon would read it from its own directory', async () => {
     const notes = setUp();
-    for (const path of ['.', '../proj', 'repo']) await expect(setTeamRepo(h.store, notes, 'guess', path)).rejects.toThrow(/is not an absolute path/);
+    for (const path of ['.', '../proj', 'repo']) await expect(setTeamRepo(h.store, notes, 'guess', path, YES)).rejects.toThrow(/is not an absolute path/);
     expect(h.team().charter!.repo).toBeUndefined();
+  });
+
+  test('without the user\'s yes nothing changes, whatever the path', async () => {
+    const notes = setUp();
+    const r = makeRepo(h.root);
+    for (const options of [undefined, {}, { confirmed: false }]) await expect(setTeamRepo(h.store, notes, 'guess', r.repo, options)).rejects.toThrow(/needs the user's yes/);
+    expect(h.team().charter!.repo).toBeUndefined();
+    expect(JSON.stringify(notes.read('guess'))).not.toContain('Repository for new worktrees');
   });
 
   test('the rpc takes a team and a path, and names the change', () => {

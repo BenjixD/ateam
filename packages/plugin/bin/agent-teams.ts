@@ -40,7 +40,7 @@ const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the ses
        agent-teams team end [<team>] [--yes] [--url <ws-url>] [--json]
        agent-teams team pane <team> <member> [--url <ws-url>] [--json]
        agent-teams team approval <team> <autopilot|supervised|manual> [--yes] [--url <ws-url>] [--json]
-       agent-teams team repo <team> <path> [--url <ws-url>] [--json]
+       agent-teams team repo <team> <path> --yes [--url <ws-url>] [--json]
        agent-teams review-level [--team <team>] [--config <file>] [--json] | --print-default     (reads a diff on stdin: gh pr diff <n> | agent-teams review-level)
        agent-teams aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts all|autonomous] [--json]
        agent-teams aoo available|new <name>|install <name>|uninstall <name> [--team <team>] [--set <key=value>] [--yes] [--dry-run] [--json]
@@ -72,7 +72,7 @@ pane:  opens the member's iTerm pane (opencode attached to its session), or brin
 approval: sets the running team's approval mode (what the sidebar's permission modal runs): the next request a member raises is decided under it,
         and a team note records the change. autopilot needs --yes (the modal asks first). Needs an approved charter.
 repo:  sets the repository new worktrees of an approved team are made from (the template's repo:, after approval): a launch or a reset of a
-        member with a worktree uses it. Members that name their own keep it, existing worktrees stay, and a team note records it. Run it once the user has said yes.
+        member with a worktree uses it. Members that name their own keep it, existing worktrees stay, and a team note records it. Needs --yes, only once the user has said yes (the path is the full path on this machine).
 migrate: copies teams from ~/.local/state/agent-teams/teams (left untouched, read only) to ~/.agent-teams/teams.
 end:   (an always-on orchestrator asks first: type y at the prompt, or pass --yes; without a terminal it refuses without --yes)
        every member retires under the same checks as retire_member (its worktree clean and pushed), what could not be closed
@@ -152,7 +152,7 @@ Options:
   --unattended          Nobody will say yes to the team: approve_team does not check with the user (the eval; never for real work)
   --budget <dollars>    aoo enable: the daily budget (default 5)
   --budget-counts <what>  aoo enable: what the budget counts: all turns, the ones you type too (the default), or autonomous (schedule, event, restart) only
-  --yes                 team end: the user's yes to ending an always-on orchestrator; team approval: the yes to autopilot; aoo install|uninstall: the yes to the plan
+  --yes                 team end: the user's yes to ending an always-on orchestrator; team approval: the yes to autopilot; team repo: the yes to the change; aoo install|uninstall: the yes to the plan
   --team <team>         aoo install: the team a watcher is for; review-level: the team whose review-level.json to use (default: the team of this session or agent)
   --config <file>       review-level: a config file to use instead of the team's
   --print-default       review-level: print the built-in default config (a starting point for a team's review-level.json)
@@ -227,7 +227,7 @@ async function main(argv: string[]): Promise<number> {
   const teamName = values.name ?? values.project;
   if (action === 'end') return endTeam(template ?? teamName ?? basename(resolve(values.dir ?? process.cwd())), url, values.json ?? false, context, values.yes ?? false);
   if (action === 'approval') return setApproval(template!, extra[0], url, values.json ?? false, values.yes ?? false);
-  if (action === 'repo') return setRepo(template!, extra[0], url, values.json ?? false);
+  if (action === 'repo') return setRepo(template!, extra[0], url, values.json ?? false, values.yes ?? false);
   if (action === 'pane') return showPane(template!, extra[0], url, values.json ?? false);
   if (action === 'proceed') return (await runProceed({ team: template }, context)).code;
   if (action === 'unbind') return (await runUnbind({ team: template }, context)).code;
@@ -316,9 +316,9 @@ async function setApproval(team: string, mode: string, url: string, json: boolea
 }
 
 /** `team repo <team> <path>`: the repository new worktrees of an approved team are made from, recorded through the plugin in the daemon. */
-async function setRepo(team: string, repo: string, url: string, json: boolean): Promise<number> {
+async function setRepo(team: string, repo: string, url: string, json: boolean, yes: boolean): Promise<number> {
   try {
-    const change = await setRepoViaDaemon(team, resolve(expandHome(repo)), url);
+    const change = await setRepoViaDaemon(team, resolve(expandHome(repo)), url, yes);
     process.stdout.write(json ? JSON.stringify(change) + '\n' : describeRepo(change));
     return 0;
   } catch (error) {

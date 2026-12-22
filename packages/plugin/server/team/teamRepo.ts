@@ -11,7 +11,12 @@ import type { TeamNotes } from './teamState';
 
 export const setRepoRpc = defineRpc({
   name: 'team.repo',
-  input: z.object({ project: z.string().min(1), repo: z.string().min(1) }),
+  input: z.object({
+    project: z.string().min(1),
+    repo: z.string().min(1),
+    /** The user's yes to this change of repository, as `team approval` asks for autopilot: the repository is not changed without it. */
+    confirm: z.boolean().optional(),
+  }),
   output: z.object({ team: z.string(), repo: z.string(), from: z.string().optional(), changed: z.boolean() }),
 });
 export type RepoChange = z.output<typeof setRepoRpc.output>;
@@ -23,7 +28,8 @@ export const repoNote = (from: string | undefined, to: string): string =>
  * Sets the charter's `repo` and records it as a team note. Refuses (nothing changes) for an unknown or ended team, a team with no charter, and a
  * directory that is not inside a git repository (the repository's top directory is what is recorded). The same repository again changes nothing.
  */
-export async function setTeamRepo(store: TeamStore, notes: Pick<TeamNotes, 'apply'>, project: string, repo: string, options: { git?: Git; log?: (message: string) => void } = {}): Promise<RepoChange> {
+export async function setTeamRepo(store: TeamStore, notes: Pick<TeamNotes, 'apply'>, project: string, repo: string, options: { git?: Git; confirmed?: boolean; log?: (message: string) => void } = {}): Promise<RepoChange> {
+  if (!options.confirmed) throw new Error('Changing the repository of an approved team needs the user\'s yes: ask them, and run it again with --yes only once they have said yes.');
   const id = store.idOf(project);
   const team = store.get(id);
   if (!team) throw new Error(`No team ${project}: it has not been started on this machine.`);
