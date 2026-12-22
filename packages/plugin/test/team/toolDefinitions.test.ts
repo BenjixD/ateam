@@ -56,7 +56,8 @@ describe('member tool definitions', () => {
     expect(Object.fromEntries(tools.map(tool => [tool.name, fingerprint(tool)]))).toEqual({
       approve_team: 'dd8fab84aeee2b60',
       amend_team: 'd4185f49845de13e',
-      launch_member: '477e577e31cc76cb',
+      // `task` and `taskFile` were added (G19 C5: the first task rides in the launch): needs an opencode restart.
+      launch_member: '67a1e655760225bb',
       agent_card: '5a3469672e70a2de',
       // The `notes` input and the description's wording changed on purpose (the decisions log is written, read on request): needs an opencode restart.
       team_state: '976a98f93d9f7957',

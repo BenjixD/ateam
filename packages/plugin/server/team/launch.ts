@@ -74,6 +74,9 @@ export interface LaunchInput {
   host?: string;
   /** Its directory on that host; absent: the charter member's `cwd`. */
   cwd?: string;
+  /** Its first task: it rides in the first prompt with its task id, so the member starts on it at once. */
+  task?: string;
+  taskFile?: string;
 }
 
 export interface LaunchDeps {
@@ -121,7 +124,7 @@ function memberName(planned: CharterMember, input: Pick<LaunchInput, 'brief' | '
 }
 
 /** The first prompt of a member: who it is, the charter's brief for it, and the orchestrator's additions, with the placeholders filled in. */
-function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'brief' | 'briefFile' | 'branch'>, teamFile: string, worktree?: WorktreeInfo, remoteHost?: string): string {
+function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'brief' | 'briefFile' | 'branch'>, teamFile: string, worktree?: WorktreeInfo, remoteHost?: string, taskPrompt?: string): string {
   const member = team.charter!.members.find(m => m.label === memberId)!;
   const given = input.briefFile ? readTextFile(input.briefFile, 'briefFile') : input.brief?.trim();
   const destinations = member.kind === 'communicator' ? destinationsBrief(team.charter!.destinations) : undefined;
@@ -135,7 +138,9 @@ function firstPromptOf(team: Team, memberId: string, input: Pick<LaunchInput, 'b
     given,
     destinations,
   ].filter(Boolean).join('\n\n');
-  return render(text, { label: memberId, teamName: team.name, projectName: team.name /* the old name, still filled in */, role: member.role, teamFile });
+  const rendered = render(text, { label: memberId, teamName: team.name, projectName: team.name /* the old name, still filled in */, role: member.role, teamFile });
+  // The task is the orchestrator's text as sent: it is not a template, so a `{{label}}` in it stays as written, as in task_get.
+  return taskPrompt ? `${rendered}\n\n${taskPrompt}` : rendered;
 }
 
 /**
@@ -153,9 +158,26 @@ export interface LaunchResult {
   host?: string;
   serverId?: string;
   cwd?: string;
+  /** The first task, when `task` was given: the member has it in its first prompt. */
+  taskId?: string;
 }
 
 export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team, input: LaunchInput, options: LaunchOptions = {}): Promise<LaunchResult> {
+  const { task: taskText, taskFile, ...rest } = input;
+  const message = taskFile ? readTextFile(taskFile, 'taskFile') : taskText?.trim();
+  if (!message) return startMember(paseo, deps, team, rest, options);
+  if (team.members.some(m => m.label === input.member)) throw new Error(`${input.member} is already on the team (agent ${team.members.find(m => m.label === input.member)!.agentId}): the first task rides in the launch of a new member only; give it work with task_send.`);
+  // Created before the member exists, so its id is in the first prompt; a start that fails cancels it.
+  const created = deps.tasks.openLaunchTask(team, input.member, message);
+  try {
+    return { ...(await startMember(paseo, deps, team, rest, options, created.text)), taskId: created.id };
+  } catch (error) {
+    deps.tasks.dropLaunchTask(team.id, created.id, `${input.member} did not start: ${(error as Error).message}`);
+    throw error;
+  }
+}
+
+async function startMember(paseo: PaseoApi, deps: LaunchDeps, team: Team, input: LaunchInput, options: LaunchOptions, taskPrompt?: string): Promise<LaunchResult> {
   const charter = team.charter;
   if (!charter) throw new Error('The team has no approved charter yet: call approve_team first.');
   const planned = charter.members.find(m => m.label === input.member);
@@ -174,7 +196,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
   if (input.branch && (hostName || input.worktree === false || options.reuseWorktree)) {
     throw new Error(`branch needs ${planned.label} in its own worktree on this machine${hostName ? `, not on host ${hostName}` : ''}: drop ${hostName ? 'host' : 'worktree: false'}, or leave out branch.`);
   }
-  if (hostName) return launchRemote(paseo, deps, team, planned, input, hostName, orchestrator?.provider, options);
+  if (hostName) return launchRemote(paseo, deps, team, planned, input, hostName, orchestrator?.provider, options, taskPrompt);
   // A member that has been launched before (a replacement of it failed and is tried again) keeps the model its previous agent ran on, and is not a new member.
   const kept = planned.kept;
   if (kept && !exactProvider(kept.provider)) throw new Error(`${planned.label} ran before, but the model it ran on is not recorded in full ("${kept.provider ?? ''}"): the plugin does not pick another. Amend ${planned.label} to the model it should run on, with the user's yes.`);
@@ -189,7 +211,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
     const plan = await planWorktree({ directory: source, label: planned.label, teamName: team.name, ...(input.branch ? { continueBranch: input.branch } : {}) }, deps.git ?? runGit).catch(error => { throw explainWorktreeError(error, source, team.directory, planned.label); });
     worktree = await createMemberWorktree(paseo, plan, { teamId: team.id, teamName: team.name, label: planned.label, directory: source });
   }
-  const prompt = firstPromptOf(team, planned.label, input, deps.store.teamFilePath(team.id), worktree);
+  const prompt = firstPromptOf(team, planned.label, input, deps.store.teamFilePath(team.id), worktree, undefined, taskPrompt);
 
   deps.tasks.expectLaunch(team.id, planned.label);
   const workspace = paseo.workspaces.ref(worktree?.workspaceId ?? team.workspaceId);
@@ -236,7 +258,7 @@ export async function launchMember(paseo: PaseoApi, deps: LaunchDeps, team: Team
  * add the team's text and the host cannot read the team file. Every check that can refuse the member runs before anything is
  * created there: an unknown or offline host, a worktree, no directory, a provider the plugin cannot set up there.
  */
-async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, planned: CharterMember, input: LaunchInput, hostName: string, orchestratorProvider: string | undefined, options: LaunchOptions): Promise<LaunchResult> {
+async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, planned: CharterMember, input: LaunchInput, hostName: string, orchestratorProvider: string | undefined, options: LaunchOptions, taskPrompt?: string): Promise<LaunchResult> {
   const { remote } = deps;
   if (!remote) throw new Error('This plugin has no support for connected hosts.');
   const wanted = input.worktree ?? planned.worktree;
@@ -284,7 +306,7 @@ async function launchRemote(paseo: PaseoApi, deps: LaunchDeps, team: Team, plann
 
   const prompt = [
     buildTeamPrompt({ meta: { ...meta, teamId: team.name }, team: deps.store.get(team.id), teamFile: deps.store.teamFilePath(team.id), templatesDir: (await deps.templatesDir?.()) ?? '', remoteHost: host.label }),
-    firstPromptOf(team, planned.label, input, deps.store.teamFilePath(team.id), undefined, host.label),
+    firstPromptOf(team, planned.label, input, deps.store.teamFilePath(team.id), undefined, host.label, taskPrompt),
     'Reply with one line when you are ready; tasks follow as prompts.',
   ].join('\n\n');
   deps.tasks.expectLaunch(team.id, planned.label);
@@ -377,11 +399,13 @@ export function launchMemberTool(deps: LaunchDeps) {
   return defineAgentTool({
     name: LAUNCH_TOOL,
     title: 'Start a team member',
-    description: 'Orchestrator only. Starts a charter member as an agent in the team workspace: provider and model from the charter, its brief as the first prompt. A member with `worktree: yes` (or `worktree: true` here) works in its own git worktree on its own new branch; with `branch` it continues that existing branch instead (a pull request\'s head branch, fetched from origin when it is not local; never the default branch). With `host` (or the charter\'s `host:`) the member runs on a connected Paseo host instead, in `cwd` there: no worktree, no pane, and it answers a task with its final message. Then give it work with task_send. `brief` adds to the charter\'s brief, and must relate to the project or the team: a brief that shares no meaningful word with them is refused (ask the user; after their yes, unrelated: true launches it: the plugin checks the yes).',
+    description: 'Orchestrator only. Starts a charter member as an agent in the team workspace: provider and model from the charter, its brief as the first prompt. A member with `worktree: yes` (or `worktree: true` here) works in its own git worktree on its own new branch; with `branch` it continues that existing branch instead (a pull request\'s head branch, fetched from origin when it is not local; never the default branch). With `host` (or the charter\'s `host:`) the member runs on a connected Paseo host instead, in `cwd` there: no worktree, no pane, and it answers a task with its final message. Give its first task as `task`: it is in the first prompt with its task id, so the member starts at once (without it, give it work with task_send). `brief` adds to the charter\'s brief, and must relate to the project or the team: a brief that shares no meaningful word with them is refused (ask the user; after their yes, unrelated: true launches it: the plugin checks the yes).',
     input: z.object({
       member: z.string().min(1).describe('A member id from the charter (coder-1)'),
       brief: z.string().optional().describe('What this member should know beyond the charter'),
       briefFile: z.string().optional().describe('Instead of brief; for more than a few lines'),
+      task: z.string().optional().describe('The member\'s first task, as task_send would send it. It rides in the first prompt with its task id, so the member starts on it at once and answers it with task_update; the result has its taskId'),
+      taskFile: z.string().optional().describe('Instead of task; for more than a few lines'),
       worktree: z.boolean().optional().describe('Give the member its own git worktree and branch (default: what the charter says)'),
       branch: z.string().optional().describe('Continue this existing branch in the member\'s worktree instead of a new one, e.g. the head branch of an open pull request. Implies worktree'),
       host: z.string().optional().describe('A connected Paseo host to run the member on (its label or server id; default: the charter\'s host, else this machine). No pane, no worktree; see the charter'),
@@ -394,8 +418,8 @@ export function launchMemberTool(deps: LaunchDeps) {
       const team = caller.team;
       try {
         const { unrelated, ...launch } = input;
-        const given = launch.briefFile ? readTextFile(launch.briefFile, 'briefFile') : launch.brief;
-        const check = given?.trim() ? checkBrief(given, teamText(team, readRequest(deps.store, team.id)?.task)) : undefined;
+        const given = [launch.briefFile ? readTextFile(launch.briefFile, 'briefFile') : launch.brief, launch.taskFile ? readTextFile(launch.taskFile, 'taskFile') : launch.task].filter(Boolean).join('\n\n');
+        const check = given.trim() ? checkBrief(given, teamText(team, readRequest(deps.store, team.id)?.task)) : undefined;
         let confirmedBy: string | undefined;
         if (check && !check.related) {
           if (!unrelated) {

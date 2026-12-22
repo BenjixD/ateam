@@ -12,7 +12,7 @@ import { serviceName, readGrantsOf, applyGrant } from './grants';
 import { allowResponse, applyActionGrant, equivalenceKey, grantableAction, insideActionGrants, persistsAllow } from './actionGrants';
 import { Identity, type Principal } from './identity';
 import { readTeamMeta, teamMetaValue } from './meta';
-import { applyFolderGrants, folderGrantsOf, grantedDirs, insideGrants, insideOwnRoots, otherTeamRoots, ownedOnly, ownRoots, namedPaths, peerRoots, repoPathsOf, touchesRoots, worktreeHomes, type HomeNames } from './ownPaths';
+import { applyFolderGrants, folderGrantsOf, grantedDirs, insideFolders, insideGrants, insideOwnRoots, otherTeamRoots, ownedOnly, ownRoots, namedPaths, peerRoots, repoPathsOf, touchesRoots, worktreeHomes, type HomeNames } from './ownPaths';
 import { classifyForMember, commandText, decide, rulesOf, type PolicyProvider, type PolicyClass, type Verdict } from './policy';
 import { MCP_AUTH_TOOL, PERMISSION_TOOL } from './prompt';
 import { baseProvider } from './providers';
@@ -100,6 +100,8 @@ interface PermissionDeps {
   identity?: Identity;
   /** Where what the orchestrator must be told waits when the orchestrator is the user's own session, which no prompt may interrupt. Default: a prompt is queued. */
   notices?: NoticeBox;
+  /** The folder of the team templates: the orchestrator reads it without being asked (INDEX.md, the template files). */
+  templatesDir?: () => Promise<string>;
   log?: (message: string) => void;
 }
 
@@ -174,7 +176,7 @@ export class PermissionPolicy {
     const policyClass = policyClassOf(team, principal);
     const rules = rulesOf(team?.charter);
     const decided = decide(request, { provider: provider as PolicyProvider, policyClass, ...(policyClass === 'communicator' ? { readGrants: readGrantsOf(team, label) } : {}), ...(team && principal?.kind === 'member' && policyClass === 'member' && isReviewer(team, principal.label) ? { reviewer: true } : {}) }, rules);
-    const own = this.ownDirectory(decided, request, provider, principal, policyClass, rules.approval);
+    const own = await this.templatesFolder(decided, request, provider, policyClass) ?? this.ownDirectory(decided, request, provider, principal, policyClass, rules.approval);
     const verdict: Verdict = own.action === 'user' && policyClass !== 'orchestrator' && grantableAction(own.class, request) && insideActionGrants(team, label, request)
       ? { action: 'allow', class: own.class, reason: 'the user let this member run this request' }
       : own;
@@ -279,6 +281,19 @@ export class PermissionPolicy {
       }
     }
     return decided;
+  }
+
+  /**
+   * The orchestrator's `external_directory` request for the templates folder is allowed in every approval mode: that boundary is all it lifts (an edit
+   * there is a request of its own, and still asked), and starting a team has to read the templates, so asking would only make every start wait for the user.
+   */
+  private async templatesFolder(verdict: Verdict, request: AgentPermissionRequest, provider: string, policyClass: string): Promise<(Verdict & { keep?: true }) | undefined> {
+    if (provider !== 'opencode' || policyClass !== 'orchestrator' || verdict.action !== 'user' || verdict.class.kind !== 'action' || verdict.class.what !== 'external-directory' || !this.deps.templatesDir) return undefined;
+    try {
+      return insideFolders(request, [await this.deps.templatesDir()]) ? { action: 'allow', class: verdict.class, reason: 'external_directory inside the team templates folder' } : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**
