@@ -288,14 +288,15 @@ export class TeamPlugin {
 
   /**
    * Every tool is in the member's context on every turn (a few hundred tokens each), so a member of a charter does not get what it never calls:
-   * `pr_review` is a reviewer's, and `tell_user` an always-on team's. A member the charter does not name keeps them all.
+   * `pr_review` is the reviewer's of an always-on team (a team's own reviewers report in the team's reports), and `tell_user` an always-on team's.
+   * A member the charter does not name keeps them all.
    */
   private toolsFor(orchestrator: boolean, member?: { team?: Team; label: string }) {
     const planned = member?.team ? charterMemberOf(member.team.charter, member.label) : undefined;
     const reviewer = planned ? resolveRoleKind(planned.kind, planned.label, planned.role) === 'reviewer' : true;
     const alwaysOn = member?.team ? Boolean(member.team.alwaysOn) : true;
     return [
-      ...(this.deps.memberTools?.() ?? []).filter(tool => !planned || ((tool.name !== PR_REVIEW_TOOL || reviewer) && (tool.name !== TELL_USER_TOOL || alwaysOn))),
+      ...(this.deps.memberTools?.() ?? []).filter(tool => !planned || ((tool.name !== PR_REVIEW_TOOL || (reviewer && alwaysOn)) && (tool.name !== TELL_USER_TOOL || alwaysOn))),
       ...(orchestrator ? this.deps.orchestratorTools({ templatesDir: this.deps.templatesDir }) : []),
     ];
   }

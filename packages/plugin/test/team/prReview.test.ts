@@ -1,4 +1,4 @@
-import { mkdirSync, realpathSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -8,7 +8,7 @@ import { equivalenceKey, grantableAction, persistsAllow } from '../../server/tea
 import { classifyForMember, decide, DEFAULT_RULES, type PolicyProvider, type PolicyRequest } from '../../server/team/policy';
 import { PermissionPolicy } from '../../server/team/permissions';
 import { buildTeamPrompt } from '../../server/team/prompt';
-import { prReviewTool, REVIEW_REPO, type RunGh } from '../../server/team/prReview';
+import { MAX_BODY, prReviewTool, type RunGh } from '../../server/team/prReview';
 import { hookAgent } from '../helpers/fakes';
 import { charter, harness, member, type Harness } from '../helpers/tasks';
 
@@ -16,86 +16,110 @@ let h: Harness;
 afterEach(() => h?.cleanup());
 
 const REPO_ARGS = ['pr', 'review'];
-const setUp = (opts: { rules?: (repo: string) => string; ok?: boolean } = {}) => {
+const setUp = (opts: { gate?: object | null; alwaysOn?: boolean; ok?: boolean } = {}) => {
   const members = [member('coder-1'), member('rev', { kind: 'reviewer' }), member('reviewer-x'), member('comm', { kind: 'communicator' })];
   h = harness(['coder-1', 'rev', 'reviewer-x', 'comm'], members);
-  const repo = join(h.root, 'checkout');
-  mkdirSync(join(repo, '.git'), { recursive: true });
-  const other = join(h.root, 'other');
-  mkdirSync(join(other, '.git'), { recursive: true });
-  h.store.update('guess', team => { team.charter = { ...charter(members), rules: (opts.rules ?? (dir => `Repos: agent-teams at ${dir}`))(repo) }; });
+  h.store.update('guess', team => {
+    team.charter = charter(members);
+    if (opts.alwaysOn !== false) team.alwaysOn = { dailyBudget: 5, since: '2026-12-22T00:00:00Z', budgetCounts: 'all' } as never;
+  });
+  if (opts.gate !== null) writeFileSync(join(h.store.folder('guess'), 'gate.json'), JSON.stringify(opts.gate ?? { repos: ['acme/mono', 'acme/k8s'] }));
   const calls: string[][] = [];
-  const run: RunGh = async args => { calls.push(args); return opts.ok === false ? { ok: false, text: 'GraphQL: Can not approve your own pull request' } : { ok: true, text: 'https://github.com/BenjixD/agent-teams/pull/7#pullrequestreview-1' }; };
-  const checkout = realpathSync(repo);
-  const tool = prReviewTool(new Identity({ store: h.store }), { run, checkout: () => checkout });
+  const run: RunGh = async args => { calls.push(args); return opts.ok === false ? { ok: false, text: 'GraphQL: Can not approve your own pull request' } : { ok: true, text: 'https://github.com/acme/mono/pull/7#pullrequestreview-1' }; };
+  const tool = prReviewTool(new Identity({ store: h.store }), { run, folder: id => h.store.folder(id) });
   const callAs = async (label: string, input: Record<string, unknown>) => {
     const agent = hookAgent({ id: `a-${label}`, metadata: { team: { id: 'Guess', label } } });
     const context: AgentToolContext = { agent, paseo: h.paseo.api, signal: new AbortController().signal };
     return tool.execute(tool.input.parse(input), context);
   };
-  return { calls, callAs, tool, other: realpathSync(other), run };
+  return { calls, callAs, tool };
 };
 
-describe('pr_review: a reviewer posts a review to the agent-teams repository, and nothing else', () => {
+describe('pr_review: the reviewer of an always-on PR-review team posts a short verdict in a repository its gate watches, and nothing else', () => {
   test.each([
-    [{ pr: 7, event: 'approve', body: 'looks good' }, ['--approve', '--body', 'looks good']],
-    [{ pr: 7, event: 'request_changes', body: 'needs a test' }, ['--request-changes', '--body', 'needs a test']],
-    [{ pr: 7, event: 'comment', body: 'a note' }, ['--comment', '--body', 'a note']],
-    [{ pr: 7, event: 'approve', body: '' }, ['--approve']],
-  ])('%j posts one gh pr review with the repository fixed', async (input, tail) => {
+    [{ pr: 7, repo: 'acme/mono', event: 'approve', body: 'looks good' }, ['--approve', '--body', 'looks good']],
+    [{ pr: 7, repo: 'acme/mono', event: 'request_changes', body: 'needs a test' }, ['--request-changes', '--body', 'needs a test']],
+    [{ pr: 7, repo: 'acme/mono', event: 'comment', body: 'a note' }, ['--comment', '--body', 'a note']],
+    [{ pr: 7, repo: 'ACME/Mono', event: 'approve', body: '' }, ['--approve']],
+  ])('%j posts one gh pr review in that repository', async (input, tail) => {
     const { calls, callAs } = setUp();
     for (const label of ['rev', 'reviewer-x']) {
       calls.length = 0;
       const result = await callAs(label, input);
       expect(result.isError, label).toBeUndefined();
-      expect(calls).toEqual([[...REPO_ARGS, '7', '-R', `github.com/${REVIEW_REPO}`, ...tail]]);
+      expect(calls).toEqual([[...REPO_ARGS, '7', '-R', `github.com/${input.repo}`, ...tail]]);
     }
   });
 
-  test('the text is one argument whatever it holds, and the repository cannot be named by the caller', async () => {
+  test('the repository may be left out when the gate watches exactly one; with two it must be named', async () => {
+    const one = setUp({ gate: { repos: ['acme/mono'] } });
+    expect((await one.callAs('rev', { pr: 7, event: 'comment', body: 'x' })).isError).toBeUndefined();
+    expect(one.calls).toEqual([[...REPO_ARGS, '7', '-R', 'github.com/acme/mono', '--comment', '--body', 'x']]);
+    h.cleanup();
+    const two = setUp();
+    expect(await two.callAs('rev', { pr: 7, event: 'comment', body: 'x' })).toMatchObject({ isError: true, text: expect.stringContaining('Name the repository') });
+    expect(two.calls).toEqual([]);
+  });
+
+  test('a repository the gate does not watch, or a malformed one, is refused and nothing runs', async () => {
     const { calls, callAs } = setUp();
-    const body = '--approve; gh pr merge 7 && $(rm -rf ~) `x` \n- list';
-    await callAs('rev', { pr: 7, event: 'comment', body, repo: 'someone/else', R: 'x' });
-    expect(calls).toEqual([[...REPO_ARGS, '7', '-R', 'github.com/BenjixD/agent-teams', '--comment', '--body', body]]);
+    for (const repo of ['someone/else', 'acme/mono --repo x', 'acme', '../x/y', 'BenjixD/agent-teams']) {
+      expect(await callAs('rev', { pr: 7, repo, event: 'approve', body: 'x' }), repo).toMatchObject({ isError: true, text: expect.stringContaining('not a repository this team') });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test('the text is one argument whatever it holds', async () => {
+    const { calls, callAs } = setUp();
+    const body = '--approve; gh pr merge 7 $(rm -rf ~)\n`x`';
+    await callAs('rev', { pr: 7, repo: 'acme/mono', event: 'comment', body, R: 'x' });
+    expect(calls).toEqual([[...REPO_ARGS, '7', '-R', 'github.com/acme/mono', '--comment', '--body', body]]);
+  });
+
+  test('the posted text is capped: at most 3 lines and 400 characters, whatever the event; a whole review is refused and nothing runs', async () => {
+    const { calls, tool, callAs } = setUp();
+    expect(tool.input.safeParse({ pr: 7, repo: 'acme/mono', event: 'comment', body: 'x'.repeat(MAX_BODY) }).success).toBe(true);
+    for (const event of ['approve', 'request_changes', 'comment']) {
+      expect(tool.input.safeParse({ pr: 7, repo: 'acme/mono', event, body: 'x'.repeat(MAX_BODY + 1) }).success, event).toBe(false);
+      expect(await callAs('rev', { pr: 7, repo: 'acme/mono', event, body: 'a\nb\nc\nd' }), event).toMatchObject({ isError: true, text: expect.stringContaining('at most 3 lines') });
+    }
+    expect((await callAs('rev', { pr: 7, repo: 'acme/mono', event: 'request_changes', body: 'a\n\nb\nc\n' })).isError).toBeUndefined();
+    expect(calls).toHaveLength(1);
   });
 
   test('an input that is not an approve, request_changes or comment on a positive integer is refused before anything runs', () => {
     const { tool } = setUp();
-    for (const bad of [{ pr: 0, event: 'approve', body: '' }, { pr: -1, event: 'approve', body: '' }, { pr: 1.5, event: 'approve', body: '' }, { pr: '7', event: 'approve', body: '' }, { pr: 7, event: 'merge', body: 'x' }, { pr: 7, event: 'close', body: 'x' }, { pr: 7, event: 'approve', body: 'x'.repeat(60_001) }, { pr: 7, event: 'approve' }]) {
+    for (const bad of [{ pr: 0, event: 'approve', body: '' }, { pr: -1, event: 'approve', body: '' }, { pr: 1.5, event: 'approve', body: '' }, { pr: '7', event: 'approve', body: '' }, { pr: 7, event: 'merge', body: 'x' }, { pr: 7, event: 'approve' }]) {
       expect(tool.input.safeParse(bad).success, JSON.stringify(bad).slice(0, 80)).toBe(false);
     }
   });
 
   test('a request for changes or a comment needs text', async () => {
     const { calls, callAs } = setUp();
-    for (const event of ['request_changes', 'comment']) expect(await callAs('rev', { pr: 7, event, body: '  ' })).toMatchObject({ isError: true, text: expect.stringContaining('needs body text') });
+    for (const event of ['request_changes', 'comment']) expect(await callAs('rev', { pr: 7, repo: 'acme/mono', event, body: '  ' })).toMatchObject({ isError: true, text: expect.stringContaining('needs body text') });
     expect(calls).toEqual([]);
   });
 
   test('only a reviewer: a coder, the communicator, the orchestrator and a stranger are refused, and nothing runs', async () => {
     const { calls, callAs } = setUp();
     for (const label of ['coder-1', 'comm', 'orchestrator', 'nobody']) {
-      expect(await callAs(label, { pr: 7, event: 'approve', body: 'x' }), label).toMatchObject({ isError: true });
+      expect(await callAs(label, { pr: 7, repo: 'acme/mono', event: 'approve', body: 'x' }), label).toMatchObject({ isError: true });
     }
     expect(calls).toEqual([]);
   });
 
-  test('only for a team whose charter records the plugin\'s checkout: another repository, or none, is refused', async () => {
-    for (const rules of [(_: string) => 'Repos: iterm-mcp at /nonexistent', (_: string) => 'no repositories here']) {
-      const { calls, callAs } = setUp({ rules });
-      expect(await callAs('rev', { pr: 7, event: 'approve', body: 'x' })).toMatchObject({ isError: true, text: expect.stringContaining('records that checkout') });
+  test('only on an always-on team with a PR gate: a team reviewer is told its verdict stays in the reports; no gate, or no repository, is refused', async () => {
+    for (const opts of [{ alwaysOn: false }, { gate: null }, { gate: { repos: [] } }] as const) {
+      const { calls, callAs } = setUp(opts);
+      expect(await callAs('rev', { pr: 7, repo: 'acme/mono', event: 'approve', body: 'x' }), JSON.stringify(opts)).toMatchObject({ isError: true, text: expect.stringContaining('stay in its reports') });
       expect(calls).toEqual([]);
       h.cleanup();
     }
-    const { calls, callAs, other } = setUp({ rules: () => '' });
-    h.store.update('guess', team => { team.charter = { ...team.charter!, rules: `Repos: x at ${other}` }; });
-    expect(await callAs('rev', { pr: 7, event: 'approve', body: 'x' })).toMatchObject({ isError: true });
-    expect(calls).toEqual([]);
   });
 
   test('a failure of gh is an error result with its reason, not an exception', async () => {
     const { callAs } = setUp({ ok: false });
-    expect(await callAs('rev', { pr: 7, event: 'approve', body: '' })).toMatchObject({ isError: true, text: expect.stringContaining('Can not approve your own pull request') });
+    expect(await callAs('rev', { pr: 7, repo: 'acme/mono', event: 'approve', body: '' })).toMatchObject({ isError: true, text: expect.stringContaining('Can not approve your own pull request') });
   });
 });
 
@@ -169,13 +193,15 @@ describe('the policy around pr_review: raw gh posts stay denied, merges stay the
 });
 
 describe('what a reviewer is told', () => {
-  const input = (label: string, planned: object) => ({
+  const input = (label: string, planned: object, alwaysOn?: object) => ({
     meta: { teamId: 'big-change', label }, teamFile: '/t/TEAM.md', templatesDir: '/templates',
-    team: { id: 'big-change', name: 'big-change', members: [], charter: { ...charter([member('rev', planned), member('coder-1')]) } } as never,
+    team: { id: 'big-change', name: 'big-change', members: [], ...(alwaysOn ? { alwaysOn } : {}), charter: { ...charter([member('rev', planned), member('coder-1')]) } } as never,
   });
+  const always = { dailyBudget: 5, since: '2026-12-22T00:00:00Z', budgetCounts: 'all' };
 
-  test('a reviewer\'s first prompt names pr_review and says it does not merge; a coder\'s does not mention it', () => {
-    expect(buildTeamPrompt(input('rev', { kind: 'reviewer' }))).toMatch(/posted with pr_review \(pr, event approve\|request_changes\|comment, body\), not with gh; you do not merge/);
-    expect(buildTeamPrompt(input('coder-1', {}))).not.toContain('pr_review');
+  test('the reviewer of an always-on team is pointed at pr_review (a verdict of 3 lines, never gh, no merge); a team reviewer and a coder are not', () => {
+    expect(buildTeamPrompt(input('rev', { kind: 'reviewer' }, always))).toMatch(/goes with pr_review \(pr, repo, event approve\|request_changes\|comment, body of at most 3 lines.*not with gh.*You do not merge/);
+    expect(buildTeamPrompt(input('rev', { kind: 'reviewer' }))).not.toContain('pr_review');
+    expect(buildTeamPrompt(input('coder-1', {}, always))).not.toContain('pr_review');
   });
 });

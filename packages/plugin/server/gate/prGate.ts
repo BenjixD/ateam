@@ -80,6 +80,11 @@ interface GateDeps {
 const short = (sha: string) => sha.slice(0, 7);
 const label = (pr: PrSnapshot) => `${pr.repo.split('/').pop()}#${pr.number}`;
 
+/** The repositories (`owner/name`) a team's PR gate watches, from its `gate.json`; none when it has no gate or names no repository. */
+export function gateRepos(folder: string): string[] {
+  return readConfig(folder).repos;
+}
+
 function readConfig(folder: string): GateConfig {
   try {
     const raw = JSON.parse(readFileSync(join(folder, CONFIG_FILE), 'utf8')) as Partial<GateConfig>;

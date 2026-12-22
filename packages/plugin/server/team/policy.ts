@@ -260,7 +260,7 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       if (who.policyClass === 'member') return deny('only the communicator may post to GitHub', EXTERNAL_DENIED('This gh command'));
       return { ...communicatorPosts(rules, ['github']), class: cls };
     case 'action':
-      if (who.reviewer && isShellRequest(request.name, who.provider) && isGhMerge(shellCommand(request))) return deny('a reviewer does not merge', 'A reviewer approves or requests changes (pr_review); the merge is the coder\'s, after the reviewers\' approval. Do not run gh pr merge.');
+      if (who.reviewer && isShellRequest(request.name, who.provider) && isGhMerge(shellCommand(request))) return deny('a reviewer does not merge', 'A reviewer approves or requests changes in its report; the merge is the coder\'s, after the reviewers\' approval. Do not run gh pr merge.');
       switch (rules.approval) {
         case 'autopilot':
           return allow('autopilot');
