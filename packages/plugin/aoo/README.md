@@ -44,9 +44,10 @@ threshold (tokens of the last prompt). A team that is already marked keeps what 
 ### A member that stops
 
 An always-on orchestrator is a daemon: nobody types in its session, so it never calls a tool by itself. What the plugin has to tell it (a member
-stopped, may be hung, was replaced) wakes it like a task update. When a member stops with a task the orchestrator gave it, that task is
-canceled with its brief repeated, so the orchestrator is woken and does the work itself at once, while the member is brought back in the
-background without it (G21). A member that stays in one turn for an hour with such a task open is flagged to the orchestrator.
+could not be brought back, may be hung, was replaced) wakes it like a task update. When a member dies with a task open the plugin waits for it:
+it reloads the agent, or creates a new one, and sends the task again; the orchestrator does not do the member's work. Only when nothing can
+bring the member back is the task held and the orchestrator woken to launch it again. A member that stays in one turn for an hour with an
+orchestrator task open is flagged to the orchestrator (G7 C12).
 
 ## Legacy
 

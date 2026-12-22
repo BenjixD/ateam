@@ -4,7 +4,7 @@ import type { CursorStore } from './CursorStore';
 import { describeLinks, isAdopted, isRemote, linksOf, orchestratorMember, type RosterMember, type Team } from '../model';
 import { type Args, ORCHESTRATOR_LABEL, sleep, str, textOrFile, truncate } from '../shared';
 import {
-  isInterruptedState, isTerminalState, type MemberRef, messageText, type Task, TASK_STATE_NAMES, type TaskOrigin, type TaskState, type TaskStateName,
+  isInterruptedState, isTerminalState, type MemberRef, type Task, TASK_STATE_NAMES, type TaskOrigin, type TaskState, type TaskStateName,
   teamMeta, toTaskState, toTaskStateName, UPDATE_STATES,
 } from '../protocol';
 import { Identity } from '../team/identity';
@@ -112,8 +112,6 @@ const WAKE_MAX_FAILURES = 5;
 const UNREACHABLE = /could not be reached/;
 /** How much of a silent member's last words the orchestrator is shown. */
 const LAST_WORDS_MAX = 300;
-/** How much of a task's brief goes into the message that hands it back to the orchestrator. */
-const TAKEOVER_BRIEF_MAX = 160;
 
 /** The user steering a member is noted for the orchestrator at most this often per member. */
 const STEER_NOTE_EVERY_MS = 30 * 60_000;
@@ -552,34 +550,6 @@ export class TaskService {
       if (warning) this.log(warning);
     }
     return open.map(task => task.id);
-  }
-
-  /**
-   * The member `label` of an always-on team stopped (dead, or silent with a task it never took). The tasks the orchestrator gave it are taken
-   * off it: canceled, with the brief repeated, so the orchestrator is woken (the update is unread for it) and does the work itself at once,
-   * instead of waiting for the member to come back. The member is brought back in the background without them, so nothing runs twice.
-   * Tasks from peers stay with the member. Returns the task ids.
-   */
-  async takeOverTasks(paseo: PaseoApi, team: Team, label: string, reason: string): Promise<string[]> {
-    const mine = this.openTasksOf(team.id, label).filter(task => teamMeta(task).from === ORCHESTRATOR_LABEL);
-    for (const task of mine) {
-      this.reminded.delete(task.id);
-      const brief = truncate(messageText(task.history?.[0]).trim().replace(/\s+/g, ' '), TAKEOVER_BRIEF_MAX);
-      try {
-        this.store.update(team.id, task.id, {
-          by: ORCHESTRATOR_LABEL,
-          state: toTaskState('canceled'),
-          message: `You take ${task.id} over now and do it yourself: do not wait for ${label}, which stopped (${reason}) and is coming back in the background without it. ${brief ? `The task was: ${brief} ` : ''}If it needs ${label}'s tools, task_send it again once ${label} is back.`,
-        });
-      } catch (error) {
-        this.log(`could not take ${task.id} over from ${label}: ${(error as Error).message}`);
-        continue;
-      }
-      this.updates.notify(team.id, ORCHESTRATOR_LABEL, task.id);
-      const warning = await this.tell(paseo, team, ORCHESTRATOR_LABEL, { immediate: false });
-      if (warning) this.log(warning);
-    }
-    return mine.map(task => task.id);
   }
 
   /**

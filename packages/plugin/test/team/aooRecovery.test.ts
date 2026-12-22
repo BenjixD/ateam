@@ -1,6 +1,6 @@
-// G21: a communicator that dies never strands an always-on orchestrator's task. The orchestrator is woken and takes the task over at once
-// (it does not wait for the member), the member is brought back in the background without it, nobody is alarmed, and what the plugin
-// has to tell the orchestrator wakes it instead of waiting for a tool call an idle daemon never makes. Fakes only: no live daemon.
+// G7 C12: a communicator that dies never strands an always-on orchestrator's task. The plugin waits for it (reload) or re-creates it and
+// sends the task again, nobody is alarmed, and what the plugin has to tell the orchestrator (nothing could bring the member back, a turn
+// that never ends) wakes it instead of waiting for a tool call an idle daemon never makes. Fakes only: no live daemon.
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { Health } from '../../server/team/health';
 import { recordMember } from '../../server/team/roster';
@@ -16,6 +16,7 @@ let health: Health;
 let clock: { at: number };
 let timers: Array<{ run: () => void; ms: number }>;
 let launches: unknown[];
+let launchFails = false;
 let told: unknown[];
 let raised: Promise<void>[];
 
@@ -29,9 +30,10 @@ const stateOf = async (taskId: string) => toTaskStateName(h.service.store.get('g
 const sweep = async () => { health.watch(h.paseo.api, 'guess', 1); await (health as unknown as { sweep(id: string): Promise<void> }).sweep('guess'); };
 
 function setup(options: { alwaysOn?: boolean } = {}) {
-  clock = { at: 1_000_000 };
+  clock = { at: Date.now() };
   timers = [];
   launches = [];
+  launchFails = false;
   told = [];
   raised = [];
   h = harness(['communicator', 'reviewer'], [member('communicator', { state: 'active' }), member('reviewer', { state: 'active', checks: ['communicator'] })], {
@@ -55,6 +57,7 @@ function setup(options: { alwaysOn?: boolean } = {}) {
     store: h.store, tasks: h.service, windows,
     teller: { tell: async (note: unknown) => { told.push(note); } } as never,
     launch: async (_paseo: unknown, team: { id: string }, input: any) => {
+      if (launchFails) throw new Error('no model is available');
       launches.push(input);
       const id = `a-new-${launches.length}`;
       h.paseo.addAgent(id);
@@ -78,51 +81,46 @@ async function wake() {
   return { result, prompts: toOrchestrator().slice(before) };
 }
 
-describe('the communicator dies before, during and after its hand-off (G21 C1, C2)', () => {
+describe('the communicator dies before, during and after its hand-off (G7 C12)', () => {
   beforeEach(() => setup());
+  const promptsWith = (id: string, to = toCommunicator()) => to.filter(text => text.includes(`[task ${id}`));
 
-  test('before: a task sent to a dead communicator goes to the orchestrator at once, the communicator is reloaded without it, nobody is alarmed', async () => {
+  test('before: a task sent to a dead communicator is waited out: the communicator is reloaded and gets the task, nobody is alarmed, nobody takes it over', async () => {
     communicator().status = 'closed';
     h.paseo.sendError = new Error('agent is closed');
+    // Back from the reload it takes up the task it is sent again.
+    communicator().onReload = () => { communicator().status = 'running'; h.paseo.sendError = undefined; };
     const sent = await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep: Slack #epsilon-platform-team, then re-check the PR ledger.' });
     h.paseo.sendError = undefined;
     await Promise.all(raised);
     const id = sent.json[0].taskId as string;
 
-    expect(await stateOf(id)).toBe('canceled');
     expect(h.paseo.calls.reload).toEqual(['a-communicator']);
-    expect(toCommunicator()).toEqual([]);
-    expect(communicator().status).toBe('idle');
-    const { result, prompts } = await wake();
-    expect(result).toBe('woken');
-    expect(prompts).toHaveLength(1);
-    expect(prompts[0]).toContain(`${id} canceled`);
-    expect(prompts[0]).toContain(`You take ${id} over now`);
-    expect(prompts[0]).toContain('Hourly sweep: Slack #epsilon-platform-team');
+    expect(promptsWith(id)).toHaveLength(1);
+    expect(await stateOf(id)).not.toBe('canceled');
+    expect(launches).toEqual([]);
+    expect((await wake()).result).toBe('none');
     expect(told).toEqual([]);
   });
 
-  test('during: a communicator that dies in its turn loses the task to the orchestrator on the next sweep, not after hours', async () => {
+  test('during: a communicator that dies in its turn is reloaded on the next sweep and sent the task again, once', async () => {
     const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Review the ledger.' })).json[0].taskId as string;
     h.service.turnBefore(agent('communicator'));
     expect(await stateOf(id)).toBe('working');
     const delivered = toCommunicator().length;
     communicator().status = 'error';
-    communicator().lastError = 'OpenCode server stopped accepting connections';
+    communicator().lastError = 'OpenCode server at http://127.0.0.1:49374 stopped accepting connections';
     clock.at += 61_000;
     await sweep();
 
-    expect(await stateOf(id)).toBe('canceled');
     expect(h.paseo.calls.reload).toEqual(['a-communicator']);
-    expect(toCommunicator().slice(delivered).filter(text => text.includes(`[task ${id}`))).toEqual([]);
-    const { result, prompts } = await wake();
-    expect(result).toBe('woken');
-    expect(prompts[0]).toContain('OpenCode server stopped accepting connections');
-    expect(prompts[0]).toContain('do not wait for communicator');
+    expect(promptsWith(id, toCommunicator().slice(delivered))).toHaveLength(1);
+    expect(await stateOf(id)).not.toBe('canceled');
+    expect((await wake()).result).toBe('none');
     expect(told).toEqual([]);
   });
 
-  test('during, and the agent cannot be reloaded: the task is still the orchestrator\'s and the member is replaced without it', async () => {
+  test('during, and its agent cannot be reloaded: a new communicator is created and gets the task', async () => {
     const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Review the ledger.' })).json[0].taskId as string;
     h.service.turnBefore(agent('communicator'));
     communicator().status = 'closed';
@@ -130,14 +128,28 @@ describe('the communicator dies before, during and after its hand-off (G21 C1, C
     clock.at += 61_000;
     await sweep();
 
-    expect(await stateOf(id)).toBe('canceled');
     expect(launches).toHaveLength(1);
-    expect(h.paseo.sends.filter(s => s.agentId === 'a-new-1').map(s => s.text).join('\n')).not.toContain(id);
-    expect((await wake()).prompts.join('\n')).toContain(`${id} canceled`);
+    expect(promptsWith(id, h.paseo.sends.filter(s => s.agentId === 'a-new-1').map(s => s.text))).toHaveLength(1);
+    expect(await stateOf(id)).not.toBe('canceled');
     expect(told).toEqual([]);
   });
 
-  test('after: the result reported before the communicator died reaches the orchestrator, and the next task finds the member back', async () => {
+  test('during, and the turn is lost without the agent failing (idle with the task still working): it is sent again, not left for hours', async () => {
+    const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
+    h.service.turnBefore(agent('communicator'));
+    communicator().status = 'idle';
+    const delivered = toCommunicator().length;
+    clock.at += 2 * 60_000;
+    await sweep();
+    expect(promptsWith(id, toCommunicator().slice(delivered))).toEqual([]);
+    clock.at += 6 * 60_000;
+    await sweep();
+    expect(h.paseo.calls.reload).toEqual(['a-communicator']);
+    expect(promptsWith(id, toCommunicator().slice(delivered))).toHaveLength(1);
+    expect(told).toEqual([]);
+  });
+
+  test('after: the result reported before the communicator died reaches the orchestrator, and the next task finds the communicator back', async () => {
     const first = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Sweep one.' })).json[0].taskId as string;
     await h.call('communicator', 'task_update', { taskId: first, state: 'completed', message: 'mono-go#12635 needs review' });
     communicator().status = 'closed';
@@ -146,39 +158,47 @@ describe('the communicator dies before, during and after its hand-off (G21 C1, C
     expect(await stateOf(first)).toBe('completed');
 
     h.paseo.sendError = new Error('agent is closed');
+    communicator().onReload = () => { communicator().status = 'running'; h.paseo.sendError = undefined; };
     const second = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Sweep two.' })).json[0].taskId as string;
     h.paseo.sendError = undefined;
     await Promise.all(raised);
-    expect(await stateOf(second)).toBe('canceled');
-    expect(communicator().status).toBe('idle');
-    expect(h.paseo.calls.reload).toEqual(['a-communicator']);
+    expect(launches).toEqual([]);
+    expect(promptsWith(second)).toHaveLength(1);
     expect(told).toEqual([]);
   });
 
-  test('a peer\'s task stays with the member: only the orchestrator\'s are taken over', async () => {
-    const mine = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Mine.' })).json[0].taskId as string;
-    const peer = (await h.call('reviewer', 'task_send', { to: 'communicator', message: 'From the reviewer.' })).json[0].taskId as string;
+  test('nothing can bring it back: the task is held, the orchestrator is woken to re-create it, and its launch sends the task again', async () => {
+    const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Review the ledger.' })).json[0].taskId as string;
+    h.service.turnBefore(agent('communicator'));
     communicator().status = 'closed';
-    clock.at += 6 * 60_000;
+    communicator().reloadError = new Error('session cannot be loaded');
+    launchFails = true;
+    clock.at += 61_000;
     await sweep();
-    expect(await stateOf(mine)).toBe('canceled');
-    expect(await stateOf(peer)).not.toBe('canceled');
+    expect(await stateOf(id)).toBe('input-required');
+    const { result, prompts } = await wake();
+    expect(result).toBe('woken');
+    expect(prompts.join('\n')).toContain('no new worker could be started');
+    expect(prompts.join('\n')).toContain(`${id}`);
+    expect(prompts.join('\n')).toContain('launch_member communicator again');
+
   });
 
-  test('a team that is not always-on keeps the old way: the task goes back to the revived member', async () => {
+  test('a team that is not always-on recovers the same way', async () => {
     h.cleanup();
     setup({ alwaysOn: false });
     const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Mine.' })).json[0].taskId as string;
     h.service.turnBefore(agent('communicator'));
+    const delivered = toCommunicator().length;
     communicator().status = 'error';
     clock.at += 61_000;
     await sweep();
     expect(await stateOf(id)).not.toBe('canceled');
-    expect(toCommunicator().join('\n')).toContain(id);
+    expect(promptsWith(id, toCommunicator().slice(delivered))).toHaveLength(1);
   });
 });
 
-describe('what the plugin has to tell an always-on orchestrator wakes it (G21 C5)', () => {
+describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12)', () => {
   beforeEach(() => setup());
 
   test('a notice arms the wake and is delivered as one prompt, then it is gone', async () => {
@@ -228,6 +248,7 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G21 C5
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain('communicator has been in one turn for 2 h');
     expect(prompts[0]).toContain(id);
+    expect(prompts[0]).toContain('do not do the work yourself');
     expect(h.paseo.calls.reload).toEqual([]);
     expect(launches).toEqual([]);
     expect(await stateOf(id)).toBe('working');
