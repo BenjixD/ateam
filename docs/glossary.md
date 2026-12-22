@@ -147,6 +147,6 @@ All the renames agreed with this glossary are made. Old names are still read whe
 - "approval policy", "approvals" → permission policy.
 - "a fresh worker", "reload" → replace, resume. Paseo's own agent reload keeps its name.
 - "Roles" in the permission rules → policy class (`PolicyClass`).
-- The tool's name agent-teams → A-team (G22): the command is `ateam` (`agent-teams` is kept as an alias and writes the same shim), docs, help text and the Paseo plugin's display name say A-team. Not renamed: the plugin id `agent-teams`, Paseo labels and metadata keys, the `[agent-teams]` notice prefix, `~/.agent-teams`, the `AGENT_TEAMS_*` variables, the launchd label, the `dist/agent-teams.mjs` bundle and the repository path.
+- The tool's name agent-teams → A-team (G22): the command is `ateam` (`agent-teams` is kept as an alias and writes the same shim), docs, help text and the Paseo plugin's display name say A-team. Not renamed: the plugin id `agent-teams`, Paseo labels and metadata keys, the `[agent-teams]` notice prefix, `~/.agent-teams`, the `AGENT_TEAMS_*` variables, the launchd label, the `dist/agent-teams.mjs` bundle and the local checkout folder. The GitHub repository is `BenjixD/ateam` (the old address redirects).
 
 Each change to a prompt or to the charter format is followed by an eval run (`docs/evals.md`).

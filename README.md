@@ -1,6 +1,6 @@
 # A-team
 
-A-team was called agent-teams. The command is now `ateam`; `agent-teams` still works as an alias. The Paseo plugin id (`agent-teams`), the `~/.agent-teams` folder, the `AGENT_TEAMS_*` variables and the repository path are unchanged for now.
+A-team was called agent-teams. The command is now `ateam`; `agent-teams` still works as an alias. The Paseo plugin id (`agent-teams`), the `~/.agent-teams` folder, the `AGENT_TEAMS_*` variables and the `dist/agent-teams.mjs` bundle are unchanged for now. The GitHub repository is `BenjixD/ateam` (the old `BenjixD/agent-teams` address redirects).
 
 Teams of coding agents on [Paseo](https://github.com/getpaseo/paseo): an orchestrator, a team made from a template and approved by you (the charter), roles that check each other's work, approval modes, and tasks between members. Members can be Claude Code, opencode or Codex agents. The session you are talking to becomes the orchestrator (an opencode session; `team adopt`). Click an opencode worker in the sidebar and its iTerm pane opens, showing its real session, so you can follow it, review it and type into it (no window opens by itself); Claude and Codex workers are followed in Paseo for now. The orchestrator gets no pane (you are already in it); a spawned one (`team start --spawn`) gets one only when you ask (`team pane`).
 
@@ -67,7 +67,7 @@ The plugin runs `build/index.js` of that checkout. It looks in `/Users/benjaminz
 ### 2. Install A-team and the plugin
 
 ```sh
-git clone https://github.com/BenjixD/agent-teams.git ~/projects/agent-teams
+git clone https://github.com/BenjixD/ateam.git ~/projects/agent-teams
 cd ~/projects/agent-teams/packages/plugin
 npm install
 npm run build              # typecheck, generate the embedded templates, bundle dist/agent-teams.mjs
