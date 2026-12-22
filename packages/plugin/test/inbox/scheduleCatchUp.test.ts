@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { type AgentState, CATCH_UP_FILE, hasSlotBetween, isMissedRun, ScheduleCatchUp, type ScheduleApi, type ScheduleRecord, type ScheduleRun } from '../../server/inbox/scheduleCatchUp';
-import { pauseAlwaysOn } from '../../server/team/alwaysOn';
+import { pauseAlwaysOn, resumeAlwaysOn } from '../../server/team/alwaysOn';
 import { makeTeam, NOW, teamStore, tmp } from './helpers';
 
 const HOUR = 3_600_000;
@@ -11,9 +11,10 @@ const NEW_ORCH = 'aaaaaaaa-7bef-4131-9097-c89a243d3de6';
 const iso = (ms: number) => new Date(ms).toISOString();
 const hourly = { type: 'cron' as const, expression: '0 * * * *', timezone: 'UTC' };
 
-const run = (at: number, status: ScheduleRun['status'], error: string | null = null, scheduledFor = at): ScheduleRun => ({ id: `r${at}-${status}`, scheduledFor: iso(scheduledFor), startedAt: iso(at), status, error });
+const run = (at: number, status: ScheduleRun['status'], error: string | null = null, scheduledFor = at, endedAt = at): ScheduleRun => ({ id: `r${at}-${status}-${scheduledFor}`, scheduledFor: iso(scheduledFor), startedAt: iso(at), endedAt: status === 'running' ? null : iso(endedAt), status, error });
+/** Created half an hour ago, or a minute before its first run. */
 const schedule = (extra: Partial<ScheduleRecord> = {}): ScheduleRecord => ({
-  id: 'ff1cf7c1', name: 'pr-review-hourly', prompt: 'check the PRs', cadence: hourly, target: { type: 'agent', agentId: ORCH }, status: 'active',
+  id: 'ff1cf7c1', name: 'pr-review-hourly', prompt: 'check the PRs', cadence: hourly, target: { type: 'agent', agentId: ORCH }, status: 'active', createdAt: iso(Math.min(NOW - 30 * 60_000, ...(extra.runs ?? []).map(r => Date.parse(r.startedAt) - 60_000))),
   updatedAt: iso(NOW), expiresAt: null, maxRuns: null, runs: [], ...extra,
 });
 const BUSY = 'Agent 8143e86e-7bef already has an active run';
@@ -25,13 +26,14 @@ type Taken = 'succeeded' | 'busy' | 'running' | 'none' | 'throws';
 function fakeApi(held: ScheduleRecord[], now: () => number) {
   const ran: string[] = [];
   const created: Parameters<ScheduleApi['create']>[0][] = [];
-  const state = { held, taken: 'succeeded' as Taken, listError: undefined as Error | undefined, calls: 0 };
+  const state = { held, taken: 'succeeded' as Taken, listError: undefined as Error | undefined, calls: 0, createLost: false };
   const api: ScheduleApi = {
     list: async () => { if (state.listError) throw state.listError; return state.held; },
     create: async input => {
       created.push(input);
-      const made = schedule({ id: `new${created.length}`, name: input.name, prompt: input.prompt, cadence: input.cadence, target: { type: 'agent', agentId: input.agentId }, maxRuns: input.maxRuns ?? null, expiresAt: input.expiresAt ?? null });
+      const made = schedule({ id: `new${created.length}`, name: input.name, prompt: input.prompt, cadence: input.cadence, target: { type: 'agent', agentId: input.agentId }, maxRuns: input.maxRuns ?? null, expiresAt: input.expiresAt ?? null, createdAt: iso(now()) });
       state.held = [...state.held, made];
+      if (state.createLost) throw new Error('the answer was lost');
       return made;
     },
     runOnce: async id => {
@@ -97,6 +99,76 @@ describe('isMissedRun: only the runs the orchestrator could not take', () => {
 
 
 describe('a schedule that fires on its orchestrator (G7 C13)', () => {
+  test('Paseo was down over slots (a reboot, a restart): it records nothing for them, and they are one run when the orchestrator is up; at 12:30 with the last run at 10:00, once', async () => {
+    const w = world([schedule({ runs: [run(NOW - 5 * HOUR, 'succeeded'), run(NOW - 2 * HOUR, 'succeeded')] })]);
+    w.clock.now = NOW + 30 * 60_000;
+    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'asked', schedule: 'ff1cf7c1', failed: 0 }]);
+    await w.catchUp.run();
+    w.clock.now += 20 * 60_000;
+    await w.catchUp.run();
+    expect(w.fake.ran).toEqual(['ff1cf7c1']);
+  });
+
+  test('down over a slot and still down: nothing until it is up; one slot missed is one run; on time (the run is recorded, or the slot is within the grace) is none', async () => {
+    const down = world([schedule({ runs: [run(NOW - 3 * HOUR, 'succeeded')] })], { down: true });
+    await down.catchUp.run();
+    down.states.set(ORCH, 'idle');
+    await down.catchUp.run();
+    const one = world([schedule({ runs: [run(NOW - HOUR, 'succeeded')] })]);
+    one.clock.now = NOW + 10 * 60_000;
+    await one.catchUp.run();
+    const onTime = world([schedule({ runs: [run(NOW, 'succeeded', null, NOW - 500, NOW + 4_000)] })]);
+    onTime.clock.now = NOW + 50 * 60_000;
+    await onTime.catchUp.run();
+    const grace = world([schedule({ runs: [run(NOW - HOUR, 'succeeded')] })]);
+    grace.clock.now = NOW + 60_000;
+    await grace.catchUp.run();
+    expect([down.fake.ran, one.fake.ran, onTime.fake.ran, grace.fake.ran]).toEqual([['ff1cf7c1'], ['ff1cf7c1'], [], []]);
+  });
+
+  test('a long turn that covered slots is not offline: the schedule ran, and ended after them', async () => {
+    const w = world([schedule({ runs: [run(NOW - 3 * HOUR, 'succeeded', null, NOW - 3 * HOUR, NOW + 20 * 60_000)] })]);
+    w.clock.now = NOW + 30 * 60_000;
+    await w.catchUp.run();
+    const going = world([schedule({ runs: [run(NOW - 3 * HOUR, 'running')] })]);
+    await going.catchUp.run();
+    expect([w.fake.ran, going.fake.ran]).toEqual([[], []]);
+  });
+
+  test('a pause is not offline: slots that fell in a pause of the team, or of the schedule, are dropped when it ends', async () => {
+    const team = world([schedule({ runs: [run(NOW - HOUR, 'succeeded')] })]);
+    pauseAlwaysOn(team.store, team.team.id, { by: 'budget', reason: 'daily budget', now: new Date(NOW) });
+    await team.catchUp.run();
+    team.clock.now = NOW + 5 * HOUR + 60_000;
+    await team.catchUp.run();
+    resumeAlwaysOn(team.store, team.team.id);
+    await team.catchUp.run();
+    expect(team.fake.ran).toEqual([]);
+    team.clock.now += 2 * HOUR;
+    await team.catchUp.run();
+    expect(team.fake.ran).toEqual(['ff1cf7c1']);
+
+    const own = world([schedule({ status: 'paused', runs: [run(NOW - HOUR, 'succeeded')] })]);
+    await own.catchUp.run();
+    own.clock.now = NOW + 5 * HOUR;
+    own.fake.state.held = own.fake.state.held.map(sch => ({ ...sch, status: 'active' as const }));
+    await own.catchUp.run();
+    own.clock.now += 3 * 60_000;
+    await own.catchUp.run();
+    expect(own.fake.ran).toEqual([]);
+  });
+
+  test('a run the schedule fired itself is not the ask: if the ask was not taken and a scheduled run ended in an error meanwhile, the missed runs are still asked', async () => {
+    const w = world([schedule({ runs: [run(NOW - HOUR, 'failed', BUSY)] })]);
+    w.fake.state.taken = 'none';
+    await w.catchUp.run();
+    w.fake.state.held = w.fake.state.held.map(sch => ({ ...sch, runs: [...sch.runs, run(NOW + HOUR + 800, 'failed', 'model overloaded', NOW + HOUR)] }));
+    w.clock.now = NOW + HOUR + 10_000;
+    w.fake.state.taken = 'succeeded';
+    await w.catchUp.run();
+    expect(w.fake.ran).toEqual(['ff1cf7c1', 'ff1cf7c1']);
+  });
+
   test('on time: every run succeeded, so nothing is run', async () => {
     const w = world([schedule({ runs: [run(NOW - 3 * HOUR, 'succeeded'), run(NOW - 2 * HOUR, 'succeeded'), run(NOW - HOUR, 'succeeded')] })]);
     expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'ok' }]);
@@ -111,7 +183,7 @@ describe('a schedule that fires on its orchestrator (G7 C13)', () => {
 
   test('one missed (the orchestrator was in a turn at the slot): it is run once, and not again on the next passes', async () => {
     const w = world([schedule({ runs: [run(NOW - 3 * HOUR, 'succeeded'), run(NOW - HOUR, 'failed', BUSY)] })]);
-    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'ran-missed', schedule: 'ff1cf7c1', failed: 1 }]);
+    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'asked', schedule: 'ff1cf7c1', failed: 1 }]);
     w.clock.now += 10 * 60_000;
     await w.catchUp.run();
     await w.catchUp.run();
@@ -121,7 +193,7 @@ describe('a schedule that fires on its orchestrator (G7 C13)', () => {
   test('many missed (Paseo restarted over several slots, or the orchestrator was busy for hours): exactly one run', async () => {
     const failures = [4, 3, 2, 1].map(h => run(NOW - h * HOUR, 'failed', h % 2 ? RESTART : BUSY));
     const w = world([schedule({ runs: [run(NOW - 5 * HOUR, 'succeeded'), ...failures] })]);
-    expect(await w.catchUp.run()).toMatchObject([{ action: 'ran-missed', failed: 4 }]);
+    expect(await w.catchUp.run()).toMatchObject([{ action: 'asked', failed: 4 }]);
     await w.catchUp.run();
     expect(w.fake.ran).toHaveLength(1);
   });
@@ -148,7 +220,7 @@ describe('a schedule that fires on its orchestrator (G7 C13)', () => {
     await w.catchUp.run();
     expect(w.fake.ran).toEqual([]);
     w.states.set(ORCH, 'idle');
-    expect(await w.catchUp.run()).toMatchObject([{ action: 'ran-missed' }]);
+    expect(await w.catchUp.run()).toMatchObject([{ action: 'asked' }]);
     await w.catchUp.run();
     expect(w.fake.ran).toEqual(['ff1cf7c1']);
   });
@@ -197,7 +269,7 @@ describe('a schedule that fires on its orchestrator (G7 C13)', () => {
     const w = world([a, b]);
     const original = w.fake.api.runOnce;
     w.fake.api.runOnce = async id => { if (id === 'b') throw new Error('boom'); await original(id); };
-    expect(await w.catchUp.run()).toMatchObject([{ action: 'ran-missed', schedule: 'a' }, { action: 'error', error: 'boom' }]);
+    expect(await w.catchUp.run()).toMatchObject([{ action: 'asked', schedule: 'a' }, { action: 'error', error: 'boom' }]);
     w.fake.api.runOnce = original;
     await w.catchUp.run();
     expect(w.fake.ran).toEqual(['a', 'b']);
@@ -250,9 +322,9 @@ describe('a schedule Paseo completed because its orchestrator was archived or re
 
   test('it is created again on the new orchestrator, and run once when a slot fell in between; not again after', async () => {
     const w = await replaced(ok(NOW - HOUR), NOW + 2 * HOUR + 30 * 60_000);
-    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'recreated', schedule: 'new1', ran: true }]);
+    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'recreated', schedule: 'new1', owed: true }]);
     expect(w.fake.created).toMatchObject([{ name: 'pr-review-hourly', prompt: 'check the PRs', cadence: hourly, agentId: NEW_ORCH }]);
-    expect(await w.catchUp.run()).toMatchObject([{ action: 'ran-missed', schedule: 'new1' }]);
+    expect(await w.catchUp.run()).toMatchObject([{ action: 'asked', schedule: 'new1' }]);
     await w.catchUp.run();
     await w.catchUp.run();
     expect(w.fake.created).toHaveLength(1);
@@ -271,9 +343,23 @@ describe('a schedule Paseo completed because its orchestrator was archived or re
     expect(w.fake.created).toHaveLength(1);
   });
 
+  test('a create whose answer was lost is found and adopted, not made twice or forgotten: named or not', async () => {
+    for (const name of ['pr-review-hourly', null]) {
+      const w = await replaced(ok(NOW - HOUR), NOW + 3 * HOUR, {}, { name });
+      w.fake.state.createLost = true;
+      expect(await w.catchUp.run()).toMatchObject([{ action: 'error', error: 'the answer was lost' }]);
+      w.fake.state.createLost = false;
+      expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'recreated', schedule: 'new1', owed: true }]);
+      expect(await w.catchUp.run()).toMatchObject([{ action: 'asked', schedule: 'new1' }]);
+      await w.catchUp.run();
+      expect(w.fake.created).toHaveLength(1);
+      expect(w.fake.ran).toEqual(['new1']);
+    }
+  });
+
   test('no slot fell in between: it is created again and nothing is run', async () => {
     const w = await replaced(ok(NOW), NOW + 20 * 60_000);
-    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'recreated', schedule: 'new1', ran: false }]);
+    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'recreated', schedule: 'new1', owed: false }]);
     await w.catchUp.run();
     expect(w.fake.ran).toEqual([]);
   });
@@ -290,17 +376,17 @@ describe('a schedule Paseo completed because its orchestrator was archived or re
     const monthly = { type: 'cron' as const, expression: '0 9 1 * *', timezone: 'UTC' };
     const last = Date.parse('2026-12-01T09:00:00.000Z');
     const w = await replaced(ok(last), Date.parse('2027-01-02T00:00:00.000Z'), {}, { cadence: monthly });
-    expect(await w.catchUp.run()).toMatchObject([{ action: 'recreated', ran: true }]);
+    expect(await w.catchUp.run()).toMatchObject([{ action: 'recreated', owed: true }]);
   });
 
   test('a schedule that never ran is counted from when it was first seen', async () => {
     const w = await replaced([], NOW + 3 * HOUR);
-    expect(await w.catchUp.run()).toMatchObject([{ action: 'recreated', ran: true }]);
+    expect(await w.catchUp.run()).toMatchObject([{ action: 'recreated', owed: true }]);
   });
 
   test('runs lost to a busy orchestrator before it was replaced are owed too', async () => {
     const w = await replaced([run(NOW - 3 * HOUR, 'succeeded'), run(NOW - HOUR, 'failed', BUSY)], NOW - HOUR + 10 * 60_000);
-    expect(await w.catchUp.run()).toMatchObject([{ action: 'recreated', ran: true }]);
+    expect(await w.catchUp.run()).toMatchObject([{ action: 'recreated', owed: true }]);
   });
 
   test('the new orchestrator is not up yet: nothing is created, and it is once it is', async () => {
