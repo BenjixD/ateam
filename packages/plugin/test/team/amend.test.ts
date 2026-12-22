@@ -742,11 +742,18 @@ describe('amend_team', () => {
         expect(ids(charter())).toContain('old-two');
       });
 
-      test('a question that puts the change the other way round without naming the member still takes the yes back', async () => {
+      test.each(['Actually, shall I leave old-compact in place instead?', 'Should old-compact remain on the charter?', 'Is old-compact still needed?'])('"%s" asked of the same member takes the yes back', async question => {
         retire();
-        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Actually, shall I keep that retired compact member instead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }]);
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: question }, { type: 'user_message', text: 'yes', messageId: 'm-3' }]);
         expect(result.isError).toBe(true);
         expect(ids(charter())).toContain('old-compact');
+      });
+
+      test('ordinary reversal words in a question about something else do not take the yes back', async () => {
+        retire();
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Shall I keep the logs of the report and skip the summary instead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }, { type: 'user_message', text: 'what is coder doing?', messageId: 'm-4' }]);
+        expect(result.isError).toBeUndefined();
+        expect(ids(charter())).not.toContain('old-compact');
       });
 
       test('a question about the same member\'s other work does not take the yes back', async () => {
