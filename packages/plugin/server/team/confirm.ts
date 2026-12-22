@@ -148,6 +148,9 @@ function earlierYes(entries: Entry[], before: number, spoken: (entry: Entry, typ
     if (!yes(text) || !(offered.length > 0 || wording.alone?.(text) === true) || !wording.covers!(offered, text)) continue;
     const later = entries.slice(index + 1).map(entry => spoken(entry, 'user_message')).filter((value): value is string => value !== undefined);
     if (later.some(value => NO.test(value)) || wording.earlier!.withdrawn(later)) return undefined;
+    // A question the orchestrator put about the same change after that yes, which the user then answered, is the newer word: a yes to "keep it" is no yes to the removal.
+    const after = entries.slice(index + 1);
+    if (after.some((entry, at) => { const said = spoken(entry, 'assistant_message'); return said !== undefined && said.includes('?') && wording.earlier!.reasked(said) && after.slice(at + 1).some(next => spoken(next, 'user_message') !== undefined); })) return undefined;
     return { ok: true, reply: text, anchor: anchorOf(entries[index]!) };
   }
   return undefined;
@@ -183,7 +186,7 @@ export interface ConfirmWording {
    * later message of the user's has taken back. `withdrawn` gets what the user wrote after it; a "no" at the start of a later message always withdraws.
    * It is for a change the user said yes to and nobody has made yet: the yes that was spent by an earlier change is never found again.
    */
-  earlier?: { withdrawn: (later: string[]) => boolean };
+  earlier?: { withdrawn: (later: string[]) => boolean; reasked: (said: string) => boolean };
 }
 
 /** A question compared apart from the markup and spacing the orchestrator's chat adds (bold, quotes, line breaks). */
