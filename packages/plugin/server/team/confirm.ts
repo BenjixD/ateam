@@ -1,10 +1,10 @@
-// The user's yes to a team (design 6.3), checked by the plugin and not left to the orchestrator.
+// The user's yes to a team, checked by the plugin and not left to the orchestrator.
 //
 // A permission prompt cannot be the gate: Claude and Codex ask before a plugin tool, but opencode raises no permission
 // request for one at all, and the gate must be the same on all three. So `approve_team` reads the orchestrator's
 // conversation and approves only when the user, after the orchestrator put the team to them, said yes in their own words.
 // The orchestrator cannot supply that: its own messages are not the user's, and the prompts the plugin queues start with a
-// marker (PLUGIN_PROMPT) that is never taken for the user.
+// marker that is never taken for the user.
 import { truncate } from '../shared';
 import type { PaseoApi } from '@getpaseo/client';
 import type { Explicit } from './explicit';
@@ -15,7 +15,7 @@ import { APPROVE_TOOL } from './prompt';
  * `anchor`: the id of the user's message that approved, as the timeline holds it (the charter keeps it, so a message approves once).
  * `byRequest`: that message was the user's own explicit request, not a yes to a proposal.
  */
-export type Confirmation = { ok: true; reply: string; anchor: string; byRequest?: boolean } | { ok: false; reason: string };
+type Confirmation = { ok: true; reply: string; anchor: string; byRequest?: boolean } | { ok: false; reason: string };
 
 const YES = /\b(yes|yep|yea|yeah|yup|y|ok|okay|approve[ds]?|approval|go ahead|go for it|do it|sure|lgtm|looks good|sounds good|proceed|confirm(?:ed)?|ship it|let'?s go|start it)\b/i;
 const NO = /^\s*(?:no|nope|nah|don'?t|do not|stop|wait|hold on|cancel|not yet)\b/i;
@@ -24,24 +24,16 @@ const NO = /^\s*(?:no|nope|nah|don'?t|do not|stop|wait|hold on|cancel|not yet)\b
 export const isYes = (text: string) => YES.test(text) && !NO.test(text);
 
 /**
- * The yes a structured permission question needs (D253): a closed list. After trimming, lowercasing and dropping trailing punctuation
+ * The yes a structured permission question needs: a closed list. After trimming, lowercasing and dropping trailing punctuation
  * (and commas), the whole reply must be one of these bare affirmatives. Anything else, whatever words it adds ("yes, later", "yes after
  * lunch", "yes but only reads", "not sure", "approve what?"), is no yes and spends nothing: the orchestrator asks again. The ordinary
  * team approval keeps its own, wider `isYes`.
  */
 const BARE_YES = new Set(['yes', 'y', 'yep', 'yea', 'yeah', 'yup', 'ok', 'okay', 'sure', 'approve', 'approved', 'allow', 'allowed', 'proceed', 'lgtm', 'go ahead', 'do it', 'yes please', 'yes go ahead', 'yes do it', 'ok go ahead', 'okay go ahead', 'sure go ahead', 'i approve', 'approve it']);
-/**
- * What the user may also say to a batch question (one that lists every waiting request): a closed list again, so "approve all" and
- * "all permission requests approved" count, and nothing that only contains such words does. A single request's question takes only
- * the plain yes above.
- */
-const APPROVE_ALL = new Set(['approve all', 'approve all permissions', 'approve all requests', 'approve all permission requests', 'approve them all', 'all approved', 'all permissions approved', 'all requests approved', 'all permission requests approved', 'approved all', 'allow all', 'allow them all', 'allow all permissions', 'allow all requests', 'yes to all', 'yes all', 'yes approve all', 'yes approve all permissions', 'yes approve them all', 'yes all approved', 'yes allow all']);
-export const isApproveAll = (text: string): boolean => APPROVE_ALL.has(text.toLowerCase().trim().replace(/[\s.,!;:]+$/, '').replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' '));
-
-export const isClearYes = (text: string): boolean => BARE_YES.has(text.toLowerCase().trim().replace(/[\s.,!;:]+$/, '').replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' '));
+const isClearYes = (text: string): boolean => BARE_YES.has(text.toLowerCase().trim().replace(/[\s.,!;:]+$/, '').replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' '));
 
 /**
- * How a reply to a structured permission question reads (T-914). A yes is a reply that leads with an affirmative ("yes", "yes approve all of them",
+ * How a reply to a structured permission question reads. A yes is a reply that leads with an affirmative ("yes", "yes approve all of them",
  * "approve all", "yes approve coder 1", "ok go ahead"), is short, is not a question, and carries no qualifier (but, only, except, not, unless, later, wait ...):
  * "yes but only reads" is no yes. A no is a reply that leads with a refusal ("no", "don't", "deny", "cancel"). Anything else (a question, a remark,
  * hesitation) is neither: it is not a yes and does not end the asking. Who the yes names is the caller's to check (`mentioned`).
@@ -90,7 +82,7 @@ interface Entry {
  * a proposal or a yes. `seq` is `team.orchestrator.boundarySeq`, the newest timeline sequence number at adoption. A boundary
  * with no `seq` is a record that has none: nothing counts, since there is no way to tell old from new.
  */
-export interface AdoptionBoundary {
+interface AdoptionBoundary {
   seq?: number;
   /** The user message that started the adoption (`orchestrator.requestAnchor`): the one earlier message an explicit request may be. */
   anchorMessageId?: string;
@@ -108,7 +100,7 @@ export function afterAdoption(entry: Entry, boundary?: AdoptionBoundary): boolea
  * that approved the team cannot approve a change to it). `after`: the id of the message that approved the last time; it and
  * everything before it is spent.
  */
-export interface ImpliedApproval {
+interface ImpliedApproval {
   check: (text: string) => Explicit;
   lastOnly?: boolean;
 }
@@ -157,7 +149,7 @@ function earlierYes(entries: Entry[], before: number, spoken: (entry: Entry, typ
 }
 
 /** What the refusals say: the tool to call again, and what to put to the user (default: the team, for approve_team). */
-export interface ConfirmWording {
+interface ConfirmWording {
   tool: string;
   ask?: string;
   /**
@@ -167,7 +159,7 @@ export interface ConfirmWording {
    * yes (`isClearYes`): a refusal answers the question, so a later yes does not.
    */
   question?: string;
-  /** Replaces the closed list of plain yeses that answers a structured `question` (a batch question also takes an approve-all). */
+  /** Replaces the closed list of plain yeses that answers a structured `question`. */
   yes?: (text: string) => boolean;
   /**
    * Answers a structured `question` by how the user's replies read (`replyKind`), any reply after the question (the orchestrator may have talked in
@@ -190,7 +182,7 @@ export interface ConfirmWording {
 }
 
 /** A question compared apart from the markup and spacing the orchestrator's chat adds (bold, quotes, line breaks). */
-export const plain = (text: string) => text.toLowerCase().replace(/[*_`"'\u2018\u2019\u201c\u201d>]/g, '').replace(/\s+/g, ' ').trim();
+const plain = (text: string) => text.toLowerCase().replace(/[*_`"'\u2018\u2019\u201c\u201d>]/g, '').replace(/\s+/g, ' ').trim();
 
 /**
  * Whether the user said yes to this team: the last thing the user wrote to the orchestrator is a yes, and before it the
@@ -232,7 +224,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
       for (let index = at + 1; index < entries.length; index++) {
         if (wording.reads) {
           // Any later reply while the requests wait: the first that reads as a yes or a no answers; a remark in between does not, and neither does anything the
-          // orchestrator said or asked in between (T-954): the question stays open until the user answers it, and the user's clear yes is that answer.
+          // orchestrator said or asked in between: the question stays open until the user answers it, and the user's clear yes is that answer.
           const orchestratorSaid = spoken(entries[index]!, 'assistant_message');
           if (orchestratorSaid !== undefined) {
             if (plain(orchestratorSaid) === asked) away = false;
