@@ -278,6 +278,8 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(block).toContain('A finding blocks only if a rerun at this head shows the failure');
     expect(block).toContain("the coder's command and output at that head; never the suite, never a second full run");
     expect(block).toContain('a bug a user would hit, including a reachable way past a permission, consent or approval rule');
+    expect(block).toContain('shown by file:line and the input that gets through (a run is not needed for that)');
+    expect(block).not.toContain('a reviewer ran and saw fail');
     expect(block).toContain('Style, naming and structure remarks are dropped: only their count is reported');
     expect(block).toContain('Notes are counted, never tracked or made into follow-up tasks or lists');
     expect(block).toContain('draft criteria (a draft signal too) and grader judgements are notes');
@@ -296,7 +298,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
 
   test('what may block: a draft signal never does; only a user criterion, an approved signal that failed when run, or the directive', () => {
     const block = GOAL_RULES.slice(GOAL_RULES.indexOf('Grading.'), GOAL_RULES.indexOf('Amend.'));
-    expect(block).toContain("Only the directive's plain meaning, a user criterion with a quote you recognise, or an approved (or user) signal criterion whose check a reviewer ran and saw fail may block");
+    expect(block).toContain("Only the directive's plain meaning, a user criterion with a quote you recognise, or an approved (or user) signal criterion whose check fails at this head (a reviewer's run, or the coder's command and output) may block");
     expect(block).toContain('draft criteria (a draft signal too)');
     expect(block).not.toMatch(/or a signal check a reviewer ran/);
     expect(block).toContain('count per criterion and per PR or report only unmet verdicts on criteria that can block (user, or approved signal)');
