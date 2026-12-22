@@ -125,6 +125,8 @@ const changeSchema = z.object({
  * members, adds and removes are not covered. Returns the proofs, or nothing when any change is not covered.
  */
 /** A member that is on the roster, or an earlier agent of it ran (retired, or a failed replacement kept its model). */
+// A question that puts the change the other way round ("shall I keep it instead?"): the user's answer to it is newer than an earlier yes to the change.
+const REVERSAL = /\b(?:keep|kept|stay|stays|retain|preserve|leave|cancel|skip|undo|restore|reconsider|instead|rather|abort|hold off|never ?mind|do not|don'?t|not (?:remove|replace|delete))\b/i;
 const hasRun = (team: Team, label: string): boolean => {
   const member = team.charter?.members.find(m => m.label === label);
   return team.members.some(m => m.label === label) || !!member?.kept || !!member?.resume || member?.state === 'retired' || member?.state === 'active';
@@ -215,7 +217,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             // Only the first attempt looks back: the one-yes reuse across the cap is for the user's latest message.
             const namedCovering = (text: string) => [...text.matchAll(/(?<![\w-])f(\d+)(?![\w-])/gi)].some(match => { const record = recorded.find(item => item.id.toUpperCase() === `F${match[1]}`); return record !== undefined && (changes as Change[]).some(change => offerCovers([change], [record.text], '', known, { ...context, recorded: true })); });
             const withdrawn = (later: string[]) => later.some(text => (namesFollowUp(text) && answered(text).length === 0 && namedCovering(text)) || (changes as Change[]).some(change => takenOut(text, change.id, known.get(change.id))));
-            const reasked = (said: string) => (changes as Change[]).some(change => new RegExp(`(?<![\\w-])${change.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(said)) || namedCovering(said);
+            const reasked = (said: string) => REVERSAL.test(said) || namedCovering(said);
             const wording = { tool: APPROVE_TOOL, covers, alone: (reply: string) => answered(reply).length > 0, ...(reuse ? {} : { earlier: { withdrawn, reasked } }), yes: (text: string) => (namesFollowUp(text) ? answered(text).length > 0 : isYes(text)) };
             return confirmedByUser(paseo, agent.id, changes.map(change => change.id), boundary, implied, reuse ? undefined : team.charter!.approvedBy, wording);
           };

@@ -742,6 +742,20 @@ describe('amend_team', () => {
         expect(ids(charter())).toContain('old-two');
       });
 
+      test('a question that puts the change the other way round without naming the member still takes the yes back', async () => {
+        retire();
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Actually, shall I keep that retired compact member instead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }]);
+        expect(result.isError).toBe(true);
+        expect(ids(charter())).toContain('old-compact');
+      });
+
+      test('a question about the same member\'s other work does not take the yes back', async () => {
+        retire();
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Shall I check the logs old-compact wrote before it goes?' }, { type: 'user_message', text: 'sure', messageId: 'm-3' }, { type: 'user_message', text: 'what is coder doing?', messageId: 'm-4' }]);
+        expect(result.isError).toBeUndefined();
+        expect(ids(charter())).not.toContain('old-compact');
+      });
+
       test('a question that only contains a member id inside a longer label is not about that member', async () => {
         retire();
         const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Shall I start old-compact-v2 on the research pass?' }, { type: 'user_message', text: 'not now', messageId: 'm-3' }, { type: 'user_message', text: 'what is coder doing?', messageId: 'm-4' }]);
