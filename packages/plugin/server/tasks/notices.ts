@@ -20,7 +20,6 @@ function artifactLine(task: Task): string {
 
 /** The plugin's hold on a task whose member could not be replaced says this (`Health.giveUp`); the reply that frees it reaches a member that has never seen the task. */
 export const HELD_PHRASE = 'could not be replaced';
-const FOLLOW_UPS_MAX = 3;
 
 /** What one task means for `label`, as a short block of text: its newest message, who wrote it and what to do. `whole`: the member has not seen the task (a new agent), so the brief comes first. */
 function noticeFor(label: string, task: Task, whole: boolean): string {
@@ -36,8 +35,9 @@ function noticeFor(label: string, task: Task, whole: boolean): string {
     const history = task.history ?? [];
     const held = history.slice(0, -1).some(message => messageText(message).includes(HELD_PHRASE));
     if (!first && (whole || held)) {
-      const later = history.slice(1).map(message => messageText(message).trim()).filter(Boolean).slice(-FOLLOW_UPS_MAX);
-      return `[task ${task.id} from ${meta.from}] ${messageText(history[0])}${later.length ? `\nSince then:\n${later.map(line => `- ${line}`).join('\n')}` : ''}`;
+      // Every later message from the sender (its corrections win over the brief, newest last); the member's own progress and the plugin's hold are not instructions.
+      const later = history.slice(1).filter(message => message.role === 'ROLE_USER').map(message => messageText(message).trim()).filter(Boolean);
+      return `[task ${task.id} from ${meta.from}] ${messageText(history[0])}${later.length ? `\nLater messages from ${meta.from}, oldest first; the newest one wins:\n${later.map(line => `- ${line}`).join('\n')}` : ''}\n(task_get ${task.id} has the whole history, including your own earlier updates.)`;
     }
     const head = first ? `[task ${task.id} from ${meta.from}]` : `[task ${task.id}: new message from ${meta.from}]`;
     return `${head} ${text}`;

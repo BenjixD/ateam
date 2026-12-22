@@ -215,6 +215,45 @@ describe('the communicator dies before, during and after its hand-off (G7 C12)',
     expect((await wake()).prompts.join('\n')).toContain('ledger checked');
   });
 
+  test('a correction sent after the brief reaches the replacement, in a held task and in an automatic replay, whatever the member reported in between', async () => {
+    const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Review PR A.' })).json[0].taskId as string;
+    h.service.turnBefore(agent('communicator'));
+    await h.call('orchestrator', 'task_reply', { taskId: id, message: 'Correction: review PR B, not A.' });
+    await h.call('communicator', 'task_update', { taskId: id, state: 'working', message: 'Progress: 3 of 8 files read.' });
+    communicator().status = 'closed';
+    communicator().reloadError = new Error('session cannot be loaded');
+    launchFails = true;
+    clock.at += 61_000;
+    await sweep();
+    expect(await stateOf(id)).toBe('input-required');
+    await wake();
+
+    launchFails = false;
+    nextId = 'a-communicator';
+    communicator().status = 'idle';
+    communicator().reloadError = undefined;
+    const delivered = toCommunicator().length;
+    await (health as unknown as { deps: { launch: (...a: unknown[]) => Promise<unknown> } }).deps.launch(h.paseo.api, h.team(), { member: 'communicator' });
+    await h.call('orchestrator', 'task_reply', { taskId: id, message: 'Carry on.' });
+    const held = toCommunicator().slice(delivered).join('\n');
+    expect(held).toContain('Review PR A.');
+    expect(held).toContain('Correction: review PR B, not A.');
+    expect(held).toContain('Carry on.');
+    expect(held.indexOf('Correction: review PR B')).toBeLessThan(held.indexOf('Carry on.'));
+    expect(held).not.toContain('Progress: 3 of 8 files read.');
+    expect(held).toContain(`task_get ${id}`);
+
+    // The same task replayed by the plugin to a reloaded agent.
+    communicator().status = 'closed';
+    communicator().onReload = () => { communicator().status = 'running'; };
+    clock.at += 61_000;
+    const before = toCommunicator().length;
+    await sweep();
+    const replayed = toCommunicator().slice(before).join('\n');
+    expect(replayed).toContain('Correction: review PR B, not A.');
+    expect(replayed).toContain('Carry on.');
+  });
+
   test('a team that is not always-on recovers the same way', async () => {
     h.cleanup();
     setup({ alwaysOn: false });
