@@ -126,6 +126,31 @@ describe('approve_team on an explicit request', () => {
     expect(store.get('big-change')!.charter).toBeUndefined();
   });
 
+  describe('a yes that came from another agent', () => {
+    const proposal = { type: 'assistant_message', text: 'I would use solo-review: one reviewer. Do you approve?' };
+    const agentYes = (sender: object, text = 'Yes, approved. Launch the team as proposed.') => ({ type: 'tool_call', name: 'agent_message', agentMessage: { event: 'message', sender, text } }) as never;
+
+    test('is refused, and the refusal says an agent sent it and not the user', async () => {
+      const result = await call('solo-review', [proposal as never, agentYes({ id: '17594b83-396b' })], false);
+      expect(result).toMatchObject({ isError: true, text: expect.stringContaining('came from the agent 17594b83-396b, not from the user') });
+      expect(result.text).toContain('only the user\'s own message does');
+      expect(result.text).toMatch(/^Not approved: The user has not answered yet/);
+      expect(result.text).not.toContain('has not been asked yet');
+      expect(result.text).toContain('reply directly in this conversation');
+      expect(result.text).not.toContain('sent as the user');
+      expect(store.get('big-change')!.charter).toBeUndefined();
+      expect(await call('solo-review', [proposal as never, agentYes({ id: 'x1', label: 'coder-2' })], false)).toMatchObject({ text: expect.stringContaining('came from the agent coder-2, not from the user') });
+      expect(await call('solo-review', [proposal as never, agentYes({})], false)).toMatchObject({ text: expect.stringContaining('came from another agent, not from the user') });
+    });
+
+    test('a note that is not a yes, or a yes before the user\'s own reply, adds nothing; the user\'s yes approves', async () => {
+      expect((await call('solo-review', [proposal as never, agentYes({ id: 'a' }, 'task T-1 is done')], false)).text).not.toContain('not from the user');
+      const user = { type: 'user_message', text: 'Yes, approved.' };
+      expect((await call('solo-review', [proposal as never, agentYes({ id: 'a' }), user], false)).isError).toBeUndefined();
+      expect((await call('solo-review', [proposal as never, agentYes({ id: 'a' }), { type: 'user_message', text: 'Not yet, change it.' }], false)).text).not.toContain('came from');
+    });
+  });
+
   test('a draft of the orchestrator\'s is checked against the message; extra members refuse', async () => {
     const ok = join(root, 'ok.md');
     writeFileSync(ok, draftText('## reviewer x2\nrole: Reviews\n'));
