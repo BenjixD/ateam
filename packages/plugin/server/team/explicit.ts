@@ -63,7 +63,7 @@ function modelNamed(text: string, model: string): string | undefined {
   return undefined;
 }
 
-export interface ExplicitSpec {
+interface ExplicitSpec {
   /** The template `approve_team` was called with and the names of every template that can be named. */
   template: Template;
   templateNames: readonly string[];
@@ -149,7 +149,7 @@ function modelContradicted(text: string, model: string): string | undefined {
 }
 
 /** What `explicitAmendment` knows about the roster, beyond the kinds. */
-export interface AmendContext {
+interface AmendContext {
   /** Charter members with no agent on the team now (never started, or retired): removing one touches nothing that runs. */
   idle?: ReadonlySet<string>;
   /** Members that have run: moving one to another model is the user's call, so the message must name the model. */
@@ -171,8 +171,6 @@ export interface AmendContext {
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** A member id as the user writes it: not a piece of another id (`coder` in `coder-2` is not the member `coder`). */
 const idPattern = (id: string) => new RegExp(`(?<![\\w-])${escapeRe(id)}(?![\\w-])`, 'i');
-/** A role word on its own ("the reviewers"), not the start of an id ("reviewer-claude"). */
-const roleStanding = (word: string) => new RegExp(`(?<![\\w-])${escapeRe(word.replace(/s$/i, ''))}s?(?![\\w-])`, 'i');
 /** The sentences of a message: what a verb and the thing it acts on have to share. */
 const sentencesOf = (text: string): string[] => text.split(/[!?;\n]+|\.(?=\s|$)/).map(part => part.trim()).filter(Boolean);
 /** Members that are not running, said as a class: "remove the members which aren't running anymore", "clean up the dead ones". */
@@ -206,8 +204,8 @@ const rolesOfMember = (id: string, kind: string | undefined): Set<string> => new
  * A clean-up of members that do not run, as the user scoped it: "remove the members which aren't running" (any member), "remove the
  * unused coders" (coders only), with whatever they take out ("except the reviewer"). Undefined when the message asks for none, or takes it back.
  */
-export interface CleanupScope { any: boolean; roles: Set<string>; except: { roles: Set<string>; text: string } }
-export function cleanupScope(text: string): CleanupScope | undefined {
+interface CleanupScope { any: boolean; roles: Set<string>; except: { roles: Set<string>; text: string } }
+function cleanupScope(text: string): CleanupScope | undefined {
   const scope: CleanupScope = { any: false, roles: new Set(), except: { roles: new Set(), text: '' } };
   let found = false;
   for (const sentence of sentencesOf(text)) {
@@ -243,7 +241,7 @@ export function takenOut(text: string, id: string, kind: string | undefined): bo
 }
 
 /** Whether the clean-up the user asked for reaches this member: in a role it named (or any member, when it named none), and not one it took out. */
-export function cleanupCovers(scope: CleanupScope | undefined, id: string, kind: string | undefined): boolean {
+function cleanupCovers(scope: CleanupScope | undefined, id: string, kind: string | undefined): boolean {
   if (!scope) return false;
   const roles = rolesOfMember(id, kind);
   if ([...roles].some(role => scope.except.roles.has(role)) || idPattern(id).test(scope.except.text)) return false;

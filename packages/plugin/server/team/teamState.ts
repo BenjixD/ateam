@@ -27,7 +27,7 @@ const RESOLVED_KEPT = 8;
 /** `needsUser`: the decision waits on the user's answer. One without it is the team's own record (a standing rule, a choice made). */
 export interface Decision { id: string; text: string; at: string; needsUser?: true }
 export interface FollowUp { id: string; text: string; for?: string; at: string }
-export interface MemberNotes {
+interface MemberNotes {
   /** A PR the orchestrator recorded; else the latest PR URL in the member's tasks is shown. */
   pr?: string;
   /** When the orchestrator cleared the PR (`pr: null`): the PRs the member's tasks named before it are not shown again; one a task names after it is. */
@@ -48,7 +48,7 @@ interface Records {
 }
 
 /** What the orchestrator records through team_state; every field is optional. */
-export interface StateUpdate {
+interface StateUpdate {
   decisions?: { add?: Array<string | { text: string; needsUser?: boolean }>; resolve?: string[] };
   mergeOrder?: string[];
   followUps?: { add?: Array<{ text: string; for?: string }>; done?: string[] };
@@ -164,7 +164,7 @@ export class TeamNotes {
   }
 }
 
-export type AgentStatus = 'running' | 'idle' | 'closed' | 'error' | 'initializing' | 'archived' | 'unknown';
+type AgentStatus = 'running' | 'idle' | 'closed' | 'error' | 'initializing' | 'archived' | 'unknown';
 
 export interface MemberView {
   label: string;
@@ -185,7 +185,7 @@ export interface MemberView {
   hung?: string;
   keepOpen?: boolean;
   note?: string;
-  /** Its model, when it is not on the user's allowed-models list (G9): it keeps running, and is flagged. */
+  /** Its model, when it is not on the user's allowed-models list: it keeps running, and is flagged. */
   offList?: string;
 }
 
@@ -199,7 +199,7 @@ export interface Snapshot {
   resolved: string[];
 }
 
-export interface TeamStateDeps {
+interface TeamStateDeps {
   store: TeamStore;
   tasks: TaskService;
   notes: TeamNotes;
@@ -209,7 +209,7 @@ export interface TeamStateDeps {
   notices?: { pending: (teamId: string) => string[] };
   /** The requests the team's members still wait on, read from Paseo (Needs you). Absent: only the notices. */
   pendingPermissions?: (paseo: PaseoApi, team: Team) => Promise<Array<{ member: string; text: string }>>;
-  /** The user's allowed-models list (G9): a member on a model off it is flagged. Absent: none. */
+  /** The user's allowed-models list: a member on a model off it is flagged. Absent: none. */
   allowedModels?: () => AllowedModels;
   /** Whether a PR is open (cached `gh`): a PR that is not known to be open is not shown as a member's. Absent: every PR is shown. */
   prStates?: Pick<PrStates, 'isOpen' | 'refresh'>;

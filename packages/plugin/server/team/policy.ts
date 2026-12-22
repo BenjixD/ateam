@@ -1,4 +1,4 @@
-// The permission policy (design 6.3): given one permission request of a team member, does the plugin allow it, deny it, or
+// The permission policy: given one permission request of a team member, does the plugin allow it, deny it, or
 // leave it to the user? A pure function over the team's approval mode, the member's policy class, its provider and what the request
 // is, so the whole table is testable without Paseo. The hook (permissions.ts) applies the verdict.
 import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
@@ -123,7 +123,7 @@ export function isExternalRead(globs: readonly string[], request: Pick<PolicyReq
  * is safe, so a name that is not listed (a new tool, a tool of another server, a generic runner such as `executeRead`) is a post:
  * it asks every time, whatever the user let the member read. A listed read is still the user's to allow (once per member and service).
  */
-export const KNOWN_READS: Readonly<Record<string, ReadonlySet<string>>> = {
+const KNOWN_READS: Readonly<Record<string, ReadonlySet<string>>> = {
   slack: new Set(['slack_read_channel', 'slack_read_thread', 'slack_read_user_profile', 'slack_read_canvas', 'slack_read_file', 'slack_read_list', 'slack_read_list_comments', 'slack_search_channels', 'slack_search_public', 'slack_search_public_and_private', 'slack_search_users', 'slack_list_channel_members', 'slack_list_user_channels', 'slack_get_reactions']),
   atlassian: new Set(['getjiraissue', 'searchjiraissuesusingjql', 'searchconfluence', 'getconfluencecontent', 'listjiraissuecomments', 'atlassianuserinfo', 'getaccessibleatlassianresources']),
 };
@@ -221,7 +221,7 @@ function forMember(found: RequestClass): RequestClass {
   return found.kind === 'safe-read' && found.what !== 'process' ? { kind: 'action', what: found.what === 'iterm' ? 'mcp' : 'shell' } : found;
 }
 
-/** The table of design 6.3: what happens to one request. */
+/** What happens to one request. */
 export function decide(request: PolicyRequest, who: { provider: PolicyProvider; policyClass: PolicyClass; /** The services the user let this member read (`team_permission`). */ readGrants?: readonly string[] }, rules: PolicyRules): Verdict {
   const found = classify(request, who.provider, rules);
   // The safe list is the orchestrator's: it is the user's own session, whose own permission settings decide the rest. For a member a read-only command is an action like any other.

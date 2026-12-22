@@ -48,7 +48,6 @@ describe('an explicit request, template named (Tier 1)', () => {
 
 describe('an explicit request, roles and models named (Tier 2)', () => {
   const ask = 'Bring up two reviewers, sonnet + gpt 5.6 on openrouter, both review the PR and compare.';
-  const reviewers = (a: string, b: string) => draft(`## reviewer-a\nrole: Reviews\nkind: reviewer\nmodel: ${a}\n\n## reviewer-b\nrole: Reviews\nkind: reviewer\nmodel: ${b}\n`);
 
   test('a draft whose roles and counts are all in the message is explicit', () => {
     const template = draft('## reviewer x2\nrole: Reviews\n');

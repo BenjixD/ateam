@@ -1,4 +1,4 @@
-// Signing a service in (G10, C4): when a member's read of Slack or Atlassian needs the user's sign-in, the orchestrator starts
+// Signing a service in: when a member's read of Slack or Atlassian needs the user's sign-in, the orchestrator starts
 // `opencode mcp auth <server>`, gives the user its link (or opens it), and waits until `opencode mcp list` shows the server connected.
 // The CLI is behind `McpCli`, so the flow is tested with a fake service. Only servers `opencode mcp list` names are ever run.
 import { execFile, spawn } from 'node:child_process';
@@ -65,9 +65,9 @@ export function opencodeCli(bin = process.env.OPENCODE_BIN || 'opencode'): McpCl
   };
 }
 
-export type SignInState = 'connected' | 'waiting' | 'failed';
+type SignInState = 'connected' | 'waiting' | 'failed';
 
-export interface SignInResult {
+interface SignInResult {
   service: string;
   server: string;
   state: SignInState;
@@ -75,7 +75,7 @@ export interface SignInResult {
   note: string;
 }
 
-export interface SignInDeps {
+interface SignInDeps {
   cli: McpCli;
   sleep?: (ms: number) => Promise<void>;
   pollMs?: number;
