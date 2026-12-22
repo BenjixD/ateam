@@ -99,6 +99,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
       expect(read('skills/team-status/SKILL.md'), start).toContain(start);
     }
     expect(GOAL_PROMPT_RULES).toContain('load it before you write, answer, grade or amend a goal spec');
+    expect(GOAL_PROMPT_RULES).toContain('Name in every task the tests you know already fail on the base');
     expect(GOAL_PROMPT_RULES.length).toBeLessThan(GOAL_RULES.length / 2);
     expect(PROJECT_RULES('/p')).toContain('follows the goals rules');
   });
