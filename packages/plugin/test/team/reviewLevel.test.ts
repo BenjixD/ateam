@@ -81,11 +81,11 @@ describe('G19 C1: the review level comes from the diff', () => {
     expect(level(patch('docs/a.md', 1), 'diff --git a/docs/a.md b/server/team/policy.ts\n@@ -1 +1 @@\n-a\n+b\n')).toBe('both');
   });
 
-  test('none: documentation with a rename between docs is read from the rename lines', () => {
-    expect(level('diff --git a/docs/a.md b/docs/b.md\nsimilarity index 100%\nrename from docs/a.md\nrename to docs/b.md\n')).toBe('none');
+  test('both: a rename or copy with no change in it, which could be a symlink moved to point elsewhere, is not documentation', () => {
+    expect(level('diff --git a/docs/a.md b/docs/b.md\nsimilarity index 100%\nrename from docs/a.md\nrename to docs/b.md\n')).toBe('both');
   });
 
-  test.each(['typedTimeline', 'prStates', 'panes', 'names', 'projectFiles', 'providerFault', 'dryRun', 'setup', 'launch', 'start', 'store', 'providers', 'meta', 'plugin', 'reset', 'roster', 'turnEnd', 'pack'])('both: server/team/%s.ts is not on the list of ordinary source', name => {
+  test.each(['briefCheck', 'typedTimeline', 'prStates', 'panes', 'names', 'projectFiles', 'providerFault', 'dryRun', 'setup', 'launch', 'start', 'store', 'providers', 'meta', 'plugin', 'reset', 'roster', 'turnEnd', 'pack'])('both: server/team/%s.ts is not on the list of ordinary source', name => {
     expect(level(patch(`packages/plugin/server/team/${name}.ts`, 1))).toBe('both');
   });
   test('both: bin, shared, adopt, agent, gate and other server folders are not ordinary', () => {
@@ -107,8 +107,8 @@ describe('G19 C1: the review level comes from the diff', () => {
     expect(level(doc('rename from docs/a.md\n'))).toBe('both');
     expect(level(doc('rename to docs/b.md\n'))).toBe('both');
     expect(level(doc('rename from docs/a.md\nrename to docs/c.md\n'))).toBe('both');
-    expect(level(doc('rename from docs/a.md\nrename to docs/b.md\n'))).toBe('none');
-    expect(level(doc('copy from docs/a.md\ncopy to docs/b.md\n'))).toBe('none');
+    expect(level(doc('rename from docs/a.md\nrename to docs/b.md\n'))).toBe('both');
+    expect(level(doc('copy from docs/a.md\ncopy to docs/b.md\n'))).toBe('both');
   });
 
   test('both: Markdown that is binary, or whose mode or type changed, is not prose', () => {
