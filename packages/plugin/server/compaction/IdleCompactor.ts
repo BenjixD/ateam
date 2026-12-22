@@ -9,7 +9,9 @@
 //
 // Rules, each of them tested:
 //   * only a team marked always-on, not ended, not paused, and not one whose definition opted out (`alwaysOn.compact: false`);
-//   * only after a turn that completed, and only when the session's last prompt is above the team's threshold (`compactAt`, default 60000);
+//   * only after a turn that completed, and only when the session's last prompt is above the team's threshold (`compactAt`, default 60000) and at
+//     least `MIN_GROWTH` above what its latest compaction left (the first prompt after it: the fixed prompt, the summary and the kept tail), so that a
+//     compaction leaves room to grow and never follows another at once, whatever it freed (see `triggerOf`);
 //   * only when the whole team is idle: no task of the team is `submitted` or `working` (for anyone), and no other member's agent is running
 //     or waits for a permission. This is read fresh after the slow reads and once more, synchronously, just before the request goes out;
 //   * a turn that begins anywhere on the team while the checks run, or after them and before the request goes out, stops it too: the plugin counts
@@ -33,7 +35,7 @@ import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { baseProvider } from '../team/providers';
 import { compactionOf } from '../team/alwaysOn';
 import type { Identity } from '../team/identity';
-import { type Abort, type Compact, type ContextSource, NotIdleError, type PutInstruction } from './opencodeSession';
+import { type Abort, type Compact, type ContextSource, NotIdleError, type SessionContext, type PutInstruction } from './opencodeSession';
 import type { NoteLedger } from './noteLedger';
 import { RESUME_NOTE_KEY } from './resumeNote';
 
@@ -63,6 +65,17 @@ interface CompactorDeps {
   /** How often, and for how long, the compaction is watched until it is done (default every 2 s for 3 minutes). */
   pollMs?: number;
   waitMs?: number;
+}
+
+/** A compaction is only asked for when the prompt has grown this far (tokens) beyond what the session's latest compaction left. */
+export const MIN_GROWTH = 30_000;
+
+/**
+ * The prompt size (tokens) above which a session is compacted: the team's threshold, but never closer than `MIN_GROWTH` to what the session's
+ * latest compaction left. The pilot orchestrator sat at 47-72k after each compaction, against a threshold of 60000, and compacted again within minutes.
+ */
+export function triggerOf(at: number, context: Pick<SessionContext, 'lastAfter'>): number {
+  return context.lastAfter === undefined ? at : Math.max(at, context.lastAfter + MIN_GROWTH);
 }
 
 type CompactOutcome = 'compacted' | 'skipped' | 'failed';
@@ -133,7 +146,8 @@ export class IdleCompactor {
       const session = await this.sessionOf(paseo, agent);
       if (!session) return 'skipped';
       const before = await this.deps.context(session);
-      if (!before?.promptTokens || before.promptTokens < at) return 'skipped';
+      const trigger = before?.promptTokens ? triggerOf(at, before) : at;
+      if (!before?.promptTokens || before.promptTokens < trigger) return 'skipped';
       // A compaction newer than the last model call has already shrunk it (the next call has not been made yet), or is still running.
       if (before.compaction && (before.compaction.status === 'running' || before.compaction.seq > (before.assistantSeq ?? 0))) return 'skipped';
       // The reads above took time: look at the team again, and once more (without waiting) as the request is about to go out.
@@ -152,7 +166,7 @@ export class IdleCompactor {
       id = (await this.deps.compact(session, idle)).id;
       requested = session;
       this.deps.requested?.(agent, id, { teamId, label: found.label, session });
-      log(`compaction: ${found.label} ended a turn with ${before.promptTokens} tokens of context (limit ${at}): compacting session ${session}`);
+      log(`compaction: ${found.label} ended a turn with ${before.promptTokens} tokens of context (limit ${trigger}): compacting session ${session}`);
       // The statuses of other hosts are a snapshot and a watcher event may be late, so no look before the request can reserve the team's idleness:
       // the compaction is watched as it runs, and a turn that begins on the team meanwhile (seen by the watcher, or in a fresh status) takes it back.
       const stop = async () => (await this.busy(paseo, teamId, agent.id)) ?? (this.quiet(teamId, seen, agent.id) ? await this.userTurn(agent.id, session, before.userSeq) : 'a turn began on the team');

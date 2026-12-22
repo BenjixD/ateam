@@ -23,17 +23,23 @@ export interface SessionContext {
   /** The sequence number of the session's latest user message: a turn somebody started on the session adds one (the compaction does not). */
   userSeq?: number;
   compaction?: { id: string; seq: number; status: 'running' | 'completed' | 'failed' | string; model?: string };
+  /** The prompt of the first model call after the session's latest completed compaction: what it left (the fixed prompt, the summary and the kept tail). Absent until that call is made. */
+  lastAfter?: number;
 }
 
 export type ContextSource = (sessionId: string) => Promise<SessionContext | undefined>;
 
 const QUERY = (id: string) => {
   const last = (type: string) => `from session_message where session_id='${id}' and type='${type}' order by seq desc limit 1`;
+  const prompt = "coalesce(json_extract(data,'$.tokens.input'),0)+coalesce(json_extract(data,'$.tokens.cache.read'),0)+coalesce(json_extract(data,'$.tokens.cache.write'),0)";
+  // The first model call after the latest completed compaction (a call that reports no prompt is not a call).
+  const after = `(select ${prompt} as p from session_message where session_id='${id}' and type='assistant' and seq>(select seq from session_message where session_id='${id}' and type='compaction' and json_extract(data,'$.status')='completed' order by seq desc limit 1) and (${prompt})>0 order by seq limit 1)`;
   return `select (select seq ${last('assistant')}) as assistantSeq, `
-    + `(select coalesce(json_extract(data,'$.tokens.input'),0)+coalesce(json_extract(data,'$.tokens.cache.read'),0)+coalesce(json_extract(data,'$.tokens.cache.write'),0) ${last('assistant')}) as promptTokens, `
+    + `(select ${prompt} ${last('assistant')}) as promptTokens, `
     + `(select seq ${last('user')}) as userSeq, `
     + `(select id ${last('compaction')}) as compactionId, (select seq ${last('compaction')}) as compactionSeq, `
-    + `(select json_extract(data,'$.status') ${last('compaction')}) as compactionStatus, (select json_extract(data,'$.model') ${last('compaction')}) as compactionModel`;
+    + `(select json_extract(data,'$.status') ${last('compaction')}) as compactionStatus, (select json_extract(data,'$.model') ${last('compaction')}) as compactionModel, `
+    + `${after} as lastAfter`;
 };
 
 /** Reads the context of a session with the `sqlite3` command, read-only (the file is opencode's). Undefined when it cannot be read. */
@@ -49,6 +55,7 @@ export function opencodeContext(options: { database?: () => string; run?: (datab
       if (num(row.promptTokens) !== undefined) context.promptTokens = num(row.promptTokens);
       if (num(row.assistantSeq) !== undefined) context.assistantSeq = num(row.assistantSeq);
       if (num(row.userSeq) !== undefined) context.userSeq = num(row.userSeq);
+      if (num(row.lastAfter) !== undefined) context.lastAfter = num(row.lastAfter);
       if (typeof row.compactionId === 'string' && num(row.compactionSeq) !== undefined) {
         const model = modelName(row.compactionModel);
         context.compaction = { id: row.compactionId, seq: num(row.compactionSeq)!, status: typeof row.compactionStatus === 'string' ? row.compactionStatus : 'running', ...(model ? { model } : {}) };

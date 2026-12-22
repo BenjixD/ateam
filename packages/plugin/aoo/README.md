@@ -39,7 +39,7 @@ always-on and bring its own team template and config file; a new kind of check (
 An always-on team's members and orchestrator are compacted when they end a turn with a context above 60000 tokens, while the provider's
 prompt cache is still warm (a cold wake would rewrite the whole history; see the root README, "Compaction at idle"). The `always-on` step of
 a definition can change it: `{ "type": "always-on", "compact": false }` opts out, `{ "type": "always-on", "compactAt": 90000 }` moves the
-threshold (tokens of the last prompt). A team that is already marked keeps what it has; `aoo status` shows the setting.
+threshold (tokens of the last prompt). Whatever the threshold, a session is not compacted again until its prompt is 30000 tokens above what its latest compaction left (so one compaction leaves real headroom). A team that is already marked keeps what it has; `aoo status` shows the setting.
 
 ### A member that stops
 

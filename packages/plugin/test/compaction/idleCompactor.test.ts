@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { IdleCompactor, NoteLedger, NotIdleError, type SessionContext } from '../../server/compaction';
+import { IdleCompactor, MIN_GROWTH, NoteLedger, triggerOf, NotIdleError, type SessionContext } from '../../server/compaction';
 import { countedUsd, Metrics, spendOf, type Tokens } from '../../server/metrics';
 import { toTaskState } from '../../server/protocol';
 import { Identity } from '../../server/team/identity';
@@ -171,6 +171,35 @@ describe('when it does not', () => {
     context = {};
     expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
     expect(compacts).toEqual([]);
+  });
+
+  test('a session is compacted again only once the prompt is MIN_GROWTH above what its last compaction left (the pilot orchestrator: 49798 after, trigger 60000)', async () => {
+    alwaysOn();
+    context = { promptTokens: 60_000, assistantSeq: 10, lastAfter: 49_798 };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    context = { promptTokens: 48_461 + MIN_GROWTH - 1, assistantSeq: 10, lastAfter: 48_461 };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    expect(compacts).toEqual([]);
+    context = { promptTokens: 48_461 + MIN_GROWTH, assistantSeq: 10, lastAfter: 48_461 };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+    expect(compacts).toHaveLength(1);
+  });
+
+  test('a compaction that freed a lot but left a context above the threshold (120k to 83k, 114k to 72k) is not followed by another', async () => {
+    alwaysOn();
+    context = { promptTokens: 83_000, assistantSeq: 10, lastAfter: 83_000 };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    context = { promptTokens: 74_400, assistantSeq: 10, lastAfter: 72_447 };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    expect(compacts).toEqual([]);
+  });
+
+  test('triggerOf: the team threshold when nothing is known, and never lower than it', () => {
+    expect(triggerOf(60_000, {})).toBe(60_000);
+    expect(triggerOf(60_000, { lastAfter: 20_000 })).toBe(60_000);
+    expect(triggerOf(60_000, { lastAfter: 48_461 })).toBe(78_461);
+    expect(triggerOf(90_000, { lastAfter: 48_461 })).toBe(90_000);
+    expect(triggerOf(60_000, { lastAfter: 83_000 })).toBe(113_000);
   });
 
   test('while a task is in progress for the member (submitted or working), but not once it is done or waits on the sender', async () => {
