@@ -127,6 +127,14 @@ describe('the policy around pr_review: raw gh posts stay denied, merges stay the
     }
   });
 
+  test('a reviewer on opencode is denied gh pr merge as the live request shows it: a description only', () => {
+    for (const approval of ['autopilot', 'supervised'] as ApprovalMode[]) {
+      const request: PolicyRequest = { name: 'shell', kind: 'tool', description: 'gh pr merge 7 --squash' };
+      expect(decide(request, { provider: 'opencode', policyClass: 'member', reviewer: true }, rules(approval)).action).toBe('deny');
+      expect(decide(request, { provider: 'opencode', policyClass: 'member' }, rules(approval)).action).toBe('allow');
+    }
+  });
+
   test('a call of pr_review is an ordinary tool action: answered in autopilot and supervised, the user\'s in manual; Slack and Jira are unchanged', () => {
     const call: PolicyRequest = { name: 'paseo_pr_review', kind: 'tool', mcp: { server: 'paseo', tool: 'pr_review' } };
     for (const [approval, action] of [['autopilot', 'allow'], ['supervised', 'allow'], ['manual', 'user']] as const) {
