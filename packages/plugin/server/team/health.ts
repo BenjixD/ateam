@@ -27,6 +27,10 @@ import type { TeamStore } from './store';
 import { TeamNotes } from './teamState';
 import type { WindowManager } from './windows';
 
+/** The brief of a member started fresh for unrelated work (reset_member): it says why, and that its work comes next as a task. */
+const RESET_BRIEF = 'whose conversation was closed because new, unrelated work follows';
+const RESET_TAIL = 'The orchestrator sends the new work next, as a task; answer it with task_update.';
+const OPEN_TAIL = 'Your open tasks follow as a prompt; answer them with task_update.';
 /** A task that is still `submitted` this long after it was sent to an agent that is not running was not picked up. */
 const SILENT_MS = 5 * 60_000;
 /** While a member holds open tasks, its agent is looked at this often. */
@@ -89,7 +93,7 @@ export interface HealthDeps {
 }
 
 /** Who decided a swap: the user asked for it (`user`), or the orchestrator did on a failure the plugin verified (`recovery`). It words the brief, the task hand-over and the history. */
-export type ReplaceOrigin = 'user' | 'recovery';
+export type ReplaceOrigin = 'user' | 'recovery' | 'reset';
 
 export interface Revived {
   agentId: string;
@@ -435,7 +439,7 @@ export class Health {
     if (this.healing.has(key)) throw new Error(`${label} is being brought back already.`);
     this.healing.add(key);
     try {
-      return await this.replace(paseo, team, entry, { kind: 'dead', reason: why }, { requested: options.origin !== 'recovery', byOrchestrator: options.origin === 'recovery', strictModel: options.strictModel });
+      return await this.replace(paseo, team, entry, { kind: 'dead', reason: why }, { requested: options.origin === 'user' || options.origin === undefined, byOrchestrator: options.origin === 'recovery', reset: options.origin === 'reset', strictModel: options.strictModel });
     } finally {
       this.healing.delete(key);
     }
@@ -447,7 +451,8 @@ export class Health {
    * gone), and the open tasks move over. If it cannot start, the member is retired as it was, so resume_member still works.
    */
   private async replaceRetired(paseo: PaseoApi, team: Team, label: string, why: string, options: { strictModel?: boolean; origin?: ReplaceOrigin }): Promise<Revived> {
-    const byUser = options.origin !== 'recovery';
+    const reset = options.origin === 'reset';
+    const byUser = options.origin !== 'recovery' && !reset;
     const planned = charterMemberOf(team.charter, label)!;
     if (this.deps.busy?.(team.id, label)) throw new Error(`${label} is being retired or resumed right now.`);
     const key = this.key(team.id, label);
@@ -465,13 +470,14 @@ export class Health {
       const resume = planned.resume;
       const ran = !options.strictModel && resume ? await this.ranOn(paseo, resume, planned) : undefined;
       if (!options.strictModel && resume && !ran) throw new Error(`${label} was not replaced: the model it ran on cannot be established (its agent is gone and none was recorded), and the plugin does not pick another for it: amend ${label} to the model it should run on.`);
+      if (reset && this.deps.tasks.openTasksOf(team.id, label).length) return this.notReset(team, label, 'it got a task while it was being checked');
       this.deps.store.update(team.id, current => {
         if (!current.charter) return;
         markCharterMember(current.charter, label, 'planned');
         const member = current.charter.members.find(m => m.label === label);
         if (member) { if (ran) member.kept = { provider: ran.provider }; else delete member.kept; }
       });
-      const brief = `You take over as ${label} from an earlier ${label} ${byUser ? 'that the user had replaced' : 'that had stopped'}.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} Your open tasks follow as a prompt; answer them with task_update.`;
+      const brief = `You take over as ${label} from an earlier ${label} ${reset ? RESET_BRIEF : byUser ? 'that the user had replaced' : 'that had stopped'}.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} ${reset ? RESET_TAIL : OPEN_TAIL}`;
       let launched: LaunchResult;
       try {
         launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label, worktree) }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
@@ -488,7 +494,7 @@ export class Health {
           this.log(`${label}: could not hand over its tasks: ${(error as Error).message}`);
         }
       }
-      const detail = `${label}: retired, replaced ${byUser ? 'at the user\'s request' : 'by the orchestrator'} (${why}); ${launched.agentId} started${worktree ? ` in ${worktree.path} on ${worktree.branch}` : ''}${handed.length ? `; tasks handed over: ${handed.join(', ')}` : ''}`;
+      const detail = `${label}: retired, ${reset ? 'started fresh for new work' : `replaced ${byUser ? 'at the user\'s request' : 'by the orchestrator'}`} (${why}); ${launched.agentId} started${worktree ? ` in ${worktree.path} on ${worktree.branch}` : ''}${handed.length ? `; tasks handed over: ${handed.join(', ')}` : ''}`;
       this.history(team, detail);
       this.log(detail);
       return { agentId: launched.agentId, message: `${label} was retired and now runs as a new worker (agent ${launched.agentId})${worktree ? `, working in ${worktree.path} on ${worktree.branch}` : ''}${handed.length ? `; its open tasks were handed over: ${handed.join(', ')}` : ''}.`, openTasks: handed, replaced: true };
@@ -581,16 +587,20 @@ export class Health {
    * charter's model is what failed, it starts on the provider's default. When no member can be started, the tasks go to
    * `input-required`.
    */
-  private async replace(paseo: PaseoApi, team: Team, entry: RosterMember, problem: Problem, options: { requested?: boolean; byOrchestrator?: boolean; strictModel?: boolean } = {}): Promise<Revived> {
+  private async replace(paseo: PaseoApi, team: Team, entry: RosterMember, problem: Problem, options: { requested?: boolean; byOrchestrator?: boolean; reset?: boolean; strictModel?: boolean } = {}): Promise<Revived> {
     const label = entry.label;
+    if (options.reset && isRemote(team, entry)) return this.notReset(team, label, `it runs on ${entry.host ?? entry.serverId}, where the plugin cannot start a new session`);
     if (isRemote(team, entry)) return this.giveUp(paseo, team, entry, problem, `it runs on ${entry.host ?? entry.serverId}, where the plugin cannot start a new member; launch ${label} again there`);
 
     // Read before anything is removed or archived: a list that cannot be read stops here, and what the old agent ran on is still to be asked.
     const planned = charterMemberOf(team.charter, label);
     const ran = options.strictModel ? undefined : await this.ranOn(paseo, entry, planned);
+    if (options.reset && !ran) return this.notReset(team, label, 'the model it ran on cannot be established');
     if (!options.strictModel && !ran) return this.giveUp(paseo, team, entry, problem, `the model ${label} ran on cannot be established (its agent is gone and none was recorded), and the plugin does not pick another for it: amend ${label} to the model it should run on`);
     const open = this.deps.tasks.openTasksOf(team.id, label).map(task => task.id);
     const worktree = entry.worktree && existsSync(entry.worktree.path) ? entry.worktree : undefined;
+    // A task that arrived while the reset was being checked: the member is not started over with work in hand. Nothing has changed yet.
+    if (options.reset && open.length) return this.notReset(team, label, `it got a task (${open.join(', ')}) while it was being checked`);
     this.deps.store.update(team.id, current => {
       current.members = current.members.filter(m => m.label !== label);
       if (current.charter) {
@@ -601,9 +611,17 @@ export class Health {
       }
     });
     await this.deps.windows.close(entry.agentId, entry.paneSessionId).catch(() => undefined);
-    await (await this.apiOf(paseo, entry)).agents.ref(entry.agentId).archive().catch(() => undefined);
+    const archiveError = await (await this.apiOf(paseo, entry)).agents.ref(entry.agentId).archive().then(() => undefined, error => error as Error);
+    if (options.reset && archiveError) {
+      // The old agent is still running: it goes back on the roster, and nothing else has started.
+      this.deps.store.update(team.id, current => {
+        if (!current.members.some(m => m.label === label)) current.members.push({ ...entry, paneSessionId: undefined });
+        if (current.charter) markCharterMember(current.charter, label, 'active', undefined, entry);
+      });
+      return this.notReset(team, label, `its old session could not be archived (${archiveError.message})`);
+    }
 
-    const brief = `You take over as ${label} from an earlier ${label} ${options.requested ? 'that the user had replaced' : 'whose agent stopped working'}.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} Your open tasks follow as a prompt; answer them with task_update.`;
+    const brief = `You take over as ${label} from an earlier ${label} ${options.reset ? RESET_BRIEF : options.requested ? 'that the user had replaced' : 'whose agent stopped working'}.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} ${options.reset ? RESET_TAIL : OPEN_TAIL}`;
     let launched: LaunchResult | undefined;
     const failures: string[] = [];
     // One attempt, on the model the member has: no automatic path falls back to the provider's default model (D250).
@@ -611,6 +629,13 @@ export class Health {
       launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label, worktree) }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
     } catch (error) {
       failures.push((error as Error).message);
+    }
+    if (!launched && options.reset) {
+      // The old session is archived and nothing replaced it: the member is retired as it was, so resume_member brings its conversation back.
+      this.deps.store.update(team.id, current => {
+        if (current.charter) markCharterMember(current.charter, label, 'retired', { serverId: entry.serverId, agentId: entry.agentId, ...(entry.launchedAs ? { launchedAs: entry.launchedAs } : {}), ...(entry.worktree ? { branch: entry.worktree.branch } : {}), retiredAt: new Date(this.now()).toISOString() });
+      });
+      return this.notReset(team, label, `${failures[failures.length - 1] ?? 'it could not be started'}; its earlier session is archived, resume_member brings it back`);
     }
     if (!launched) return this.giveUp(paseo, team, entry, problem, failures[failures.length - 1] ?? 'it could not be started');
 
@@ -622,12 +647,18 @@ export class Health {
         this.log(`${label}: could not hand over its tasks: ${(error as Error).message}`);
       }
     }
-    const detail = `${label}: ${problem.reason}; ${options.requested ? '' : options.byOrchestrator ? 'replaced by the orchestrator after the plugin verified it; ' : 'its agent could not be reloaded, so '}${launched.agentId} replaced ${entry.agentId}${worktree ? ` (same worktree ${worktree.path})` : ''}${handed.length ? `; tasks handed over: ${handed.join(', ')}` : ''}${failures.length ? `; the first start failed: ${failures[0]}` : ''}.`;
+    const detail = `${label}: ${problem.reason}; ${options.requested || options.reset ? '' : options.byOrchestrator ? 'replaced by the orchestrator after the plugin verified it; ' : 'its agent could not be reloaded, so '}${launched.agentId} replaced ${entry.agentId}${worktree ? ` (same worktree ${worktree.path})` : ''}${handed.length ? `; tasks handed over: ${handed.join(', ')}` : ''}${failures.length ? `; the first start failed: ${failures[0]}` : ''}.`;
     this.history(team, detail);
     this.log(detail);
     // What the user hears: this line only. The reason is in HISTORY.md.
-    if (!options.requested && !options.byOrchestrator) await this.deps.tasks.notifyOrchestrator(paseo, this.deps.store.get(team.id) ?? team, `[team] Replacing ${label} with a new worker${handed.length ? `; its tasks (${handed.join(', ')}) moved over` : ''}. Tell the user only that, no details.`);
+    if (!options.requested && !options.byOrchestrator && !options.reset) await this.deps.tasks.notifyOrchestrator(paseo, this.deps.store.get(team.id) ?? team, `[team] Replacing ${label} with a new worker${handed.length ? `; its tasks (${handed.join(', ')}) moved over` : ''}. Tell the user only that, no details.`);
     return { agentId: launched.agentId, message: `${label} was replaced with a new worker (agent ${launched.agentId})${handed.length ? `; its open tasks were handed over: ${handed.join(', ')}` : ''}.`, openTasks: handed, replaced: true };
+  }
+
+  /** A reset that did not happen: the reason goes to the caller of reset_member and to HISTORY.md, and no one is told (the orchestrator's call returned it). */
+  private notReset(team: Team, label: string, why: string): never {
+    this.history(team, `${label}: not reset: ${why}.`);
+    throw new Error(`${label} was not reset: ${why}.`);
   }
 
   /** No member could be started: the open tasks are `input-required` with the reason, and the orchestrator is told in one line. */

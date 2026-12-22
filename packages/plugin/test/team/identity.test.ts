@@ -11,6 +11,7 @@ import { Identity } from '../../server/team/identity';
 import { launchMemberTool } from '../../server/team/launch';
 import { TeamPlugin } from '../../server/team/plugin';
 import { endTeamTool, resumeMemberTool, retireMemberTool } from '../../server/team/retireTools';
+import { resetMemberTool } from '../../server/team/reset';
 import type { Retirer } from '../../server/team/retire';
 import { TeamStore } from '../../server/team/store';
 import { agentCardTool, taskTools } from '../../server/team/taskTools';
@@ -177,6 +178,7 @@ describe('a forged orchestrator label gets no privileged tool', () => {
     const retirer = {} as Retirer;
     deny(await retireMemberTool(store, retirer, identity).execute({ member: 'coder' }, context()));
     deny(await resumeMemberTool(store, retirer, identity).execute({ member: 'coder' }, context()));
+    deny(await resetMemberTool(store, {} as never, identity).execute({ member: 'coder' }, context()));
     deny(await endTeamTool(store, retirer, undefined, identity).execute({} as never, context()));
   });
 

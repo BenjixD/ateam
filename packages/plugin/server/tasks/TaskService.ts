@@ -299,12 +299,16 @@ export class TaskService {
     let task: Task;
     let origin: TaskOrigin | undefined;
     try { origin = await this.originOf?.(caller.agentId); } catch (error) { this.log(`could not tell what the turn of ${caller.label} is for: ${(error as Error).message}`); }
+    // The roster may have changed while the origin was awaited (a member replaced or reset in between): the task goes to the agent that is there now, or not at all.
+    const current = this.teams.get(caller.team.id) ?? caller.team;
+    const changed = this.assigneeProblem({ ...caller, team: current }, assignee);
+    if (changed) return { to: assignee, error: changed };
     try {
       task = this.store.create(caller.team.id, {
         from: caller.label,
         to: assignee,
         fromRef: this.refOf(caller.team, caller.label),
-        toRef: this.refOf(caller.team, assignee),
+        toRef: this.refOf(current, assignee),
         message,
         ...(contextId ? { contextId } : {}),
         ...(origin ? { origin } : {}),
@@ -318,7 +322,7 @@ export class TaskService {
     } catch (error) {
       this.log(`naming after task ${task.id} failed: ${(error as Error).message}`);
     }
-    let warning = await this.tell(paseo, caller.team, assignee, { immediate: true });
+    let warning = await this.tell(paseo, current, assignee, { immediate: true });
     if (warning && UNREACHABLE.test(warning)) {
       try {
         this.onUnreachable?.({ paseo, team: caller.team, from: caller.label, to: assignee, taskId: task.id, reason: warning });

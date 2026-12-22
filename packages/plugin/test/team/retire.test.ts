@@ -287,6 +287,26 @@ describe('the retire policy', () => {
   });
 });
 
+describe('worktreeBlockerOf (the check before a member is started over)', () => {
+  beforeEach(() => setup());
+
+  test('an active member: its worktree; a retired one: the checkout the charter kept, so unpushed work there blocks too', async () => {
+    const wt = worktreeOf('coder');
+    expect(await retirer.worktreeBlockerOf(h.team(), 'coder')).toBeUndefined();
+    commitFile(wt.path, 'a.txt', false);
+    expect(await retirer.worktreeBlockerOf(h.team(), 'coder')).toContain('is not on origin: push it');
+    commitFile(wt.path, 'b.txt', true);
+    writeFileSync(join(wt.path, 'dirty.txt'), 'x');
+    expect(await retirer.worktreeBlockerOf(h.team(), 'coder')).toContain('uncommitted or untracked files');
+    const team = h.team();
+    team.members = team.members.filter(m => m.label !== 'coder');
+    Object.assign(team.charter!.members.find(m => m.label === 'coder')!, { state: 'retired' });
+    h.store.save(team);
+    expect(await retirer.worktreeBlockerOf(h.team(), 'coder')).toContain('uncommitted or untracked files');
+    expect(await retirer.worktreeBlockerOf(h.team(), 'nobody')).toBeUndefined();
+  });
+});
+
 describe('retire_member', () => {
   beforeEach(() => setup());
   const run = (tool: ReturnType<typeof retireMemberTool>, as: string, input: Record<string, unknown>) =>
