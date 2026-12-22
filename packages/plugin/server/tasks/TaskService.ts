@@ -367,9 +367,9 @@ export class TaskService {
     for (const task of tasks) if (carriesRule(label, task, whole, Boolean(team.alwaysOn))) this.presence.ruleSent(task.id, this.now());
   }
 
-  /** When the task was last sent with the progress rule (ms since the epoch); absent: not since the plugin started. */
-  ruleSentAt(taskId: string): number | undefined {
-    return this.presence.ruleSentAt(taskId);
+  /** Since when the watchdog may watch the task (ms since the epoch): when its member first answered it after it went out with the progress rule. Absent: not yet. */
+  watchedSince(taskId: string): number | undefined {
+    return this.presence.watchedSince(taskId);
   }
 
   /** Queues one prompt with everything `label` has unread, and marks it read. */
@@ -481,6 +481,7 @@ export class TaskService {
     });
     // The assignee has just seen everything the task holds.
     this.markRead(caller, [taskId]);
+    this.presence.ruleAcknowledged(taskId, this.now());
     const result: Record<string, unknown> = { taskId, state: toTaskStateName(updated.status.state) };
     if (state && MESSAGE_STATES.includes(state)) {
       this.updates.notify(caller.team.id, meta.from, taskId);

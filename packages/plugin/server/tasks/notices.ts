@@ -26,7 +26,7 @@ export const HELD_PHRASE = 'could not be replaced';
  * Added to the brief of a task the orchestrator gives a member of an always-on team (`report`): the plugin heals a member that shows no sign of life for
  * the `hungAfterMinutes` setting (20 by default) with such a task open, and cannot see the member's own shell or Slack calls, so every member is told to report.
  */
-export const PROGRESS_RULE = 'During long work (a sweep, a review, a build) send a progress task_update (state working, one line: what is done, what is left) at least every 10 minutes: a member with no plugin tool call for 20 minutes or more (the team setting hungAfterMinutes, never below 20) is reloaded and sent this task again.';
+export const PROGRESS_RULE = 'Acknowledge this task at once with a task_update (state working, one line). During long work (a sweep, a review, a build) send a progress task_update (one line: what is done, what is left) at least every 10 minutes: a member with no plugin tool call for 20 minutes or more (the team setting hungAfterMinutes, never below 20) is reloaded and sent this task again.';
 
 /** Whether the prompt for `label` carries the progress rule for this task (`report`: an always-on team): the brief goes out, as at first, in a replay or when a hold is lifted. */
 export function carriesRule(label: string, task: Task, whole: boolean, report: boolean): boolean {

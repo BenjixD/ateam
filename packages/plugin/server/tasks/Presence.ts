@@ -54,16 +54,24 @@ export class Presence {
     return times.length ? Math.max(...times) : undefined;
   }
 
-  /** When each task was sent to its member together with the progress rule (ms), by task id: the watchdog heals a member only for a task it has been told to report on. */
+  /** When each task was sent to its member together with the progress rule (ms), by task id; cleared of its acknowledgement each time it is sent again. */
   private readonly ruleDelivered = new Map<string, number>();
+  /** When the member first answered a task it had been sent with the rule (its first task_update on it): only then does the watchdog watch it. */
+  private readonly ruleAck = new Map<string, number>();
 
   ruleSent(taskId: string, at: number): void {
     this.ruleDelivered.set(taskId, at);
+    this.ruleAck.delete(taskId);
   }
 
-  /** When the task was last sent with the progress rule; absent: never since the plugin started (so the watchdog leaves it alone). */
-  ruleSentAt(taskId: string): number | undefined {
-    return this.ruleDelivered.get(taskId);
+  /** The assignee's task_update on a task that was sent with the rule: the first one since the last delivery arms the watchdog. */
+  ruleAcknowledged(taskId: string, at: number): void {
+    if (this.ruleDelivered.has(taskId) && !this.ruleAck.has(taskId)) this.ruleAck.set(taskId, at);
+  }
+
+  /** Since when the watchdog may watch the task: the member's acknowledgement of it. Absent: never sent with the rule, or not acknowledged yet (it may still be queued behind a turn). */
+  watchedSince(taskId: string): number | undefined {
+    return this.ruleAck.get(taskId);
   }
 
   toolCalled(agentId: string, at: number): void {

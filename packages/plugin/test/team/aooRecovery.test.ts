@@ -318,6 +318,7 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     await h.call('orchestrator', 'task_reply', { taskId: id, message: 'Also check mono-go#1.' });
     h.service.turnBefore(agent('communicator'));
     communicator().status = 'running';
+    await h.call('communicator', 'task_update', { taskId: id, state: 'working', message: 'On it.' });
     // Back from the reload it takes up the task it is sent again.
     communicator().onReload = () => { communicator().status = 'running'; };
     clock.at += 19 * 60_000;
@@ -378,6 +379,7 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
     h.service.turnBefore(agent('communicator'));
     communicator().status = 'running';
+    await h.call('communicator', 'task_update', { taskId: id, state: 'working', message: 'On it.' });
     clock.at += 25 * 60_000;
     duringSettingsRead = async () => { await h.call('communicator', 'task_update', { taskId: id, state: 'working', message: 'Progress: 7 of 9 channels read.' }); };
     await sweep();
@@ -411,17 +413,17 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     expect(toCommunicator().join('\n')).not.toContain(PROGRESS_RULE);
   });
 
-  test('a task sent before the progress rule existed is not watched; once it is sent again with the rule it is', async () => {
-    h.service.store.create('guess', { from: 'orchestrator', to: 'reviewer', fromRef: { label: 'orchestrator', agentId: 'a-orchestrator' } as never, message: 'Review PR 7 (sent before the upgrade).' });
+  test('a task sent before the progress rule existed is not watched; once it is sent again with the rule and acknowledged it is', async () => {
+    const id = h.service.store.create('guess', { from: 'orchestrator', to: 'reviewer', fromRef: { label: 'orchestrator', agentId: 'a-orchestrator' } as never, message: 'Review PR 7 (sent before the upgrade).' }).id;
     h.service.turnBefore(agent('reviewer'));
     h.paseo.agents.get('a-reviewer')!.status = 'running';
     h.paseo.agents.get('a-reviewer')!.onReload = () => { h.paseo.agents.get('a-reviewer')!.status = 'running'; };
+    await h.call('reviewer', 'task_update', { taskId: id, state: 'working', message: 'On it.' });
     clock.at += 25 * 60_000;
     await sweep();
     expect(h.paseo.calls.reload).toEqual([]);
-    const open = h.service.openTasksOf('guess', 'reviewer');
-    expect(open.length).toBe(1);
     await h.service.welcomeBack(h.paseo.api, h.team(), 'reviewer', 'Back.');
+    await h.call('reviewer', 'task_update', { taskId: id, state: 'working', message: 'On it again.' });
     clock.at += 19 * 60_000;
     await sweep();
     expect(h.paseo.calls.reload).toEqual([]);
@@ -430,16 +432,20 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     expect(h.paseo.calls.reload).toEqual(['a-reviewer']);
   });
 
-  test('the clock starts at the task\'s delivery: a member whose turn began long before is not healed before its first report is due', async () => {
+  test('a task queued behind a long turn is never healed before the member acknowledges it; the clock starts at the acknowledgement', async () => {
     h.service.turnBefore(agent('communicator'));
     communicator().status = 'running';
     communicator().onReload = () => { communicator().status = 'running'; };
     clock.at += 30 * 60_000;
-    await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' });
-    clock.at += 5 * 60_000;
+    const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
+    // Its running turn goes on for two hours without the task reaching it.
+    clock.at += 2 * 3_600_000;
     await sweep();
     expect(h.paseo.calls.reload).toEqual([]);
-    clock.at += 14 * 60_000;
+    expect(await stateOf(id)).toBe('submitted');
+    // The turn ends, the task is picked up and acknowledged: now it is watched, from that moment.
+    await h.call('communicator', 'task_update', { taskId: id, state: 'working', message: 'On it.' });
+    clock.at += 19 * 60_000;
     await sweep();
     expect(h.paseo.calls.reload).toEqual([]);
     clock.at += 2 * 60_000;
@@ -450,9 +456,10 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
   test('the limit is the hungAfterMinutes setting', async () => {
     h.cleanup();
     setup({ hungAfterMs: 45 * 60_000 });
-    await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' });
+    const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
     h.service.turnBefore(agent('communicator'));
     communicator().status = 'running';
+    await h.call('communicator', 'task_update', { taskId: id, state: 'working', message: 'On it.' });
     communicator().onReload = () => { communicator().status = 'running'; };
     clock.at += 40 * 60_000;
     await sweep();
@@ -469,6 +476,7 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
     h.service.turnBefore(agent('communicator'));
     communicator().status = 'running';
+    await h.call('communicator', 'task_update', { taskId: id, state: 'working', message: 'On it.' });
     communicator().reloadError = new Error('session cannot be loaded');
     launchFails = true;
     clock.at += 25 * 60_000;
