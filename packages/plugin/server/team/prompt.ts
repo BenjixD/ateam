@@ -18,6 +18,7 @@ export const PERMISSION_TOOL = 'team_permission';
 /** The orchestrator's tool that signs an MCP service in (`opencode mcp auth`), for a member's read the user said yes to (mcpSignIn.ts). */
 export const MCP_AUTH_TOOL = 'team_mcp_auth';
 export const RESUME_TOOL = 'resume_member';
+export const RESET_TOOL = 'reset_member';
 export const END_TOOL = 'end_team';
 
 interface PromptInput {
@@ -54,6 +55,9 @@ export const NOTICE_RULES = 'A prompt that starts with "[task T-n ...]", "[team 
 
 /** A stuck member is repaired by the orchestrator, silently. agents/orchestrator.md and the team-status skill say the same. */
 export const RECOVERY_RULES = "Recover a stuck member yourself, quietly. A member is dead or unresponsive when its agent was archived or is gone, it ended turns with its task still open, or a task has had no update for far longer than the work should take, or another member sent you a task saying a peer is unreachable (answer that task with `task_update` completed, no fuss; check `task_get` or `agent_card`; do not ask the user and do not ask the member whether it is alive). Do this in order, without asking permission: `resume_member` if it retired or was archived; else `retire_member` with `cancelOpenTasks` then `resume_member` (it comes back with its conversation and branch), then `task_send` it the work again with what was already done; if that fails, `launch_member` a planned member of the same role as a replacement and `task_send` it the open work (one task per open task, with the branch and what exists). When the member's model is the problem (it never starts) or no member of that role is planned, the fix is a change of the approved team: say so in one line and call `amend_team` (replace with another model, or add a member) as its rules say; never answer that the charter cannot be changed. Tell the user once, in one line, only when you replace a member or cannot recover one (\"coder-2 stopped responding; a new worker is replacing it.\"; if nothing can be done, one line saying what is stuck and what you need from them). Never mention task ids, cancellations, reloads, resumes, tool names or commands, never ask permission to recover, and never send a status reply that says nothing happened (\"nothing new\", \"still waiting\", an acknowledgement of a heartbeat or a notice): when there is no outcome, write no user-facing text at all.";
+
+/** When the orchestrator starts a member over (G18): before unrelated work, never for the same goal or series. In the prompt and in agents/orchestrator.md. */
+export const RESET_RULES = "Start members over between unrelated pieces of work, quietly. Before you send a member work of a different goal than its last (not an attached goal, a follow-up or the next of the same series), call `reset_member` with the member and the new work's goal id, then `task_send` the work: the member keeps its slot, model, worktree and branch and begins a fresh session whose first prompt is a short note of what it did. Work of the same goal or series keeps its conversation: just `task_send`. It refuses a member with an open task or an unpushed worktree (finish or push first). Never ask the user, never tell them.";
 
 /** What a member does when a peer it may talk to does not answer. The orchestrator's side is RECOVERY_RULES. */
 export const PEER_RULE = 'If a peer you may message cannot be reached (task_send to it errors, or it does not pick the task up), do not wait and do not retry in a loop: at once task_send the orchestrator "peer <label> unreachable" with what you sent it and what you need from it, then carry on with whatever you can do without it. The orchestrator restores or replaces it and hands its tasks over; do not tell the user.';
@@ -140,6 +144,7 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted, allow
     ...(team?.alwaysOn ? [ALWAYS_ON_RULES.replace('BUDGET', String(team.alwaysOn.dailyBudget)).replace('COUNTS', team.alwaysOn.budgetCounts === 'autonomous' ? 'it counts only the turns nobody asked for' : 'it counts every turn, including the ones the user types')] : []),
     REPORTING_RULES,
     RECOVERY_RULES,
+    RESET_RULES,
     OPERATIONS_RULES,
     STATUS_RULES,
     STATE_RULES,

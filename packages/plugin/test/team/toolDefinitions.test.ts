@@ -10,6 +10,7 @@ import { mcpAuthTool } from '../../server/team/mcpSignIn';
 import { launchMemberTool } from '../../server/team/launch';
 import { projectUpdateTool } from '../../server/team/projectTool';
 import { endTeamTool, resumeMemberTool, retireMemberTool } from '../../server/team/retireTools';
+import { resetMemberTool } from '../../server/team/reset';
 import { teamStateTool } from '../../server/team/teamStateTool';
 
 // A running opencode server registers each Paseo tool once, by name, the first time a session binds it, and refuses a
@@ -45,7 +46,7 @@ describe('member tool definitions', () => {
   // The orchestrator's tools are bound the same way, by name, in each orchestrator session.
   test('the orchestrator tools stay what a running opencode server has bound', () => {
     const none = {} as never;
-    const tools = [approveTeamTool(none, none), amendTeamTool(none, none), launchMemberTool(none), agentCardTool(none), teamStateTool(none, none, none), projectUpdateTool(none), retireMemberTool(none, none), resumeMemberTool(none, none), endTeamTool(none, none)];
+    const tools = [approveTeamTool(none, none), amendTeamTool(none, none), launchMemberTool(none), agentCardTool(none), teamStateTool(none, none, none), projectUpdateTool(none), retireMemberTool(none, none), resumeMemberTool(none, none), resetMemberTool(none, none), endTeamTool(none, none)];
     expect(Object.fromEntries(tools.map(tool => [tool.name, fingerprint(tool)]))).toEqual({
       approve_team: 'dd8fab84aeee2b60',
       amend_team: 'd4185f49845de13e',
@@ -57,6 +58,8 @@ describe('member tool definitions', () => {
       project_update: 'a1475b5012f820d1',
       retire_member: 'f12eceef8e59e55e',
       resume_member: 'd3f55aeb4f5f05c4',
+      // New (G18): a tool the running orchestrator session has not bound yet appears after an opencode restart.
+      reset_member: 'def403a42d390ebe',
       end_team: '9f924bc9f265c660',
     });
   });

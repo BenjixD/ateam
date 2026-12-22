@@ -132,6 +132,12 @@ export class Retirer {
     return this.busy.has(this.key(teamId, label));
   }
 
+  /** What keeps `label`'s worktree from being closed over (uncommitted or unpushed work, a branch with no upstream); nothing when it has none or holds nothing at risk. */
+  async worktreeBlockerOf(team: Team, label: string): Promise<string | undefined> {
+    const worktree = team.members.find(m => m.label === label)?.worktree;
+    return worktree && existsSync(worktree.path) ? worktreeBlocker(worktree, this.cleanupOptions(team, label)) : undefined;
+  }
+
   /** Other members' worktrees: none may be inside the one being removed. */
   private cleanupOptions(team: Team, label: string): CleanupOptions {
     return { git: this.git, otherDirectories: team.members.filter(m => m.label !== label && m.worktree).map(m => m.worktree!.path) };

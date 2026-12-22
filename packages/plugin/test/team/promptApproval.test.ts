@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { AMEND_RULES, buildTeamPrompt, OPERATIONS_RULES, STATE_RULES, STATE_TOOL, PEER_RULE, PROGRESS_RULE, RECOVERY_RULES, REPORTING_RULES, STATUS_RULES } from '../../server/team/prompt';
+import { AMEND_RULES, buildTeamPrompt, OPERATIONS_RULES, STATE_RULES, STATE_TOOL, PEER_RULE, PROGRESS_RULE, RECOVERY_RULES, RESET_RULES, REPORTING_RULES, STATUS_RULES } from '../../server/team/prompt';
 import { firstPrompt } from '../../server/team/start';
 import { BUILTIN_TEMPLATES } from '../../server/teams/builtin';
 import { buildCharter } from '../../server/teams';
@@ -204,5 +204,28 @@ describe('the team state', () => {
 
   test('the tool names are constants', () => {
     expect(STATE_TOOL).toBe('team_state');
+  });
+});
+
+describe('G18: the orchestrator starts a member over before unrelated work', () => {
+  test('C1: the rule is in the prompt (spawned and adopted) and in the agent, for the orchestrator only', () => {
+    for (const adopted of [false, true]) {
+      expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(RESET_RULES);
+      expect(buildTeamPrompt(input('coder', { adopted }))).not.toContain('reset_member');
+    }
+    expect(read('agents/orchestrator.md')).toContain(RESET_RULES);
+  });
+
+  test('C1, C2, C4, C5: it names the tool, keeps the same goal or series, names its refusals, and asks and tells the user nothing', () => {
+    expect(RESET_RULES).toContain('`reset_member`');
+    expect(RESET_RULES).toContain('different goal than its last');
+    expect(RESET_RULES).toContain('Work of the same goal or series keeps its conversation');
+    expect(RESET_RULES).toContain('open task or an unpushed worktree');
+    expect(RESET_RULES).toContain('Never ask the user, never tell them.');
+  });
+
+  test('C5: the always-on text grows by a few lines at most', () => {
+    expect(Buffer.byteLength(RESET_RULES, 'utf8')).toBeLessThanOrEqual(900);
+    expect(RESET_RULES.split('\n')).toHaveLength(1);
   });
 });

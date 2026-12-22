@@ -309,6 +309,34 @@ describe('healing', () => {
     expect((launches[0].input as { brief: string }).brief).toBe('You take over as coder from an earlier coder whose agent stopped working. Your open tasks follow as a prompt; answer them with task_update.');
   });
 
+  test('G18 C3, C5: a reset starts a fresh agent for the same member in its worktree, with the resume note as the brief, and tells no one', async () => {
+    const id = await sendTask();
+    await h.call('coder', 'task_update', { taskId: id, state: 'completed', message: 'done' });
+    const team = h.team();
+    team.members.find(m => m.label === 'coder')!.worktree = { path: h.root, branch: 'feat/coder', repo: '/repo', workspaceId: 'wks_9' } as never;
+    h.store.save(team);
+    const result = await health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' });
+    expect(result).toMatchObject({ agentId: 'a-new-1', replaced: true, openTasks: [] });
+    expect(launches).toHaveLength(1);
+    expect(launches[0].options).toEqual({ reuseWorktree: { path: h.root, branch: 'feat/coder', repo: '/repo', workspaceId: 'wks_9' }, defaultModel: false, existing: true });
+    const brief = (launches[0].input as { brief: string; member: string });
+    expect(brief.member).toBe('coder');
+    const [head, note] = brief.brief.split('\n\n');
+    expect(head).toBe('You take over as coder from an earlier coder whose conversation was closed because new, unrelated work follows. Its worktree and branch are yours now: run git log and git status first, and carry on from what is there. The orchestrator sends the new work next, as a task; answer it with task_update.');
+    expect(note).toContain('## Resume note for coder');
+    expect(brief.brief).toContain(`completed, latest first: ${id}`);
+    expect(brief.brief).toContain("none of your tasks is open");
+    expect(brief.brief).toContain(`worktree ${h.root} (branch feat/coder)`);
+    expect(Buffer.byteLength(note, 'utf8')).toBeLessThanOrEqual(RESUME_NOTE_MAX_BYTES);
+    expect(h.paseo.calls.archive).toContain('a-coder');
+    expect(h.team().members.find(m => m.label === 'coder')!.agentId).toBe('a-new-1');
+    expect(h.team().charter!.members[0].state).toBe('active');
+    expect(history()).toContain('reset for G12');
+    expect(history()).not.toContain('user');
+    expect(notes()).not.toContain('Replacing coder');
+    expect(sendsTo('a-new-1').filter(text => text.startsWith('[team]'))).toEqual([]);
+  });
+
   test('a member named like an Object property, with no task and no record, gets the plain brief', () => {
     expect((health as any).withResumeNote('BRIEF', h.team(), 'constructor')).toBe('BRIEF');
   });

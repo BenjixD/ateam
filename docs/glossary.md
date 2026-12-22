@@ -125,6 +125,7 @@ The **Today** column gives the names the code uses, and the older words that sto
 | **Retire policy** | Whether a member retires on its own when its work is done: `auto` or `keep`. Defaults by kind: developer and research `auto`, the rest `keep`. A member retires on its own only with no open task and a clean, pushed worktree. | `close` for `auto` | |
 | **Archive** | Only the Paseo action on an agent. Retire archives; the user can also archive an agent by hand, which keeps its open tasks. | | Not retire. |
 | **Resume** | Bring a retired or archived member back with its conversation and branch (`resume_member`, Paseo's unarchive). | "reload" | |
+| **Reset** | Start a member over for unrelated work (`reset_member`): the same member (slot, model, worktree, branch) gets a fresh agent session whose first prompt is the resume note. Not for the same goal or series, an open task or an unpushed worktree. | "resume", "replace" | |
 | **Replace** | An amendment that runs a member on a new agent, keeping its worktree and open tasks. | Formerly "a fresh worker" | |
 | **Recovery** | What the orchestrator does, without asking, about a member that is stuck: resume, retire then resume, launch a replacement, or amend. | | |
 | **Adopt** | Make the user's session the orchestrator (`team adopt`). | | |
