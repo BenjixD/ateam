@@ -56,7 +56,7 @@ const log = (message: string) => console.log(`[agent-teams] ${message}`);
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(teamSettings);
-  const defaults: TeamSettings = { templatesFolder: '', itermCli: DEFAULT_ITERM_CLI, wakeOrchestrator: 'idle', impliedApproval: true, dryRun: false };
+  const defaults: TeamSettings = { templatesFolder: '', itermCli: DEFAULT_ITERM_CLI, wakeOrchestrator: 'idle', impliedApproval: true, hungAfterMinutes: 20, dryRun: false };
   const read = async (): Promise<TeamSettings> => {
     const state = await settings.read();
     if (state.status === 'ready') return state.values;
@@ -102,7 +102,7 @@ export default function contribute(server: PluginServerContext) {
   const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };
   const launchDeps: LaunchDeps = { store, tasks, remote, templatesDir: folder, allowedModels, identity, health: { revive: (paseo, team, label) => health.revive(paseo, team, label) } };
   const panes = new Panes({ store, windows, remoteText: async (paseo, _team, member, host) => remoteTranscript(await hosts.apiFor(paseo, member.serverId), member, host), log });
-  health = new Health({ allowedModels, teller, store, tasks, windows, panes, remote, launch: (paseo, team, input, options) => launchMember(paseo, launchDeps, team, input, options), busy: (teamId, label) => retirer.isBusy(teamId, label), restore: (paseo, team, entry, why) => retirer.restore(paseo, team, entry, why), log });
+  health = new Health({ noSignOfLifeMs: async () => (await read()).hungAfterMinutes * 60_000, allowedModels, teller, store, tasks, windows, panes, remote, launch: (paseo, team, input, options) => launchMember(paseo, launchDeps, team, input, options), busy: (teamId, label) => retirer.isBusy(teamId, label), restore: (paseo, team, entry, why) => retirer.restore(paseo, team, entry, why), log });
   retirer = new Retirer({ store, tasks, windows, panes, remote, namer, health, notes, resumeNotes, log });
   const dryRun = async () => (await read()).dryRun;
   const plugin = new TeamPlugin({

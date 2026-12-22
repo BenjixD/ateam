@@ -41,6 +41,17 @@ prompt cache is still warm (a cold wake would rewrite the whole history; see the
 a definition can change it: `{ "type": "always-on", "compact": false }` opts out, `{ "type": "always-on", "compactAt": 90000 }` moves the
 threshold (tokens of the last prompt). A team that is already marked keeps what it has; `aoo status` shows the setting.
 
+### A member that stops
+
+An always-on orchestrator is a daemon: nobody types in its session, so it never calls a tool by itself. What the plugin has to tell it (a member
+could not be brought back, may be hung, was replaced) wakes it like a task update. When a member dies with a task open the plugin waits for it:
+it reloads the agent, or creates a new one, and sends the task again; the orchestrator does not do the member's work. Only when nothing can
+bring the member back is the task held and the orchestrator woken to launch it again and task_reply the held task; the new agent gets the original brief with the reply.
+A routine replacement is quiet: it is in HISTORY.md, nobody is woken. A member that shows no sign of life the plugin can see (a call of any plugin
+tool, a progress task_update included) for 20 minutes with an orchestrator task open (the `hungAfterMinutes` setting, never below 20) is healed the same way:
+reloaded, restored or replaced, and the task sent again with its brief. It cannot see the member's own shell or Slack calls, so every task the orchestrator
+gives a member of an always-on team ends with the rule to send a progress task_update at least every 10 minutes during long work; the plugin heals only for a task it sent with that rule and the member has acknowledged with a task_update (the rule asks for one at once), counting the silence from the later of that acknowledgement and the last activity, so a turn that keeps reporting, or a task still queued behind a turn, is never healed (G7 C12).
+
 ### What every always-on orchestrator gets
 
 Some things run for every always-on team, whichever definition made it (or `aoo enable`): a definition does not list them and cannot turn

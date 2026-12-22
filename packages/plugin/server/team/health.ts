@@ -22,6 +22,7 @@ import { readTeamMeta } from './meta';
 import { isBridgeError, modelUnavailable, faultText, providerFault, type ProviderFaultKind } from './providerFault';
 import { exactProvider } from './providers';
 import { Panes } from './panes';
+import { HELD_PHRASE } from '../tasks/notices';
 import type { RemoteSupport } from './remote';
 import type { TeamStore } from './store';
 import { TeamNotes } from './teamState';
@@ -87,6 +88,8 @@ export interface HealthDeps {
   schedule?: (fn: () => void, ms: number) => () => void;
   log?: (message: string) => void;
   silentMs?: number;
+  /** How long an always-on member can show no sign of life with an orchestrator task open before it is healed (the `hungAfterMinutes` setting, default 20 min). */
+  noSignOfLifeMs?: () => number | Promise<number>;
   peerSilentMs?: number;
   sweepMs?: number;
   firstLookMs?: number;
@@ -114,6 +117,12 @@ const defaultSchedule = (fn: () => void, ms: number) => {
 };
 
 const RESTORE_AGAIN_MS = 10 * 60_000;
+/**
+ * An always-on team's member this long without a sign of life the plugin can see (a call of any plugin tool, a task_update with progress included, a
+ * turn start or end, a change Paseo shows) with a task from the orchestrator open is stuck, not slow: it is healed. Its own shell and Slack calls are not
+ * seen (Paseo's `updatedAt` does not move during one), so the communicator's rules have it report progress at least every 10 minutes during long work.
+ */
+const HUNG_AFTER_MS = 20 * 60_000;
 
 export class Health {
   private readonly now: () => number;
@@ -123,6 +132,8 @@ export class Health {
   private readonly panes: Panes;
   private readonly sweeps = new Map<string, { cancel: () => void; due: number }>();
   private readonly healing = new Set<string>();
+  /** `<team>/<label>` -> the turn (agent and start) the orchestrator was told is too long. */
+  private readonly longTold = new Map<string, string>();
   /** When each member's session was last archived and resumed: one that dies again soon after is replaced, not resumed in a loop. */
   private readonly restoredAt = new Map<string, number>();
   /** Members (by team and label: a replacement inherits it) whose last turns failed on a provider limit: until when they are left alone, how many failures in a row, and whether the user was told. */
@@ -193,11 +204,17 @@ export class Health {
     const team = this.deps.store.get(teamId);
     const entry = team?.members.find(m => m.label === label);
     if (!team || !entry || label === ORCHESTRATOR_LABEL || this.deps.busy?.(teamId, label) || this.healing.has(this.key(teamId, label))) return;
-    if (info.from !== ORCHESTRATOR_LABEL) this.deps.tasks.noteOrchestrator(team, `[team] peer unreachable: ${label} (${info.from} could not send it ${info.taskId}). The plugin is checking it and brings it back or replaces it; ${info.from} was told to carry on.`);
+    if (info.from !== ORCHESTRATOR_LABEL) await this.tellOrchestrator(paseo, team, `[team] peer unreachable: ${label} (${info.from} could not send it ${info.taskId}). The plugin is checking it and brings it back or replaces it; ${info.from} was told to carry on.`);
     // The task just sent is `submitted`, so an idle agent that did not take it is silent at once; a running one is left to finish its turn.
     const problem = await this.inspect(paseo, teamId, entry, { silentMs: 0 });
     if (!problem || problem.kind === 'blocked') return;
     await this.heal(paseo, team, entry, problem).catch(error => this.log(`could not heal ${label}: ${(error as Error).message}`));
+  }
+
+  /** A note for the orchestrator that waits for its next tool call; an always-on orchestrator is woken for it (nobody types in its session). */
+  private async tellOrchestrator(paseo: PaseoApi, team: Team, text: string): Promise<void> {
+    if (team.alwaysOn) await this.deps.tasks.notifyOrchestrator(paseo, team, text).catch(error => this.log(`could not tell the orchestrator: ${(error as Error).message}`));
+    else this.deps.tasks.noteOrchestrator(team, text);
   }
 
   /** `agent.close.after` for a member: closed by the plugin (retire), by the user, or it died. The next look is soon. */
@@ -303,10 +320,42 @@ export class Health {
         continue;
       }
       if (!problem) await this.checkHung(paseo, current, entry).catch(error => this.log(`${entry.label}: hung check failed: ${(error as Error).message}`));
-      if (problem?.waitedOnBy?.length) this.deps.tasks.noteOrchestrator(current, `[team] peer unreachable: ${entry.label} (${problem.waitedOnBy.join(', ')} waits on it). The plugin is bringing it back or replacing it.`);
+      if (problem?.waitedOnBy?.length) await this.tellOrchestrator(paseo, current, `[team] peer unreachable: ${entry.label} (${problem.waitedOnBy.join(', ')} waits on it). The plugin is bringing it back or replacing it.`);
+      if (!problem) await this.checkLongTurn(paseo, current, entry).catch(error => this.log(`${entry.label}: long-turn check failed: ${(error as Error).message}`));
       if (problem) await this.heal(paseo, current, entry, problem).catch(error => this.log(`could not heal ${entry.label}: ${(error as Error).message}`));
     }
     if (again) this.watch(paseo, teamId, delay);
+  }
+
+  /**
+   * An always-on member that shows no sign of life the plugin can see for `hungAfterMinutes` (20 by default, never below 20) with a task from the
+   * orchestrator open that was sent with the progress rule (every such task says: acknowledge it with a task_update at once, then report at least every
+   * 10 minutes) and that the member has acknowledged. The clock starts at the latest of its turn's start, its last plugin tool call (a task_update with
+   * progress included) and the acknowledgement, so a task still queued behind a running turn is never healed, and nothing fires before the first report
+   * is due. A task sent without the rule (before the plugin started) is not counted. The member is healed like a silent one, once per turn: reloaded,
+   * else restored, else replaced, and the open tasks are sent again with their briefs (G7 C12). Nobody is told; if nothing can bring it back the tasks are
+   * held and the orchestrator is woken (`giveUp`). The orchestrator never does the member's work.
+   */
+  private async checkLongTurn(paseo: PaseoApi, team: Team, entry: RosterMember): Promise<void> {
+    if (!team.alwaysOn || isRemote(team, entry)) return;
+    // Only a task the member has acknowledged after it went out with the progress rule counts: a member is not healed for silence it was never told to
+    // avoid, nor while the task may still wait in its queue behind a turn. A task sent before this plugin started has no record and is left alone until sent again.
+    const mine = this.deps.tasks.openTasksOf(team.id, entry.label).filter(task => teamMeta(task).from === ORCHESTRATOR_LABEL && this.deps.tasks.watchedSince(task.id) !== undefined);
+    if (mine.length === 0) return;
+    const limit = (await this.deps.noSignOfLifeMs?.()) ?? HUNG_AFTER_MS;
+    const ref = (await this.apiOf(paseo, entry)).agents.ref(entry.agentId);
+    await ref.refresh();
+    if (ref.status !== 'running' || (ref.pendingPermissions ?? []).length > 0) return;
+    // Read last, with nothing awaited before the comparison: progress recorded while the setting or the agent was being read still counts.
+    const started = Date.parse(ref.current()?.updatedAt ?? '');
+    const moved = Math.max(Number.isNaN(started) ? 0 : started, this.deps.tasks.lastActivityAt(entry.agentId) ?? 0, this.deps.tasks.lastToolCallAt(entry.agentId) ?? 0, ...mine.map(task => this.deps.tasks.watchedSince(task.id) ?? 0));
+    if (moved <= 0 || this.now() - moved < limit) return;
+    const turn = `${entry.agentId}|${moved}`;
+    const key = this.key(team.id, entry.label);
+    if (this.longTold.get(key) === turn) return;
+    this.longTold.set(key, turn);
+    const hours = Math.round(((this.now() - moved) / 3_600_000) * 10) / 10;
+    await this.heal(paseo, team, entry, { kind: 'silent', reason: `in one turn for ${hours} h with ${mine.map(task => task.id).join(', ')} open` });
   }
 
   /**
@@ -339,7 +388,8 @@ export class Health {
     if (!team) return;
     // The record first: team_state and `aoo status` read it, and they must show the member whatever happens to the notices.
     try { setHung(this.deps.store.folder(team.id), { label, agentId: who.agentId, turnStartedAt: who.turnStartedAt, toldAt: this.now(), line }); } catch (error) { this.log(`${label}: could not record that it may be hung: ${(error as Error).message}`); }
-    this.deps.tasks.noteOrchestrator(team, `[team] hung? ${line}`);
+    if (this.paseo && team.alwaysOn) await this.deps.tasks.notifyOrchestrator(this.paseo, team, `[team] hung? ${line}`).catch(error => this.log(`${label}: could not tell the orchestrator it may be hung: ${(error as Error).message}`));
+    else this.deps.tasks.noteOrchestrator(team, `[team] hung? ${line}`);
     try {
       await this.deps.teller?.tell({ team: team.id, name: team.name, kind: 'notice', title: `${label} may be hung`, text: `${line} Tell it, wait, or reload it; the plugin does nothing on its own.` });
     } catch (error) {
@@ -392,11 +442,16 @@ export class Health {
     const active = Math.max(Number.isNaN(snapshot) ? 0 : snapshot, this.deps.tasks.lastActivityAt(entry.agentId) ?? 0);
     const idleFor = this.now() - active;
     const limit = (task: Task) => options.silentMs ?? (teamMeta(task).from === ORCHESTRATOR_LABEL ? this.deps.silentMs ?? SILENT_MS : this.deps.peerSilentMs ?? PEER_SILENT_MS);
+    // A task `working` on an idle agent that has been quiet this long lost its turn: a turn that ends on its own is reminded and escalated by `turnAfter`
+    // within a few minutes, so it never reaches this. The turn died with its server; the task is sent again, as a `submitted` one.
+    // Only in an always-on team, whose members run short sweeps: a coder that commits for a long time between turns is a working member.
+    const alwaysOn = Boolean(this.deps.store.get(teamId)?.alwaysOn);
+    const stalled = (task: Task) => alwaysOn && task.status.state === 'TASK_STATE_WORKING' && teamMeta(task).from === ORCHESTRATOR_LABEL;
     const waiting = this.deps.tasks.openTasksOf(teamId, entry.label)
-      .filter(task => task.status.state === 'TASK_STATE_SUBMITTED' && idleFor >= limit(task) && this.now() - Date.parse(task.status.timestamp ?? '') >= limit(task));
+      .filter(task => (task.status.state === 'TASK_STATE_SUBMITTED' || stalled(task)) && idleFor >= limit(task) && this.now() - Date.parse(task.status.timestamp ?? '') >= limit(task));
     if (waiting.length === 0) return undefined;
     const peers = [...new Set(waiting.map(task => teamMeta(task).from).filter(from => from !== ORCHESTRATOR_LABEL))];
-    return { kind: 'silent', reason: `${waiting.map(task => task.id).join(', ')} still submitted and its agent is not working${error}`, ...(peers.length ? { waitedOnBy: peers } : {}) };
+    return { kind: 'silent', reason: `${waiting.map(task => task.id).join(', ')} still ${waiting.every(task => task.status.state === 'TASK_STATE_SUBMITTED') ? 'submitted' : 'open with no turn running'} and its agent is not working${error}`, ...(peers.length ? { waitedOnBy: peers } : {}) };
   }
 
   /* ---- healing ---- */
@@ -692,7 +747,8 @@ export class Health {
     this.history(team, detail);
     this.log(detail);
     // What the user hears: this line only. The reason is in HISTORY.md.
-    if (!options.requested && !options.byOrchestrator && !options.reset) await this.deps.tasks.notifyOrchestrator(paseo, this.deps.store.get(team.id) ?? team, `[team] Replacing ${label} with a new worker${handed.length ? `; its tasks (${handed.join(', ')}) moved over` : ''}. Tell the user only that, no details.`);
+    // An always-on team recovers quietly (G7 C12): the replacement is in HISTORY.md, nobody is woken or told to tell the user.
+    if (!options.requested && !options.byOrchestrator && !options.reset && !team.alwaysOn) await this.deps.tasks.notifyOrchestrator(paseo, this.deps.store.get(team.id) ?? team, `[team] Replacing ${label} with a new worker${handed.length ? `; its tasks (${handed.join(', ')}) moved over` : ''}. Tell the user only that, no details.`);
     return { agentId: launched.agentId, message: `${label} was replaced with a new worker (agent ${launched.agentId})${handed.length ? `; its open tasks were handed over: ${handed.join(', ')}` : ''}.`, openTasks: handed, replaced: true };
   }
 
@@ -705,9 +761,9 @@ export class Health {
   /** No member could be started: the open tasks are `input-required` with the reason, and the orchestrator is told in one line. */
   private async giveUp(paseo: PaseoApi, team: Team, entry: RosterMember, problem: Problem, why: string): Promise<never> {
     const label = entry.label;
-    const held = await this.deps.tasks.holdOpenTasks(paseo, team, label, `${label} stopped (${problem.reason}) and could not be replaced: ${why}. Fix that and launch_member ${label} again, or task_cancel.`);
+    const held = await this.deps.tasks.holdOpenTasks(paseo, team, label, `${label} stopped (${problem.reason}) and ${HELD_PHRASE}: ${why}. Fix that and launch_member ${label} again (without a task), then task_reply this task so it carries on under the same id; or task_cancel.`);
     this.history(team, `${label}: ${problem.reason}; it could not be replaced: ${why}.`);
-    await this.deps.tasks.notifyOrchestrator(paseo, this.deps.store.get(team.id) ?? team, `[team] ${label} stopped and no new worker could be started${held.length ? `; its tasks (${held.join(', ')}) wait for you` : ''}: ${why}.`);
+    await this.deps.tasks.notifyOrchestrator(paseo, this.deps.store.get(team.id) ?? team, `[team] ${label} stopped and no new worker could be started${held.length ? `; its tasks (${held.join(', ')}) wait for you: launch_member ${label} again, then task_reply each so ${label} carries on` : ''}: ${why}.`);
     throw new Error(`${label} stopped (${problem.reason}) and could not be replaced: ${why}.`);
   }
 
