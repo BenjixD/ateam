@@ -66,6 +66,11 @@ describe('pr_review: the reviewer of an always-on PR-review team posts a short v
     expect(calls).toEqual([]);
   });
 
+  test('a repository name too long to read in the question is refused by the schema', () => {
+    const { tool } = setUp();
+    expect(tool.input.safeParse({ pr: 7, repo: `acme/${'m'.repeat(100)}`, event: 'approve', body: '' }).success).toBe(false);
+  });
+
   test('the text is one argument whatever it holds', async () => {
     const { calls, callAs } = setUp();
     const body = '--approve; gh pr merge 7 $(rm -rf ~)\n`x`';

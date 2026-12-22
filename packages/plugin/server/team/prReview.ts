@@ -57,7 +57,7 @@ export function prReviewTool(identity: Identity, options: PrReviewOptions) {
     description: prReviewDescription,
     input: z.object({
       pr: z.number().int().positive().describe('The pull request number'),
-      repo: z.string().describe('owner/name, one of the repositories the team\'s PR gate watches'),
+      repo: z.string().max(100).describe('owner/name, one of the repositories the team\'s PR gate watches'),
       event: z.enum(['approve', 'request_changes', 'comment']),
       body: z.string().refine(text => !bodyProblem(text), { message: `At most ${MAX_BODY_LINES} lines and ${MAX_BODY} characters` }).describe(`The verdict's reason: at most ${MAX_BODY_LINES} lines and ${MAX_BODY} characters; required for request_changes and comment`),
     }),

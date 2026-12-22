@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
 import { Approvals, permissionTool, SEND_SETTLES_MS } from '../../server/team/approvals';
-import { PermissionPolicy } from '../../server/team/permissions';
+import { describeRequest, PermissionPolicy } from '../../server/team/permissions';
 import { PERMISSION_TOOL } from '../../server/team/prompt';
 import { readGrantsOf } from '../../server/team/grants';
 import { TeamStore } from '../../server/team/store';
@@ -74,10 +74,22 @@ describe('a review post (T-1348): the question to the user shows the exact post,
     const verdict = await policy.onPermission(h.paseo.api, hook('rev'), post('Missing nil check in x.go:12\nBreaks the retry path') as never);
     expect(verdict?.action).toBe('user');
     const text = h.paseo.sends.find(s => s.agentId === 'a-orchestrator')!.text;
-    const exact = 'pr_review: request changes on acme/mono#7, posting this text: "Missing nil check in x.go:12 / Breaks the retry path"';
+    const exact = 'pr_review: request changes on acme/mono#7, posting exactly this text (a JSON string, so line breaks show as \\n): "Missing nil check in x.go:12\\nBreaks the retry path"';
     expect(text).toContain(exact);
     waiting('rev', post('Missing nil check in x.go:12\nBreaks the retry path') as never);
     expect((await askOf('rev')).question).toContain(exact);
+  });
+
+  test('a line break is not a slash, whitespace around the text and the repository are as the tool uses them, and nothing is clipped at the longest text', async () => {
+    h.store.update('guess', team => {
+      team.charter = { ...charter([member('rev', { kind: 'reviewer' })]), approval: 'supervised' };
+      team.members.push({ label: 'rev', serverId: 'srv_1', agentId: 'a-rev', provider: 'opencode', addedAt: 'now' });
+    });
+    const longest = `${'x'.repeat(130)}\n${'y'.repeat(130)}\n${'z'.repeat(137)}`;
+    const request = { ...post(`  ${longest}\n`), input: { pr: 7, repo: ' acme/mono ', event: 'comment', body: `  ${longest}\n` } };
+    expect(describeRequest(request as never)).toBe(`pr_review: comment on acme/mono#7, posting exactly this text (a JSON string, so line breaks show as \\n): ${JSON.stringify(longest)}`);
+    expect(describeRequest(post('a\nb') as never)).not.toBe(describeRequest(post('a / b') as never));
+    expect(describeRequest(request as never)).toContain('z'.repeat(137));
   });
 });
 

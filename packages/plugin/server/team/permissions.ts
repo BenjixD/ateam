@@ -67,7 +67,7 @@ const clip = (text: string, length: number) => (text.length > length ? `${text.s
 /** What a request asks for, in a short line the orchestrator can pass on. */
 export function describeRequest(request: AgentPermissionRequest): string {
   const review = reviewPostText(request);
-  if (review) return clip(review, 600);
+  if (review) return review;
   const command = commandText(request).split('\n')[0];
   const what = command && command !== request.title ? command : request.title ?? request.name;
   return clip(`${request.name}: ${what}`.replace(/\s+/g, ' ').trim(), 240);
