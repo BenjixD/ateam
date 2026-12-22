@@ -38,11 +38,13 @@ describe('agentsDirOf and onPath', () => {
 
 describe('installAgent', () => {
   test('links the agent and writes the command; a second run changes nothing', () => {
-    expect(actions(installAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'linked'], ['agent-teams', 'written']]);
+    expect(actions(installAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'linked'], ['ateam', 'written'], ['agent-teams', 'written']]);
     expect(readlinkSync(join(dir, 'orchestrator.md'))).toBe(source);
     expect(readFileSync(join(binDir, 'agent-teams'), 'utf8')).toBe(cliShim(bundle));
+    expect(readFileSync(join(binDir, 'ateam'), 'utf8')).toBe(cliShim(bundle));
     expect(statSync(join(binDir, 'agent-teams')).mode & 0o111).toBeTruthy();
-    expect(actions(installAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'unchanged'], ['agent-teams', 'unchanged']]);
+    expect(statSync(join(binDir, 'ateam')).mode & 0o111).toBeTruthy();
+    expect(actions(installAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'unchanged'], ['ateam', 'unchanged'], ['agent-teams', 'unchanged']]);
   });
 
   test('copy mode copies the file; switching back to a link replaces the copy', () => {
@@ -56,7 +58,7 @@ describe('installAgent', () => {
   test('an edited orchestrator.md and someone else\'s agent-teams command are skipped unless --force', () => {
     write(join(dir, 'orchestrator.md'), 'mine');
     write(join(binDir, 'agent-teams'), '#!/bin/sh\necho other\n');
-    expect(actions(installAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'skipped'], ['agent-teams', 'skipped']]);
+    expect(actions(installAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'skipped'], ['ateam', 'written'], ['agent-teams', 'skipped']]);
     expect(readFileSync(join(dir, 'orchestrator.md'), 'utf8')).toBe('mine');
     const forced = installAgent({ source, dir, binDir, bundle, force: true });
     expect(forced[0]).toMatchObject({ action: 'replaced', detail: 'was a file' });
@@ -66,22 +68,36 @@ describe('installAgent', () => {
   test('an older agent-teams command (another checkout) is replaced without --force', () => {
     write(join(binDir, 'agent-teams'), '#!/bin/sh\nexec node "$HOME/old/agent-teams/dist/agent-teams.mjs" "$@"\n');
     chmodSync(join(binDir, 'agent-teams'), 0o755);
-    expect(actions(installAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'linked'], ['agent-teams', 'replaced']]);
+    expect(actions(installAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'linked'], ['ateam', 'written'], ['agent-teams', 'replaced']]);
     expect(readFileSync(join(binDir, 'agent-teams'), 'utf8')).toBe(cliShim(bundle));
   });
 
+  test('someone else\'s ateam command is skipped on its own: agent-teams is still written', () => {
+    write(join(binDir, 'ateam'), '#!/bin/sh\necho other\n');
+    expect(actions(installAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'linked'], ['ateam', 'skipped'], ['agent-teams', 'written']]);
+    expect(readFileSync(join(binDir, 'ateam'), 'utf8')).toBe('#!/bin/sh\necho other\n');
+    expect(actions(removeAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'removed'], ['ateam', 'skipped'], ['agent-teams', 'removed']]);
+  });
+
   test('--dry-run reports and changes nothing', () => {
-    expect(actions(installAgent({ source, dir, binDir, bundle, dryRun: true }))).toEqual([['orchestrator.md', 'linked'], ['agent-teams', 'written']]);
+    expect(actions(installAgent({ source, dir, binDir, bundle, dryRun: true }))).toEqual([['orchestrator.md', 'linked'], ['ateam', 'written'], ['agent-teams', 'written']]);
     expect(existsSync(dir)).toBe(false);
     expect(existsSync(binDir)).toBe(false);
+  });
+});
+
+describe('the package bin (G22 C1)', () => {
+  test('ateam and agent-teams run the same bundle', () => {
+    const { bin } = JSON.parse(readFileSync(join(__dirname, '../package.json'), 'utf8'));
+    expect(bin).toEqual({ ateam: 'dist/agent-teams.mjs', 'agent-teams': 'dist/agent-teams.mjs' });
   });
 });
 
 describe('removeAgent', () => {
   test('removes its own link and command, leaves an edited file alone', () => {
     installAgent({ source, dir, binDir, bundle });
-    expect(actions(removeAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'removed'], ['agent-teams', 'removed']]);
-    expect(actions(removeAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'missing'], ['agent-teams', 'missing']]);
+    expect(actions(removeAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'removed'], ['ateam', 'removed'], ['agent-teams', 'removed']]);
+    expect(actions(removeAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'missing'], ['ateam', 'missing'], ['agent-teams', 'missing']]);
     write(join(dir, 'orchestrator.md'), 'mine');
     expect(actions(removeAgent({ source, dir, bundle }))).toEqual([['orchestrator.md', 'skipped']]);
     expect(readFileSync(join(dir, 'orchestrator.md'), 'utf8')).toBe('mine');

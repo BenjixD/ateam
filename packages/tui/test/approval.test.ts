@@ -72,7 +72,7 @@ describe('choosing a mode', () => {
     expect(calls).toEqual([]);
 
     const allowed = await changeApproval({ team: team('supervised'), select: async () => 'autopilot', confirm: async () => true, run });
-    expect(calls).toEqual([['agent-teams', ['team', 'approval', 't1', 'autopilot', '--yes', '--json']]]);
+    expect(calls).toEqual([['ateam', ['team', 'approval', 't1', 'autopilot', '--yes', '--json']]]);
     expect(allowed?.to).toBe('autopilot');
   });
 

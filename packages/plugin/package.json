@@ -5,6 +5,7 @@
   "description": "Paseo plugin: teams of agents with a charter, panes for opencode members, and the team's rules in every member's prompt.",
   "type": "module",
   "bin": {
+    "ateam": "dist/agent-teams.mjs",
     "agent-teams": "dist/agent-teams.mjs"
   },
   "files": [

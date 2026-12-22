@@ -54,6 +54,13 @@ export const run: Run = (file, args, timeoutMs) =>
     });
   });
 
+/** The plugin's CLI: the one named, else `ateam` and, when that program does not start (not installed), the `agent-teams` alias. */
+export async function runCli(runIt: Run, cli: string | undefined, args: string[], timeoutMs: number): Promise<Ran> {
+  if (cli) return runIt(cli, args, timeoutMs);
+  const first = await runIt('ateam', args, timeoutMs);
+  return first.error && /ENOENT/.test(first.error) ? runIt('agent-teams', args, timeoutMs) : first;
+}
+
 export interface PaseoState {
   ok: boolean;
   /** One or two words, the row's right edge. */
@@ -300,11 +307,11 @@ export interface Reconnect {
 }
 
 /**
- * `agent-teams team attach --session <id>`; when it fails and says `--recover` (a closed orchestrator Paseo cannot reload), the user is
+ * `ateam team attach --session <id>` (`agent-teams` where only the alias is installed); when it fails and says `--recover` (a closed orchestrator Paseo cannot reload), the user is
  * asked once more and `--recover` is added: that archives the orchestrator record and imports the session again.
  */
-export async function reconnect(sessionID: string, runIt: Run, cli: string, confirmRecover: (why: string) => Promise<boolean>): Promise<Reconnect> {
-  const attach = (extra: string[]) => runIt(cli, ['team', 'attach', '--session', sessionID, ...extra, '--json'], ATTACH_MS);
+export async function reconnect(sessionID: string, runIt: Run, cli: string | undefined, confirmRecover: (why: string) => Promise<boolean>): Promise<Reconnect> {
+  const attach = (extra: string[]) => runCli(runIt, cli, ['team', 'attach', '--session', sessionID, ...extra, '--json'], ATTACH_MS);
   const first = await attach([]);
   if (!first.error && first.code === 0) return { ok: true, text: 'reconnected', recovered: false };
   const why = attachFailure(first);
@@ -325,7 +332,7 @@ export function paseoRow(state: PaseoState | undefined, busy?: string): { glyph:
 /** What the confirm dialog behind a click says: why the dot is red (or that it is green), and what the click will run. */
 export function reconnectMessage(state: PaseoState | undefined, sessionID: string): string {
   const why = !state ? 'Paseo has not been checked yet.' : state.ok ? `Paseo looks connected (${state.detail}).` : `Paseo is disconnected: ${state.detail}.`;
-  return `${why}\n\nReconnect runs \`agent-teams team attach --session ${sessionID}\`; if that needs it, you are asked once more before \`--recover\`.`;
+  return `${why}\n\nReconnect runs \`ateam team attach --session ${sessionID}\`; if that needs it, you are asked once more before \`--recover\`.`;
 }
 
 export interface MonitorOptions {
@@ -345,7 +352,7 @@ export interface MonitorOptions {
 export class PaseoMonitor {
   private readonly runIt: Run;
   private readonly paseo: string;
-  private readonly cli: string;
+  private readonly cli: string | undefined;
   private readonly sharedFile?: string;
   private readonly localHome?: string;
   private readonly states = new Map<string, { state?: PaseoState; busy?: string; last?: Reconnect }>();
@@ -356,7 +363,7 @@ export class PaseoMonitor {
   constructor(private readonly options: MonitorOptions = {}) {
     this.runIt = options.run ?? run;
     this.paseo = options.paseo ?? 'paseo';
-    this.cli = options.cli ?? 'agent-teams';
+    this.cli = options.cli;
     this.sharedFile = options.sharedFile;
     this.localHome = options.localHome;
   }

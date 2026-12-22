@@ -95,7 +95,7 @@ describe('the Paseo row: text capture of the dots, within 36 columns', () => {
   it('the explanation and what the click runs are in the confirm dialog, not the row', () => {
     const text = reconnectMessage(red, SESSION);
     expect(text).toContain(`the orchestrator ${AGENT} is closed`);
-    expect(text).toContain(`agent-teams team attach --session ${SESSION}`);
+    expect(text).toContain(`ateam team attach --session ${SESSION}`);
     expect(text).toContain('--recover');
     expect(reconnectMessage(green, SESSION)).toMatch(/looks connected/);
     expect(reconnectMessage(undefined, SESSION)).toMatch(/not been checked/);
@@ -139,6 +139,18 @@ describe('the reconnect', () => {
     expect(await reconnect(SESSION, s.run, 'agent-teams', async () => true)).toEqual({ ok: false, text: '--recover failed: agent is idle: closed', recovered: true });
   });
 
+  it('without a command named it runs ateam, and the agent-teams alias when ateam does not start', async () => {
+    const fine = script([done('{"ok":true}')]);
+    expect(await reconnect(SESSION, fine.run, undefined, async () => true)).toMatchObject({ ok: true });
+    expect(fine.calls).toEqual([`ateam team attach --session ${SESSION} --json`]);
+    const alias = script([{ code: null, stdout: '', stderr: '', error: 'spawn ateam ENOENT' }, done('{"ok":true}')]);
+    expect(await reconnect(SESSION, alias.run, undefined, async () => true)).toMatchObject({ ok: true });
+    expect(alias.calls).toEqual([`ateam team attach --session ${SESSION} --json`, `agent-teams team attach --session ${SESSION} --json`]);
+    const failing = script([{ code: 1, stdout: '', stderr: 'Error: no adopted team\n' }]);
+    expect((await reconnect(SESSION, failing.run, undefined, async () => true)).ok).toBe(false);
+    expect(failing.calls).toHaveLength(1);
+  });
+
   it('a failure that does not mention --recover is just reported; a program that does not start too', async () => {
     const s = script([{ code: 1, stdout: '', stderr: 'Error: no adopted team\n' }]);
     expect(await reconnect(SESSION, s.run, 'agent-teams', async () => true)).toEqual({ ok: false, text: 'Error: no adopted team', recovered: false });
@@ -168,7 +180,7 @@ describe('the monitor', () => {
     expect(monitor.get(SESSION).state).toMatchObject({ ok: true, label: 'connected' });
     expect(monitor.get(SESSION).busy).toBeUndefined();
     expect(seen).toContain('reconnecting…');
-    expect(calls).toContain('agent-teams team attach');
+    expect(calls).toContain('ateam team attach');
     stop();
   });
   it('the first confirm declined: no attach command runs, and nothing changes', async () => {

@@ -11,6 +11,20 @@ export const exec: Exec = (file, args) =>
     });
   });
 
+/** The plugin's command: `ateam`, or the `agent-teams` alias on a machine where `agent install` has not written the new shim yet. */
+export const CLI_NAMES = ['ateam', 'agent-teams'] as const;
+
+/** Runs the plugin's CLI: the one named, else `ateam` and, when that program is not installed, `agent-teams`. Any other failure is the command's own. */
+export async function runCli(run: Exec, cli: string | undefined, args: string[]): Promise<string> {
+  if (cli) return run(cli, args);
+  try {
+    return await run(CLI_NAMES[0], args);
+  } catch (error) {
+    if (!/ENOENT/.test((error as Error).message)) throw error;
+    return run(CLI_NAMES[1], args);
+  }
+}
+
 /** Where the iterm-mcp CLI is built on this machine (a `.js` file is run with node), as in the Paseo plugin's `itermCli` setting. */
 export const DEFAULT_ITERM_CLI = '/Users/benjaminzhao/projects/iterm-mcp/build/index.js';
 
@@ -82,7 +96,7 @@ export const paneToast = (label: string, shown: OpenedPane): string | undefined 
  * code=handler_error"), the shell's "Command failed: ..." echo and a missing CLI never reach the user as they are.
  */
 export function plainReason(raw: string): string {
-  if (/ENOENT|not found/i.test(raw) && /agent-teams/.test(raw) && !/Request failed/.test(raw)) return 'the `agent-teams` command was not found: install it with `node dist/agent-teams.mjs agent install` in the agent-teams repo';
+  if (/ENOENT|not found/i.test(raw) && /\b(?:agent-teams|ateam)\b/.test(raw) && !/Request failed/.test(raw)) return 'the `ateam` command was not found: install it with `node dist/agent-teams.mjs agent install` in the agent-teams repo';
   const lines = raw.split('\n').map(line => line.trim()).filter(line => line && !/^Command failed:/i.test(line));
   const line = (lines.length ? lines[lines.length - 1]! : '')
     .replace(/^(?:error:\s*)?agent-teams:\s*/i, '')
@@ -90,7 +104,7 @@ export function plainReason(raw: string): string {
     .replace(/\s*requestType=\S+.*$/i, '')
     .replace(/\s*code=\S+\s*$/i, '')
     .trim();
-  return line.replace(/[.\s]+$/, '') || 'the plugin gave no reason: run `agent-teams team pane <team> <member>` in a terminal to see why';
+  return line.replace(/[.\s]+$/, '') || 'the plugin gave no reason: run `ateam team pane <team> <member>` in a terminal to see why';
 }
 
 /** What the user is told when a click opened nothing: the plugin's one-line reason, in plain words. */
@@ -98,7 +112,7 @@ export const paneFailure = (label: string, error: unknown): string => `Could not
 
 /**
  * A click on a member, whatever its state (running, idle, closed, retired): its pane, in front. The pane the snapshot names is
- * focused first (no daemon needed); when that is gone, or none is named, `agent-teams team pane <team> <member>` asks the plugin,
+ * focused first (no daemon needed); when that is gone, or none is named, `ateam team pane <team> <member>` (or `agent-teams`) asks the plugin,
  * which opens one: opencode on the session, or the last session as read-only text for a closed or retired member. Only a click gets here:
  * the plugin opens no pane on its own.
  */
@@ -112,7 +126,7 @@ export async function openMemberPane(team: string, label: string, paneId: string
       if (!/not found/i.test((error as Error).message)) throw error;
     }
   }
-  const stdout = await run(options.agentTeamsCli ?? 'agent-teams', ['team', 'pane', team, label, '--json']);
+  const stdout = await runCli(run, options.agentTeamsCli, ['team', 'pane', team, label, '--json']);
   try {
     const parsed = JSON.parse(stdout.trim().split('\n').pop() ?? '') as Partial<OpenedPane>;
     return { opened: parsed.opened !== false, readOnly: parsed.readOnly === true, ...(typeof parsed.note === 'string' && parsed.note ? { note: parsed.note } : {}) };

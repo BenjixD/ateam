@@ -105,7 +105,7 @@ function matches(grammar: Grammar, args: readonly string[]): boolean {
 
 /**
  * Whether a shell command only reads: one simple command, matched word by word against a grammar per allowed command (git status,
- * log with a built-in format, describe, rev-parse and a few more; gh pr view/diff/list/status/checks, gh run view/list, gh repo view; agent-teams templates show/list; pwd; ls). Every flag must be in
+ * log with a built-in format, describe, rev-parse and a few more; gh pr view/diff/list/status/checks, gh run view/list, gh repo view; ateam (or agent-teams) templates show/list; pwd; ls). Every flag must be in
  * that command's list, so a flag nobody listed (`--output`, `-c`, `--ext-diff`, `--exec`, `--web`, `--show-token`) is refused, and
  * the words are plain: no quotes, globs, variables, chaining, pipes, redirection or substitution. Anything else is not safe.
  */
@@ -117,6 +117,7 @@ export function isReadOnlyShell(text: string): boolean {
   switch (words[0]) {
     case 'git': return safeGit(words);
     case 'gh': return safeGh(words);
+    case 'ateam':
     case 'agent-teams': return safeTemplates(words);
     case 'pwd': return words.length === 1;
     case 'ls': return words.slice(1).every(word => (word.startsWith('-') ? /^-[laRth1dF]+$/.test(word) : true));

@@ -236,6 +236,24 @@ describe('the pieces', () => {
     expect(cliBundle({}, () => false)).toBeUndefined();
   });
 
+  test('cliBundle: the bundle the installed ateam shim runs, else the agent-teams shim', () => {
+    const home = tmp('reload');
+    const was = process.env.HOME;
+    try {
+      process.env.HOME = home;
+      mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+      writeFileSync(join(home, '.local', 'bin', 'agent-teams'), '#!/bin/sh\nexec node "/old/agent-teams.mjs" "$@"\n');
+      expect(cliBundle({}, f => f === '/old/agent-teams.mjs')).toBe('/old/agent-teams.mjs');
+      writeFileSync(join(home, '.local', 'bin', 'ateam'), '#!/bin/sh\nexec node "/new/agent-teams.mjs" "$@"\n');
+      expect(cliBundle({}, f => f === '/new/agent-teams.mjs')).toBe('/new/agent-teams.mjs');
+      rmSync(join(home, '.local', 'bin', 'agent-teams'));
+      expect(cliBundle({}, f => f === '/new/agent-teams.mjs')).toBe('/new/agent-teams.mjs');
+    } finally {
+      if (was === undefined) delete process.env.HOME; else process.env.HOME = was;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test('attachWith runs `team attach <team> --json` of the bundle and quotes the failed checks', async () => {
     const calls: string[] = [];
     const exec = async (file: string, args: string[]) => { calls.push([file, ...args].join(' ')); return { code: 1, stdout: JSON.stringify({ checks: [{ name: 'tools', ok: false }, { name: 'session', ok: true }] }), stderr: '', timedOut: false }; };
