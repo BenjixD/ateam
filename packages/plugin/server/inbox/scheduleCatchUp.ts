@@ -31,6 +31,8 @@ const LOOKBACK_MS = 5 * 366 * 24 * 3600_000;
 /** How long after a catch-up was asked for a run started by hand is taken for the ask's. */
 const ASK_WINDOW_MS = 30_000;
 const MAX_UNSURE = 3;
+/** Paseo serves the slots held at its recovery once the plugin has started, so such a run starts after the plugin was constructed (a little before, for clocks). */
+const SERVED_MARGIN_MS = 60_000;
 
 export type Cadence = { type: 'cron'; expression: string; timezone?: string } | { type: 'every'; everyMs: number };
 
@@ -320,13 +322,13 @@ export class ScheduleCatchUp {
     }
     if (made.some(run => run.status === 'running')) return 'running';
     if (made.every(isBusyFailure)) return 'busy';
-    // Without the daemon's answer a run that failed in these moments may be someone else's: only a success is surely the ask's.
-    return made.some(run => run.status === 'succeeded') ? 'taken' : 'unsure';
+    // Without the daemon's answer (it carries no id of the request) one run in these moments is the ask's; two are not told apart unless one succeeded.
+    return made.length === 1 || made.some(run => run.status === 'succeeded') ? 'taken' : 'unsure';
   }
 
-  /** The first slot Paseo served after the outage began: it recovers (skips the slots passed) before the plugin starts, and serves the slots after it, so a slot from that one on was not dropped, though it may fall before the plugin came up. */
-  private firstServed(schedule: ScheduleRecord, from: string): number {
-    const served = schedule.runs.filter(run => Date.parse(run.startedAt) > Date.parse(from) && run.scheduledFor !== run.startedAt).map(run => Date.parse(run.scheduledFor));
+  /** The first slot Paseo served once the plugin was up: it recovers (skips the slots passed) before the plugin starts, and serves the slots after it, so a slot from that one on was not dropped, though it may fall before the plugin came up. A run before that, however recent, is from before the outage. */
+  private firstServed(schedule: ScheduleRecord, to: string): number {
+    const served = schedule.runs.filter(run => Date.parse(run.startedAt) >= Date.parse(to) - SERVED_MARGIN_MS && run.scheduledFor !== run.startedAt).map(run => Date.parse(run.scheduledFor));
     return served.length ? Math.min(...served) : Infinity;
   }
 
@@ -376,7 +378,7 @@ export class ScheduleCatchUp {
         }
         const since = Math.max(okAt, entry.handledAt ? Date.parse(entry.handledAt) : 0);
         const failed = schedule.runs.filter(run => isMissedRun(run) && Date.parse(run.startedAt) > since);
-        const dropped = saved.down !== undefined && hasSlotBetween(entry.cadence, Math.max(this.lastRan(schedule, now, Date.parse(saved.down.to)), Date.parse(saved.down.from), entry.handledAt ? Date.parse(entry.handledAt) : 0, entry.floorAt ? Date.parse(entry.floorAt) : 0), Math.min(Date.parse(saved.down.to), this.firstServed(schedule, saved.down.from) - 1));
+        const dropped = saved.down !== undefined && hasSlotBetween(entry.cadence, Math.max(this.lastRan(schedule, now, Date.parse(saved.down.to)), Date.parse(saved.down.from), entry.handledAt ? Date.parse(entry.handledAt) : 0, entry.floorAt ? Date.parse(entry.floorAt) : 0), Math.min(Date.parse(saved.down.to), this.firstServed(schedule, saved.down.to) - 1));
         if (!failed.length && !entry.owed && !dropped) continue;
         open = true;
         const agentId = schedule.target.agentId!;
