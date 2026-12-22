@@ -579,10 +579,14 @@ export class Health {
       await ref.refresh();
       const cwd = ref.cwd;
       if (!cwd || !existsSync(cwd)) return undefined;
-      const listed = await listWorktrees(this.deps.git ?? runGit, cwd);
+      const git = this.deps.git ?? runGit;
+      // The agent may work in a folder inside its worktree: git names the worktree's top.
+      const top = await git(cwd, ['rev-parse', '--show-toplevel']);
+      if (!top.ok || !top.stdout.trim()) return undefined;
+      const listed = await listWorktrees(git, cwd);
       if (!('worktrees' in listed)) return undefined;
       const main = listed.worktrees.find(w => w.main);
-      const here = listed.worktrees.find(w => w.path === realPath(cwd));
+      const here = listed.worktrees.find(w => w.path === realPath(top.stdout.trim()));
       return main && here && !here.main ? { path: here.path, branch: here.branch ?? 'HEAD', repo: main.path } : undefined;
     } catch {
       return undefined;

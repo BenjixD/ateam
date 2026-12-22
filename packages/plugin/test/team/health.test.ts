@@ -1,5 +1,5 @@
 import { readHung } from '../../server/team/hungFile';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -1456,7 +1456,7 @@ describe('T-1362: a reset of a worktree member that has no worktree on record pl
     expect(h.paseo.calls.archive).toEqual(['a-coder']);
   });
 
-  test('the worktree the roster has no record of is guarded like a recorded one: unpushed work in it stops the reset, nothing archived', async () => {
+  test('the worktree the roster has no record of is guarded like a recorded one: unpushed work in it stops the reset (the agent in a folder inside it, a repository named), nothing archived', async () => {
     needsWorktree();
     const r = makeRepo(h.root);
     const mine = join(r.worktrees, 'coder-old');
@@ -1464,7 +1464,9 @@ describe('T-1362: a reset of a worktree member that has no worktree on record pl
     writeFileSync(join(mine, 'work.txt'), 'x\n');
     git(mine, 'add', '.');
     git(mine, 'commit', '-qm', 'work');
-    h.paseo.agents.get('a-coder')!.cwd = mine;
+    mkdirSync(join(mine, 'packages', 'plugin'), { recursive: true });
+    h.paseo.agents.get('a-coder')!.cwd = join(mine, 'packages', 'plugin');
+    h.store.update('guess', team => { team.charter!.repo = r.repo; });
     await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/coder was not reset: its worktree .*coder-old is not safe to start over from: .*push/s);
     expect(launches).toEqual([]);
     expect(h.paseo.calls.archive).toEqual([]);
