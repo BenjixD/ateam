@@ -12,6 +12,7 @@ const briefs = Object.entries(BUILTIN_TEMPLATES)
 // A line that forbids on the left, a line that demands the same thing on the right: a reviewer reading both has no way to obey.
 const CONFLICTS: Array<[string, RegExp, RegExp]> = [
   ['reviewers run no tests', /you run no tests|reviewers run no tests|never a test run|never run the full suite/i, /run the full suite at most once|run only the files the PR touches|npx vitest|run the checks yourself|check you ran and saw fail|reviewer ran and saw fail|against the base commit/i],
+  ['a note is a table line, never a list to report', /no list of minor notes|never tracked|counted, never tracked/i, /^(?!.*Criteria table).*(notes you report|are notes, reported|as a note\b)/i],
   ['a reviewer does not post', /you post nothing|never ask for (it to be|a) post|request no post/i, /if something must be posted|goes with pr_review|please post/i],
 ];
 
@@ -22,6 +23,8 @@ describe('the reviewer lines agree (G21 C3)', () => {
   test('the checker flags a contradicting line', () => {
     expect(conflicts(['you run no tests', 'Running tests: run the full suite at most once'])).toHaveLength(1);
     expect(conflicts(['you post nothing', 'If something must be posted, say so'])).toHaveLength(1);
+    expect(conflicts(['notes are counted, never tracked', 'grader judgements are notes you report'])).toHaveLength(1);
+    expect(conflicts(['notes are counted, never tracked', 'grader judgements are notes, a verdict line in the Criteria table'])).toEqual([]);
     expect(conflicts(['you run no tests', 'grade from the coder output'])).toEqual([]);
   });
 
