@@ -1,5 +1,8 @@
 // The two things the idle compactor asks of opencode: the context of a session (its session store) and a compaction (its HTTP API).
 import { describe, expect, test } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { NotIdleError, opencodeAbort, opencodeCompact, opencodeInstruction, opencodeRemoveInstruction, opencodeContext } from '../../server/compaction';
 
 describe('the context of a session', () => {
@@ -9,7 +12,29 @@ describe('the context of a session', () => {
     const queries: string[] = [];
     const read = opencodeContext({ database: () => '/db', run: async (db, query) => { queries.push(`${db}|${query}`); return JSON.stringify([row]); } });
     expect(await read('ses_abc123')).toEqual({ promptTokens: 19339, assistantSeq: 43, userSeq: 40, compaction: { id: 'msg_c', seq: 53, status: 'completed', model: 'openrouter/deepseek/x' } });
-    expect(queries[0]).toMatch(/^\/db\|select .*session_id='ses_abc123'.*type='assistant'.*type='compaction'/);
+    expect(queries[0]).toMatch(/^\/db\|with .*select .*session_id='ses_abc123'.*type='assistant'.*type='compaction'/);
+  });
+
+  test('the floor the latest compactions left, and what the latest one freed', async () => {
+    const read = opencodeContext({ run: async () => JSON.stringify([{ ...row, floorTokens: 48461, lastBefore: 60000, lastAfter: 49798 }]) });
+    expect(await read('ses_abc')).toMatchObject({ floorTokens: 48461, lastBefore: 60000, lastAfter: 49798 });
+  });
+
+  test('the SQL reads the floor from the first call after each of the last 3 completed compactions (sqlite3, a real store)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-teams-measure-'));
+    const db = join(dir, 'o.db');
+    const msg = (seq: number, type: string, data: object) => `insert into session_message values ('m${seq}','ses_s','${type}',${seq},0,0,'${JSON.stringify(data)}');`;
+    const call = (seq: number, prompt: number) => msg(seq, 'assistant', { tokens: { input: 2, output: 5, cache: { read: prompt - 12, write: 10 } } });
+    const comp = (seq: number, status: string) => msg(seq, 'compaction', { status, reason: 'manual', summary: 's' });
+    const sql = ['create table session_message (id text, session_id text, type text, seq integer, time_created integer, time_updated integer, data text);',
+      call(1, 30000), comp(2, 'completed'), call(3, 40000), call(4, 90000), comp(5, 'completed'), call(6, 55000), call(7, 80000), comp(8, 'failed'), call(9, 82000),
+      comp(10, 'completed'), call(11, 50000), call(12, 61000), comp(13, 'completed'), call(14, 0), call(15, 49000), call(16, 60000)].join('\n');
+    try {
+      const { execFileSync } = await import('node:child_process');
+      execFileSync('sqlite3', [db], { input: sql });
+      const read = opencodeContext({ database: () => db });
+      expect(await read('ses_s')).toMatchObject({ promptTokens: 60000, floorTokens: 49000, lastBefore: 61000, lastAfter: 49000 });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   test('a session with no compaction has none', async () => {
