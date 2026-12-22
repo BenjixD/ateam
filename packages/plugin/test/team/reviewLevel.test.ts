@@ -149,9 +149,9 @@ describe('G19 C1, C2: the rules', () => {
   const charter = buildCharter(parseTemplate(BUILTIN_TEMPLATES['full-team.md']).template!);
   const input = (label: string) => ({ meta: { teamId: 't', label }, teamFile: '/t/TEAM.md', templatesDir: '/templates', team: { charter } as never });
 
-  test('the orchestrator has the review rule in its prompt and its agent; the reviewer rule names the short brief', () => {
+  test('the orchestrator has the review rule in its prompt (not repeated in its agent file); the reviewer rule names the short brief', () => {
     expect(buildTeamPrompt(input('orchestrator'))).toContain(REVIEW_RULES);
-    expect(readFileSync(join(__dirname, '../../agents/orchestrator.md'), 'utf8')).toContain(REVIEW_RULES);
+    expect(readFileSync(join(__dirname, '../../agents/orchestrator.md'), 'utf8')).not.toContain(REVIEW_RULES);
     for (const word of ['review-level', 'none', 'one', 'both', '100 changed lines', 'never by anyone\'s word', 'short']) expect(REVIEW_RULES).toContain(word);
   });
 
