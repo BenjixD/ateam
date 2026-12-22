@@ -273,6 +273,17 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain('graded against my proposed spec; nothing in it blocked a review');
   });
 
+  test('G20: a finding blocks only with a rerun failure at this head or a user-hit bug; style remarks are a count; notes are not tracked', () => {
+    const block = GOAL_RULES.slice(GOAL_RULES.indexOf('Grading.'), GOAL_RULES.indexOf('Amend.'));
+    expect(block).toContain('A finding blocks only if a rerun at this head shows the failure');
+    expect(block).toContain("the coder's command and output at that head; never the suite, never a second full run");
+    expect(block).toContain('a bug a user would hit, including a reachable way past a permission, consent or approval rule');
+    expect(block).toContain('Style, naming and structure remarks are dropped: only their count is reported');
+    expect(block).toContain('Notes are counted, never tracked or made into follow-up tasks or lists');
+    expect(block).toContain('draft criteria (a draft signal too) and grader judgements are notes');
+    expect(read('skills/team-status/SKILL.md')).toContain(block);
+  });
+
   test('amend updates the spec version; a one-off fix is a task', () => {
     expect(GOAL_RULES).toContain('rewrite the spec with \`goal\` at one version more (a rejected call says the current one: read and retry)');
     expect(GOAL_RULES).not.toContain('(v2)');
