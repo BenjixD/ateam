@@ -5,11 +5,15 @@ import { CODER_MERGE_RULE, buildTeamPrompt, REVIEW_RULES } from '../../server/te
 import { BUILTIN_TEMPLATES } from '../../server/teams/builtin';
 import { buildCharter } from '../../server/teams';
 import { parseTemplate } from '../../server/teams/format';
-import { describeReviewLevel, parseDiff, reviewLevel, SHORT_BRIEF, SMALL_DIFF_LINES } from '../../server/team/reviewLevel';
+import { describeReviewLevel, parseDiff, reviewLevel, SHORT_BRIEF } from '../../server/team/reviewLevel';
+import { parseReviewConfig, type ReviewConfig } from '../../server/team/reviewConfig';
 
 const patch = (path: string, added: number, removed = 0): string =>
   `diff --git a/${path} b/${path}\nindex 1..2 100644\n--- a/${path}\n+++ b/${path}\n@@ -1,${removed} +1,${added} @@\n${'-x\n'.repeat(removed)}${'+y\n'.repeat(added)}`;
-const level = (...parts: string[]) => reviewLevel(parseDiff(parts.join(''))).level;
+/** This team's own config (the same file as the team folder's review-level.json): every test below that does not say otherwise runs against it. */
+const TEAM = (parseReviewConfig(readFileSync(join(__dirname, 'reviewLevel.team.json'), 'utf8')) as { config: ReviewConfig }).config;
+const SMALL_DIFF_LINES = TEAM.lineLimit;
+const level = (...parts: string[]) => reviewLevel(parseDiff(parts.join('')), TEAM).level;
 
 describe('parseDiff', () => {
   test('counts changed lines and not the file headers, and reads every path of a rename', () => {
@@ -20,7 +24,7 @@ describe('parseDiff', () => {
 
   test('a binary file is flagged and an empty text has no files', () => {
     expect(parseDiff('diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n').binary).toBe(true);
-    expect(parseDiff('')).toEqual({ files: [], lines: 0, binary: false, mode: false, unreadable: false });
+    expect(parseDiff('')).toEqual({ files: [], lines: 0, records: [], binary: false, mode: false, unreadable: false });
   });
 });
 
@@ -30,14 +34,16 @@ describe('G19 C1: the review level comes from the diff', () => {
     expect(level(patch('packages/plugin/OVERVIEW.md', 2))).toBe('none');
   });
 
-  test('one: a small change away from permission, policy, consent and merge-gate code, tests included', () => {
+  test('one: a small change away from permission, policy, consent and merge-gate code, with tests that are not counted', () => {
     expect(level(patch('packages/plugin/server/team/health.ts', 40), patch('packages/plugin/test/team/health.test.ts', 40, 20))).toBe('one');
     expect(level(patch('packages/plugin/server/team/health.ts', SMALL_DIFF_LINES))).toBe('one');
   });
 
-  test('both: a diff over the limit, with tests counted', () => {
+  test('both: more lines of code than the limit; tests and documentation are not counted', () => {
     expect(level(patch('packages/plugin/server/team/health.ts', SMALL_DIFF_LINES + 1))).toBe('both');
-    expect(level(patch('packages/plugin/server/team/health.ts', 60), patch('packages/plugin/test/team/health.test.ts', 41))).toBe('both');
+    expect(level(patch('packages/plugin/server/team/health.ts', 60), patch('packages/plugin/server/team/census.ts', 41))).toBe('both');
+    expect(level(patch('packages/plugin/server/team/health.ts', 60), patch('packages/plugin/test/team/health.test.ts', 500), patch('docs/a.md', 500))).toBe('one');
+    expect(level(patch('packages/plugin/test/team/health.test.ts', 900))).toBe('one');
   });
 
   test.each([
@@ -134,14 +140,15 @@ describe('G19 C1: the review level comes from the diff', () => {
   });
 
   test('the command prints the level, the reason, and the short brief for one only', () => {
-    expect(describeReviewLevel(patch('docs/a.md', 9), false)).toMatch(/^none: no reviewer/);
-    const one = describeReviewLevel(patch('packages/plugin/server/team/health.ts', 9), false);
-    expect(one).toMatch(/^one: one reviewer of the pair approves the exact head \(9 changed lines in 1 files/);
+    expect(describeReviewLevel(patch('docs/a.md', 9), false, { config: TEAM, source: 'team file' })).toMatch(/^none: no reviewer/);
+    const one = describeReviewLevel(patch('packages/plugin/server/team/health.ts', 9), false, { config: TEAM, source: 'team file' });
+    expect(one).toMatch(/^one: one reviewer of the pair approves the exact head \(9 changed lines of code, 0 of tests or documentation not counted, in 1 files/);
+    expect(one).toContain('config: team file');
     expect(one).toContain(SHORT_BRIEF);
-    const both = describeReviewLevel(patch('packages/plugin/server/team/policy.ts', 9), false);
+    const both = describeReviewLevel(patch('packages/plugin/server/team/policy.ts', 9), false, { config: TEAM, source: 'team file' });
     expect(both).toMatch(/^both: both reviewers/);
     expect(both).not.toContain('Short brief');
-    expect(JSON.parse(describeReviewLevel(patch('packages/plugin/server/team/health.ts', 9), true))).toMatchObject({ level: 'one', lines: 9 });
+    expect(JSON.parse(describeReviewLevel(patch('packages/plugin/server/team/health.ts', 9), true, { config: TEAM, source: 'team file' }))).toMatchObject({ level: 'one', lines: 9, config: 'team file' });
   });
 });
 
@@ -152,12 +159,13 @@ describe('G19 C1, C2: the rules', () => {
   test('the orchestrator has the review rule in its prompt (not repeated in its agent file); the reviewer rule names the short brief', () => {
     expect(buildTeamPrompt(input('orchestrator'))).toContain(REVIEW_RULES);
     expect(readFileSync(join(__dirname, '../../agents/orchestrator.md'), 'utf8')).not.toContain(REVIEW_RULES);
-    for (const word of ['review-level', 'none', 'one', 'both', '100 changed lines', 'never by anyone\'s word', 'short']) expect(REVIEW_RULES).toContain(word);
+    for (const word of ['review-level', 'none', 'one', 'both', 'review-level.json', 'lines of code', 'tests not counted', 'sensitive', 'never by anyone\'s word', 'short', 'may edit review-level.json only when your task']) expect(REVIEW_RULES).toContain(word);
   });
 
   test('a coder is told to run the check and name the level; a reviewer is not', () => {
     expect(buildTeamPrompt(input('coder-1'))).toContain(CODER_MERGE_RULE);
     expect(CODER_MERGE_RULE).toContain('agent-teams review-level');
+    expect(CODER_MERGE_RULE).toContain('review-level.json only if your task says so');
     expect(buildTeamPrompt(input('reviewer-1'))).not.toContain(CODER_MERGE_RULE);
   });
 });

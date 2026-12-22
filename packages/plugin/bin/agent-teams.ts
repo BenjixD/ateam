@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
 import { describePane, openPaneViaDaemon } from '../server/team/paneClient';
+import { DEFAULT_REVIEW_CONFIG, loadReviewConfig } from '../server/team/reviewConfig';
 import { describeReviewLevel } from '../server/team/reviewLevel';
 import { describeApproval, setApprovalViaDaemon } from '../server/team/approvalClient';
 import { APPROVAL_MODES, readApproval } from '../server/model';
@@ -38,7 +39,7 @@ const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the ses
        agent-teams team end [<team>] [--yes] [--url <ws-url>] [--json]
        agent-teams team pane <team> <member> [--url <ws-url>] [--json]
        agent-teams team approval <team> <autopilot|supervised|manual> [--yes] [--url <ws-url>] [--json]
-       agent-teams review-level [--json]     (reads a diff on stdin: gh pr diff <n> | agent-teams review-level)
+       agent-teams review-level [--team <team>] [--config <file>] [--json] | --print-default     (reads a diff on stdin: gh pr diff <n> | agent-teams review-level)
        agent-teams aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts all|autonomous] [--json]
        agent-teams aoo available|new <name>|install <name>|uninstall <name> [--team <team>] [--set <key=value>] [--yes] [--dry-run] [--json]
        agent-teams team migrate <team id> | --all [--dry-run] [--json]
@@ -148,7 +149,9 @@ Options:
   --budget <dollars>    aoo enable: the daily budget (default 5)
   --budget-counts <what>  aoo enable: what the budget counts: all turns, the ones you type too (the default), or autonomous (schedule, event, restart) only
   --yes                 team end: the user's yes to ending an always-on orchestrator; team approval: the yes to autopilot; aoo install|uninstall: the yes to the plan
-  --team <team>         aoo install: the team a watcher is for
+  --team <team>         aoo install: the team a watcher is for; review-level: the team whose review-level.json to use (default: the team of this session or agent)
+  --config <file>       review-level: a config file to use instead of the team's
+  --print-default       review-level: print the built-in default config (a starting point for a team's review-level.json)
   --set <key=value>     aoo install: a setting of the definition (repeatable; a list is comma separated)
   --json                Print the result as JSON
   -h, --help
@@ -160,13 +163,22 @@ async function main(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       dir: { type: 'string' }, project: { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' },
-      mode: { type: 'string' }, hint: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, team: { type: 'string' }, set: { type: 'string', multiple: true }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, recover: { type: 'boolean' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, budget: { type: 'string' }, 'budget-counts': { type: 'string' }, yes: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      mode: { type: 'string' }, hint: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, config: { type: 'string' }, 'print-default': { type: 'boolean' }, team: { type: 'string' }, set: { type: 'string', multiple: true }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, recover: { type: 'boolean' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, budget: { type: 'string' }, 'budget-counts': { type: 'string' }, yes: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   const [group, action, template, ...extra] = positionals;
   if (group === 'review-level' && !action && !values.help) {
-    process.stdout.write(describeReviewLevel(readFileSync(0, 'utf8'), values.json ?? false));
-    return 0;
+    if (values['print-default']) {
+      process.stdout.write(`${JSON.stringify(DEFAULT_REVIEW_CONFIG, null, 2)}\n`);
+      return 0;
+    }
+    try {
+      process.stdout.write(describeReviewLevel(readFileSync(0, 'utf8'), values.json ?? false, loadReviewConfig({ team: values.team, file: values.config })));
+      return 0;
+    } catch (error) {
+      process.stdout.write(`both: both reviewers of the pair approve the exact head (the command failed: ${error instanceof Error ? error.message : String(error)})\n`);
+      return 1;
+    }
   }
   if (group === 'skills' && (action === 'install' || action === 'remove') && !template && !values.help) return skills(action, values);
   if (group === 'agent' && (action === 'install' || action === 'remove') && !template && !values.help) return agent(action, values);

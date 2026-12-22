@@ -1,17 +1,21 @@
 // How many reviewers a pull request needs before it merges, decided from its diff and never from what an agent says about it.
-// `gh pr diff <n> | agent-teams review-level` prints it; the orchestrator's and the coders' rules say to ask it.
+// `gh pr diff <n> | agent-teams review-level` prints it; the orchestrator's and the coders' rules say to ask it. Which files are
+// documentation, tests, low-risk code or always sensitive comes from the team's review-level.json (reviewConfig.ts), else a built-in default.
 //   none: only documentation changed, so the coder merges on its own.
-//   one:  a small change (SMALL_DIFF_LINES or fewer changed lines, tests included) that touches no permission, policy, consent,
-//         merge-gate or standing-rule file: one reviewer of the pair approves, on a short brief.
-//   both: everything else, as before. Whatever the check cannot read (no diff, a truncated patch, a binary file, a mode change) is `both`.
+//   one:  a small change (the config's lineLimit or fewer changed lines of code, tests not counted) in files the config calls low-risk,
+//         tests or documentation, none of them sensitive: one reviewer of the pair approves, on a short brief.
+//   both: everything else, as before. Whatever the check cannot read (no diff, a truncated patch, a binary file, a mode change, a
+//         config that is missing or invalid) is `both`.
+
+import { DEFAULT_REVIEW_CONFIG, fileClassifier, type LoadedConfig, type ReviewConfig } from './reviewConfig';
 
 export type ReviewLevel = 'none' | 'one' | 'both';
-
-export const SMALL_DIFF_LINES = 100;
 
 export interface DiffStat {
   files: string[];
   lines: number;
+  /** The paths each file record names and the lines it changes: what the code lines are counted from. */
+  records: { paths: string[]; lines: number }[];
   binary: boolean;
   /** A mode or file-type change (a symlink, an executable bit): never prose and never small. */
   mode: boolean;
@@ -22,19 +26,11 @@ export interface DiffStat {
 /** What the reviewer of a small diff is told: the task carries the directive and the criteria, this is the rest. */
 export const SHORT_BRIEF = 'Short brief: review only what the diff changes against the criteria; do not rerun the full suite; answer in at most five lines (verdict, the evidence for it, any criterion that fails).';
 
-/** Documentation: Markdown under docs/, and the README-like files. Nothing else is `none`, so a new kind of file is never skipped by default. */
-const DOC = /^docs\/.+\.md$|(^|\/)(README|OVERVIEW|CHANGELOG|CONTRIBUTING|NOTICE)(\.md)?$/i;
-/** Code that may be `one`: tests, and source known to hold neither permission, policy, consent nor standing rules. Anything else (setup, launch, aoo, scripts, config, the rule folders) needs both. */
-const ORDINARY = /^packages\/(plugin\/(test|eval)\/.+\.tsx?|plugin\/server\/(compaction|inbox|metrics|worktrees)\/.+\.ts|plugin\/server\/team\/(census|health|hungFile|windows)\.ts|tui\/(src|test)\/.+\.tsx?)$/;
-/** Names that mark permission, policy, consent, merge-gate or standing-rule code, wherever it is. */
-const RISKY = /(^|\/)team\/tools\.ts$|permission|policy|consent|confirm|approv|explicit|shellcommands|prreview|reviewlevel|amend|identity|signin|auth|gate|merge|grant|ownpaths|destination|allowed|charter|packrules|budget|prompt|tasktools|taskservice|rolekind|retire|adopt/i;
-
-const RULE_FOLDER = /(^|\/)(agents|skills|templates|pack|aoo)\//;
-const isDoc = (path: string): boolean => DOC.test(path) && !RULE_FOLDER.test(path);
-
 interface FileRecord {
   a: string;
   b: string;
+  paths: Set<string>;
+  lines: number;
   change: boolean;
   from?: string;
   to?: string;
@@ -54,6 +50,7 @@ export function parseDiff(text: string): DiffStat {
   let oldLeft = 0;
   let newLeft = 0;
   let inBinary = false;
+  const records: DiffStat['records'] = [];
   const close = () => {
     if (oldLeft || newLeft) unreadable = true;
     oldLeft = newLeft = 0;
@@ -61,13 +58,17 @@ export function parseDiff(text: string): DiffStat {
       if (!record.change) unreadable = true;
       if ((record.from === undefined) !== (record.to === undefined)) unreadable = true;
       if (record.a !== record.b && (record.from !== record.a || record.to !== record.b)) unreadable = true;
+      records.push({ paths: [...record.paths], lines: record.lines });
     }
     record = undefined;
     inBinary = false;
   };
   const path = (value: string) => {
     if (value.startsWith('"')) unreadable = true;
-    else files.add(value);
+    else {
+      files.add(value);
+      record?.paths.add(value);
+    }
   };
   for (const line of text.replace(/\n$/, '').split('\n')) {
     if (line.startsWith('diff --git ')) {
@@ -75,15 +76,15 @@ export function parseDiff(text: string): DiffStat {
       const header = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
       if (!header) unreadable = true;
       else {
-        record = { a: header[1]!, b: header[2]!, change: false };
+        record = { a: header[1]!, b: header[2]!, paths: new Set(), lines: 0, change: false };
         path(header[1]!);
         path(header[2]!);
       }
     } else if (!record) {
       if (line !== '') unreadable = true;
     } else if (oldLeft || newLeft) {
-      if (line.startsWith('+')) { newLeft -= 1; lines += 1; }
-      else if (line.startsWith('-')) { oldLeft -= 1; lines += 1; }
+      if (line.startsWith('+')) { newLeft -= 1; lines += 1; record.lines += 1; record.change = true; }
+      else if (line.startsWith('-')) { oldLeft -= 1; lines += 1; record.lines += 1; record.change = true; }
       else if (line.startsWith(' ') || line === '') { oldLeft -= 1; newLeft -= 1; }
       else if (!line.startsWith('\\')) unreadable = true;
       if (oldLeft < 0 || newLeft < 0) unreadable = true;
@@ -95,7 +96,6 @@ export function parseDiff(text: string): DiffStat {
       else {
         oldLeft = Number(hunk[1] ?? 1);
         newLeft = Number(hunk[2] ?? 1);
-        record.change = true;
       }
     } else if (/^Binary files .* differ$/.test(line)) { binary = true; record.change = true; }
     else if (line === 'GIT binary patch') { binary = true; record.change = true; inBinary = true; }
@@ -113,26 +113,31 @@ export function parseDiff(text: string): DiffStat {
     else if (!/^(index |similarity index |dissimilarity index )/.test(line)) unreadable = true;
   }
   close();
-  return { files: [...files], lines, binary, mode, unreadable };
+  return { files: [...files], lines, records, binary, mode, unreadable };
 }
 
-export function reviewLevel(diff: DiffStat): { level: ReviewLevel; reason: string } {
+export function reviewLevel(diff: DiffStat, config: ReviewConfig = DEFAULT_REVIEW_CONFIG): { level: ReviewLevel; reason: string } {
   if (!diff.files.length) return { level: 'both', reason: 'no diff to read' };
   if (diff.unreadable) return { level: 'both', reason: 'the diff could not be read in full (a header, a hunk or a rename record is incomplete)' };
   if (diff.binary) return { level: 'both', reason: 'a binary file changed' };
   if (diff.mode) return { level: 'both', reason: 'a file mode or type changed' };
-  if (diff.files.every(isDoc)) return { level: 'none', reason: 'documentation only' };
-  const risky = diff.files.filter(path => !isDoc(path)).find(path => RISKY.test(path) || !ORDINARY.test(path));
-  if (risky) return { level: 'both', reason: `${risky} is not ordinary source or tests, or is permission, policy, consent, merge-gate or rule code` };
-  if (diff.lines > SMALL_DIFF_LINES) return { level: 'both', reason: `${diff.lines} changed lines, more than ${SMALL_DIFF_LINES}` };
-  return { level: 'one', reason: `${diff.lines} changed lines in ${diff.files.length} files, none of them risky` };
+  const classOf = fileClassifier(config);
+  const classes = new Map(diff.files.map(path => [path, classOf(path)] as const));
+  const sensitive = [...classes].find(([, kind]) => kind === 'sensitive');
+  if (sensitive) return { level: 'both', reason: `${sensitive[0]} is sensitive (permission, policy, consent, CI, lockfile, standing rule or a name the team listed)` };
+  const other = [...classes].find(([, kind]) => kind === 'other');
+  if (other) return { level: 'both', reason: `${other[0]} is not documentation, a test or low-risk code in the config` };
+  if ([...classes.values()].every(kind => kind === 'doc')) return { level: 'none', reason: 'documentation only' };
+  const code = diff.records.filter(record => record.paths.some(path => classes.get(path) === 'low')).reduce((sum, record) => sum + record.lines, 0);
+  if (code > config.lineLimit) return { level: 'both', reason: `${code} changed lines of code (tests and documentation not counted), more than ${config.lineLimit}` };
+  return { level: 'one', reason: `${code} changed lines of code, ${diff.lines - code} of tests or documentation not counted, in ${diff.files.length} files, none of them sensitive` };
 }
 
-/** The CLI's answer for a diff read from stdin. */
-export function describeReviewLevel(text: string, json: boolean): string {
+/** The CLI's answer for a diff read from stdin, decided with `loaded` (the team's config, the default, or the error that makes it `both`). */
+export function describeReviewLevel(text: string, json: boolean, loaded: LoadedConfig = { config: DEFAULT_REVIEW_CONFIG, source: 'the built-in default' }): string {
   const diff = parseDiff(text);
-  const { level, reason } = reviewLevel(diff);
-  if (json) return `${JSON.stringify({ level, reason, lines: diff.lines, files: diff.files })}\n`;
+  const { level, reason } = loaded.error ? { level: 'both' as const, reason: `the config could not be used: ${loaded.error}` } : reviewLevel(diff, loaded.config);
+  if (json) return `${JSON.stringify({ level, reason, config: loaded.source, lines: diff.lines, files: diff.files })}\n`;
   const who = { none: 'no reviewer: the coder merges', one: 'one reviewer of the pair approves the exact head', both: 'both reviewers of the pair approve the exact head' }[level];
-  return `${level}: ${who} (${reason})\n${level === 'one' ? `${SHORT_BRIEF}\n` : ''}`;
+  return `${level}: ${who} (${reason})\nconfig: ${loaded.source}\n${level === 'one' ? `${SHORT_BRIEF}\n` : ''}`;
 }

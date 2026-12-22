@@ -19,7 +19,7 @@ const MKDTEMP = '[A-Za-z0-9]{6}';
 export const TEST_PREFIXES = [
   ...['adopt', 'agent', 'amend', 'aoo', 'aoo-cmd', 'aoo-hung', 'aoo-install', 'autostart', 'autostart-home', 'autostart-run', 'autostart-state', 'brief', 'budget', 'command',
     'evidence', 'explicit', 'flow', 'follow', 'gate', 'grade', 'hung', 'identity', 'identity-flow', 'inbox', 'launch', 'lock', 'measure', 'models', 'oc', 'own', 'plugin', 'proceed', 'reload', 'replace',
-    'retire', 'routing', 'setup', 'skills', 'store', 'tasks', 'tell', 'tell-fail', 'templates', 'tools', 'tui-install', 'wake', 'watchdog', 'watchdog-e2e', 'wt']
+    'retire', 'review-level', 'routing', 'setup', 'skills', 'store', 'tasks', 'tell', 'tell-fail', 'templates', 'tools', 'tui-install', 'wake', 'watchdog', 'watchdog-e2e', 'wt']
     .map(name => `agent-teams-${name}-`),
   'at-tui-', 'paseo-dot-',
 ];
