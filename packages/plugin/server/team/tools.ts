@@ -103,6 +103,12 @@ const reverses = (said: string, id: string): boolean => {
   const subject = `\\s+(?:(?:should|shall|will|can|could)\\s+)?(?:stay|stays|remain|remains|be\\s+(?:kept|left|retained|preserved)|in\\s+place|still\\s+need(?:ed|s)?)\\b`;
   return new RegExp(`\\b${object}(?<![\\w-])${member}(?![\\w-])|(?<![\\w-])${member}(?![\\w-])${subject}`, 'i').test(said);
 };
+const OP_WORDS: Record<string, string> = { add: 'add|adding|added', remove: 'remove|removed|removing|removal|drop|dropping|delete|deleting|retire|retiring', replace: 'replace|replaced|replacing|replacement|swap|swapping', change: 'change|changing|edit|editing' };
+// A question that names this member and the op asked of it, in any wording ("shall I go ahead and remove old-compact?"): its answer is newer than an earlier yes.
+const namesOp = (said: string, change: { op: string; id: string }): boolean => {
+  const member = change.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\w-])${member}(?![\\w-])`, 'i').test(said) && new RegExp(`\\b(?:${OP_WORDS[change.op] ?? change.op})\\b`, 'i').test(said);
+};
 
 /** A change with `provider`, taken from `agent` (its old name) when only that is given. */
 const withProvider = ({ agent, ...change }: z.infer<typeof changeSchema>): Omit<z.infer<typeof changeSchema>, 'agent'> =>
@@ -223,7 +229,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             // Only the first attempt looks back: the one-yes reuse across the cap is for the user's latest message.
             const namedCovering = (text: string) => [...text.matchAll(/(?<![\w-])f(\d+)(?![\w-])/gi)].some(match => { const record = recorded.find(item => item.id.toUpperCase() === `F${match[1]}`); return record !== undefined && (changes as Change[]).some(change => offerCovers([change], [record.text], '', known, { ...context, recorded: true })); });
             const withdrawn = (later: string[]) => later.some(text => (namesFollowUp(text) && answered(text).length === 0 && namedCovering(text)) || (changes as Change[]).some(change => takenOut(text, change.id, known.get(change.id))));
-            const reasked = (said: string) => (changes as Change[]).some(change => reverses(said, change.id)) || namedCovering(said);
+            const reasked = (said: string) => (changes as Change[]).some(change => reverses(said, change.id) || namesOp(said, change)) || namedCovering(said);
             const wording = { tool: APPROVE_TOOL, covers, alone: (reply: string) => answered(reply).length > 0, ...(reuse ? {} : { earlier: { withdrawn, reasked } }), yes: (text: string) => (namesFollowUp(text) ? answered(text).length > 0 : isYes(text)) };
             return confirmedByUser(paseo, agent.id, changes.map(change => change.id), boundary, implied, reuse ? undefined : team.charter!.approvedBy, wording);
           };
