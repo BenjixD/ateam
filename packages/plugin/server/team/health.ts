@@ -13,7 +13,7 @@ import { ORCHESTRATOR_LABEL, sleep as defaultSleep } from '../shared';
 import type { Teller } from '../inbox/tell';
 import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
-import { appendHistory, createMemberWorktree, type Git, planWorktree, runGit } from '../worktrees';
+import { appendHistory, createMemberWorktree, explainWorktreeError, type Git, planWorktree, runGit, worktreeSource } from '../worktrees';
 import type { AllowedModels } from '../models/allowed';
 import { type LaunchInput, type LaunchOptions, type LaunchResult, memberProvider } from './launch';
 import { clearHung, setHung } from './hungFile';
@@ -641,6 +641,15 @@ export class Health {
     const worktree = entry.worktree && existsSync(entry.worktree.path) ? entry.worktree : undefined;
     // A task that arrived while the reset was being checked: the member is not started over with work in hand. Nothing has changed yet.
     if (options.reset && open.length) return this.notReset(team, label, `it got a task (${open.join(', ')}) while it was being checked`);
+    // The new session's worktree is planned before the old one is closed: a repository that cannot host it leaves the member as it is, not archived.
+    if (options.reset && planned?.worktree && !worktree && !(planned.checkout && existsSync(planned.checkout.path))) {
+      const source = worktreeSource(planned, team.charter, team.directory);
+      try {
+        await planWorktree({ directory: source, label, teamName: team.name }, this.deps.git ?? runGit);
+      } catch (error) {
+        return this.notReset(team, label, explainWorktreeError(error, source, team.directory, label).message.replace(/\.$/, ''));
+      }
+    }
     this.deps.store.update(team.id, current => {
       current.members = current.members.filter(m => m.label !== label);
       if (current.charter) {

@@ -124,7 +124,7 @@ export function worktreeSource(member: { repo?: string }, charter: { repo?: stri
 export function explainWorktreeError(error: unknown, source: string, teamDirectory: string, label: string): Error {
   const message = (error as Error).message;
   if (source !== teamDirectory) return error as Error;
-  return new Error(`${message} Name the repository ${label}'s worktree is made from: \`repo: <path>\` on the member or the team in the template (the charter is approved with it), or launch ${label} with worktree: false.`);
+  return new Error(`${message} Name the repository ${label}'s worktree is made from: \`repo: <path>\` on the member or the team in the template (the charter is approved with it; for a team already approved, the user runs \`agent-teams team repo <team> <path>\`), or launch ${label} with worktree: false.`);
 }
 
 /**

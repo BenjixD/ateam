@@ -43,6 +43,7 @@ import { RemoteHosts, RemoteWatcher, remoteTranscript } from './server/team/remo
 import { withDryRun } from './server/team/dryRun';
 import { openPaneRpc, Panes } from './server/team/panes';
 import { setApprovalMode, setApprovalRpc } from './server/team/approvalMode';
+import { setRepoRpc, setTeamRepo } from './server/team/teamRepo';
 import { WindowManager } from './server/team/windows';
 import { Namer, nameForTask } from './server/team/names';
 import { setUpTemplates, templatesDir } from './server/teams/templates';
@@ -151,6 +152,7 @@ export default function contribute(server: PluginServerContext) {
     return panes.show(paseo, team, label);
   });
   server.handle(setApprovalRpc, async ({ project, mode, confirmAutopilot }) => setApprovalMode(store, notes, project, mode, { confirmAutopilot, log }));
+  server.handle(setRepoRpc, async ({ project, repo }) => setTeamRepo(store, notes, project, repo, { log }));
   server.handle(endTeamRpc, async ({ project, confirmAlwaysOn }, { paseo }) => {
     const teamId = store.idOf(project);
     if (!store.get(teamId)) throw new Error(`No team ${project}: it has not been started on this machine.`);
