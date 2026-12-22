@@ -69,7 +69,7 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
     store.save(team('only', 'Only'));
     const empty = new TeamStore(join(root, 'empty-teams'), undefined);
     const result = await runAoo('list', {}, ctx({ store: empty }));
-    expect(result.out).toBe('NAME   STATE   BUDGET   TEAM ID\nNo always-on orchestrators. Mark a team with `agent-teams aoo enable <team>`.\n');
+    expect(result.out).toBe('NAME   STATE   BUDGET   TEAM ID\nNo always-on orchestrators. Mark a team with `ateam aoo enable <team>`.\n');
     expect((await runAoo('list', { json: true }, ctx({ store: empty }))).json).toEqual([]);
   });
 
@@ -95,7 +95,7 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
   test('a team that is not always-on is refused with the way to mark it; an unknown name lists the known ones', async () => {
     const normal = await runAoo('pause', { name: 'Normal' }, ctx());
     expect(normal.code).toBe(2);
-    expect(normal.err).toContain('not an always-on orchestrator. Mark it with `agent-teams aoo enable Normal`');
+    expect(normal.err).toContain('not an always-on orchestrator. Mark it with `ateam aoo enable Normal`');
     expect((await runAoo('status', { name: 'zzz' }, ctx())).err).toContain('Known: PR watcher, Slack');
     expect(store.get('normal')).not.toHaveProperty('alwaysOn');
   });

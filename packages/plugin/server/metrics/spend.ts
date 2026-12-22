@@ -1,5 +1,5 @@
 // What a team's turns cost, split by what started them, and how sure the figure is. Read from the team's metrics.jsonl (the journal
-// the plugin appends a line to for each turn); used by the budget guard, `agent-teams aoo status` and the team's idle-cost script.
+// the plugin appends a line to for each turn); used by the budget guard, `ateam aoo status` and the team's idle-cost script.
 //
 // Trigger: what started a turn. `user` typed it; `task` is a prompt the plugin or another agent sent (a task, an update, a note);
 // `schedule` a Paseo schedule fired; `event` something nobody typed started it (a change-request subscription, a gate, a heartbeat);

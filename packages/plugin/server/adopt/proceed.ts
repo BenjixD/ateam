@@ -56,7 +56,7 @@ export async function proceed(options: ProceedOptions): Promise<ProceedResult> {
   const log = options.log ?? (() => {});
   const request = readRequest(store, teamId);
   if (!request) {
-    log(`team ${teamId} has no request.json: run \`agent-teams team adopt\` in the session first`);
+    log(`team ${teamId} has no request.json: run \`ateam team adopt\` in the session first`);
     return 'no-request';
   }
   const lock = (options.lock ?? acquireLock)(store.folder(teamId));
@@ -67,7 +67,7 @@ export async function proceed(options: ProceedOptions): Promise<ProceedResult> {
   try {
     log(`waiting for session ${request.sessionId} to move to ${request.directory}`);
     if ((await waitForMove(options, request.sessionId, request.directory)) === 'timeout') {
-      log(`the session did not move to ${request.directory} in time: say "continue" in it, or run \`agent-teams team adopt\` there`);
+      log(`the session did not move to ${request.directory} in time: say "continue" in it, or run \`ateam team adopt\` there`);
       return 'timeout';
     }
     let activation = false;
@@ -76,7 +76,7 @@ export async function proceed(options: ProceedOptions): Promise<ProceedResult> {
       scheduleActivation: () => { activation = true; },
     }, { sessionId: request.sessionId, env: options.env });
     if (outcome.status === 'move-needed') {
-      log('the session is not in the folder after all: run `agent-teams team adopt` again');
+      log('the session is not in the folder after all: run `ateam team adopt` again');
       return 'failed';
     }
     log(`${outcome.status}: agent ${outcome.agentId}${outcome.checks.some(c => !c.ok) ? `; failed checks: ${outcome.checks.filter(c => !c.ok).map(c => c.name).join(', ')}` : ''}`);

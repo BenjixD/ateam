@@ -66,7 +66,7 @@ export function explainImportError(error: Error, sessionId: string, folder?: str
   const reason = safeMessage(error);
   if (isCwdMismatch(error)) return new Error(`session ${sessionId} is imported in Paseo from another folder than the one it is in now${folder ? ` (${folder})` : ''} (${reason}). Open it from its own folder: \`cd <that folder> && opencode -s ${sessionId}\`, or move it with the session.move tool.`);
   if (ALREADY_BOUND.test(error.message)) return new Error(`session ${sessionId} is bound to another Paseo bridge or agent (${reason}). Leave it as it is: archive that agent yourself if it is the one to replace, or attach to it.`);
-  if (ALREADY_IMPORTED.test(error.message)) return new Error(`session ${sessionId} is already a Paseo agent (${reason}); look it up with \`agent-teams team attach\`.`);
+  if (ALREADY_IMPORTED.test(error.message)) return new Error(`session ${sessionId} is already a Paseo agent (${reason}); look it up with \`ateam team attach\`.`);
   return new Error(reason);
 }
 
@@ -147,7 +147,7 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
         await paseo.setMetadata(agent.id, adoptMetadata(teamId));
         if (agent.workspaceId) await paseo.setWorkspaceMetadata(agent.workspaceId, { team: { id: teamId } });
       } catch (error) {
-        throw new Error(`the session is imported as agent ${agent.id} and recorded in team ${teamId}, but its team metadata could not be set (${safeMessage(error)}). Run \`agent-teams team attach\` to finish.`);
+        throw new Error(`the session is imported as agent ${agent.id} and recorded in team ${teamId}, but its team metadata could not be set (${safeMessage(error)}). Run \`ateam team attach\` to finish.`);
       }
       return await finish('adopted', agent, team);
     }

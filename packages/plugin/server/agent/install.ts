@@ -1,4 +1,4 @@
-// `agent-teams agent install`: puts the `orchestrator` opencode agent (agents/orchestrator.md) where opencode reads it, and the
+// `ateam agent install`: puts the `orchestrator` opencode agent (agents/orchestrator.md) where opencode reads it, and the
 // `ateam` command on PATH, with `agent-teams` beside it as an alias (two shims, one bundle). A symlink by default, so a `git pull` of this repository updates the agent; `copy` for a machine
 // without the checkout. Never overwrites a file it did not make unless asked.
 import { copyFileSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';

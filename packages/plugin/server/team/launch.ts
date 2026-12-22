@@ -327,7 +327,7 @@ async function remoteConfig(api: PaseoApi, host: string, provider: string, team:
   try {
     await ensureTeamProviders(api);
   } catch (error) {
-    throw new Error(`agent-teams could not set up its team providers on ${host}: ${(error as Error).message}`);
+    throw new Error(`A-team could not set up its team providers on ${host}: ${(error as Error).message}`);
   }
   try {
     const strict = needsStrictSetup(false, team.charter?.approval);
@@ -335,7 +335,7 @@ async function remoteConfig(api: PaseoApi, host: string, provider: string, team:
     const toolPolicy = teamToolPolicy(baseProvider(teamProvider) as PolicyProvider, strict);
     return { provider: teamProvider, ...(setup.modeId ? { modeId: setup.modeId } : {}), providerOptions: setup.providerOptions, ...(toolPolicy ? { toolPolicy } : {}) };
   } catch (error) {
-    throw new Error(`agent-teams did not start ${meta.label} on ${host}: ${(error as Error).message}`);
+    throw new Error(`A-team did not start ${meta.label} on ${host}: ${(error as Error).message}`);
   }
 }
 

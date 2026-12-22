@@ -202,7 +202,7 @@ export default function contribute(server: PluginServerContext) {
     await safely('agent.permission.after', () => permissions.onResolved(agent, requestId, resolution));
   });
 
-  // The always-on support is idle until something always-on exists (a definition installed with `agent-teams aoo install`, or a team marked
+  // The always-on support is idle until something always-on exists (a definition installed with `ateam aoo install`, or a team marked
   // with `aoo enable`): then the daily budget guard and, once the PR gate is installed, the gate run on a timer; with none there is no timer.
   // A compaction asked for before this process started and not recorded (the plugin stopped meanwhile) is charged once its session can be read.
   setTimeout(() => { for (const team of store.list()) void safely('late compaction charges', () => metrics.settleLate(team.id)); }, STARTUP_SETTLE_MS).unref();
@@ -220,7 +220,7 @@ export default function contribute(server: PluginServerContext) {
   });
   aooEnsure = () => aoo.ensure();
   aoo.ensure(true);
-  // `agent-teams aoo install|uninstall|enable|disable` run in a terminal, not in this plugin: they leave a signal the plugin is woken by.
+  // `ateam aoo install|uninstall|enable|disable` run in a terminal, not in this plugin: they leave a signal the plugin is woken by.
   const unwatchAoo = watchAoo(() => aoo.ensure(true));
 
   // A reload of this plugin strips the team tools from the orchestrators that were open: the always-on ones are reopened without a model turn.

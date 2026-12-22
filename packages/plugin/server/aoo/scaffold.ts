@@ -1,4 +1,4 @@
-// `agent-teams aoo new <name>`: a folder for your own always-on definition, copied from the built-in `_template`, in `~/.agent-teams/aoo/<name>/`.
+// `ateam aoo new <name>`: a folder for your own always-on definition, copied from the built-in `_template`, in `~/.agent-teams/aoo/<name>/`.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { builtinDefinitionsDir, userDefinitionsDir } from './definition';
@@ -20,5 +20,5 @@ export function scaffoldAoo(name: string | undefined, env: NodeJS.ProcessEnv = p
     writeFileSync(target, readFileSync(join(template, file), 'utf8').replaceAll(PLACEHOLDER, name), { flag: 'wx' });
     written.push(target);
   }
-  return { code: 0, out: `${written.map(w => `wrote ${w}`).join('\n')}\nEdit ${join(to, 'aoo.json')} (see the README there), then \`agent-teams aoo install ${name} --dry-run\` shows what it would do.\n`, json: { name, written } };
+  return { code: 0, out: `${written.map(w => `wrote ${w}`).join('\n')}\nEdit ${join(to, 'aoo.json')} (see the README there), then \`ateam aoo install ${name} --dry-run\` shows what it would do.\n`, json: { name, written } };
 }

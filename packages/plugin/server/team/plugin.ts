@@ -103,7 +103,7 @@ export class TeamPlugin {
       const check = (this.ensuring ??= ensureTeamProviders(paseo).finally(() => { this.ensuring = undefined; }));
       if (await check) this.log('added the team providers to the Paseo config');
     } catch (error) {
-      throw new Error(`agent-teams could not set up its team providers: ${(error as Error).message}`);
+      throw new Error(`A-team could not set up its team providers: ${(error as Error).message}`);
     }
     const charter = this.deps.store.get(this.deps.store.idOf(meta.teamId))?.charter;
     try {
@@ -112,7 +112,7 @@ export class TeamPlugin {
       const toolPolicy = teamToolPolicy(baseProvider(provider) as PolicyProvider, strict, config.toolPolicy);
       return { ...config, provider, ...(setup.modeId ? { modeId: setup.modeId } : {}), providerOptions: setup.providerOptions, ...(toolPolicy ? { toolPolicy } : {}) } as CreateRequest['config'];
     } catch (error) {
-      throw new Error(`agent-teams did not start ${meta.label}: ${(error as Error).message}`);
+      throw new Error(`A-team did not start ${meta.label}: ${(error as Error).message}`);
     }
   }
 

@@ -15,7 +15,7 @@ import { baseProvider, isOpencode } from './providers';
 import type { TeamStore } from './store';
 import type { WindowManager } from './windows';
 
-/** `agent-teams team pane <team> <member>` (what a click on a member in the sidebar runs): the plugin in the daemon opens or focuses the pane. */
+/** `ateam team pane <team> <member>` (what a click on a member in the sidebar runs): the plugin in the daemon opens or focuses the pane. */
 export const openPaneRpc = defineRpc({
   name: 'team.pane',
   input: z.object({ project: z.string().min(1), label: z.string().min(1) }),

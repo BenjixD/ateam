@@ -38,10 +38,10 @@ export async function rehomeTeam(deps: RehomeDeps, input: RehomeInput): Promise<
   const { store } = deps;
   const team = teamOf(store, input.teamId);
   if (!team?.orchestrator) throw new Error(`no adopted team ${input.teamId}`);
-  if (team.endedAt) throw new Error(`team ${team.id} has ended: it has no orchestrator to replace. Run \`agent-teams team attach ${team.id.slice(0, 8)}\` from its session to bring it back.`);
+  if (team.endedAt) throw new Error(`team ${team.id} has ended: it has no orchestrator to replace. Run \`ateam team attach ${team.id.slice(0, 8)}\` from its session to bring it back.`);
   const previous = team.orchestrator;
   const sessionId = input.sessionId;
-  if (sessionId === previous.sessionId) throw new Error(`session ${sessionId} already is the orchestrator of team ${team.id}: run \`agent-teams team attach ${team.id.slice(0, 8)}\` to reopen it.`);
+  if (sessionId === previous.sessionId) throw new Error(`session ${sessionId} already is the orchestrator of team ${team.id}: run \`ateam team attach ${team.id.slice(0, 8)}\` to reopen it.`);
 
   const session = await deps.readSession(sessionId);
   if (session.parentId) throw new Error(`session ${sessionId} is a subagent's: run \`team rehome\` in the main session.`);
@@ -51,7 +51,7 @@ export async function rehomeTeam(deps: RehomeDeps, input: RehomeInput): Promise<
   // A team that this session started with `team adopt` (by mistake, or before the old orchestrator was found missing) is folded in when it holds nothing else.
   const stray = teamIdForSession(sessionId) === team.id ? undefined : teamOf(store, teamIdForSession(sessionId));
   if (stray && !stray.endedAt && stray.members.some(m => m.label !== ORCHESTRATOR_LABEL)) {
-    throw new Error(`session ${sessionId} is already the orchestrator of team ${stray.id} ("${stray.name}"), which has members of its own: end that team first (\`agent-teams team end ${stray.id.slice(0, 8)}\`), or rehome a different session.`);
+    throw new Error(`session ${sessionId} is already the orchestrator of team ${stray.id} ("${stray.name}"), which has members of its own: end that team first (\`ateam team end ${stray.id.slice(0, 8)}\`), or rehome a different session.`);
   }
 
   const paseo = await deps.connect();
@@ -62,7 +62,7 @@ export async function rehomeTeam(deps: RehomeDeps, input: RehomeInput): Promise<
     // Checked under the team's lock, in the same step as the write: the team is still the one rehome started from.
     const sameOrchestrator = (current: AdoptedTeam | undefined) => {
       const now = current?.orchestrator;
-      if (!now || now.agentId !== previous.agentId || now.sessionId !== previous.sessionId || current?.endedAt) throw new Error(`team ${team.id} changed while the new session was being set up (its orchestrator is no longer the one rehome started from): nothing was written and the old orchestrator was left as it is. Run \`agent-teams team rehome\` again.`);
+      if (!now || now.agentId !== previous.agentId || now.sessionId !== previous.sessionId || current?.endedAt) throw new Error(`team ${team.id} changed while the new session was being set up (its orchestrator is no longer the one rehome started from): nothing was written and the old orchestrator was left as it is. Run \`ateam team rehome\` again.`);
     };
 
     const old = await paseo.get(previous.agentId);
@@ -71,7 +71,7 @@ export async function rehomeTeam(deps: RehomeDeps, input: RehomeInput): Promise<
     const found = await paseo.findBySession(sessionId);
     if (found && !found.archived) {
       if (found.provider !== ADOPT_PROVIDER) throw new Error(`session ${sessionId} is the Paseo agent ${found.id} on provider ${found.provider}: not importable as an orchestrator, left as it is.`);
-      if (realish(found.cwd) !== realish(session.directory)) throw new Error(`session ${sessionId} is the Paseo agent ${found.id} in ${found.cwd}, not in this team's folder ${session.directory}. Unbind it first (\`agent-teams team end\` of the team it was adopted into, from outside this session), then run rehome again.`);
+      if (realish(found.cwd) !== realish(session.directory)) throw new Error(`session ${sessionId} is the Paseo agent ${found.id} in ${found.cwd}, not in this team's folder ${session.directory}. Unbind it first (\`ateam team end\` of the team it was adopted into, from outside this session), then run rehome again.`);
     }
 
     let agent = found && !found.archived ? found : undefined;

@@ -1,4 +1,4 @@
-// `agent-teams models`: view and edit the global allowed-models list.
+// `ateam models`: view and edit the global allowed-models list.
 import { allowedModelsFile, describeAllowed, readAllowedModels, writeAllowedModels } from './allowed';
 
 export const MODELS_ACTIONS = ['list', 'add', 'remove'] as const;
@@ -17,7 +17,7 @@ export function runModels(action: ModelsAction, id: string | undefined, options:
     const allowed = readAllowedModels(env);
     if (action === 'list') {
       if (options.json) return { code: 0, out: JSON.stringify({ file: allowedModelsFile(env), models: allowed.models }) + '\n', err: '' };
-      if (!allowed.models.length) return { code: 0, out: `No allowed-models list (${allowedModelsFile(env)}): every model is allowed. Add one with \`agent-teams models add <id> [--hint <text>]\`; ids are the ones \`opencode models\` prints.\n`, err: '' };
+      if (!allowed.models.length) return { code: 0, out: `No allowed-models list (${allowedModelsFile(env)}): every model is allowed. Add one with \`ateam models add <id> [--hint <text>]\`; ids are the ones \`opencode models\` prints.\n`, err: '' };
       return { code: 0, out: `Allowed models (${allowedModelsFile(env)}); a team may only use these:\n${describeAllowed(allowed).map(line => `  ${line}`).join('\n')}\n`, err: '' };
     }
     const model = id?.trim();

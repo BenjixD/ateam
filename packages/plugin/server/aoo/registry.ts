@@ -1,4 +1,4 @@
-// What `agent-teams aoo install` put on the machine, one entry per definition, in `~/.agent-teams/aoo/installed.json`. Uninstall removes only
+// What `ateam aoo install` put on the machine, one entry per definition, in `~/.agent-teams/aoo/installed.json`. Uninstall removes only
 // what an entry says was added; things that were already there (adopted) are left. The file is absent until something is installed (or an
 // existing always-on setup is recognised, see legacy.ts): a fresh machine has none, and then nothing always-on runs.
 import { existsSync, readFileSync } from 'node:fs';

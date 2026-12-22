@@ -1,4 +1,4 @@
-// `agent-teams skills install`: puts the plugin's skills where Claude Code, opencode and Codex read them. A symlink by default, so
+// `ateam skills install`: puts the plugin's skills where Claude Code, opencode and Codex read them. A symlink by default, so
 // a `git pull` of this repository updates them; `copy` for a machine without the checkout. Never touches a path it was not asked to.
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';

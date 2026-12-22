@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// agent-teams CLI: `agent-teams team start [<template>]` and `agent-teams team end [<team>]`. Paseo 0.20.3 has no plugin CLI
+// A-team CLI (`ateam`; `agent-teams` is an alias): `ateam team start [<template>]` and `ateam team end [<team>]`. Paseo 0.20.3 has no plugin CLI
 // commands, so this talks to the daemon through the SDK; the plugin (installed in the daemon) does the rest: `start` from its
 // hooks, `end` as an RPC it serves.
 import { createPaseoClient } from '@getpaseo/client';
@@ -32,21 +32,23 @@ import { ACTIONS, type AutostartAction, runAutostartCommand } from '../server/au
 import { agentsDirOf, defaultBinDir, installAgent, onPath, removeAgent } from '../server/agent/install';
 import { describeResults, installSkills, removeSkills, SKILL_TARGETS, skillsDirOf, type SkillTarget } from '../server/skills/install';
 
-const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the session you are in becomes the orchestrator)
-       agent-teams team attach [<team id>] [--session <ses_...>] [--recover] [--url <ws-url>] [--json]
-       agent-teams team rehome <team id> [--session <ses_...>] [--url <ws-url>] [--json]
-       agent-teams team start [<template>] [--spawn] [options]
-       agent-teams team end [<team>] [--yes] [--url <ws-url>] [--json]
-       agent-teams team pane <team> <member> [--url <ws-url>] [--json]
-       agent-teams team approval <team> <autopilot|supervised|manual> [--yes] [--url <ws-url>] [--json]
-       agent-teams review-level [--team <team>] [--config <file>] [--json] | --print-default     (the fast lane: how many reviewers a PR needs, none / one / both; reads a diff on stdin: gh pr diff <n> | agent-teams review-level)
-       agent-teams aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts all|autonomous] [--json]
-       agent-teams aoo available|new <name>|install <name>|uninstall <name> [--team <team>] [--set <key=value>] [--yes] [--dry-run] [--json]
-       agent-teams team migrate <team id> | --all [--dry-run] [--json]
-       agent-teams skills install|remove [--for claude,opencode,codex|all] [--dir <skills folder>] [--copy] [--force] [--replace-iterm] [--dry-run]
-       agent-teams agent install|remove [--dir <agents folder>] [--bin <folder>] [--no-bin] [--copy] [--force] [--dry-run]
-       agent-teams autostart install|uninstall|status [--dry-run] [--json]
-       agent-teams templates list|show <name>|copy <name> [--to <folder>] [--force] [--templates <folder>]
+const USAGE = `A-team: \`ateam\` (\`agent-teams\` is an alias for it).
+
+Usage: ateam team adopt [<template>] [options]     (the session you are in becomes the orchestrator)
+       ateam team attach [<team id>] [--session <ses_...>] [--recover] [--url <ws-url>] [--json]
+       ateam team rehome <team id> [--session <ses_...>] [--url <ws-url>] [--json]
+       ateam team start [<template>] [--spawn] [options]
+       ateam team end [<team>] [--yes] [--url <ws-url>] [--json]
+       ateam team pane <team> <member> [--url <ws-url>] [--json]
+       ateam team approval <team> <autopilot|supervised|manual> [--yes] [--url <ws-url>] [--json]
+       ateam review-level [--team <team>] [--config <file>] [--json] | --print-default     (the fast lane: how many reviewers a PR needs, none / one / both; reads a diff on stdin: gh pr diff <n> | ateam review-level)
+       ateam aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts all|autonomous] [--json]
+       ateam aoo available|new <name>|install <name>|uninstall <name> [--team <team>] [--set <key=value>] [--yes] [--dry-run] [--json]
+       ateam team migrate <team id> | --all [--dry-run] [--json]
+       ateam skills install|remove [--for claude,opencode,codex|all] [--dir <skills folder>] [--copy] [--force] [--replace-iterm] [--dry-run]
+       ateam agent install|remove [--dir <agents folder>] [--bin <folder>] [--no-bin] [--copy] [--force] [--dry-run]
+       ateam autostart install|uninstall|status [--dry-run] [--json]
+       ateam templates list|show <name>|copy <name> [--to <folder>] [--force] [--templates <folder>]
 
 adopt:  run from an opencode session ($OPENCODE_SESSION_ID): that session, not a new one, becomes the team's orchestrator. Two runs:
         the first creates ~/.agent-teams/projects/<id> (<id> is a UUID made from the session id) and says to move the session there
@@ -85,9 +87,9 @@ skills: install (or remove) the plugin's skills (team-start, team-status, team-e
   --replace-iterm       Also remove the links to iterm-mcp's iterm-fanout, iterm-project-status and iterm-project-teardown (iterm-spawn stays)
   --dry-run             Show what would change, change nothing
 
-agent: install (or remove) the \`orchestrator\` opencode agent as a link to this checkout, and an \`agent-teams\` command.
+agent: install (or remove) the \`orchestrator\` opencode agent as a link to this checkout, and the \`ateam\` command with \`agent-teams\` as an alias.
   --dir <agents folder> Default: ~/.config/opencode/agents ($XDG_CONFIG_HOME is honoured)
-  --bin <folder>        Where the \`agent-teams\` command goes (default: ~/.local/bin)
+  --bin <folder>        Where the \`ateam\` and \`agent-teams\` commands go (default: ~/.local/bin)
   --no-bin              Leave the command out
   --copy, --force and --dry-run work as for skills
 
@@ -258,7 +260,7 @@ async function main(argv: string[]): Promise<number> {
   try {
     directory = values.dir ? checkProjectDir(values.dir, { allowDir: values['allow-dir'] }) : defaultSpawnDir(teamName);
   } catch (error) {
-    process.stderr.write(`agent-teams: ${safeMessage(error)}\n`);
+    process.stderr.write(`ateam: ${safeMessage(error)}\n`);
     return 2;
   }
   const client = createPaseoClient({
@@ -285,7 +287,7 @@ async function main(argv: string[]): Promise<number> {
     if (values.json) process.stdout.write(JSON.stringify(started) + '\n');
     else {
       process.stdout.write(`Team ${started.name}: workspace ${started.workspaceId}, orchestrator ${started.agentId} (${started.provider}).\n`);
-      if (started.provider === 'opencode') process.stdout.write(`No window opens by itself: agent-teams team pane ${started.name} orchestrator opens its pane.\n`);
+      if (started.provider === 'opencode') process.stdout.write(`No window opens by itself: ateam team pane ${started.name} orchestrator opens its pane.\n`);
     }
     return 0;
   } finally {
@@ -305,7 +307,7 @@ async function setApproval(team: string, mode: string, url: string, json: boolea
     process.stdout.write(json ? JSON.stringify(change) + '\n' : describeApproval(change));
     return 0;
   } catch (error) {
-    process.stderr.write(`agent-teams: ${safeMessage(error)}\n`);
+    process.stderr.write(`ateam: ${safeMessage(error)}\n`);
     return 1;
   }
 }
@@ -317,7 +319,7 @@ async function showPane(team: string, label: string, url: string, json: boolean)
     process.stdout.write(json ? JSON.stringify(shown) + '\n' : describePane(label, shown));
     return 0;
   } catch (error) {
-    process.stderr.write(`agent-teams: ${safeMessage(error)}\n`);
+    process.stderr.write(`ateam: ${safeMessage(error)}\n`);
     return 1;
   }
 }
@@ -343,7 +345,7 @@ async function confirmEnd(team: Parameters<typeof alwaysOnEndRefusal>[0]): Promi
   try {
     const answer = await rl.question(`${team.name} is an always-on orchestrator (it runs for good and watches for you). End it and stop its watches? [y/N] `);
     if (/^y(es)?$/i.test(answer.trim())) return true;
-    process.stderr.write(`Not ended. To stop it for now: agent-teams aoo pause ${shellArg(team.name)}\n`);
+    process.stderr.write(`Not ended. To stop it for now: ateam aoo pause ${shellArg(team.name)}\n`);
     return false;
   } finally {
     rl.close();
@@ -395,7 +397,7 @@ function agent(action: 'install' | 'remove', values: { dir?: string; bin?: strin
     ? installAgent({ source, dir, binDir, bundle, mode: values.copy ? 'copy' : 'link', force: values.force, dryRun })
     : removeAgent({ source, dir, binDir, bundle, dryRun });
   process.stdout.write(describeResults(results, dryRun));
-  if (action === 'install' && binDir && !onPath(binDir)) process.stdout.write(`${binDir} is not on your PATH: add it so \`agent-teams\` runs from anywhere.\n`);
+  if (action === 'install' && binDir && !onPath(binDir)) process.stdout.write(`${binDir} is not on your PATH: add it so \`ateam\` runs from anywhere.\n`);
   return results.some(r => r.action === 'skipped') ? 1 : 0;
 }
 
@@ -406,12 +408,12 @@ async function endTeam(team: string, url: string, json: boolean, context: Parame
   const always = recorded !== undefined && isAlwaysOn(recorded);
   if (always && !yes && !(await confirmEnd(recorded))) return 2;
   const outcome = await endTeamViaDaemon(team, url, always ? { confirmAlwaysOn: true } : {});
-  const unbound = outcome.kept.length ? undefined : await unbindAfterEnd(team, context).catch(error => `The orchestrator session could not be unbound (${safeMessage(error)}): run \`agent-teams team unbind\` later.`);
+  const unbound = outcome.kept.length ? undefined : await unbindAfterEnd(team, context).catch(error => `The orchestrator session could not be unbound (${safeMessage(error)}): run \`ateam team unbind\` later.`);
   process.stdout.write(json ? JSON.stringify({ ...outcome, ...(unbound ? { unbind: unbound } : {}) }) + '\n' : describeEnd(team, outcome) + (unbound ? unbound + '\n' : ''));
   return outcome.kept.length ? 1 : 0;
 }
 
 main(process.argv.slice(2)).then(code => process.exit(code), error => {
-  process.stderr.write(`agent-teams: ${safeMessage(error)}\n`);
+  process.stderr.write(`ateam: ${safeMessage(error)}\n`);
   process.exit(1);
 });

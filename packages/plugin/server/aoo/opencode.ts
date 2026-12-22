@@ -64,7 +64,7 @@ export async function findOpencode(env: NodeJS.ProcessEnv, deps: FindDeps = {}):
   return { tried };
 }
 
-export const notFoundMessage = (tried: string[]): string => `agent-teams: could not find opencode. Tried ${tried.join(', ')}. Set OPENCODE_BIN=/path/to/opencode and run again.\n`;
+export const notFoundMessage = (tried: string[]): string => `ateam: could not find opencode. Tried ${tried.join(', ')}. Set OPENCODE_BIN=/path/to/opencode and run again.\n`;
 
 /**
  * The arguments that open a session in the installed opencode. opencode 2 has no `attach` subcommand (the TUI itself connects to the
@@ -85,7 +85,7 @@ interface OpenDeps extends FindDeps {
 const startInherited = (file: string, args: string[], options: { cwd?: string; env: NodeJS.ProcessEnv }): Promise<number> => new Promise(resolve => {
   const child = spawn(file, args, { stdio: 'inherit', ...options });
   child.on('error', error => {
-    process.stderr.write(`agent-teams: could not run ${file} (${error.message}).\n`);
+    process.stderr.write(`ateam: could not run ${file} (${error.message}).\n`);
     resolve(127);
   });
   child.on('exit', (code, signal) => resolve(code ?? (signal ? 1 : 0)));

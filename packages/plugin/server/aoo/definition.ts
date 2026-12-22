@@ -1,6 +1,6 @@
 // The definitions of always-on orchestrators (what every one of them gets, the missed-run catch-up included, is in `jobs.ts`, not here): a folder with an `aoo.json` that says what installing it adds to the machine, from a
 // closed list of steps (a definition is data: it cannot run anything of its own). The built-in ones live in `aoo/` of the plugin; yours in
-// `~/.agent-teams/aoo/<name>/` (yours wins over a built-in of the same name; a folder whose name starts with `_` is not a definition, `_template` is the one to copy). `agent-teams aoo install <name>` reads them.
+// `~/.agent-teams/aoo/<name>/` (yours wins over a built-in of the same name; a folder whose name starts with `_` is not a definition, `_template` is the one to copy). `ateam aoo install <name>` reads them.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +9,7 @@ import { agentTeamsHome } from '../shared';
 const DEFINITION_FILE = 'aoo.json';
 
 export type Step =
-  /** The launchd job of `agent-teams autostart` (macOS): brings Paseo and the opencode server up, reopens the always-on orchestrators. */
+  /** The launchd job of `ateam autostart` (macOS): brings Paseo and the opencode server up, reopens the always-on orchestrators. */
   | { type: 'launchd' }
   /** Turns the PR gate on: a model-free check that tells the inbox when a pull request changed (needs `gh`). */
   | { type: 'gate'; gate: 'pr' }
@@ -160,7 +160,7 @@ export function resolveChain(name: string, all: Definition[]): Definition[] | st
     if (out.some(d => d.name === current)) return undefined;
     if (trail.includes(current)) return `${[...trail, current].join(' -> ')} requires itself`;
     const def = byName.get(current);
-    if (!def) return trail.length ? `${trail[trail.length - 1]} requires "${current}", which is not a definition` : `No definition "${current}". See \`agent-teams aoo available\`.`;
+    if (!def) return trail.length ? `${trail[trail.length - 1]} requires "${current}", which is not a definition` : `No definition "${current}". See \`ateam aoo available\`.`;
     for (const need of def.requires) {
       const problem = visit(need, [...trail, current]);
       if (problem) return problem;

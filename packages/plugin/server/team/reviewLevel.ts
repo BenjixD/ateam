@@ -1,5 +1,5 @@
 // How many reviewers a pull request needs before it merges, decided from its diff and never from what an agent says about it.
-// `gh pr diff <n> | agent-teams review-level` prints it; the orchestrator's and the coders' rules say to ask it. Which files are
+// `gh pr diff <n> | ateam review-level` prints it; the orchestrator's and the coders' rules say to ask it. Which files are
 // documentation, tests, low-risk code or always sensitive comes from the team's review-level.json (reviewConfig.ts), else a built-in default.
 //   none: only documentation changed, so the coder merges on its own.
 //   one:  a small change (the config's lineLimit or fewer changed lines of code, tests not counted) in files the config calls low-risk,

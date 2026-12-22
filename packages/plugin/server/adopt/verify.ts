@@ -17,7 +17,7 @@ export interface Check {
 const BRIDGE_NOT_CHECKED: Check = {
   name: 'the Paseo bridge is bound and the session has its orchestrator tools',
   ok: true,
-  notChecked: 'the binding and the tool scope cannot be read from the CLI; the tools arrive on the session\'s next turn (a failed binding shows as no paseo_* tools there; run `agent-teams team attach` again)',
+  notChecked: 'the binding and the tool scope cannot be read from the CLI; the tools arrive on the session\'s next turn (a failed binding shows as no paseo_* tools there; run `ateam team attach` again)',
 };
 
 export function verifyOrchestrator(args: { team: AdoptedTeam; agent: AgentInfo | undefined; sessionId: string; sessionDirectory: string; serverId: string }): Check[] {

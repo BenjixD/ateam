@@ -3,7 +3,7 @@
 // `update` also holds a lock file per team, so another process (a second daemon, the adopt helper) cannot read the same record, change
 // it and write it back over this one: it waits its turn and sees the change.
 // The teams live in `~/.agent-teams/teams/<id>`. A team that is only in the old state folder is read from there (read-only) and
-// written to the new one with its next change; `agent-teams team migrate` moves the rest of its files.
+// written to the new one with its next change; `ateam team migrate` moves the rest of its files.
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readRetire, readStoredApproval, renderTeamFile } from '../model';

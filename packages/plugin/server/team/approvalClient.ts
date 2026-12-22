@@ -1,4 +1,4 @@
-// What `agent-teams team approval` uses: ask the plugin in the daemon, which holds the team's state and notes, to change the approval mode.
+// What `ateam team approval` uses: ask the plugin in the daemon, which holds the team's state and notes, to change the approval mode.
 import { callTimeoutMs, closeQuietly, connectDaemonClient, withDeadline } from '../adopt/connect';
 import { setApprovalRpc, type ApprovalChange } from './approvalMode';
 import type { ApprovalMode } from '../model';
@@ -14,6 +14,6 @@ export async function setApprovalViaDaemon(project: string, mode: ApprovalMode, 
   }
 }
 
-/** The line `agent-teams team approval` prints. */
+/** The line `ateam team approval` prints. */
 export const describeApproval = (change: ApprovalChange): string =>
   change.changed ? `${change.team}: approval mode ${change.from} -> ${change.to}. It applies to the next request a member raises.\n` : `${change.team}: approval mode is already ${change.to}.\n`;

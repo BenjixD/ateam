@@ -197,7 +197,7 @@ export interface SnapshotBudget {
   goal: string;
 }
 
-/** An always-on team's spend for the local day against its daily budget: the same numbers as `agent-teams aoo status` and the metrics ledger. */
+/** An always-on team's spend for the local day against its daily budget: the same numbers as `ateam aoo status` and the metrics ledger. */
 export interface SnapshotToday {
   /** The local day, YYYY-MM-DD. */
   day: string;

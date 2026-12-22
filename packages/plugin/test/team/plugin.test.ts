@@ -134,7 +134,7 @@ describe('agent.create.before: members run on the team provider, without Paseo\'
 
   test('when the profiles cannot be added the creation fails, instead of making a member with Paseo\'s tools', async () => {
     paseo.config.patchError = new Error('denied');
-    await expect(create({ provider: 'claude' })).rejects.toThrow('agent-teams could not set up its team providers: denied');
+    await expect(create({ provider: 'claude' })).rejects.toThrow('A-team could not set up its team providers: denied');
     paseo.config.patchError = undefined;
     expect((await create({ provider: 'claude' })).config.provider).toBe('claude-team');
   });

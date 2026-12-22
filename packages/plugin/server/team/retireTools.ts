@@ -10,7 +10,7 @@ import type { TeamStore } from './store';
 /** How long `end_team` waits before archiving the workspace the orchestrator itself runs in, so its answer is delivered first. */
 const END_ARCHIVE_DELAY_MS = 3_000;
 
-/** `agent-teams team end`: the CLI asks the plugin in the daemon, which holds the team's state, to end a team. */
+/** `ateam team end`: the CLI asks the plugin in the daemon, which holds the team's state, to end a team. */
 export const endTeamRpc = defineRpc({
   name: 'team.end',
   input: z.object({ project: z.string().min(1), confirmAlwaysOn: z.boolean().optional().describe('The user said yes to ending an always-on orchestrator') }),
