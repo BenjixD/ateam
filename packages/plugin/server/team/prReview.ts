@@ -41,7 +41,7 @@ export interface PrReviewOptions {
 export const prVerdictDescription = [
   'Reviewer of an always-on PR-review team only. Records the BLOCKING issues you found in a pull request, for the joint verdict (nothing is posted by this call, and it needs no yes from the user).',
   'Only post-worthy, major issues: a bug, a break, a way past a rule. `sha` is the full head commit you reviewed; `repo` (owner/name) is one the team\'s PR gate watches.',
-  '`issues`: each with your own `code` and a one-line `text`. The first reviewer to record is the anchor: the other reviewers are shown its issues in the answer and name, in `confirms`, the codes they also found on their own review (record again with `confirms` after reading them; confirm only what you found or have now checked in the code).',
+  '`issues`: each with your own `code` and a one-line `text`. The first reviewer to record is the anchor: the other reviewers are shown its issues in the answer and name, in `confirms`, the codes they also found on their own review (record again with `confirms` after reading them; confirm only what you found or have now checked in the code; a confirmation counts only for the wording you were shown, and the call says so when an issue changed since).',
   'Only the anchor\'s issues that every reviewer confirmed can be posted; if there are none, or reviewers disagree, nothing is posted, not even an approval. Record when the orchestrator\'s task says the user wants a verdict posted. The whole review stays in your report.',
 ].join(' ');
 
@@ -104,12 +104,22 @@ export function prVerdictTool(identity: Identity, options: PrReviewOptions) {
       const candidates = entry.verdicts[anchor].issues;
       const unknown = confirms.filter(code => !candidates.some(issue => issue.code === code));
       if (unknown.length) return bad(`${unknown.join(', ')} ${unknown.length === 1 ? 'is' : 'are'} not an issue ${anchor} recorded (${candidates.map(issue => issue.code).join(', ') || 'none'}).`);
-      entry.verdicts[caller.label].confirms = confirms;
+      const mine = entry.verdicts[caller.label];
+      const snapshot = Object.fromEntries(candidates.map(issue => [issue.code, issue.text]));
+      const unseen = confirms.filter(code => mine.shown?.[code] !== snapshot[code]);
+      if (caller.label !== anchor && unseen.length) {
+        mine.shown = snapshot;
+        writeVerdicts(folder, all);
+        return bad(`${unseen.join(', ')} ${unseen.length === 1 ? 'was' : 'were'} not shown to you in this wording, so nothing is confirmed. ${anchor}'s blocking issues now (call again with confirms for the ones you also found):\n${listed(candidates)}`);
+      }
+      mine.confirms = confirms;
+      const joint = judge(entry, reviewersOf(caller.team));
+      const firstShow = caller.label !== anchor && !confirms.length && candidates.length > 0 && !seenBefore;
+      if (firstShow || (caller.label !== anchor && candidates.length > 0 && joint.pending.length > 0)) mine.shown = snapshot;
       writeVerdicts(folder, all);
 
-      const joint = judge(entry, reviewersOf(caller.team));
       const head = `${withdrawn.length ? `You changed issues the others had confirmed: ${withdrawn.join(', ')} must be confirmed again. ` : ''}Recorded for ${where.repo}#${input.pr} at ${where.sha.slice(0, 8)}: your ${input.issues.length} blocking issue${input.issues.length === 1 ? '' : 's'}${caller.label === anchor ? ' (you are the anchor)' : `, and ${confirms.length} of ${anchor}'s confirmed`}.`;
-      if (caller.label !== anchor && !confirms.length && candidates.length && !seenBefore) {
+      if (firstShow) {
         return { text: `${head} ${anchor}'s blocking issues, to check against your own review of the code (call again with confirms for the ones you also found; confirms empty if none; this call is recorded as it is until then):\n${listed(candidates)}` };
       }
       if (joint.pending.length) return { text: `${head} Waiting for ${joint.pending.join(', ')} to record. Nothing is posted unless every reviewer raised the same blocking issue.${caller.label !== anchor && candidates.length ? ` ${anchor}'s issues:\n${listed(candidates)}` : ''}` };
@@ -156,6 +166,9 @@ export function prReviewTool(identity: Identity, options: PrReviewOptions) {
       // Claimed with no await between the read and the write: two reviewers calling at once post once.
       const claim = readVerdicts(folder);
       if (!Object.hasOwn(claim, key) || claim[key].posted !== undefined) return bad(`${where.repo}#${input.pr} at ${where.sha.slice(0, 8)} has its joint review posted already.`);
+      // What was agreed when it was read may have changed during the head lookup: the claim is made on the record as it is now.
+      const now = judge(claim[key], reviewersOf(caller.team));
+      if (now.pending.length || !now.complete || agreedBody(now.agreed) !== body || !now.agreed.length) return bad(`The reviewers' verdicts changed while the head was being read: nothing is posted. ${now.agreed.length ? `They now agree on exactly:\n${agreedBody(now.agreed)}` : 'No blocking issue is raised by every reviewer now.'}`);
       claim[key].posted = body;
       writeVerdicts(folder, claim);
       const result = await run(['api', '--hostname', 'github.com', '-X', 'POST', `repos/${where.repo}/pulls/${input.pr}/reviews`, '-f', 'event=REQUEST_CHANGES', '-f', `commit_id=${where.sha}`, '-f', `body=${body}`, '--jq', '.html_url']);

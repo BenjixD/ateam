@@ -28,6 +28,8 @@ export interface Verdict {
   issues: Issue[];
   /** Codes of the anchor's issues this reviewer also found on its own. */
   confirms: string[];
+  /** The anchor's issues as this reviewer was last shown them (code to text): a confirmation counts only for wording the reviewer has seen. */
+  shown?: Record<string, string>;
   /** When the reviewer first recorded for this head: it keeps its place when it records again. */
   at: string;
 }
@@ -124,6 +126,6 @@ export function record(verdicts: Verdicts, key: string, sha: string, label: stri
       verdict.confirms = kept;
     }
   }
-  entry.verdicts[label] = { issues, confirms, at: before?.at ?? now };
+  entry.verdicts[label] = { issues, confirms, ...(before?.shown ? { shown: before.shown } : {}), at: before?.at ?? now };
   return { entry, withdrawn };
 }

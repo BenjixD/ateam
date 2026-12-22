@@ -27,9 +27,9 @@ const setUp = (opts: { gate?: object | null; alwaysOn?: boolean; reviewers?: str
   });
   if (opts.gate !== null) writeFileSync(join(h.store.folder('guess'), 'gate.json'), JSON.stringify(opts.gate ?? { repos: ['acme/mono', 'acme/k8s'] }));
   const calls: string[][] = [];
-  const state = { fail: false, head: 'a'.repeat(40), headOk: true };
+  const state: { fail: boolean; head: string; headOk: boolean; onHead?: () => Promise<unknown> } = { fail: false, head: 'a'.repeat(40), headOk: true };
   const run: RunGh = async args => {
-    if (args[0] === 'pr') return state.headOk ? { ok: true, text: state.head } : { ok: false, text: 'HTTP 502' };
+    if (args[0] === 'pr') { await state.onHead?.(); return state.headOk ? { ok: true, text: state.head } : { ok: false, text: 'HTTP 502' }; }
     calls.push(args);
     if (state.fail) { state.fail = false; return { ok: false, text: 'GraphQL: Can not review this pull request' }; }
     return { ok: true, text: 'https://github.com/acme/mono/pull/7#pullrequestreview-1' };
@@ -103,6 +103,8 @@ describe('pr_verdict and pr_review: only the blocking issues every reviewer rais
     const { callAs } = setUp();
     await callAs('reviewer-x', verdict('reviewer-x', [['X1', 'a bug']]));
     expect(await callAs('rev', verdict('rev', [['R1', 'x']], ['nope']))).toMatchObject({ isError: true, text: expect.stringContaining('not an issue reviewer-x recorded') });
+    expect(await callAs('rev', verdict('rev', [['R1', 'x']], ['X1']))).toMatchObject({ isError: true, text: expect.stringContaining('not shown to you in this wording') });
+    await callAs('rev', verdict('rev', [['R1', 'x']]));
     expect(await callAs('reviewer-x', verdict('reviewer-x', [['X1', 'a bug']], ['X1']))).toMatchObject({ isError: true, text: expect.stringContaining('nothing to confirm') });
     expect(text(await callAs('rev', verdict('rev', [['R1', 'x']], ['X1'])))).toContain('Raised by all of them:\nX1: a bug');
   });
@@ -110,6 +112,7 @@ describe('pr_verdict and pr_review: only the blocking issues every reviewer rais
   test('the text must be exactly the agreed one; any other is refused with the right one, and nothing runs', async () => {
     const { calls, callAs } = setUp();
     await callAs('rev', verdict('rev', [['A1', 'a bug']]));
+    await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'a bug']]));
     await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'a bug']], ['A1']));
     for (const body of ['A1: a bug and more', 'approve', 'A1: a bug\nA2: invented']) {
       expect(await callAs('rev', { ...base, body }), body).toMatchObject({ isError: true, text: expect.stringContaining('exactly:\nA1: a bug') });
@@ -122,6 +125,7 @@ describe('pr_verdict and pr_review: only the blocking issues every reviewer rais
     const { calls, callAs, failNext, state } = setUp();
     const agree = async (sha: string) => {
       await callAs('rev', verdict('rev', [['A1', 'a bug']], undefined, { sha }));
+      await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'a bug']], undefined, { sha }));
       await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'a bug']], ['A1'], { sha }));
     };
     await agree(SHA);
@@ -144,6 +148,7 @@ describe('pr_verdict and pr_review: only the blocking issues every reviewer rais
   test('a push after the verdicts: the head is read before posting, and a post of an older head is refused, with nothing run', async () => {
     const { calls, callAs, state } = setUp();
     await callAs('rev', verdict('rev', [['A1', 'a bug']]));
+    await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'a bug']]));
     await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'a bug']], ['A1']));
     state.head = 'd'.repeat(40);
     expect(await callAs('rev', { ...base, body: 'A1: a bug' })).toMatchObject({ isError: true, text: expect.stringContaining('older head') });
@@ -156,9 +161,20 @@ describe('pr_verdict and pr_review: only the blocking issues every reviewer rais
     expect(calls).toEqual([postArgs('A1: a bug')]);
   });
 
+  test('a verdict changed while the head is being read: the post is refused on the record as it is then', async () => {
+    const { calls, callAs, state } = setUp();
+    await callAs('rev', verdict('rev', [['A1', 'a bug']]));
+    await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'a bug']]));
+    await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'a bug']], ['A1']));
+    state.onHead = () => callAs('reviewer-x', verdict('reviewer-x', [['B1', 'a bug']], []));
+    expect(await callAs('rev', { ...base, body: 'A1: a bug' })).toMatchObject({ isError: true, text: expect.stringContaining('changed while the head was being read') });
+    expect(calls).toEqual([]);
+  });
+
   test('two reviewers posting at the same moment post once', async () => {
     const { calls, callAs } = setUp();
     await callAs('rev', verdict('rev', [['A1', 'a bug']]));
+    await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'a bug']]));
     await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'a bug']], ['A1']));
     const both = await Promise.all([callAs('rev', { ...base, body: 'A1: a bug' }), callAs('reviewer-x', { ...base, body: 'A1: a bug' })]);
     expect(both.filter(result => result.isError)).toHaveLength(1);
@@ -168,6 +184,7 @@ describe('pr_verdict and pr_review: only the blocking issues every reviewer rais
   test('an anchor that changes an issue the other reviewer confirmed has it withdrawn: the new wording is not agreed until it is confirmed again', async () => {
     const { calls, callAs } = setUp();
     await callAs('rev', verdict('rev', [['A1', 'a small bug'], ['A2', 'a real bug']]));
+    await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'b']]));
     await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'b']], ['A1', 'A2']));
     const changed = text(await callAs('rev', verdict('rev', [['A1', 'a SECURITY hole'], ['A2', 'a real bug']])));
     expect(changed).toContain('reviewer-x:A1 must be confirmed again');
@@ -175,6 +192,9 @@ describe('pr_verdict and pr_review: only the blocking issues every reviewer rais
     expect(changed).not.toContain('SECURITY hole\nTo post');
     expect(await callAs('rev', { ...base, body: 'A1: a SECURITY hole\nA2: a real bug' })).toMatchObject({ isError: true, text: expect.stringContaining('exactly:\nA2: a real bug') });
     expect(calls).toEqual([]);
+    const stale = await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'b']], ['A1', 'A2']));
+    expect(stale).toMatchObject({ isError: true, text: expect.stringContaining('A1 was not shown to you in this wording') });
+    expect(stale.text).toContain('A1: a SECURITY hole');
     const again = text(await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'b']], ['A1', 'A2'])));
     expect(again).toContain('A1: a SECURITY hole\nA2: a real bug');
   });
@@ -192,6 +212,7 @@ describe('pr_verdict and pr_review: only the blocking issues every reviewer rais
     const { calls, callAs } = setUp();
     const issues = Array.from({ length: 6 }, (_, i): [string, string] => [`I${i}`, `issue number ${i} ${'x'.repeat(100)}`]);
     await callAs('rev', verdict('rev', issues));
+    await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'b']]));
     const done = text(await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'b']], issues.map(([code]) => code))));
     const body = done.split('exactly:\n')[1];
     expect(bodyProblem(body)).toBeUndefined();
@@ -216,6 +237,7 @@ describe('pr_verdict and pr_review: only the blocking issues every reviewer rais
     const { calls, callAs } = setUp();
     const hostile = '--approve; gh pr merge 7 $(rm -rf ~) `x`';
     await callAs('rev', verdict('rev', [['A1', hostile]]));
+    await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'b']]));
     await callAs('reviewer-x', verdict('reviewer-x', [['B1', 'b']], ['A1']));
     await callAs('rev', { ...base, body: `A1: ${hostile}` });
     expect(calls).toEqual([postArgs(`A1: ${hostile}`)]);
