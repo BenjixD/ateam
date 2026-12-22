@@ -1,9 +1,10 @@
 // What happens to an always-on team's scheduled runs while its orchestrator was offline (G7 C13). Paseo itself does not run a slot that came due
 // while the daemon was down: when it starts it moves the schedule's next run past now and records nothing (recoverInterruptedRuns), and a run
 // that fails because the agent could not take it is not tried again. This pass does what Paseo does not:
-//   - the slots that passed since the schedule last ran (any run, ended; its creation; the end of a pause) are one missed run when a slot is
-//     due and nothing ran for it, and so are the runs Paseo recorded as failed because the orchestrator could not take them (isMissedRun):
-//     it is run once, when the orchestrator is idle, and the slots dropped are not run again. Nothing missed, nothing runs;
+//   - the slots that fell while the daemon (and so this plugin) was down, after the schedule last ran (the end of its latest run, or its
+//     creation), are one missed run, and so are the runs Paseo recorded as failed because the orchestrator could not take them (isMissedRun):
+//     it is run once, when the orchestrator is idle, and the slots dropped are not run again. Nothing missed, nothing runs. The time the
+//     plugin was down is read from a stamp each pass leaves (`aliveAt`): a pause, which is not downtime, never counts;
 //   - a schedule that targets an orchestrator that was archived or replaced is completed by Paseo for good. This pass keeps a copy of the
 //     team's schedules (schedule-catchup.json in the team's folder) and, when the orchestrator is replaced and one of them was completed with
 //     the old one, creates it again on the current one (with what is left of its run limit and expiry), and runs it once if a slot was
@@ -27,8 +28,8 @@ const MINUTE_MS = 60_000;
 const QUARTER_MS = 15 * MINUTE_MS;
 /** How far back a missed slot is looked for: long enough for a yearly cadence, a 29 February included. The look stops at the first slot, so only a schedule that has not run for years looks far. */
 const LOOKBACK_MS = 5 * 366 * 24 * 3600_000;
-/** A slot is not missed until this long after it: the daemon takes a second or so to start a run, and a busy one longer. */
-const GRACE_MS = 2 * MINUTE_MS;
+/** How long after a catch-up was asked for a run started by hand is taken for the ask's. */
+const ASK_WINDOW_MS = 30_000;
 
 export type Cadence = { type: 'cron'; expression: string; timezone?: string } | { type: 'every'; everyMs: number };
 
@@ -113,8 +114,6 @@ interface Entry {
   okAt?: string;
   /** Everything before this has been dealt with (a failed run caught up on): only later failures count. */
   handledAt?: string;
-  /** The end of this schedule's own pause (when it was first seen active again): slots that fell in it are dropped on purpose. */
-  floorAt?: string;
   /** A run owed that has not been taken yet (a schedule created again after a slot was missed). */
   owed?: boolean;
   pending?: Pending;
@@ -124,9 +123,10 @@ interface Entry {
 
 interface Saved {
   schedules: Entry[];
-  /** The team was paused when last looked at: a pause is not offline, so the slots in it are dropped when it ends (`floorAt`). */
-  held?: boolean;
-  floorAt?: string;
+  /** The last pass, stamped by every pass (a paused team's too): what the plugin was last known to be up at. */
+  aliveAt?: string;
+  /** The time the plugin was down, since the last pass of the process before and until this process started: slots in it with no run after them were dropped by Paseo. Kept until every schedule is dealt with. */
+  down?: { from: string; to: string };
 }
 
 export type CatchUpOutcome =
@@ -210,8 +210,13 @@ const done = (runs: ScheduleRun[]): number => runs.filter(run => run.status !== 
 
 export class ScheduleCatchUp {
   private passing = false;
+  /** When this process started looking, and the teams it has looked at: the first look at a team reads the time the plugin was down before it. */
+  private readonly boot: number;
+  private readonly started = new Set<string>();
 
-  constructor(private readonly deps: CatchUpDeps) {}
+  constructor(private readonly deps: CatchUpDeps) {
+    this.boot = (deps.now ?? Date.now)();
+  }
 
   private now(): number {
     return (this.deps.now ?? Date.now)();
@@ -230,8 +235,8 @@ export class ScheduleCatchUp {
       const parsed = JSON.parse(readFileSync(this.statePath(team), 'utf8')) as Partial<Saved>;
       return {
         schedules: (parsed.schedules ?? []).filter(entry => typeof entry?.id === 'string' && entry.cadence && typeof entry.prompt === 'string'),
-        ...(parsed.held ? { held: true } : {}),
-        ...(parsed.floorAt ? { floorAt: parsed.floorAt } : {}),
+        ...(parsed.aliveAt ? { aliveAt: parsed.aliveAt } : {}),
+        ...(parsed.down?.from && parsed.down?.to ? { down: parsed.down } : {}),
       };
     } catch {
       return { schedules: [] };
@@ -242,7 +247,7 @@ export class ScheduleCatchUp {
     const text = `${JSON.stringify(saved, null, 2)}\n`;
     let before: string | undefined;
     try { before = readFileSync(this.statePath(team), 'utf8'); } catch { /* none yet */ }
-    if (before === text || (before === undefined && !saved.schedules.length && !saved.held && !saved.floorAt)) return;
+    if (before === text) return;
     writeFileAtomic(this.statePath(team), text);
   }
 
@@ -270,8 +275,10 @@ export class ScheduleCatchUp {
         if (!team.orchestrator?.agentId) continue;
         try {
           if (isPaused(team)) {
-            const saved = this.read(team);
-            if (!saved.held) this.write(team, { ...saved, held: true });
+            // A pause is not offline: what fell while the plugin was down and the team paused is dropped on purpose.
+            this.started.add(team.id);
+            const { down: _down, ...saved } = this.read(team);
+            this.write(team, { ...saved, aliveAt: new Date(this.now()).toISOString() });
             continue;
           }
           outcomes.push(...(await this.check(team)));
@@ -286,11 +293,12 @@ export class ScheduleCatchUp {
     }
   }
 
-  /** What became of a run that was asked for: nothing recorded (it was not taken), still going, or ended. Only a run started by hand (its slot is the moment it started) is the ask's: a run the schedule fired on its own is not. */
+  /** What became of a run that was asked for: nothing recorded (it was not taken), still going, or ended. Only a run started by hand (its slot is the moment it started) in the moments after the ask is the ask's: a run the schedule fired on its own is not. */
   private settle(entry: Entry, schedule: ScheduleRecord): 'none' | 'running' | 'busy' | 'taken' {
     const pending = entry.pending!;
     const before = new Set(pending.before);
-    const made = schedule.runs.filter(run => !before.has(run.id) && Date.parse(run.startedAt) >= Date.parse(pending.since) && run.scheduledFor === run.startedAt);
+    const at = Date.parse(pending.since);
+    const made = schedule.runs.filter(run => !before.has(run.id) && Date.parse(run.startedAt) >= at && Date.parse(run.startedAt) <= at + ASK_WINDOW_MS && run.scheduledFor === run.startedAt);
     if (!made.length) return 'none';
     if (made.some(run => run.status === 'running')) return 'running';
     if (made.every(isBusyFailure)) return 'busy';
@@ -298,9 +306,9 @@ export class ScheduleCatchUp {
   }
 
   /** When the schedule last had its turn: the end of its latest run (now, for one still going), or its creation; no slot before it is missed. */
-  private lastRan(schedule: ScheduleRecord, now: number, ...floors: (string | undefined)[]): number {
+  private lastRan(schedule: ScheduleRecord, now: number): number {
     const ends = schedule.runs.map(run => (run.status === 'running' ? now : Date.parse(run.endedAt ?? run.startedAt)));
-    return Math.max(Date.parse(schedule.createdAt) || 0, ...ends, ...floors.map(f => (f ? Date.parse(f) : 0)));
+    return Math.max(Date.parse(schedule.createdAt) || 0, ...ends);
   }
 
   async check(team: Team): Promise<CatchUpOutcome[]> {
@@ -311,9 +319,13 @@ export class ScheduleCatchUp {
     const byId = new Map(all.map(schedule => [schedule.id, schedule]));
     const saved = this.read(team);
     const entries = new Map(saved.schedules.map(entry => [entry.id, entry]));
-    if (saved.held) { saved.floorAt = new Date(now).toISOString(); delete saved.held; }
+    if (!this.started.has(team.id)) {
+      this.started.add(team.id);
+      if (saved.aliveAt) saved.down = { from: saved.down?.from && Date.parse(saved.down.from) < Date.parse(saved.aliveAt) ? saved.down.from : saved.aliveAt, to: new Date(this.boot).toISOString() };
+    }
     const outcomes: CatchUpOutcome[] = [];
-    const save = () => this.write(team, { ...saved, schedules: [...entries.values()] });
+    const save = () => this.write(team, { ...saved, aliveAt: new Date(now).toISOString(), schedules: [...entries.values()] });
+    let open = false;
     save();
 
     const live = all.filter(s => s.target.type === 'agent' && s.target.agentId && agents.has(s.target.agentId) && s.status !== 'completed');
@@ -322,7 +334,6 @@ export class ScheduleCatchUp {
         const role = agents.get(schedule.target.agentId!)!;
         const known = entries.get(schedule.id);
         const entry: Entry = { ...known, id: schedule.id, name: schedule.name, prompt: schedule.prompt, cadence: schedule.cadence, role, agentId: schedule.target.agentId!, seenAt: known?.seenAt ?? new Date(now).toISOString(), paused: schedule.status === 'paused' };
-        if (known?.paused && schedule.status === 'active') entry.floorAt = new Date(now).toISOString();
         const okAt = Math.max(lastSuccess(schedule.runs) ?? 0, known?.okAt ? Date.parse(known.okAt) : 0);
         if (okAt) entry.okAt = new Date(okAt).toISOString();
         entries.set(schedule.id, entry);
@@ -336,8 +347,9 @@ export class ScheduleCatchUp {
         }
         const since = Math.max(okAt, entry.handledAt ? Date.parse(entry.handledAt) : 0);
         const failed = schedule.runs.filter(run => isMissedRun(run) && Date.parse(run.startedAt) > since);
-        const dropped = !entry.owed && !failed.length && hasSlotBetween(entry.cadence, this.lastRan(schedule, now, saved.floorAt, entry.floorAt), now - GRACE_MS);
+        const dropped = saved.down !== undefined && hasSlotBetween(entry.cadence, Math.max(this.lastRan(schedule, now), Date.parse(saved.down.from)), Date.parse(saved.down.to));
         if (!failed.length && !entry.owed && !dropped) continue;
+        open = true;
         const agentId = schedule.target.agentId!;
         const state = await this.state(agentId);
         if (state !== 'idle') { outcomes.push({ team: team.id, action: state === 'down' ? 'offline' : 'busy', role }); continue; }
@@ -372,7 +384,7 @@ export class ScheduleCatchUp {
         if (!entry.recreate) {
           const okAt = Math.max(lastSuccess(gone.runs) ?? 0, entry.okAt ? Date.parse(entry.okAt) : 0);
           const since = Math.max(okAt, entry.handledAt ? Date.parse(entry.handledAt) : 0);
-          const owed = gone.runs.some(run => isMissedRun(run) && Date.parse(run.startedAt) > since) || hasSlotBetween(entry.cadence, this.lastRan(gone, now, saved.floorAt, entry.floorAt), now - GRACE_MS);
+          const owed = gone.runs.some(run => isMissedRun(run) && Date.parse(run.startedAt) > since) || hasSlotBetween(entry.cadence, this.lastRan(gone, now), now);
           entry.recreate = { since: new Date(now).toISOString(), owed };
           save();
         }
@@ -391,6 +403,7 @@ export class ScheduleCatchUp {
       }
     }
 
+    if (!open) delete saved.down;
     save();
     return outcomes.length ? outcomes : [{ team: team.id, action: 'ok' }];
   }
