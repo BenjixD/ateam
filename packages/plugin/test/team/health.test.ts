@@ -196,6 +196,23 @@ describe('replacing a retired member', () => {
     expect(history()).toContain('replaced by the orchestrator');
   });
 
+  test('G18: a retired member is started fresh by a reset (worded as new work, no user, no hand-over), and is not when it holds a task', async () => {
+    await retire(h.root);
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/was not reset: it got a task while it was being checked/);
+    expect(launches).toEqual([]);
+    expect(h.team().charter!.members[0].state).toBe('retired');
+    const team = h.team();
+    const open = (h.service as any).store.list('guess').map((task: { id: string }) => task.id);
+    for (const id of open) await h.call('orchestrator', 'task_cancel', { taskId: id });
+    expect(team.charter!.members[0].state).toBe('retired');
+    await health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' });
+    const brief = (launches[0].input as { brief: string }).brief;
+    expect(brief).toContain('whose conversation was closed because new, unrelated work follows');
+    expect(brief).not.toContain('user');
+    expect(history()).toContain('retired, started fresh for new work (reset for G12)');
+    expect(h.team().charter!.members[0].state).toBe('active');
+  });
+
   test('a worktree that is gone is made again from the kept branch, and the new agent starts in it', async () => {
     const root = realPath(mkdtempSync(join(tmpdir(), 'agent-teams-replace-')));
     try {
@@ -335,6 +352,44 @@ describe('healing', () => {
     expect(history()).not.toContain('user');
     expect(notes()).not.toContain('Replacing coder');
     expect(sendsTo('a-new-1').filter(text => text.startsWith('[team]'))).toEqual([]);
+  });
+
+  describe('G18: a reset that cannot happen changes nothing the user hears of', () => {
+    const withWorktree = () => {
+      const team = h.team();
+      team.members.find(m => m.label === 'coder')!.worktree = { path: h.root, branch: 'feat/coder', repo: '/repo', workspaceId: 'wks_9' } as never;
+      h.store.save(team);
+    };
+    const failing = (archive: () => Promise<void>) => { const api = h.paseo.api as any; const ref = api.agents.ref.bind(api.agents); return { ...api, agents: { ...api.agents, ref: (id: string) => ({ ...ref(id), archive }) } }; };
+
+    test('C4: a task that arrived while the checks ran stops the reset before anything is archived or started', async () => {
+      withWorktree();
+      await sendTask();
+      await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/coder was not reset: it got a task \(T-1\) while it was being checked/);
+      expect(launches).toEqual([]);
+      expect(h.paseo.calls.archive).toEqual([]);
+      expect(h.team().members.find(m => m.label === 'coder')!.agentId).toBe('a-coder');
+      expect(history()).toContain('not reset');
+    });
+
+    test('C5: a start that fails leaves the member retired with its old session to resume, and no notice to the orchestrator or the user', async () => {
+      withWorktree();
+      launchFails = () => 'no such model';
+      await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/was not reset: no such model; its earlier session is archived, resume_member brings it back/);
+      expect(h.team().members.find(m => m.label === 'coder')).toBeUndefined();
+      expect(h.team().charter!.members[0]).toMatchObject({ state: 'retired', resume: { agentId: 'a-coder', branch: 'feat/coder' } });
+      expect(notes()).not.toContain('no new worker could be started');
+      expect(notes()).not.toContain('Replacing coder');
+    });
+
+    test('C3: an archive that fails puts the old agent back on the roster and starts nothing', async () => {
+      withWorktree();
+      await expect(health.replaceNow(failing(async () => { throw new Error('daemon busy'); }), h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/was not reset: its old session could not be archived \(daemon busy\)/);
+      expect(launches).toEqual([]);
+      expect(h.team().members.find(m => m.label === 'coder')).toMatchObject({ agentId: 'a-coder', label: 'coder' });
+      expect(h.team().charter!.members[0].state).toBe('active');
+      expect(notes()).not.toContain('could not be started');
+    });
   });
 
   test('a member named like an Object property, with no task and no record, gets the plain brief', () => {
