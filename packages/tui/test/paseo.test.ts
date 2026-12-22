@@ -93,12 +93,14 @@ describe('the Paseo row: text capture of the dots, within 36 columns', () => {
     for (const state of [green, unknown, red, noTools, undefined]) expect(capture(state).length).toBeLessThanOrEqual(ROW_WIDTH);
   });
   it('the explanation and what the click runs are in the confirm dialog, not the row', () => {
-    const text = reconnectMessage(red, SESSION);
+    const text = reconnectMessage(red, SESSION, 'ateam');
+    expect(reconnectMessage(red, SESSION, 'agent-teams')).toContain(`agent-teams team attach --session ${SESSION}`);
+    expect(reconnectMessage(red, SESSION, '/Users/me/.local/bin/ateam')).toContain(`\`ateam team attach --session ${SESSION}`);
     expect(text).toContain(`the orchestrator ${AGENT} is closed`);
-    expect(text).toContain(`agent-teams team attach --session ${SESSION}`);
+    expect(text).toContain(`ateam team attach --session ${SESSION}`);
     expect(text).toContain('--recover');
-    expect(reconnectMessage(green, SESSION)).toMatch(/looks connected/);
-    expect(reconnectMessage(undefined, SESSION)).toMatch(/not been checked/);
+    expect(reconnectMessage(green, SESSION, 'ateam')).toMatch(/looks connected/);
+    expect(reconnectMessage(undefined, SESSION, 'ateam')).toMatch(/not been checked/);
   });
 });
 
@@ -157,7 +159,7 @@ describe('the monitor', () => {
       status = 'idle';
       return done('{"ok":true}');
     };
-    const monitor = new PaseoMonitor({ run, background: false });
+    const monitor = new PaseoMonitor({ run, background: false, cli: 'ateam' });
     const seen: (string | undefined)[] = [];
     monitor.onChange(() => seen.push(monitor.get(SESSION).busy ?? monitor.get(SESSION).state?.label));
     const stop = monitor.watch(SESSION, teamAt(folder(record)));
@@ -168,7 +170,7 @@ describe('the monitor', () => {
     expect(monitor.get(SESSION).state).toMatchObject({ ok: true, label: 'connected' });
     expect(monitor.get(SESSION).busy).toBeUndefined();
     expect(seen).toContain('reconnecting…');
-    expect(calls).toContain('agent-teams team attach');
+    expect(calls).toContain('ateam team attach');
     stop();
   });
   it('the first confirm declined: no attach command runs, and nothing changes', async () => {

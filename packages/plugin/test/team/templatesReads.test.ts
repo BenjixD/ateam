@@ -20,7 +20,8 @@ afterEach(() => {
 describe('the orchestrator\'s safe list has the template reads', () => {
   test.each([
     'agent-teams templates show full-team', 'agent-teams templates list', 'agent-teams templates show full-team --templates /Users/me/.config/agent-teams/templates',
-    'agent-teams templates list --templates /tmp/t',
+    'agent-teams templates list --templates /tmp/t', 'ateam templates show full-team', 'ateam templates list', 'ateam templates show full-team --templates /Users/me/.config/agent-teams/templates',
+    'ateam templates list --templates /tmp/t',
   ])('%s only reads', command => expect(isReadOnlyShell(command)).toBe(true));
 
   test.each([
@@ -28,6 +29,8 @@ describe('the orchestrator\'s safe list has the template reads', () => {
     'agent-teams templates show a --force', 'agent-teams templates show a --templates', 'agent-teams templates show a --templates --to', 'agent-teams templates show --templates /t a',
     'agent-teams templates show a --templates=/t', 'agent-teams templates show a --templates /t --to /x', 'agent-teams team start', 'agent-teams team end', 'agent-teams models list',
     'agent-teams templates show a; rm x', 'agent-teams templates show $(x)', 'agent-teams templates show a | sh', 'agent-teams templates show a > /x', 'agent-teams templates', 'agent-teams',
+    'ateam templates copy full-team', 'ateam templates copy full-team --to /tmp/x', 'ateam templates show', 'ateam templates show a --force', 'ateam templates show a --templates=/t', 'ateam team start',
+    'ateam models list', 'ateam templates show a; rm x', 'ateam templates show a | sh', 'ateam templates show $(x)', 'ateam templates', 'ateam',
   ])('%s is not on the list', command => expect(isReadOnlyShell(command)).toBe(false));
 });
 

@@ -66,13 +66,13 @@ describe('choosing a mode', () => {
   it('asks for a confirmation before autopilot, and runs nothing when it is refused', async () => {
     const { run, calls } = runner();
     const asked: string[] = [];
-    const refused = await changeApproval({ team: team('supervised'), select: async () => 'autopilot', confirm: async message => { asked.push(message); return false; }, run });
+    const refused = await changeApproval({ team: team('supervised'), select: async () => 'autopilot', confirm: async message => { asked.push(message); return false; }, run, agentTeamsCli: 'ateam' });
     expect(refused).toBeUndefined();
     expect(asked).toEqual([autopilotMessage('Team one')]);
     expect(calls).toEqual([]);
 
-    const allowed = await changeApproval({ team: team('supervised'), select: async () => 'autopilot', confirm: async () => true, run });
-    expect(calls).toEqual([['agent-teams', ['team', 'approval', 't1', 'autopilot', '--yes', '--json']]]);
+    const allowed = await changeApproval({ team: team('supervised'), select: async () => 'autopilot', confirm: async () => true, run, agentTeamsCli: 'ateam' });
+    expect(calls).toEqual([['ateam', ['team', 'approval', 't1', 'autopilot', '--yes', '--json']]]);
     expect(allowed?.to).toBe('autopilot');
   });
 
@@ -85,7 +85,7 @@ describe('choosing a mode', () => {
   it('a closed modal and the mode the team already has run nothing', async () => {
     const { run, calls } = runner();
     expect(await changeApproval({ team: team('manual'), select: async () => undefined, confirm: async () => true, run })).toBeUndefined();
-    const same = await changeApproval({ team: team('manual'), select: async () => 'manual', confirm: async () => true, run });
+    const same = await changeApproval({ team: team('manual'), select: async () => 'manual', confirm: async () => true, run, agentTeamsCli: 'ateam' });
     expect(same).toMatchObject({ changed: false });
     expect(approvalToast(same!)).toBe('Permissions are already "Manual".');
     expect(await changeApproval({ team: team(), select: async () => 'supervised', confirm: async () => true, run })).toMatchObject({ changed: false });

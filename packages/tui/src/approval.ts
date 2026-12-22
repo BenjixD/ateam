@@ -2,6 +2,7 @@
 // The mode is the charter's `approval` (read from team.json by `locate`); the change goes through `agent-teams team approval`, which asks the
 // plugin in the daemon to set it (so the next request a member raises is decided under it) and to note it in the team's notes.
 import { exec, plainReason, type Exec } from './actions';
+import { defaultCli } from './cli';
 import { APPROVAL_MODES, APPROVAL_TEXT, readApproval, type ApprovalMode } from './approvalNames';
 import type { TeamRef } from './locate';
 
@@ -26,10 +27,10 @@ export const autopilotMessage = (team: string): string =>
 /** What the user is told after a change: the plugin's one-line result, or why nothing changed. */
 export interface ApprovalResult { team: string; from: ApprovalMode; to: ApprovalMode; changed: boolean }
 
-/** `agent-teams team approval <team> <mode> [--yes] --json`; `yes` is the user's yes to autopilot, asked for by the caller first. */
+/** `ateam team approval <team> <mode> [--yes] --json`; `yes` is the user's yes to autopilot, asked for by the caller first. */
 export async function setApproval(team: string, mode: ApprovalMode, yes: boolean, options: { agentTeamsCli?: string; run?: Exec } = {}): Promise<ApprovalResult> {
   const run = options.run ?? exec;
-  const stdout = await run(options.agentTeamsCli ?? 'agent-teams', ['team', 'approval', team, mode, ...(yes ? ['--yes'] : []), '--json']);
+  const stdout = await run(options.agentTeamsCli ?? defaultCli(), ['team', 'approval', team, mode, ...(yes ? ['--yes'] : []), '--json']);
   try {
     const parsed = JSON.parse(stdout.trim().split('\n').pop() ?? '') as Partial<ApprovalResult>;
     if (readApproval(parsed.to) !== mode) throw new Error('unexpected');

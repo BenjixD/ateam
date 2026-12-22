@@ -1,5 +1,5 @@
-// `agent-teams agent install`: puts the `orchestrator` opencode agent (agents/orchestrator.md) where opencode reads it, and an
-// `agent-teams` command on PATH. A symlink by default, so a `git pull` of this repository updates the agent; `copy` for a machine
+// `agent-teams agent install`: puts the `orchestrator` opencode agent (agents/orchestrator.md) where opencode reads it, and the
+// `ateam` command on PATH, with `agent-teams` beside it as an alias (two shims, one bundle). A symlink by default, so a `git pull` of this repository updates the agent; `copy` for a machine
 // without the checkout. Never overwrites a file it did not make unless asked.
 import { copyFileSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -7,7 +7,8 @@ import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { SkillResult } from '../skills/install';
 
 const AGENT_FILE = 'orchestrator.md';
-const CLI_NAME = 'agent-teams';
+/** The command names `agent install` writes: `ateam`, and `agent-teams` which stays as an alias. */
+export const CLI_NAMES = ['ateam', 'agent-teams'] as const;
 
 export function agentsDirOf(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
   return join(env.XDG_CONFIG_HOME || join(home, '.config'), 'opencode', 'agents');
@@ -17,9 +18,14 @@ export function defaultBinDir(home: string = homedir()): string {
   return join(home, '.local', 'bin');
 }
 
-/** The `agent-teams` command: runs this checkout's bundle. */
+/** The `ateam` / `agent-teams` command: runs this checkout's bundle. */
 export function cliShim(bundle: string): string {
   return `#!/bin/sh\nexec node "${bundle}" "$@"\n`;
+}
+
+/** The bundle a shim written by `cliShim` runs, or undefined for any other text: the whole file must be the shim, so a foreign wrapper is never taken for ours. */
+export function shimBundle(text: string): string | undefined {
+  return /^#!\/bin\/sh\nexec node "([^"\n]+agent-teams\.mjs)" "\$@"\n$/.exec(text)?.[1];
 }
 
 export function onPath(dir: string, env: NodeJS.ProcessEnv = process.env): boolean {
@@ -29,7 +35,7 @@ export function onPath(dir: string, env: NodeJS.ProcessEnv = process.env): boole
 interface AgentInstallOptions {
   source: string;
   dir: string;
-  /** Where to put the `agent-teams` command; absent: no command. */
+  /** Where to put the `ateam` and `agent-teams` commands; absent: no command. */
   binDir?: string;
   bundle: string;
   /** `link` (default) or `copy`, for the agent file. */
@@ -86,26 +92,35 @@ export function installAgent(options: AgentInstallOptions): SkillResult[] {
 
   if (options.binDir) {
     const bin = options.binDir;
-    const cli = join(bin, CLI_NAME);
     const text = cliShim(resolve(options.bundle));
-    const current = exists(cli) && !isLink(cli) ? readOr(cli) : undefined;
-    if (current === text) results.push({ dir: bin, skill: CLI_NAME, action: 'unchanged' });
-    else if (exists(cli) && !options.force && !(current?.startsWith('#!/bin/sh\nexec node ') && current.includes(CLI_NAME))) {
-      results.push({ dir: bin, skill: CLI_NAME, action: 'skipped', detail: `${cli} exists and is not this command (use --force to replace it)` });
-    } else {
-      const was = exists(cli);
-      if (!dryRun) {
-        mkdirSync(bin, { recursive: true });
-        rmSync(cli, { force: true });
-        writeFileSync(cli, text, { mode: 0o755 });
+    for (const name of CLI_NAMES) {
+      const cli = join(bin, name);
+      const current = exists(cli) && !isLink(cli) ? readOr(cli) : undefined;
+      if (current === text) results.push({ dir: bin, skill: name, action: 'unchanged' });
+      else if (exists(cli) && !options.force && !ours(name, current)) {
+        results.push({ dir: bin, skill: name, action: 'skipped', detail: `${cli} exists and is not this command (use --force to replace it)` });
+      } else {
+        const was = exists(cli);
+        if (!dryRun) {
+          mkdirSync(bin, { recursive: true });
+          rmSync(cli, { force: true });
+          writeFileSync(cli, text, { mode: 0o755 });
+        }
+        results.push({ dir: bin, skill: name, action: was ? 'replaced' : 'written', ...(was ? { detail: `an older ${name} command` } : {}) });
       }
-      results.push({ dir: bin, skill: CLI_NAME, action: was ? 'replaced' : 'written', ...(was ? { detail: 'an older agent-teams command' } : {}) });
     }
   }
   return results;
 }
 
-/** Removes the agent and the command if they are ours: a link to this agent or an unchanged copy, and the command this writes. */
+/** Whether an existing command file is one this installer may replace: for `ateam` a shim exactly as `cliShim` writes it (any checkout); for `agent-teams`, which older versions wrote, the older looser shape as well. */
+function ours(name: string, current: string | undefined): boolean {
+  if (current === undefined) return false;
+  if (shimBundle(current)) return true;
+  return name === 'agent-teams' && current.startsWith('#!/bin/sh\nexec node ') && current.includes('agent-teams');
+}
+
+/** Removes the agent and the commands if they are ours: a link to this agent or an unchanged copy, and the commands this writes. */
 export function removeAgent(options: Pick<AgentInstallOptions, 'source' | 'dir' | 'binDir' | 'bundle' | 'dryRun'>): SkillResult[] {
   const results: SkillResult[] = [];
   const dest = join(options.dir, AGENT_FILE);
@@ -116,12 +131,14 @@ export function removeAgent(options: Pick<AgentInstallOptions, 'source' | 'dir' 
     results.push({ dir: options.dir, skill: AGENT_FILE, action: 'removed' });
   }
   if (options.binDir) {
-    const cli = join(options.binDir, CLI_NAME);
-    if (!exists(cli)) results.push({ dir: options.binDir, skill: CLI_NAME, action: 'missing' });
-    else if (readOr(cli) !== cliShim(resolve(options.bundle))) results.push({ dir: options.binDir, skill: CLI_NAME, action: 'skipped', detail: `${cli} is not this command: left alone` });
-    else {
-      if (!options.dryRun) rmSync(cli, { force: true });
-      results.push({ dir: options.binDir, skill: CLI_NAME, action: 'removed' });
+    for (const name of CLI_NAMES) {
+      const cli = join(options.binDir, name);
+      if (!exists(cli)) results.push({ dir: options.binDir, skill: name, action: 'missing' });
+      else if (isLink(cli) || readOr(cli) !== cliShim(resolve(options.bundle))) results.push({ dir: options.binDir, skill: name, action: 'skipped', detail: `${cli} is not this command: left alone` });
+      else {
+        if (!options.dryRun) rmSync(cli, { force: true });
+        results.push({ dir: options.binDir, skill: name, action: 'removed' });
+      }
     }
   }
   return results;

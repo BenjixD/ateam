@@ -20,6 +20,7 @@ import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { cliName, defaultCli } from './cli';
 import type { TeamRef } from './locate';
 
 export const TOOLS_FILE = 'orchestrator-tools.json';
@@ -300,7 +301,7 @@ export interface Reconnect {
 }
 
 /**
- * `agent-teams team attach --session <id>`; when it fails and says `--recover` (a closed orchestrator Paseo cannot reload), the user is
+ * `ateam team attach --session <id>` (`agent-teams` where `ateam` is not this CLI's, see `defaultCli`); when it fails and says `--recover` (a closed orchestrator Paseo cannot reload), the user is
  * asked once more and `--recover` is added: that archives the orchestrator record and imports the session again.
  */
 export async function reconnect(sessionID: string, runIt: Run, cli: string, confirmRecover: (why: string) => Promise<boolean>): Promise<Reconnect> {
@@ -323,9 +324,9 @@ export function paseoRow(state: PaseoState | undefined, busy?: string): { glyph:
 }
 
 /** What the confirm dialog behind a click says: why the dot is red (or that it is green), and what the click will run. */
-export function reconnectMessage(state: PaseoState | undefined, sessionID: string): string {
+export function reconnectMessage(state: PaseoState | undefined, sessionID: string, cli: string = defaultCli()): string {
   const why = !state ? 'Paseo has not been checked yet.' : state.ok ? `Paseo looks connected (${state.detail}).` : `Paseo is disconnected: ${state.detail}.`;
-  return `${why}\n\nReconnect runs \`agent-teams team attach --session ${sessionID}\`; if that needs it, you are asked once more before \`--recover\`.`;
+  return `${why}\n\nReconnect runs \`${cliName(cli)} team attach --session ${sessionID}\`; if that needs it, you are asked once more before \`--recover\`.`;
 }
 
 export interface MonitorOptions {
@@ -345,7 +346,7 @@ export interface MonitorOptions {
 export class PaseoMonitor {
   private readonly runIt: Run;
   private readonly paseo: string;
-  private readonly cli: string;
+  private readonly cli: string | undefined;
   private readonly sharedFile?: string;
   private readonly localHome?: string;
   private readonly states = new Map<string, { state?: PaseoState; busy?: string; last?: Reconnect }>();
@@ -356,7 +357,7 @@ export class PaseoMonitor {
   constructor(private readonly options: MonitorOptions = {}) {
     this.runIt = options.run ?? run;
     this.paseo = options.paseo ?? 'paseo';
-    this.cli = options.cli ?? 'agent-teams';
+    this.cli = options.cli;
     this.sharedFile = options.sharedFile;
     this.localHome = options.localHome;
   }
@@ -420,7 +421,7 @@ export class PaseoMonitor {
     set({ busy: 'reconnecting…', last: undefined });
     let result: Reconnect;
     try {
-      result = await reconnect(sessionID, this.runIt, this.cli, confirmRecover);
+      result = await reconnect(sessionID, this.runIt, this.cli ?? defaultCli(), confirmRecover);
     } catch (error) {
       result = { ok: false, text: (error as Error).message, recovered: false };
     }

@@ -72,7 +72,7 @@ describe('focus pane', () => {
 });
 
 describe('a click on a member row (openMemberPane)', () => {
-  const opts = (run: Exec) => ({ itermCli: '/cli/index.js', agentTeamsCli: 'agent-teams', run });
+  const opts = (run: Exec) => ({ itermCli: '/cli/index.js', agentTeamsCli: 'ateam', run });
 
   it('a member whose pane is open is brought to the front, and the plugin is not asked', async () => {
     const { run, calls } = recorder();
@@ -84,7 +84,7 @@ describe('a click on a member row (openMemberPane)', () => {
     const { run, calls } = recorder();
     const shown = await openMemberPane('t1', 'coder', undefined, { ...opts(run), run: async (file, args) => { await run(file, args); return '{"paneId":"P","opened":true,"readOnly":false}\n'; } });
     expect(shown).toEqual({ opened: true, readOnly: false });
-    expect(calls).toEqual([['agent-teams', ['team', 'pane', 't1', 'coder', '--json']]]);
+    expect(calls).toEqual([['ateam', ['team', 'pane', 't1', 'coder', '--json']]]);
   });
 
   it('a pane the snapshot names but iTerm no longer has is opened again', async () => {
@@ -95,7 +95,7 @@ describe('a click on a member row (openMemberPane)', () => {
       return '{"paneId":"P2","opened":true,"readOnly":true}';
     } });
     expect(shown).toEqual({ opened: true, readOnly: true });
-    expect(calls.map(([file, args]) => [file, args[0]])).toEqual([['node', '/cli/index.js'], ['agent-teams', 'team']]);
+    expect(calls.map(([file, args]) => [file, args[0]])).toEqual([['node', '/cli/index.js'], ['ateam', 'team']]);
   });
 
   it('a failure of the plugin (iTerm not running, a planned member with no session) is thrown for the toast', async () => {
@@ -105,7 +105,7 @@ describe('a click on a member row (openMemberPane)', () => {
   it('an error other than "not found" while focusing is not turned into a second pane', async () => {
     const { run, calls } = recorder(() => new Error('iTerm is not running'));
     await expect(openMemberPane('t1', 'coder', 'AB-12', opts(run))).rejects.toThrow();
-    expect(calls.every(([file]) => file !== 'agent-teams')).toBe(true);
+    expect(calls.every(([file]) => file !== 'ateam')).toBe(true);
   });
 });
 
@@ -148,8 +148,13 @@ describe('a failure never reaches the user raw', () => {
   });
 
   it('says what to do when the CLI is missing or gave no reason', () => {
-    expect(paneFailure('coder', new Error('spawn agent-teams ENOENT'))).toMatch(/the `agent-teams` command was not found: install it/);
-    expect(paneFailure('coder', new Error('Command failed: agent-teams team pane t1 coder --json\n'))).toMatch(/run `agent-teams team pane <team> <member>` in a terminal/);
+    expect(paneFailure('coder', new Error('spawn agent-teams ENOENT'), 'agent-teams')).toMatch(/the `agent-teams` command was not found: install it/);
+    expect(paneFailure('coder', new Error('spawn /Users/me/.local/bin/ateam ENOENT'), '/Users/me/.local/bin/ateam')).toMatch(/the `ateam` command was not found: install it/);
+    expect(paneFailure('coder', new Error('spawn ateam ENOENT'), 'ateam')).toMatch(/the `ateam` command was not found: install it/);
+    expect(paneFailure('coder', new Error('Command failed: agent-teams team pane t1 coder --json\n'), 'ateam')).toMatch(/run `ateam team pane <team> <member>` in a terminal/);
+    expect(paneFailure('coder', new Error('Command failed: x\n'), '/Users/me/.local/bin/ateam')).toMatch(/run `\/Users\/me\/\.local\/bin\/ateam team pane/);
+    expect(paneFailure('coder', new Error('Command failed: x\n'), '/opt/tools/custom-cli')).toMatch(/run `\/opt\/tools\/custom-cli team pane/);
+    expect(paneFailure('coder', new Error('Command failed: x\n'), 'agent-teams')).toMatch(/run `agent-teams team pane/);
     expect(paneFailure('coder', 'plain string')).toBe("Could not open coder's pane: plain string.");
   });
 
