@@ -293,7 +293,7 @@ describe('worktreeBlockerOf (the check before a member is started over)', () => 
   test('an active member: its worktree; a retired one: the checkout the charter kept, so unpushed work there blocks too', async () => {
     const wt = worktreeOf('coder');
     expect(await retirer.worktreeBlockerOf(h.team(), 'coder')).toBeUndefined();
-    commitFile(wt.path, 'a.txt');
+    commitFile(wt.path, 'a.txt', false);
     expect(await retirer.worktreeBlockerOf(h.team(), 'coder')).toContain('is not on origin: push it');
     commitFile(wt.path, 'b.txt', true);
     writeFileSync(join(wt.path, 'dirty.txt'), 'x');
