@@ -9,8 +9,8 @@ import { amendCharter, type Change, OPS } from '../teams/amend';
 import { basename } from 'node:path';
 import { loadTemplate, templateNames } from '../teams/templates';
 import { membersRefusal, NO_LIST, type AllowedModels } from '../models';
-import { confirmedByUser } from './confirm';
-import { explicitAmendment, explicitRequest, offerCovers } from './explicit';
+import { confirmedByUser, isYes } from './confirm';
+import { type Explicit, explicitAmendment, explicitRequest, followUpsAnswered, type FollowUpRecord, namesFollowUp, offerCovers, roleWord } from './explicit';
 import { readTeamMeta } from './meta';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { AMEND_TOOL, APPROVE_TOOL } from './prompt';
@@ -85,6 +85,15 @@ export interface AmendDeps {
   impliedApproval?: () => Promise<boolean>;
   /** The user's allowed-models list (G9). Default: none, so every model is allowed. */
   allowedModels?: () => AllowedModels;
+  /** The follow-ups the orchestrator recorded for the team, open and recently closed: a reply that names one by its id ("F560 is done") answers what it says. Default: none. */
+  followUps?: (teamId: string) => FollowUpRecord[];
+}
+
+/** The members already added on the strength of one message, counted by role. */
+function addsByRole(ops: readonly string[] | undefined): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const label of (ops ?? []).filter(op => op.startsWith('add:')).map(op => op.slice(4))) counts.set(roleWord(label), (counts.get(roleWord(label)) ?? 0) + 1);
+  return counts;
 }
 
 /** A change with `provider`, taken from `agent` (its old name) when only that is given. */
@@ -183,18 +192,34 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
         if (moved) return { isError: true, text: `Not amended: ${moved.id} has run, so only the user can move it to another model, and this team has no user to ask.` };
         let anchor: string | undefined;
         let byRequest: { reply: string } | undefined;
+        let reused = false;
+        const checkedOps = JSON.stringify(team.charter.approvedOps ?? null);
+        const checkedBy = team.charter.approvedBy;
+        const keys = (changes as Change[]).map(change => `${change.op}:${change.id}`);
         const recovery = unattended ? undefined : await recoveryProof(team, changes as Change[], deps, paseo);
         const operational = recovery !== undefined;
         if (!unattended && !operational) {
           const { orchestrator } = team;
           const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
           const onTeam = new Set(team.members.map(m => m.label));
-          const context = { idle: new Set(team.charter.members.map(m => m.label).filter(label => !onTeam.has(label))), ran: new Set(team.charter.members.map(m => m.label).filter(label => hasRun(team, label))) };
-          const implied = (deps.impliedApproval ? await deps.impliedApproval() : true) ? { check: (text: string) => explicitAmendment(text, changes as Change[], known, context), lastOnly: true } : undefined;
-          // A yes to an offer covers each change on its own: members added by role, but a removal or a replacement only when it was named or the user asked for it.
-          const covers = (said: string[], reply: string) => offerCovers(changes as Change[], said, reply, known, context);
-          const names = changes.map(change => change.id);
-          const confirmation = await confirmedByUser(paseo, agent.id, names, boundary, implied, team.charter.approvedBy, { tool: APPROVE_TOOL, covers });
+          const recorded = deps.followUps?.(id) ?? [];
+          const answered = (reply: string) => followUpsAnswered(reply, recorded);
+          const attempt = async (reuse: boolean) => {
+            const priorAdds = reuse ? addsByRole(team.charter!.approvedOps) : undefined;
+            const context = { idle: new Set(team.charter!.members.map(m => m.label).filter(label => !onTeam.has(label))), ran: new Set(team.charter!.members.map(m => m.label).filter(label => hasRun(team, label))), priorAdds };
+            const implied = (deps.impliedApproval ? await deps.impliedApproval() : true) ? { check: (text: string): Explicit => (namesFollowUp(text) ? { ok: false, reason: 'the message names a follow-up, and a follow-up is answered only by its own text' } : explicitAmendment(text, changes as Change[], known, context)), lastOnly: true } : undefined;
+            // A yes to an offer covers each change on its own: members added by role, but a removal or a replacement only when it was named or the user asked for it.
+            // A reply that names a follow-up the orchestrator recorded ("F560 is done") is a yes to what that follow-up says and nothing else; one that names a follow-up and answers none is no yes.
+            const covers = (said: string[], reply: string) => { const mine = answered(reply); return mine.length ? offerCovers(changes as Change[], mine.map(record => record.text), '', known, { ...context, recorded: true }) : offerCovers(changes as Change[], said, reply, known, context); };
+            const wording = { tool: APPROVE_TOOL, covers, alone: (reply: string) => answered(reply).length > 0, yes: (text: string) => (namesFollowUp(text) ? answered(text).length > 0 : isYes(text)) };
+            return confirmedByUser(paseo, agent.id, changes.map(change => change.id), boundary, implied, reuse ? undefined : team.charter!.approvedBy, wording);
+          };
+          let confirmation = await attempt(false);
+          // The yes that approved the last amendment (not the one that approved the team) may carry the rest of the same proposal (the cap on one amendment splits a big change in two calls): it is still the user's latest message, and what it covers is checked again.
+          if (!confirmation.ok && team.charter.approvedBy && team.charter.approvedOps) {
+            const again = await attempt(true);
+            if (again.ok && again.anchor === team.charter.approvedBy) { confirmation = again; reused = true; }
+          }
           if (!confirmation.ok) return { isError: true, text: `Not amended: ${confirmation.reason}` };
           anchor = confirmation.anchor;
           if (confirmation.byRequest) byRequest = { reply: confirmation.reply };
@@ -205,7 +230,10 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
         store.update(id, current => {
           if (!current.charter) return;
           // The yes was checked after an await: apply the changes to the charter as it is now, or not at all.
-          if (anchor && current.charter.approvedBy === anchor) { stale = 'That message already approved a change.'; return; }
+          if (anchor && !reused && current.charter.approvedBy === anchor) { stale = 'That message already approved a change.'; return; }
+          // The receipt is what was checked, or another amendment has been approved meanwhile and this one is called again.
+          if (anchor && (current.charter.approvedBy !== checkedBy || JSON.stringify(current.charter.approvedOps ?? null) !== checkedOps)) { stale = 'The approval changed while this was checked: call amend_team again.'; return; }
+          if (reused && keys.some(key => current.charter!.approvedOps?.includes(key))) { stale = 'That message already approved this change.'; return; }
           const copy = structuredClone(current.charter);
           try {
             result = amendCharter(copy, rosterOf(current), changes as Change[]);
@@ -219,7 +247,10 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             if (member && (change.model !== undefined || change.provider !== undefined)) delete member.startFailure;
           }
           copy.changes = [...(copy.changes ?? []), record];
-          if (anchor) copy.approvedBy = anchor;
+          if (anchor) {
+            copy.approvedOps = [...(reused ? current.charter.approvedOps ?? [] : []), ...keys];
+            copy.approvedBy = anchor;
+          }
           current.charter = copy;
         });
         if (stale || !result) return { isError: true, text: stale ?? `Team ${team.name} has no charter.` };

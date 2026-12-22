@@ -133,7 +133,7 @@ const SWAP_VERB = /\b(?:replace|swap|switch|change|use|move|upgrade|restart|relo
 const MAX_IMPLIED_CHANGES = 8;
 
 /** The first word of a member id or role kind: what the user calls it (`reviewer-gpt` is a "reviewer"). */
-const roleWord = (id: string) => id.split(/[-_]/)[0];
+export const roleWord = (id: string) => id.split(/[-_]/)[0];
 
 /**
  * A model the user did not name is the orchestrator's choice (the allowed list still holds: `membersRefusal`). One the user named is
@@ -154,6 +154,10 @@ export interface AmendContext {
   idle?: ReadonlySet<string>;
   /** Members that have run: moving one to another model is the user's call, so the message must name the model. */
   ran?: ReadonlySet<string>;
+  /** Members already added on the strength of this same message, by role: a yes or a request covers a role's members once, however many calls carry them. */
+  priorAdds?: ReadonlyMap<string, number>;
+  /** The text offered is a follow-up the orchestrator recorded: a member is removed or swapped only when it is what the follow-up acts on, not one it merely mentions ("after coder finishes"). */
+  recorded?: boolean;
 }
 
 /**
@@ -264,7 +268,7 @@ export function explicitAmendment(text: string, changes: readonly Change[], know
   if (!asked.ok) return asked;
   if (changes.length === 0 || changes.length > MAX_IMPLIED_CHANGES) return fail(`a request carries 1 to ${MAX_IMPLIED_CHANGES} changes`);
   const lower = text.toLowerCase();
-  const adds = new Map<string, number>();
+  const adds = new Map<string, number>(context.priorAdds);
   const cleanup = cleanupScope(text);
   for (const change of changes) {
     const word = roleWord(change.id);
@@ -335,13 +339,49 @@ function offersObject(sentence: string, name: string): boolean {
  * so, or by the user's own words in `reply` (`explicitAmendment`: named, or a class such as "the members which aren't running"). A yes to
  * an offer to add members therefore never covers removing or replacing one.
  */
+const TARGET_FILLER = new Set(['the', 'a', 'an', 'member', 'members', 'agent', 'agents', 'worker', 'workers', 'and', 'also', 'both', 'to', 'be', 'should', 'must', 'can', 'will', 'needs', 'need']);
+const TARGET_STATE = new Set(['retired', 'old', 'dead', 'idle', 'stale', 'unused', 'stuck']);
+const TARGET_END = new Set(['from', 'after', 'once', 'when', 'if', 'while', 'until', 'before', 'unless', 'because', 'since', 'as', 'with', 'in', 'on', 'for', 'by', 'then', 'now', 'today']);
+/** The members a recorded follow-up acts on: the ones listed right after its verb, and none that only appear later ("with help from coder", "after coder finishes"). */
+function recordedTargets(sentence: string, verb: RegExp, known: ReadonlyMap<string, string | undefined>): Set<string> {
+  const match = new RegExp(verb.source, verb.flags.replace('g', '')).exec(sentence);
+  const targets = new Set<string>();
+  if (!match || NEGATION.test(sentence.slice(Math.max(0, match.index - 40), match.index))) return targets;
+  const ids = new Set([...known.keys()].map(label => label.toLowerCase()));
+  const words = (text: string) => text.toLowerCase().split(/[\s,;:]+/).map(word => word.replace(/^[.'‘’"“”]+|[.'‘’"“”]+$/g, '')).filter(Boolean);
+  // A state word ("retired", "idle") describes the member that follows it; after the last member it is a statement of its own ("coder-2 is idle").
+  const plain = (list: string[]) => list.every((word, index) => ids.has(word) || TARGET_FILLER.has(word) || (TARGET_STATE.has(word) && index < list.length - 1 && (ids.has(list[index + 1]) || TARGET_FILLER.has(list[index + 1]) || TARGET_STATE.has(list[index + 1]))));
+  const after = words(sentence.slice(match.index + match[0].length));
+  const object: string[] = [];
+  let ended = after.length === 0;
+  for (const [index, word] of after.entries()) {
+    if (ids.has(word) || TARGET_FILLER.has(word) || TARGET_STATE.has(word)) { object.push(word); ended = index === after.length - 1; } else { ended = TARGET_END.has(word); break; }
+  }
+  if (!plain(object)) return targets;
+  // Where the list stops must be plain ("... from the charter"): anything else (", coder reviewed it") leaves it unclear who is meant.
+  if (!ended) return targets;
+  for (const word of object) if (ids.has(word)) targets.add([...known.keys()].find(label => label.toLowerCase() === word)!);
+  return targets;
+}
+
 export function offerCovers(changes: readonly Change[], said: readonly string[], reply: string, known: ReadonlyMap<string, string | undefined>, context: AmendContext = {}): boolean {
   const sentences = said.flatMap(sentencesOf);
-  const adds = new Map<string, number>();
+  const adds = new Map<string, number>(context.priorAdds);
   for (const change of changes) {
     const word = roleWord(change.id);
     const verb = change.op === 'add' ? OFFER_ID : change.op === 'remove' ? REMOVE_VERB : change.op === 'replace' || change.model !== undefined || change.provider !== undefined ? SWAP_VERB : /./;
-    const byId = sentences.some(sentence => change.op === 'add' ? offersId(sentence, change.id) : idPattern(change.id).test(sentence) && affirmed(sentence, verb));
+    // A swap a follow-up records is covered in one form only, "Replace <member> with <model>": the whole record is that one sentence (punctuation included), the model it names is the destination, and nothing else (no provider, role or other setting) comes with it.
+    const swapGuarded = context.recorded === true && (change.op === 'replace' || change.model !== undefined || change.provider !== undefined);
+    const swapRecorded = () => {
+      if (!change.model || Object.entries(change).some(([key, value]) => value !== undefined && !['op', 'id', 'model'].includes(key))) return false;
+      const form = new RegExp(`^\\s*(?:please\\s+)?(?:replace|swap|switch|change|upgrade)\\s+(?:the\\s+)?(?:(?:retired|old|dead|idle|stale|unused|stuck)\\s+)*${change.id.replace(/[^\w-]/g, '\\$&')}\\s+(?:with|to)\\s+(?:the\\s+)?(?:model\\s+)?([\\w./:-]+?)\\.?\\s*$`, 'i');
+      return said.some(text => {
+        const destination = form.exec(text)?.[1].toLowerCase();
+        return destination !== undefined && (change.model!.toLowerCase() === destination || (!destination.includes('/') && change.model!.toLowerCase().endsWith(`/${destination}`)));
+      });
+    };
+    const actsOn = (sentence: string) => swapGuarded ? swapRecorded() : context.recorded ? recordedTargets(sentence, verb, known).has(change.id) : idPattern(change.id).test(sentence) && affirmed(sentence, verb);
+    const byId = sentences.some(sentence => change.op === 'add' ? offersId(sentence, change.id) : actsOn(sentence));
     // Moving a member that has run to another model, replacing it and removing it are the user's own call; any other change to an existing member needs the offer to name it.
     // Consent to a proposal is consent to all of it, and a yes carries what the user said with it: an exclusion anywhere in either ("Keep coder-2." in the next sentence, "yes, but not coder-2") fails the removal, never just the sentence that offered it.
     if (change.op !== 'add' && takenOut(`${said.join('\n')}\n${reply}`, change.id, known.get(change.id))) return false;
@@ -356,4 +396,32 @@ export function offerCovers(changes: readonly Change[], said: readonly string[],
     if (adds.get(word)! > offered && !explicitAmendment(reply, [change], known, context).ok) return false;
   }
   return true;
+}
+
+/** A follow-up the orchestrator recorded (`team_state`): its id (`F560`) and what it says. */
+export interface FollowUpRecord { id: string; text: string }
+const FOLLOW_UP_REF = /(?<![\w-])f(\d+)(?![\w-])/gi;
+const FOLLOW_UP_YES = /\b(?:done|yes|yep|yeah|ok|okay|approved?|agreed?|go ahead|do it|confirm(?:ed)?|fine|sure|proceed|go for it)\b/i;
+// A positive reply says nothing but these: any other word ("skip", "later", "can't", "ignore") may take the yes back, so the reply is no yes.
+const FOLLOW_UP_WORDS = new Set(['done', 'yes', 'yep', 'yeah', 'ok', 'okay', 'approved', 'approve', 'agreed', 'agree', 'confirmed', 'confirm', 'fine', 'sure', 'proceed', 'go', 'ahead', 'do', 'it', 'for', 'now', 'please', 'and', 'thanks', 'thank', 'you', 'all', 'the', 'that', 'this', 'good', 'great', 'completed', 'finished', 'those', 'both', 'with']);
+
+/**
+ * The follow-ups the user's reply says yes to ("F560 is done", "yes F560", "ok, F560 and F561"): the reply names each by its id, every id it
+ * names is one the orchestrator recorded, it reads as a yes, and nothing in it takes the yes back. What the follow-up says then stands as
+ * what was put to the user, so a removal it names needs no second question.
+ */
+/** Whether a reply names a follow-up at all ("F560"), so that a reply that does but answers none is no yes. */
+export const namesFollowUp = (reply: string): boolean => new RegExp(FOLLOW_UP_REF.source, 'i').test(reply);
+
+// A question ("Is F560 done?") asks and does not answer.
+const ASKS = /^\W*(?:is|are|was|were|did|does|has|have|can|could|will|would|should|shall|what|when|why|how|which|who)\b/i;
+// "is", "are" and "was" only in "F560 is done": right after the id and before the word that completes it, never as a question ("F560, is it done").
+const COMPLETED = /(?<![\w-])f\d+(?:(?:\s*,\s*|\s+and\s+|\s+)f\d+)*\s+(?:is|are|was|were)\s+(?:now\s+)?(?=(?:done|completed|finished|approved|confirmed|fine|good|ok|okay)(?![\w'-]))/gi;
+const positive = (reply: string): boolean => /^[A-Za-z0-9\s.,!'’-]*$/.test(reply) && !ASKS.test(reply) && reply.replace(COMPLETED, match => match.replace(/\s+(?:is|are|was|were)\s+(?:now\s+)?$/i, ' ')).replace(FOLLOW_UP_REF, ' ').toLowerCase().split(/[^a-z']+/).filter(Boolean).every(word => FOLLOW_UP_WORDS.has(word));
+
+export function followUpsAnswered(reply: string, records: readonly FollowUpRecord[]): FollowUpRecord[] {
+  const ids = [...new Set([...reply.matchAll(FOLLOW_UP_REF)].map(match => `F${match[1]}`))];
+  if (ids.length === 0 || reply.length > 200 || !FOLLOW_UP_YES.test(reply) || !positive(reply)) return [];
+  const found = ids.map(id => records.find(record => record.id.toUpperCase() === id));
+  return found.every(record => record !== undefined) ? (found as FollowUpRecord[]) : [];
 }

@@ -21,7 +21,7 @@ const YES = /\b(yes|yep|yea|yeah|yup|y|ok|okay|approve[ds]?|approval|go ahead|go
 const NO = /^\s*(?:no|nope|nah|don'?t|do not|stop|wait|hold on|cancel|not yet)\b/i;
 
 /** Whether a message from the user reads as a yes (a "no ..." at the start wins over a "yes" later in it). */
-const isYes = (text: string) => YES.test(text) && !NO.test(text);
+export const isYes = (text: string) => YES.test(text) && !NO.test(text);
 
 /**
  * The yes a structured permission question needs (D253): a closed list. After trimming, lowercasing and dropping trailing punctuation
@@ -161,6 +161,8 @@ export interface ConfirmWording {
    * the user's reply: the message the orchestrator wrote last before the reply, and the reply itself (what the user typed).
    */
   covers?: (said: string[], reply: string) => boolean;
+  /** The reply holds the whole proposal in itself (it names a follow-up the orchestrator recorded), so `covers` runs even when the orchestrator said nothing before it. */
+  alone?: (reply: string) => boolean;
 }
 
 /** A question compared apart from the markup and spacing the orchestrator's chat adds (bold, quotes, line breaks). */
@@ -229,7 +231,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   const said = entries.slice(0, Math.max(reply, 0)).filter(entry => spoken(entry, 'assistant_message') !== undefined);
   const proposed = asked !== undefined ? reply >= 0 : wording.covers
     // A short yes answers the message the orchestrator wrote last before it, not an earlier one.
-    ? reply >= 0 && said.length > 0 && wording.covers([spoken(said[said.length - 1]!, 'assistant_message')!], spoken(entries[reply], 'user_message')!)
+    ? reply >= 0 && (said.length > 0 || wording.alone?.(spoken(entries[reply], 'user_message')!) === true) && wording.covers(said.length > 0 ? [spoken(said[said.length - 1]!, 'assistant_message')!] : [], spoken(entries[reply], 'user_message')!)
     : said.some(entry => {
       const text = spoken(entry, 'assistant_message')?.toLowerCase();
       return text !== undefined && wanted.some(name => text.includes(name));

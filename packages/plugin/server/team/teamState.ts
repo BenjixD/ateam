@@ -66,6 +66,13 @@ export class TeamNotes {
   /** `folder`: a team's folder. Absent: in memory only. */
   constructor(private readonly folder?: (teamId: string) => string, private readonly now: () => string = () => new Date().toISOString()) {}
 
+  /** The follow-ups recorded for the team, open and recently closed, as an id and its text. */
+  followUps(teamId: string): Array<{ id: string; text: string }> {
+    const records = this.read(teamId);
+    const closed = records.resolved.flatMap(line => { const match = /^(F\d+): ([\s\S]*)$/.exec(line); return match ? [{ id: match[1]!, text: match[2]! }] : []; });
+    return [...records.followUps.map(({ id, text }) => ({ id, text })), ...closed];
+  }
+
   private file(teamId: string): string | undefined {
     return this.folder ? join(this.folder(teamId), 'state.json') : undefined;
   }
