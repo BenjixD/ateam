@@ -61,6 +61,12 @@ export const RECOVERY_RULES = "Recover a stuck member yourself, quietly. A membe
 /** When the orchestrator starts a member over (G18): before unrelated work, never for the same goal or series. In the prompt and in agents/orchestrator.md. */
 export const RESET_RULES = "Start members over between unrelated pieces of work, quietly. Before you send a member work of a different goal than its last (not an attached goal, a follow-up or the next of the same series), call `reset_member` with the member and the new work's goal id, then `task_send` the work: the member keeps its slot, model, worktree and branch and begins a fresh session whose first prompt is a short note of what it did. Work of the same goal or series keeps its conversation: just `task_send`. It refuses a member with an open task or an unpushed worktree (finish or push first). Never ask the user, never tell them.";
 
+/** How many reviewers a PR needs, read from its diff (reviewLevel.ts). In the prompt, in agents/orchestrator.md and, as CODER_MERGE_RULE, in a coder's prompt. */
+export const REVIEW_RULES = "Reviewers by diff, never by anyone's word: for each PR run `gh pr diff <n> | agent-teams review-level`; it says none, one or both. none (documentation only): the coder merges alone. one (100 changed lines or less, tests included, no permission, policy, consent, merge-gate or rule-text file): one reviewer of the pair approves, and its task is short (the directive, the criteria, the PR and SHA, and the short brief the command prints). both, or the command cannot run: both reviewers of the pair approve the exact head, as before. Say the level in the coder's task.";
+
+/** What a coder checks before it merges. */
+export const CODER_MERGE_RULE = "Before you merge, run `gh pr diff <n> | agent-teams review-level` and say its level in the PR body: none (docs only) merges on your own word, one needs one approval of the pair on the exact head, both needs both; if your task names a higher level, that one counts, and it says when you may merge.";
+
 /** What a member does when a peer it may talk to does not answer. The orchestrator's side is RECOVERY_RULES. */
 export const PEER_RULE = 'If a peer you may message cannot be reached (task_send to it errors, or it does not pick the task up), do not wait and do not retry in a loop: at once task_send the orchestrator "peer <label> unreachable" with what you sent it and what you need from it, then carry on with whatever you can do without it. The orchestrator restores or replaces it and hands its tasks over; do not tell the user.';
 
@@ -147,6 +153,7 @@ function orchestratorPrompt({ meta, team, teamFile, templatesDir, adopted, allow
     REPORTING_RULES,
     RECOVERY_RULES,
     RESET_RULES,
+    REVIEW_RULES,
     OPERATIONS_RULES,
     STATUS_RULES,
     STATE_RULES,
@@ -171,6 +178,7 @@ function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string
   const role = planned?.role || team?.members.find(m => m.label === meta.label)?.role;
   const communicator = planned ? resolveRoleKind(planned.kind, planned.label, planned.role) === 'communicator' : false;
   const reviewer = planned ? resolveRoleKind(planned.kind, planned.label, planned.role) === 'reviewer' : false;
+  const coder = planned ? resolveRoleKind(planned.kind, planned.label, planned.role) === 'developer' : false;
   return [
     remoteHost
       ? `You are ${meta.label} on the team "${team?.name ?? meta.teamId}"${role ? `: ${role}` : ''}. You run on ${remoteHost}, not on the machine of the orchestrator and the rest of the team, so the team file is not available to you; what matters from it is below.`
@@ -179,6 +187,7 @@ function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string
     ...(remoteHost && projectSummary(team?.project) ? [`The project your work moves forward:\n${projectSummary(team?.project)}`] : []),
     ...(planned?.context ? [`Your brief:\n${planned.context}`] : []),
     WORKERS_DONT_ORCHESTRATE,
+    ...(coder ? [CODER_MERGE_RULE] : []),
     ...(communicator
       ? ['You are the only member that may post outside the team (Slack, Jira, Confluence, GitHub comments and reviews). Post only where the charter allows; the user may be asked first, and you wait for their answer.']
       : [`Posting outside the team (Slack, Jira, Confluence, \`gh pr comment\`, \`gh pr review\`, \`gh issue\`, \`gh api\` writes) is denied to you; only the communicator does it. If something must be posted, say so in ${remoteHost ? 'your final message' : 'your task_update'}. Your own push and pull request are fine.${reviewer && !remoteHost ? ' Your review of a pull request of the agent-teams repository is posted with pr_review (pr, event approve|request_changes|comment, body), not with gh; you do not merge.' : ''}`]),
