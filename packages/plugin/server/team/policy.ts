@@ -7,7 +7,7 @@ import { readStoredApproval } from '../model/approvalNames';
 import { serviceOf } from './grants';
 import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
-import { AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PROJECT_TOOL } from './prompt';
+import { AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PR_REVIEW_TOOL, PROJECT_TOOL } from './prompt';
 import { TEAM_STATE_TOOL } from './teamState';
 import { isGhMerge, isGhWrite, isProcessListing, isReadOnlyShell } from './shellCommands';
 
@@ -46,6 +46,8 @@ export type RequestClass =
   | { kind: 'external'; server: string; tool: string; read: boolean; looksRead: boolean; service: string; services: DestinationService[] }
   /** A shell command that posts to GitHub (a comment, a review, an issue, an API write). */
   | { kind: 'gh-write' }
+  /** A reviewer's `pr_review` call: routine unless the mode is manual, and each call is its own question (never kept as a grant). */
+  | { kind: 'review-post' }
   /** A request the provider only raises because the plugin made it ask (opencode's reads): never the user's business. */
   | { kind: 'quiet' }
   /** A read-only shell command (`git log --oneline --no-show-signature`, `gh pr view`) or a read tool of iterm-mcp: the orchestrator's safe list. `process` (`ps`, `pgrep`) is every member's, in every mode. */
@@ -110,6 +112,10 @@ export function teamToolOf(request: Pick<PolicyRequest, 'name' | 'mcp'>): string
   return packed && TEAM_TOOLS.has(packed[1]) ? packed[1] : undefined;
 }
 
+/** Whether a request is a call of the `pr_review` tool (the same names as a team tool: its MCP identity, or `paseo_pr_review` and the like). */
+const isReviewPost = (request: Pick<PolicyRequest, 'name' | 'mcp'>): boolean =>
+  request.mcp ? request.mcp.server === 'paseo' && request.mcp.tool === PR_REVIEW_TOOL : new RegExp(`^(?:mcp__paseo__|paseo[._])${PR_REVIEW_TOOL}$`).test(request.name);
+
 const globToRegExp = (glob: string) => new RegExp(`^${glob.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i');
 
 /** Whether `externalRead` names this tool: a glob against the tool, the full name or `<server>_<tool>`. */
@@ -170,6 +176,7 @@ function shellCommand(request: Pick<PolicyRequest, 'input' | 'detail'>): string 
 export function classify(request: PolicyRequest, provider: PolicyProvider, rules: Pick<PolicyRules, 'externalTools' | 'externalRead'>): RequestClass {
   const team = teamToolOf(request);
   if (team) return { kind: 'team-tool', tool: team };
+  if (isReviewPost(request)) return { kind: 'review-post' };
   if (request.kind === 'plan' || request.kind === 'question' || request.kind === 'mode') return { kind: 'interaction' };
   const identity = mcpIdentity(request, provider);
   if (identity && matchesExternal(rules.externalTools, identity)) {
@@ -235,6 +242,8 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       return allow('a team tool');
     case 'interaction':
       return user('a plan, question or mode change is the user\'s to answer');
+    case 'review-post':
+      return rules.approval === 'manual' || (rules.approval === 'supervised' && who.policyClass === 'orchestrator') ? user(`${rules.approval}: a review post goes to the user`) : allow(`a reviewer's review of the team's repository (${rules.approval})`);
     case 'quiet':
       return allow('read-only: the provider does not ask about it');
     case 'safe-read':
@@ -251,7 +260,7 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       if (who.policyClass === 'member') return deny('only the communicator may post to GitHub', EXTERNAL_DENIED('This gh command'));
       return { ...communicatorPosts(rules, ['github']), class: cls };
     case 'action':
-      if (who.reviewer && isGhMerge(commandText(request))) return deny('a reviewer does not merge', 'A reviewer approves or requests changes (pr_review); the merge is the coder\'s, after the reviewers\' approval. Do not run gh pr merge.');
+      if (who.reviewer && isShellRequest(request.name, who.provider) && isGhMerge(shellCommand(request))) return deny('a reviewer does not merge', 'A reviewer approves or requests changes (pr_review); the merge is the coder\'s, after the reviewers\' approval. Do not run gh pr merge.');
       switch (rules.approval) {
         case 'autopilot':
           return allow('autopilot');

@@ -12,8 +12,11 @@ import { charterMemberOf } from '../model';
 import { resolveRoleKind } from '../model/roleKind';
 import { failed, type Identity } from './identity';
 import { repoPathsOf } from './ownPaths';
+import { PR_REVIEW_TOOL } from './prompt';
 
-export const PR_REVIEW_TOOL = 'pr_review';
+export { PR_REVIEW_TOOL };
+/** A token for the gh calls of this tool, from the daemon's environment: GitHub does not let a login approve its own pull request, so a reviewer needs a login other than the coder's. Never a tool argument. */
+export const REVIEW_TOKEN_ENV = 'AGENT_TEAMS_REVIEW_GH_TOKEN';
 /** The repository reviews are posted to: this plugin's own. */
 export const REVIEW_REPO = 'BenjixD/agent-teams';
 const MAX_BODY = 60_000;
@@ -25,7 +28,7 @@ export type RunGh = (args: string[]) => Promise<{ ok: boolean; text: string }>;
 
 export const runGh: RunGh = args =>
   new Promise(done => {
-    execFile('gh', args, { cwd: tmpdir(), timeout: GH_TIMEOUT_MS, maxBuffer: 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat', NO_COLOR: '1' } }, (error, stdout, stderr) => {
+    execFile('gh', args, { cwd: tmpdir(), timeout: GH_TIMEOUT_MS, maxBuffer: 1024 * 1024, env: { ...process.env, ...(process.env[REVIEW_TOKEN_ENV] ? { GH_TOKEN: process.env[REVIEW_TOKEN_ENV] } : {}), GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat', NO_COLOR: '1' } }, (error, stdout, stderr) => {
       const text = (error ? stderr || stdout || error.message : stdout || stderr).trim();
       done({ ok: !error, text });
     });

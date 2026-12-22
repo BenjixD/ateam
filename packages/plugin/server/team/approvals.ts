@@ -113,7 +113,7 @@ function needsOwnYes(team: Team, pending: PendingRequest): boolean {
   const member = team.members.find(m => m.label === pending.label);
   if (!member) return true;
   const found = classifyForMember(pending.request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
-  return found.kind === 'external' || found.kind === 'gh-write' || found.kind === 'interaction';
+  return found.kind === 'external' || found.kind === 'gh-write' || found.kind === 'review-post' || found.kind === 'interaction';
 }
 
 /** What an allow of this request is sent as: "always" for everything but a post, a GitHub write, a plan, a question or a mode change (which ask each time). */

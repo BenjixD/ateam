@@ -4,7 +4,8 @@ import type { AgentToolContext } from '@getpaseo/plugin/server';
 import { afterEach, describe, expect, test } from 'vitest';
 import type { ApprovalMode } from '../../server/model';
 import { Identity } from '../../server/team/identity';
-import { decide, DEFAULT_RULES, type PolicyProvider, type PolicyRequest } from '../../server/team/policy';
+import { equivalenceKey, grantableAction, persistsAllow } from '../../server/team/actionGrants';
+import { classifyForMember, decide, DEFAULT_RULES, type PolicyProvider, type PolicyRequest } from '../../server/team/policy';
 import { PermissionPolicy } from '../../server/team/permissions';
 import { buildTeamPrompt } from '../../server/team/prompt';
 import { prReviewTool, REVIEW_REPO, type RunGh } from '../../server/team/prReview';
@@ -133,6 +134,24 @@ describe('the policy around pr_review: raw gh posts stay denied, merges stay the
     }
     const slack: PolicyRequest = { name: 'mcp__slack__slack_send_message', kind: 'tool', mcp: { server: 'slack', tool: 'slack_send_message' } };
     expect(decide(slack, { provider: 'claude', policyClass: 'member', reviewer: true }, { ...rules('autopilot'), externalTools: ['slack'] }).action).toBe('deny');
+  });
+
+  test('a pr_review call is never kept: no always, no grant, and two reviews under one title are two questions', () => {
+    for (const name of ['paseo_pr_review', 'mcp__paseo__pr_review']) {
+      const call = (id: string, pr: number) => ({ id, name, kind: 'tool', title: 'paseo pr_review', input: { pr, event: 'approve', body: `review ${pr}` } }) as never;
+      const cls = classifyForMember(call('a', 7), 'claude', DEFAULT_RULES);
+      expect(cls.kind, name).toBe('review-post');
+      expect(persistsAllow(cls)).toBe(false);
+      expect(grantableAction(cls, call('a', 7))).toBe(false);
+      expect(equivalenceKey(call('a', 7), cls)).not.toBe(equivalenceKey(call('b', 8), cls));
+    }
+  });
+
+  test('the reviewer merge deny reads shell commands only: a tool whose prose mentions gh pr merge is not denied', () => {
+    const prose: PolicyRequest = { name: 'paseo_other_tool', kind: 'tool', mcp: { server: 'paseo', tool: 'other_tool' }, description: 'Never run gh pr merge 7 yourself', title: 'gh pr merge notes' };
+    for (const approval of ['autopilot', 'supervised'] as ApprovalMode[]) {
+      expect(decide(prose, { provider: 'claude', policyClass: 'member', reviewer: true }, rules(approval)).action, approval).toBe('allow');
+    }
   });
 
   test('the hook marks a charter reviewer (by kind or by the kind its label says) and no one else', async () => {

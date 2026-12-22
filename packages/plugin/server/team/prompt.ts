@@ -18,6 +18,8 @@ export const PERMISSION_TOOL = 'team_permission';
 /** The orchestrator's tool that signs an MCP service in (`opencode mcp auth`), for a member's read the user said yes to (mcpSignIn.ts). */
 export const MCP_AUTH_TOOL = 'team_mcp_auth';
 export const RESUME_TOOL = 'resume_member';
+/** A reviewer's tool that posts its review of a pull request of the plugin's own repository (prReview.ts). */
+export const PR_REVIEW_TOOL = 'pr_review';
 export const RESET_TOOL = 'reset_member';
 export const END_TOOL = 'end_team';
 
