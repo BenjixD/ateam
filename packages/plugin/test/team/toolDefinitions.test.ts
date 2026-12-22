@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { TaskService } from '../../server/tasks';
 import { agentCardTool, taskTools } from '../../server/team/taskTools';
 import { tellUserTool } from '../../server/inbox/tellTool';
+import { prReviewTool } from '../../server/team/prReview';
 import { amendTeamTool, approveTeamTool } from '../../server/team/tools';
 import { permissionTool } from '../../server/team/approvals';
 import { mcpAuthTool } from '../../server/team/mcpSignIn';
@@ -41,6 +42,11 @@ describe('member tool definitions', () => {
   test('tell_user stays what a running opencode server has bound', () => {
     const tool = tellUserTool({} as never, {} as never);
     expect(fingerprint(tool)).toBe('4d5c9729e53c3d58');
+  });
+
+  // A new member tool: its name is new, so a running opencode server binds it at the next restart; from then on its definition is frozen like the others.
+  test('pr_review is what the opencode server will bind', () => {
+    expect(fingerprint(prReviewTool({} as never))).toBe('b10c8aeb73ede005');
   });
 
   // The orchestrator's tools are bound the same way, by name, in each orchestrator session.

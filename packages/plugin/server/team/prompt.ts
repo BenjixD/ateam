@@ -18,6 +18,8 @@ export const PERMISSION_TOOL = 'team_permission';
 /** The orchestrator's tool that signs an MCP service in (`opencode mcp auth`), for a member's read the user said yes to (mcpSignIn.ts). */
 export const MCP_AUTH_TOOL = 'team_mcp_auth';
 export const RESUME_TOOL = 'resume_member';
+/** A reviewer's tool that posts its review of a pull request of the plugin's own repository (prReview.ts). */
+export const PR_REVIEW_TOOL = 'pr_review';
 export const RESET_TOOL = 'reset_member';
 export const END_TOOL = 'end_team';
 
@@ -168,6 +170,7 @@ function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string
   const planned = charterMemberOf(charter, meta.label);
   const role = planned?.role || team?.members.find(m => m.label === meta.label)?.role;
   const communicator = planned ? resolveRoleKind(planned.kind, planned.label, planned.role) === 'communicator' : false;
+  const reviewer = planned ? resolveRoleKind(planned.kind, planned.label, planned.role) === 'reviewer' : false;
   return [
     remoteHost
       ? `You are ${meta.label} on the team "${team?.name ?? meta.teamId}"${role ? `: ${role}` : ''}. You run on ${remoteHost}, not on the machine of the orchestrator and the rest of the team, so the team file is not available to you; what matters from it is below.`
@@ -178,7 +181,7 @@ function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string
     WORKERS_DONT_ORCHESTRATE,
     ...(communicator
       ? ['You are the only member that may post outside the team (Slack, Jira, Confluence, GitHub comments and reviews). Post only where the charter allows; the user may be asked first, and you wait for their answer.']
-      : [`Posting outside the team (Slack, Jira, Confluence, \`gh pr comment\`, \`gh pr review\`, \`gh issue\`, \`gh api\` writes) is denied to you; only the communicator does it. If something must be posted, say so in ${remoteHost ? 'your final message' : 'your task_update'}. Your own push and pull request are fine.`]),
+      : [`Posting outside the team (Slack, Jira, Confluence, \`gh pr comment\`, \`gh pr review\`, \`gh issue\`, \`gh api\` writes) is denied to you; only the communicator does it. If something must be posted, say so in ${remoteHost ? 'your final message' : 'your task_update'}. Your own push and pull request are fine.${reviewer && !remoteHost ? ' Your review of a pull request of the agent-teams repository is posted with pr_review (pr, event approve|request_changes|comment, body), not with gh; you do not merge.' : ''}`]),
     'If the user has to allow something you asked for, wait for their answer; do not try another way around it.',
     remoteHost
       ? 'Your work arrives as prompts starting "[task T-n from ...]". You have no task tools here: do the work, then end your turn with your result as your final message, one sentence of at most 200 characters (what was done, the PR or commit; it is recorded as the result of the task and the orchestrator is told). If you need an answer first, make your final message the question; the orchestrator answers with a new task.'
