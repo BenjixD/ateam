@@ -22,7 +22,7 @@ export const settingsSchema = z.object({
    * progress included, or a turn start or end) before the plugin heals it: reload, restore or replace, and send the task again. The member's own shell and
    * Slack calls are not seen, so the communicator's rules have it send a progress task_update at least every 10 minutes during long work.
    */
-  hungAfterMinutes: z.number().int().min(5).default(20),
+  hungAfterMinutes: z.number().int().min(20).default(20),
   /** Every team tool answers without acting (the routing eval). Never for real work. */
   dryRun: z.boolean().default(false),
 });

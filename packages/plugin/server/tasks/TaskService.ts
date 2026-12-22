@@ -14,7 +14,7 @@ import { buildAgentCard, buildAgentCards } from './agentCard';
 import { UpdateBox, updatesText } from './UpdateBox';
 import { NoticeBox } from './NoticeBox';
 import { digest, isTeamNotice } from './NoticeBox';
-import { noticePrompt } from './notices';
+import { carriesRule, noticePrompt } from './notices';
 import { type PluginTurn, Presence } from './Presence';
 import { type MessageContent, TaskStore } from './TaskStore';
 import { WakeState } from './WakeState';
@@ -362,6 +362,16 @@ export class TaskService {
     return label === ORCHESTRATOR_LABEL && isAdopted(team);
   }
 
+  /** Notes the tasks that went to `label` with the progress rule in their prompt, at this moment: the watchdog heals only for those (`Health.checkLongTurn`). */
+  private recordRule(team: Team, label: string, tasks: Task[], whole: boolean): void {
+    for (const task of tasks) if (carriesRule(label, task, whole, Boolean(team.alwaysOn))) this.presence.ruleSent(task.id, this.now());
+  }
+
+  /** When the task was last sent with the progress rule (ms since the epoch); absent: not since the plugin started. */
+  ruleSentAt(taskId: string): number | undefined {
+    return this.presence.ruleSentAt(taskId);
+  }
+
   /** Queues one prompt with everything `label` has unread, and marks it read. */
   private async flush(paseo: PaseoApi, team: Team, label: string, member: RosterMember): Promise<string | undefined> {
     const unread = this.updates.unread(team.id, label);
@@ -380,6 +390,7 @@ export class TaskService {
       this.log(`could not queue a prompt for ${label}: ${message}`);
       return `${label} could not be reached (${message}); the task is kept.`;
     }
+    this.recordRule(team, label, tasks, false);
     const ids = tasks.map(t => t.id);
     this.updates.markRead(team.id, label, ids);
     this.updates.pushed(team.id, label, ids);
@@ -564,6 +575,7 @@ export class TaskService {
     this.updates.notify(team.id, assignee, task.id);
     this.updates.markRead(team.id, assignee, [task.id]);
     this.updates.pushed(team.id, assignee, [task.id]);
+    this.recordRule(team, assignee, [task], false);
     return { id: task.id, text: noticePrompt(assignee, [task], { report: Boolean(team.alwaysOn) }) };
   }
 
@@ -584,6 +596,7 @@ export class TaskService {
     const prompt = [text, ...(open.length ? [noticePrompt(label, open, { whole: true, report: Boolean(team.alwaysOn) })] : [])].join('\n\n');
     this.presence.expectTurn(member.agentId, kind, originOfTasks(open));
     await this.deliver(paseo, member, prompt);
+    this.recordRule(team, label, open, true);
     if (open.length) {
       this.updates.markRead(team.id, label, open.map(task => task.id));
       this.updates.pushed(team.id, label, open.map(task => task.id));

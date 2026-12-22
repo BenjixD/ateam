@@ -328,16 +328,18 @@ export class Health {
   }
 
   /**
-   * An always-on member 20 minutes (the `hungAfterMinutes` setting) past its last sign of life (its turn's start, a call of any plugin tool such as a
-   * task_update with progress) with a task from the orchestrator open: the plugin does not see its own shell or Slack calls, so the communicator's
-   * rules have it report at least every 10 minutes during long work, and one that reports nothing for twice that is stuck. It is healed like a silent
-   * member, once per turn: reloaded, else restored, else replaced, and the open tasks are sent to it again with their briefs (G7 C12). Nobody is told;
-   * if nothing can bring it back the tasks are held and the orchestrator is woken (`giveUp`). The orchestrator never does the member's work. A turn
-   * that keeps reporting is never healed.
+   * An always-on member that shows no sign of life the plugin can see for `hungAfterMinutes` (20 by default, never below 20) with a task from the
+   * orchestrator open that was sent with the progress rule (every such task says: report at least every 10 minutes). The clock starts at the latest of
+   * its turn's start, its last plugin tool call (a task_update with progress included) and the task's delivery, so it never fires before the first
+   * report is due. A task sent without the rule (before the plugin started) is not counted. The member is healed like a silent one, once per turn:
+   * reloaded, else restored, else replaced, and the open tasks are sent again with their briefs (G7 C12). Nobody is told; if nothing can bring it back
+   * the tasks are held and the orchestrator is woken (`giveUp`). The orchestrator never does the member's work.
    */
   private async checkLongTurn(paseo: PaseoApi, team: Team, entry: RosterMember): Promise<void> {
     if (!team.alwaysOn || isRemote(team, entry)) return;
-    const mine = this.deps.tasks.openTasksOf(team.id, entry.label).filter(task => teamMeta(task).from === ORCHESTRATOR_LABEL);
+    // Only a task that went out with the progress rule counts: a member is not healed for silence it was never told to avoid. A task sent before this
+    // plugin started has no record, so its member is left alone until the task is sent again.
+    const mine = this.deps.tasks.openTasksOf(team.id, entry.label).filter(task => teamMeta(task).from === ORCHESTRATOR_LABEL && this.deps.tasks.ruleSentAt(task.id) !== undefined);
     if (mine.length === 0) return;
     const limit = (await this.deps.noSignOfLifeMs?.()) ?? HUNG_AFTER_MS;
     const ref = (await this.apiOf(paseo, entry)).agents.ref(entry.agentId);
@@ -345,7 +347,7 @@ export class Health {
     if (ref.status !== 'running' || (ref.pendingPermissions ?? []).length > 0) return;
     // Read last, with nothing awaited before the comparison: progress recorded while the setting or the agent was being read still counts.
     const started = Date.parse(ref.current()?.updatedAt ?? '');
-    const moved = Math.max(Number.isNaN(started) ? 0 : started, this.deps.tasks.lastActivityAt(entry.agentId) ?? 0, this.deps.tasks.lastToolCallAt(entry.agentId) ?? 0);
+    const moved = Math.max(Number.isNaN(started) ? 0 : started, this.deps.tasks.lastActivityAt(entry.agentId) ?? 0, this.deps.tasks.lastToolCallAt(entry.agentId) ?? 0, ...mine.map(task => this.deps.tasks.ruleSentAt(task.id) ?? 0));
     if (moved <= 0 || this.now() - moved < limit) return;
     const turn = `${entry.agentId}|${moved}`;
     const key = this.key(team.id, entry.label);

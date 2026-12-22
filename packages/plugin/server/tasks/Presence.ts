@@ -54,6 +54,18 @@ export class Presence {
     return times.length ? Math.max(...times) : undefined;
   }
 
+  /** When each task was sent to its member together with the progress rule (ms), by task id: the watchdog heals a member only for a task it has been told to report on. */
+  private readonly ruleDelivered = new Map<string, number>();
+
+  ruleSent(taskId: string, at: number): void {
+    this.ruleDelivered.set(taskId, at);
+  }
+
+  /** When the task was last sent with the progress rule; absent: never since the plugin started (so the watchdog leaves it alone). */
+  ruleSentAt(taskId: string): number | undefined {
+    return this.ruleDelivered.get(taskId);
+  }
+
   toolCalled(agentId: string, at: number): void {
     this.toolCall.set(agentId, at);
   }

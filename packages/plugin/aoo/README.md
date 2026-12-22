@@ -48,9 +48,9 @@ could not be brought back, may be hung, was replaced) wakes it like a task updat
 it reloads the agent, or creates a new one, and sends the task again; the orchestrator does not do the member's work. Only when nothing can
 bring the member back is the task held and the orchestrator woken to launch it again and task_reply the held task; the new agent gets the original brief with the reply.
 A routine replacement is quiet: it is in HISTORY.md, nobody is woken. A member that shows no sign of life the plugin can see (a call of any plugin
-tool, a progress task_update included) for 20 minutes with an orchestrator task open (the `hungAfterMinutes` setting) is healed the same way:
+tool, a progress task_update included) for 20 minutes with an orchestrator task open (the `hungAfterMinutes` setting, never below 20) is healed the same way:
 reloaded, restored or replaced, and the task sent again with its brief. It cannot see the member's own shell or Slack calls, so every task the orchestrator
-gives a member of an always-on team ends with the rule to send a progress task_update at least every 10 minutes during long work; a turn that keeps reporting is never healed (G7 C12).
+gives a member of an always-on team ends with the rule to send a progress task_update at least every 10 minutes during long work; the plugin heals only for a task it sent with that rule, counting the silence from the later of the delivery and the last activity, so a turn that keeps reporting, or a task not yet due its first report, is never healed (G7 C12).
 
 ## Legacy
 

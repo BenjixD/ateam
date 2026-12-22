@@ -26,7 +26,16 @@ export const HELD_PHRASE = 'could not be replaced';
  * Added to the brief of a task the orchestrator gives a member of an always-on team (`report`): the plugin heals a member that shows no sign of life for
  * the `hungAfterMinutes` setting (20 by default) with such a task open, and cannot see the member's own shell or Slack calls, so every member is told to report.
  */
-export const PROGRESS_RULE = 'During long work (a sweep, a review, a build) send a progress task_update (state working, one line: what is done, what is left) at least every 10 minutes: a member with no plugin tool call for 20 minutes (the team setting hungAfterMinutes) is reloaded and sent this task again.';
+export const PROGRESS_RULE = 'During long work (a sweep, a review, a build) send a progress task_update (state working, one line: what is done, what is left) at least every 10 minutes: a member with no plugin tool call for 20 minutes or more (the team setting hungAfterMinutes, never below 20) is reloaded and sent this task again.';
+
+/** Whether the prompt for `label` carries the progress rule for this task (`report`: an always-on team): the brief goes out, as at first, in a replay or when a hold is lifted. */
+export function carriesRule(label: string, task: Task, whole: boolean, report: boolean): boolean {
+  const meta = teamMeta(task);
+  if (!report || label !== meta.to || meta.from !== ORCHESTRATOR_LABEL || task.status.state === 'TASK_STATE_CANCELED') return false;
+  const history = task.history ?? [];
+  const held = history.slice(0, -1).some(message => messageText(message).includes(HELD_PHRASE));
+  return history.length <= 1 || whole || held;
+}
 
 /** What one task means for `label`, as a short block of text: its newest message, who wrote it and what to do. `whole`: the member has not seen the task (a new agent), so the brief comes first. */
 function noticeFor(label: string, task: Task, whole: boolean, report: boolean): string {
@@ -41,7 +50,7 @@ function noticeFor(label: string, task: Task, whole: boolean, report: boolean): 
     const first = (task.history?.length ?? 1) <= 1;
     const history = task.history ?? [];
     const held = history.slice(0, -1).some(message => messageText(message).includes(HELD_PHRASE));
-    const rule = report && meta.from === ORCHESTRATOR_LABEL && (first || whole || held) ? `\n${PROGRESS_RULE}` : '';
+    const rule = carriesRule(label, task, whole, report) ? `\n${PROGRESS_RULE}` : '';
     if (!first && (whole || held)) {
       // Every later message from the sender (its corrections win over the brief, newest last); the member's own progress and the plugin's hold are not instructions.
       const later = history.slice(1).filter(message => message.role === 'ROLE_USER').map(message => messageText(message).trim()).filter(Boolean);
