@@ -85,7 +85,7 @@ describe('G19 C1: the review level comes from the diff', () => {
     expect(level('diff --git a/docs/a.md b/docs/b.md\nsimilarity index 100%\nrename from docs/a.md\nrename to docs/b.md\n')).toBe('none');
   });
 
-  test.each(['setup', 'launch', 'start', 'store', 'providers', 'meta', 'plugin', 'reset', 'roster', 'turnEnd', 'pack'])('both: server/team/%s.ts is not on the list of ordinary source', name => {
+  test.each(['typedTimeline', 'prStates', 'panes', 'names', 'projectFiles', 'providerFault', 'dryRun', 'setup', 'launch', 'start', 'store', 'providers', 'meta', 'plugin', 'reset', 'roster', 'turnEnd', 'pack'])('both: server/team/%s.ts is not on the list of ordinary source', name => {
     expect(level(patch(`packages/plugin/server/team/${name}.ts`, 1))).toBe('both');
   });
   test('both: bin, shared, adopt, agent, gate and other server folders are not ordinary', () => {
@@ -118,6 +118,12 @@ describe('G19 C1: the review level comes from the diff', () => {
     expect(level('diff --git a/docs/a.md b/docs/a.md\nold mode 100644\nnew mode 120000\n')).toBe('both');
     expect(level('diff --git a/docs/a.md b/docs/a.md\nnew file mode 120000\n@@ -0,0 +1 @@\n+x\n')).toBe('both');
     expect(level('diff --git a/docs/a.md b/docs/a.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/a.md\n@@ -0,0 +1 @@\n+x\n')).toBe('none');
+  });
+
+  test('both: editing the target of an existing symlink (index line mode 120000, or a submodule 160000), also in Markdown', () => {
+    expect(level('diff --git a/docs/a.md b/docs/a.md\nindex 1234567..89abcde 120000\n--- a/docs/a.md\n+++ b/docs/a.md\n@@ -1 +1 @@\n-x\n+y\n')).toBe('both');
+    expect(level('diff --git a/sub b/sub\nindex 1234567..89abcde 160000\n--- a/sub\n+++ b/sub\n@@ -1 +1 @@\n-Subproject commit a\n+Subproject commit b\n')).toBe('both');
+    expect(level('diff --git a/docs/a.md b/docs/a.md\nindex 1234567..89abcde 100644\n--- a/docs/a.md\n+++ b/docs/a.md\n@@ -1 +1 @@\n-x\n+y\n')).toBe('none');
   });
 
   test('content that looks like a header does not end a hunk or hide a file', () => {

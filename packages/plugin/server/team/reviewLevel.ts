@@ -25,7 +25,7 @@ export const SHORT_BRIEF = 'Short brief: review only what the diff changes again
 /** Documentation: Markdown under docs/, and the README-like files. Nothing else is `none`, so a new kind of file is never skipped by default. */
 const DOC = /^docs\/.+\.md$|(^|\/)(README|OVERVIEW|CHANGELOG|CONTRIBUTING|NOTICE)(\.md)?$/i;
 /** Code that may be `one`: tests, and source known to hold neither permission, policy, consent nor standing rules. Anything else (setup, launch, aoo, scripts, config, the rule folders) needs both. */
-const ORDINARY = /^packages\/(plugin\/(test|eval)\/.+\.tsx?|plugin\/server\/(compaction|inbox|metrics|worktrees)\/.+\.ts|plugin\/server\/team\/(census|health|hungFile|windows|dryRun|briefCheck|names|panes|typedTimeline|prStates|providerFault|projectFiles)\.ts|tui\/(src|test)\/.+\.tsx?)$/;
+const ORDINARY = /^packages\/(plugin\/(test|eval)\/.+\.tsx?|plugin\/server\/(compaction|inbox|metrics|worktrees)\/.+\.ts|plugin\/server\/team\/(census|health|hungFile|windows|briefCheck)\.ts|tui\/(src|test)\/.+\.tsx?)$/;
 /** Names that mark permission, policy, consent, merge-gate or standing-rule code, wherever it is. */
 const RISKY = /(^|\/)team\/tools\.ts$|permission|policy|consent|confirm|approv|explicit|shellcommands|prreview|reviewlevel|amend|identity|signin|auth|gate|merge|grant|ownpaths|destination|allowed|charter|packrules|budget|prompt|tasktools|taskservice|rolekind|retire|adopt/i;
 
@@ -109,6 +109,7 @@ export function parseDiff(text: string): DiffStat {
       else record.to = value;
       record.change = true;
     } else if (/^(old|new) mode /.test(line)) mode = true;
+    else if (/^index \S+ (\d+)$/.test(line)) { if (!/ 100644$/.test(line)) mode = true; }
     else if (/^(new|deleted) file mode /.test(line)) { if (!/ 100644$/.test(line)) mode = true; }
     else if (!/^(index |similarity index |dissimilarity index )/.test(line)) unreadable = true;
   }
