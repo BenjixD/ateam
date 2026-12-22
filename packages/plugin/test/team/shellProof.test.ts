@@ -44,6 +44,15 @@ describe('the command of an opencode shell request, read from the call that is r
     expect((await ask('orchestrator', description))?.action).toBe('user');
   });
 
+  test('another pending permission of the agent leaves the request asked; its own entry in the pending list does not', async () => {
+    const { agent } = setup([call('git rev-parse HEAD')]);
+    const request = ASK('git rev-parse HEAD');
+    agent.pendingPermissions.push({ id: 'r1', name: 'shell' });
+    expect(((await withProvenCommand(h.paseo.api, agent.id, request)) as { detail?: { command?: string } }).detail?.command).toBe('git rev-parse HEAD');
+    agent.pendingPermissions.push({ id: 'r2', name: 'shell' });
+    expect(await withProvenCommand(h.paseo.api, agent.id, request)).toBe(request);
+  });
+
   test('a timeline that cannot be read, or is read too slowly, is asked', async () => {
     const { agent } = setup([call('git rev-parse HEAD')]);
     const hang = { agents: { ref: () => ({ timeline: { refetch: () => new Promise(() => undefined) } }) } } as never;

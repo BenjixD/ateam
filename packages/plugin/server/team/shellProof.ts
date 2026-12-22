@@ -8,7 +8,7 @@ const READ_MS = 3_000;
  * An opencode shell permission request carries no command: its keys are the id, kind, name, description and actions, and Paseo fills the
  * description from the permission's metadata or its patterns, so it cannot be told from text the model wrote. The call that asked is in the
  * agent's timeline while it waits (running, with the command it runs). So the request is given that command (`detail.command`) only when
- * the description reads as one safe command and the timeline's one running shell call runs exactly that text. In every other case, or when
+ * the description reads as one safe command and the timeline's one running shell call runs exactly that text and no other permission of the agent is pending (so the one running call is the one that asks). In every other case, or when
  * the timeline cannot be read in time, the request is returned as it came and is decided without a command: not safe, so asked.
  */
 export async function withProvenCommand(paseo: PaseoApi, agentId: string, request: AgentPermissionRequest, readMs = READ_MS): Promise<AgentPermissionRequest> {
@@ -18,8 +18,10 @@ export async function withProvenCommand(paseo: PaseoApi, agentId: string, reques
   if (!isReadOnlyShell(text)) return request;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    const ref = paseo.agents.ref(agentId);
+    if (((ref.pendingPermissions ?? []) as Array<{ id?: unknown }>).some(other => other.id !== request.id)) return request;
     const page = await Promise.race([
-      paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 1, wholeTurns: true }),
+      ref.timeline.refetch({ direction: 'tail', limit: 1, wholeTurns: true }),
       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeline read timed out')), readMs); }),
     ]);
     const running = (page.entries as unknown as Array<{ item?: { type?: string; name?: string; status?: string; detail?: { command?: unknown } } }>)
