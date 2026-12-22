@@ -15,6 +15,8 @@ How the team turns a user's directive into a goal it can check, and how it is gr
 
 The directive is binding: the user's own words, whole. The task for it carries exactly those words, verbatim however long; no size cap applies to what a member receives or to the spec section. Only the excerpt shown in the hand-over may be cut (to 300 characters, marked "excerpt"). Everything above the directive (why, outcome, signal) is a draft: shown, editable, never blocking. A claim of fact in the climb is marked "(assumed)" and becomes a criterion only if the user's words say it. Hedged words (maybe, might, perhaps, someday, could, what if, not sure, I guess) make a musing, not a requirement.
 
+The directive is stored once. The first `goal` update sends it as `directive` and writes `Directive: "{directive}"` in the spec; a follow-up sends `directive` as `{directive}` and then only the user's new words (appended to the stored directive), and a later spec that writes `Directive: "{directive}"` keeps it. Members still read the whole words wherever the spec is rendered (goal file, snapshot, tasks); a spec that copies the directive works as before.
+
 ## The ascertained directive
 
 The user's words may hide concepts they never said. Beside the verbatim directive (in the spec, never edited, in every task) a goal keeps an **ascertained directive**: what the team has learned the user means, and the concepts the words imply (at most 7). It is not part of the spec text (so it does not count toward the 4,000 characters): `project_update` stores it with `ascertain` ({goal, text, implied, kind, ref, quote, note}), and it is shown in `goals/G<n>.md` ("## Directive": verbatim beside ascertained, then each version) and in the goal's dialog in the sidebar.

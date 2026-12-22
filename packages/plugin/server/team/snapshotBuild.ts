@@ -2,6 +2,7 @@
 // of its own, so what the file holds is what the callers passed in.
 import { messageText, type Task } from '../protocol';
 import { goalFileOf, isRemote, type ProjectItem, type Team } from '../model';
+import { specTextOf } from '../model/projectGoals';
 import { parseSpecs, type ParsedSpec } from '../model/specParse';
 import { ORCHESTRATOR_LABEL } from '../shared';
 import type { AgentUsage } from '../metrics';
@@ -67,7 +68,7 @@ const usageOf = (label: string, usage: AgentUsage | undefined): SnapshotUsage | 
 const budgetOf = (team: Team): SnapshotBudget | undefined => {
   const project = team.project;
   for (const goal of (project?.goals ?? []).filter(g => g.status !== 'done')) {
-    const text = [goal.text, goalFileOf(project!, goal.id)?.spec?.text ?? ''].join('\n');
+    const text = [goal.text, (s => (s ? specTextOf(s) : ''))(goalFileOf(project!, goal.id)?.spec)].join('\n');
     const found = BUDGET.exec(text);
     const usd = found ? Number(found[1].replace(/,/g, '')) : NaN;
     if (Number.isFinite(usd)) return { usd, goal: goal.id };
@@ -104,7 +105,7 @@ const goalOf = (team: Team, goal: ProjectItem): SnapshotGoal => {
   const spec = goalFileOf(project, goal.id)?.spec;
   const ascertained = goalFileOf(project, goal.id)?.ascertained;
   const pending = goalFileOf(project, goal.id)?.ascertainedPending;
-  const parsed = spec ? parseSpecs(spec.text, spec.directive).filter(s => s.goal.toLowerCase() === goal.id.toLowerCase()).pop() : undefined;
+  const parsed = spec ? parseSpecs(specTextOf(spec), spec.directive).filter(s => s.goal.toLowerCase() === goal.id.toLowerCase()).pop() : undefined;
   const state = parsed?.status?.toLowerCase();
   return {
     id: goal.id,

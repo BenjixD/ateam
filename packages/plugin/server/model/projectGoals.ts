@@ -13,6 +13,15 @@ export interface GoalOp {
   /** The user's whole message, exactly as the spec's `Directive: "..."` holds it. */
   directive?: string;
 }
+
+/** What a spec writes in place of the directive it already stored: `Directive: "{directive}"`. As the start of the `directive` field it stands for the stored words: the new ones follow it. */
+const DIRECTIVE_TOKEN = '{directive}';
+const DIRECTIVE_REF = /(Directives?\s*:\**\s*["\u201c])\{directive\}(["\u201d])/i;
+
+/** The spec as members read it: the stored directive put back where the spec refers to it (a spec that copies it is as it was written). */
+export function specTextOf(spec: { text: string; directive?: string }): string {
+  return spec.directive === undefined ? spec.text : spec.text.replace(DIRECTIVE_REF, (_all, open: string, close: string) => open + spec.directive + close);
+}
 /** A revision of a goal's ascertained directive. `kind` says what moved it and `ref` which one (see `AscertainedRevision`). */
 export interface AscertainOp {
   goal: string;
@@ -242,10 +251,22 @@ function checkedDirective(id: string, spec: string, directive: string): string {
 function setSpec(project: Project, op: GoalOp, at: string, why: string | undefined, added: string[], did: string[]): void {
   const id = goalRef(project, op.id, added, 'goal');
   const text = cap(op.spec, `goal ${id} spec`, LIMITS.spec);
-  const directive = op.directive === undefined ? undefined : checkedDirective(id, text, op.directive);
+  const stored = project.goalFiles?.[id]?.spec?.directive;
+  let given = op.directive;
+  if (given?.startsWith(DIRECTIVE_TOKEN)) {
+    if (stored === undefined) throw new Error(`goal ${id} directive: it starts with ${DIRECTIVE_TOKEN} but no directive is stored yet; send the user's whole message.`);
+    const fresh = given.slice(DIRECTIVE_TOKEN.length).replace(/^\n/, '');
+    if (fresh.trim() === '') throw new Error(`goal ${id} directive: ${DIRECTIVE_TOKEN} must be followed by the user's new words.`);
+    given = `${stored}\n${fresh}`;
+  } else if (given === undefined && DIRECTIVE_REF.test(text)) {
+    if (stored === undefined) throw new Error(`goal ${id} spec: it refers to the directive (${DIRECTIVE_TOKEN}) but none is stored yet; send directive with the user's whole message.`);
+    given = stored;
+  }
+  const full = given === undefined ? text : specTextOf({ text, directive: given });
+  const directive = given === undefined ? undefined : checkedDirective(id, full, given);
   // The user's own words hold whatever ids they hold (examples, a quoted spec); with the directive known, they are not the spec's criteria.
-  const span = directive === undefined ? undefined : directiveSpan(text, directive);
-  const own = span ? text.slice(0, span.open) + text.slice(span.close + 1) : text;
+  const span = directive === undefined ? undefined : directiveSpan(full, directive);
+  const own = span ? full.slice(0, span.open) + full.slice(span.close + 1) : full;
   const criteria = new Set([...own.matchAll(CRITERION)].map(m => m[1]));
   if (criteria.size > LIMITS.criteria) throw new Error(`goal ${id} spec: at most ${LIMITS.criteria} criteria (it has ${criteria.size}).`);
   const file = fileFor(project, id);
@@ -260,7 +281,7 @@ function setSpec(project: Project, op: GoalOp, at: string, why: string | undefin
 
 /** The ids of the criteria a spec has, as the spec parser reads them (inline and table forms): not an id that only appears in other text, such as the directive's quote. */
 function specCriteriaIds(goal: string, stored: GoalSpec | undefined): string[] {
-  const specs = parseSpecs(stored?.text, stored?.directive);
+  const specs = parseSpecs(stored && specTextOf(stored), stored?.directive);
   const spec = specs.filter(s => s.goal === goal.toUpperCase()).pop() ?? specs.pop();
   return (spec?.criteria ?? []).map(c => c.id.toUpperCase());
 }

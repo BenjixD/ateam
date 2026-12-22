@@ -1,5 +1,5 @@
 // The project behind a team's work: changes to its context, goals and outcomes, and PROJECT.md. Pure, no file access.
-import { applyGoalOps, dropGoalFile, type GoalOps } from './projectGoals';
+import { applyGoalOps, dropGoalFile, specTextOf, type GoalOps } from './projectGoals';
 import type { GoalStatus, Project, ProjectItem, Team } from './types';
 
 export type ProjectItemKind = 'goal' | 'outcome';
@@ -115,7 +115,8 @@ function specField(spec: string, label: string, next: string[]): string | undefi
 
 /** A goal's outcome and signal, as the spec says them: what a brief for it should name. */
 function specLines(project: Project, goalId: string): string[] {
-  const spec = project.goalFiles?.[goalId]?.spec?.text;
+  const stored = project.goalFiles?.[goalId]?.spec;
+  const spec = stored && specTextOf(stored);
   if (!spec) return [];
   return [specField(spec, 'Outcome', ['Signal', 'Criteria']), specField(spec, 'Signal', ['Criteria', 'Not', 'Horizon'])].filter((x): x is string => !!x);
 }
@@ -133,7 +134,7 @@ export function projectSummary(project: Project | undefined): string {
 }
 
 const signalLine = (project: Project, goalId: string): string[] => {
-  const signal = project.goalFiles?.[goalId]?.spec ? specField(project.goalFiles[goalId].spec!.text, 'Signal', ['Criteria', 'Not', 'Horizon']) : undefined;
+  const signal = project.goalFiles?.[goalId]?.spec ? specField(specTextOf(project.goalFiles[goalId].spec!), 'Signal', ['Criteria', 'Not', 'Horizon']) : undefined;
   return signal ? [`  Signal: ${signal}`] : [];
 };
 
