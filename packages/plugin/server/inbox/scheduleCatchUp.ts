@@ -30,6 +30,7 @@ const QUARTER_MS = 15 * MINUTE_MS;
 const LOOKBACK_MS = 5 * 366 * 24 * 3600_000;
 /** How long after a catch-up was asked for a run started by hand is taken for the ask's. */
 const ASK_WINDOW_MS = 30_000;
+const MAX_UNSURE = 3;
 
 export type Cadence = { type: 'cron'; expression: string; timezone?: string } | { type: 'every'; everyMs: number };
 
@@ -120,6 +121,8 @@ interface Entry {
   /** A run owed that has not been taken yet (a schedule created again after a slot was missed). */
   owed?: boolean;
   pending?: Pending;
+  /** Asks in a row whose run failed and may not have been the ask's: asked again, a few times (MAX_UNSURE), and then taken as theirs. */
+  tries?: number;
   /** When a pause of the schedule was seen to end: slots before it were dropped on purpose, whatever the plugin was doing then. */
   floorAt?: string;
   /** Set before a completed schedule is created again, so that a create whose answer was lost is found and adopted, not made twice or forgotten. */
@@ -301,7 +304,7 @@ export class ScheduleCatchUp {
   }
 
   /** What became of a run that was asked for: nothing recorded (it was not taken), still going, or ended. Only a run started by hand (its slot is the moment it started) in the moments after the ask is the ask's: a run the schedule fired on its own is not. */
-  private settle(entry: Entry, schedule: ScheduleRecord): 'none' | 'running' | 'busy' | 'taken' {
+  private settle(entry: Entry, schedule: ScheduleRecord): 'none' | 'running' | 'busy' | 'taken' | 'unsure' {
     const pending = entry.pending!;
     const before = new Set(pending.before);
     const at = Date.parse(pending.since);
@@ -317,7 +320,14 @@ export class ScheduleCatchUp {
     }
     if (made.some(run => run.status === 'running')) return 'running';
     if (made.every(isBusyFailure)) return 'busy';
-    return 'taken';
+    // Without the daemon's answer a run that failed in these moments may be someone else's: only a success is surely the ask's.
+    return made.some(run => run.status === 'succeeded') ? 'taken' : 'unsure';
+  }
+
+  /** The first slot Paseo served after the outage began: it recovers (skips the slots passed) before the plugin starts, and serves the slots after it, so a slot from that one on was not dropped, though it may fall before the plugin came up. */
+  private firstServed(schedule: ScheduleRecord, from: string): number {
+    const served = schedule.runs.filter(run => Date.parse(run.startedAt) > Date.parse(from) && run.scheduledFor !== run.startedAt).map(run => Date.parse(run.scheduledFor));
+    return served.length ? Math.min(...served) : Infinity;
   }
 
   /** When the schedule last had its turn: the end of its latest run (now, for one still going), or its creation; no slot before it is missed. Only runs that began by `cap` count, and none counts beyond it: a run after an outage did not cover the outage. */
@@ -359,12 +369,14 @@ export class ScheduleCatchUp {
         if (entry.pending) {
           const settled = this.settle(entry, schedule);
           if (settled === 'running') continue;
-          if (settled === 'taken') { entry.handledAt = entry.pending.since; delete entry.owed; }
+          const tries = settled === 'unsure' ? (entry.tries ?? 0) + 1 : 0;
+          if (settled === 'taken' || tries >= MAX_UNSURE) { entry.handledAt = entry.pending.since; delete entry.owed; }
+          if (tries) entry.tries = tries; else delete entry.tries;
           delete entry.pending;
         }
         const since = Math.max(okAt, entry.handledAt ? Date.parse(entry.handledAt) : 0);
         const failed = schedule.runs.filter(run => isMissedRun(run) && Date.parse(run.startedAt) > since);
-        const dropped = saved.down !== undefined && hasSlotBetween(entry.cadence, Math.max(this.lastRan(schedule, now, Date.parse(saved.down.to)), Date.parse(saved.down.from), entry.handledAt ? Date.parse(entry.handledAt) : 0, entry.floorAt ? Date.parse(entry.floorAt) : 0), Date.parse(saved.down.to));
+        const dropped = saved.down !== undefined && hasSlotBetween(entry.cadence, Math.max(this.lastRan(schedule, now, Date.parse(saved.down.to)), Date.parse(saved.down.from), entry.handledAt ? Date.parse(entry.handledAt) : 0, entry.floorAt ? Date.parse(entry.floorAt) : 0), Math.min(Date.parse(saved.down.to), this.firstServed(schedule, saved.down.from) - 1));
         if (!failed.length && !entry.owed && !dropped) continue;
         open = true;
         const agentId = schedule.target.agentId!;
