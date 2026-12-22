@@ -10,6 +10,10 @@ const READ_MS = 3_000;
  * agent's timeline while it waits (running, with the command it runs). So the request is given that command (`detail.command`) only when
  * the description reads as one safe command and the timeline's one running shell call runs exactly that text and no other permission of the agent is pending (so the one running call is the one that asks). In every other case, or when
  * the timeline cannot be read in time, the request is returned as it came and is decided without a command: not safe, so asked.
+ *
+ * Limitation: this is a best-effort match, not proof. The plugin cannot prove that the text it reads is the command being approved, because Paseo's
+ * OpenCode connector does not pass the command through (and drops OpenCode's permission `source`), so the permission cannot be tied to its call by id.
+ * The proper fix is Paseo setting `detail.command` (or `metadata.source`) on OpenCode shell requests; see reports/T-1336-coder-2.md (team reports folder).
  */
 export async function withProvenCommand(paseo: PaseoApi, agentId: string, request: AgentPermissionRequest, readMs = READ_MS): Promise<AgentPermissionRequest> {
   const named = request as { name?: unknown; input?: unknown; detail?: unknown; description?: unknown };
