@@ -198,7 +198,7 @@ describe('launch_member', () => {
     });
 
     test('taskFile is read, and it may stand alone with no brief', async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'agent-teams-task-'));
+      const dir = mkdtempSync(join(tmpdir(), 'agent-teams-tasks-'));
       try {
         writeFileSync(join(dir, 'task.md'), 'Guess the number.\nSecond line.');
         h = harness([], [member('p1', { role: 'plays the guess', state: 'planned' })]);

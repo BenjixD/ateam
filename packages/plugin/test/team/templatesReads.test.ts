@@ -41,7 +41,7 @@ describe('external_directory for the templates folder', () => {
     return policy.onPermission(h.paseo.api, agent, { id: 'r1', provider, name: 'external_directory', kind: 'tool', input: { patterns: paths.map(p => `${p}/*`) }, description: `Scope: ${paths.join(', ')}` } as never);
   };
   const folders = () => {
-    base = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-tpl-')));
+    base = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-templates-')));
     const templates = join(base, 'templates');
     mkdirSync(join(templates, 'drafts'), { recursive: true });
     mkdirSync(join(base, 'elsewhere'));
