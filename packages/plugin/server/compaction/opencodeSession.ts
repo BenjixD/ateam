@@ -23,33 +23,23 @@ export interface SessionContext {
   /** The sequence number of the session's latest user message: a turn somebody started on the session adds one (the compaction does not). */
   userSeq?: number;
   compaction?: { id: string; seq: number; status: 'running' | 'completed' | 'failed' | string; model?: string };
-  /**
-   * What the session's recent completed compactions left: the lowest prompt of the first model call after each of the last `RECENT_COMPACTIONS` (the session's floor: the fixed
-   * prompt, the summary and the kept tail), and the prompt before and after the latest one. Absent for a session without a completed compaction that has had a call since.
-   */
-  floorTokens?: number;
-  lastBefore?: number;
+  /** The prompt of the first model call after the session's latest completed compaction: what it left (the fixed prompt, the summary and the kept tail). Absent until that call is made. */
   lastAfter?: number;
 }
-
-/** How many of a session's latest completed compactions the floor is read from (older ones are of an older, smaller prompt). */
-export const RECENT_COMPACTIONS = 3;
 
 export type ContextSource = (sessionId: string) => Promise<SessionContext | undefined>;
 
 const QUERY = (id: string) => {
   const last = (type: string) => `from session_message where session_id='${id}' and type='${type}' order by seq desc limit 1`;
   const prompt = "coalesce(json_extract(data,'$.tokens.input'),0)+coalesce(json_extract(data,'$.tokens.cache.read'),0)+coalesce(json_extract(data,'$.tokens.cache.write'),0)";
-  // For each completed compaction: the prompt of the model call just before it, and of the first one after it (calls that report no prompt are not calls).
-  const calls = `calls as (select seq, ${prompt} as p from session_message where session_id='${id}' and type='assistant'), `
-    + `done as (select seq from session_message where session_id='${id}' and type='compaction' and json_extract(data,'$.status')='completed' order by seq desc limit ${RECENT_COMPACTIONS}), `
-    + `pairs as (select done.seq as seq, (select p from calls where calls.seq<done.seq and p>0 order by calls.seq desc limit 1) as before, (select p from calls where calls.seq>done.seq and p>0 order by calls.seq limit 1) as after from done)`;
-  return `with ${calls} select (select seq ${last('assistant')}) as assistantSeq, `
+  // The first model call after the latest completed compaction (a call that reports no prompt is not a call).
+  const after = `(select ${prompt} as p from session_message where session_id='${id}' and type='assistant' and seq>(select seq from session_message where session_id='${id}' and type='compaction' and json_extract(data,'$.status')='completed' order by seq desc limit 1) and (${prompt})>0 order by seq limit 1)`;
+  return `select (select seq ${last('assistant')}) as assistantSeq, `
     + `(select ${prompt} ${last('assistant')}) as promptTokens, `
     + `(select seq ${last('user')}) as userSeq, `
     + `(select id ${last('compaction')}) as compactionId, (select seq ${last('compaction')}) as compactionSeq, `
     + `(select json_extract(data,'$.status') ${last('compaction')}) as compactionStatus, (select json_extract(data,'$.model') ${last('compaction')}) as compactionModel, `
-    + `(select min(after) from pairs) as floorTokens, (select before from pairs where after is not null order by seq desc limit 1) as lastBefore, (select after from pairs where after is not null order by seq desc limit 1) as lastAfter`;
+    + `${after} as lastAfter`;
 };
 
 /** Reads the context of a session with the `sqlite3` command, read-only (the file is opencode's). Undefined when it cannot be read. */
@@ -65,8 +55,6 @@ export function opencodeContext(options: { database?: () => string; run?: (datab
       if (num(row.promptTokens) !== undefined) context.promptTokens = num(row.promptTokens);
       if (num(row.assistantSeq) !== undefined) context.assistantSeq = num(row.assistantSeq);
       if (num(row.userSeq) !== undefined) context.userSeq = num(row.userSeq);
-      if (num(row.floorTokens) !== undefined) context.floorTokens = num(row.floorTokens);
-      if (num(row.lastBefore) !== undefined) context.lastBefore = num(row.lastBefore);
       if (num(row.lastAfter) !== undefined) context.lastAfter = num(row.lastAfter);
       if (typeof row.compactionId === 'string' && num(row.compactionSeq) !== undefined) {
         const model = modelName(row.compactionModel);

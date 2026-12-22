@@ -9,10 +9,9 @@
 //
 // Rules, each of them tested:
 //   * only a team marked always-on, not ended, not paused, and not one whose definition opted out (`alwaysOn.compact: false`);
-//   * only after a turn that completed, and only when the session's last prompt is above the team's threshold (`compactAt`, default 60000) and is at
-//     least `MIN_GROWTH` above the session's floor (what its recent compactions left: the fixed prompt, the summary and the kept tail), so that a
-//     compaction leaves room to grow and never follows another at once; a session whose last compaction freed under `MIN_FREED` waits until
-//     the prompt is `MIN_GROWTH` above what that one left (see `triggerOf`);
+//   * only after a turn that completed, and only when the session's last prompt is above the team's threshold (`compactAt`, default 60000) and at
+//     least `MIN_GROWTH` above what its latest compaction left (the first prompt after it: the fixed prompt, the summary and the kept tail), so that a
+//     compaction leaves room to grow and never follows another at once, whatever it freed (see `triggerOf`);
 //   * only when the whole team is idle: no task of the team is `submitted` or `working` (for anyone), and no other member's agent is running
 //     or waits for a permission. This is read fresh after the slow reads and once more, synchronously, just before the request goes out;
 //   * a turn that begins anywhere on the team while the checks run, or after them and before the request goes out, stops it too: the plugin counts
@@ -68,20 +67,15 @@ interface CompactorDeps {
   waitMs?: number;
 }
 
-/** A compaction is only asked for when the prompt has grown this far (tokens) beyond what the session's recent compactions left. */
+/** A compaction is only asked for when the prompt has grown this far (tokens) beyond what the session's latest compaction left. */
 export const MIN_GROWTH = 30_000;
-/** A compaction that freed less than this (tokens) did not pay for itself: the next one waits for `MIN_GROWTH` of growth above what it left. */
-export const MIN_FREED = 10_000;
 
 /**
- * The prompt size (tokens) above which a session is compacted: the team's threshold, but never closer than `MIN_GROWTH` to the floor the session's
- * compactions have left (the pilot orchestrator sat at 47-72k after each compaction, against a threshold of 60000: it compacted again within minutes).
+ * The prompt size (tokens) above which a session is compacted: the team's threshold, but never closer than `MIN_GROWTH` to what the session's
+ * latest compaction left. The pilot orchestrator sat at 47-72k after each compaction, against a threshold of 60000, and compacted again within minutes.
  */
-export function triggerOf(at: number, context: Pick<SessionContext, 'floorTokens' | 'lastBefore' | 'lastAfter'>): number {
-  let trigger = at;
-  if (context.floorTokens !== undefined) trigger = Math.max(trigger, context.floorTokens + MIN_GROWTH);
-  if (context.lastBefore !== undefined && context.lastAfter !== undefined && context.lastBefore - context.lastAfter < MIN_FREED) trigger = Math.max(trigger, context.lastAfter + MIN_GROWTH);
-  return trigger;
+export function triggerOf(at: number, context: Pick<SessionContext, 'lastAfter'>): number {
+  return context.lastAfter === undefined ? at : Math.max(at, context.lastAfter + MIN_GROWTH);
 }
 
 type CompactOutcome = 'compacted' | 'skipped' | 'failed';

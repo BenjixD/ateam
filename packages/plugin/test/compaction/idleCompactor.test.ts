@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { IdleCompactor, MIN_FREED, MIN_GROWTH, NoteLedger, triggerOf, NotIdleError, type SessionContext } from '../../server/compaction';
+import { IdleCompactor, MIN_GROWTH, NoteLedger, triggerOf, NotIdleError, type SessionContext } from '../../server/compaction';
 import { countedUsd, Metrics, spendOf, type Tokens } from '../../server/metrics';
 import { toTaskState } from '../../server/protocol';
 import { Identity } from '../../server/team/identity';
@@ -173,41 +173,33 @@ describe('when it does not', () => {
     expect(compacts).toEqual([]);
   });
 
-  test('a session whose compactions left a floor is compacted only once the prompt is MIN_GROWTH above it (the pilot orchestrator: floor 48461, trigger 60000)', async () => {
+  test('a session is compacted again only once the prompt is MIN_GROWTH above what its last compaction left (the pilot orchestrator: 49798 after, trigger 60000)', async () => {
     alwaysOn();
-    context = { promptTokens: 60_000, assistantSeq: 10, floorTokens: 48_461, lastBefore: 67_765, lastAfter: 48_461 };
+    context = { promptTokens: 60_000, assistantSeq: 10, lastAfter: 49_798 };
     expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
-    context = { promptTokens: 48_461 + MIN_GROWTH - 1, assistantSeq: 10, floorTokens: 48_461, lastBefore: 67_765, lastAfter: 48_461 };
+    context = { promptTokens: 48_461 + MIN_GROWTH - 1, assistantSeq: 10, lastAfter: 48_461 };
     expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
     expect(compacts).toEqual([]);
-    context = { promptTokens: 48_461 + MIN_GROWTH, assistantSeq: 10, floorTokens: 48_461, lastBefore: 67_765, lastAfter: 48_461 };
+    context = { promptTokens: 48_461 + MIN_GROWTH, assistantSeq: 10, lastAfter: 48_461 };
     expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
     expect(compacts).toHaveLength(1);
   });
 
-  test('a compaction that left a context still above the threshold (114k to 72k) is not followed by another (74k)', async () => {
+  test('a compaction that freed a lot but left a context above the threshold (120k to 83k, 114k to 72k) is not followed by another', async () => {
     alwaysOn();
-    context = { promptTokens: 74_400, assistantSeq: 10, floorTokens: 47_465, lastBefore: 114_317, lastAfter: 72_447 };
+    context = { promptTokens: 83_000, assistantSeq: 10, lastAfter: 83_000 };
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    context = { promptTokens: 74_400, assistantSeq: 10, lastAfter: 72_447 };
     expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
     expect(compacts).toEqual([]);
   });
 
-  test('a last compaction that freed under MIN_FREED waits for MIN_GROWTH above what it left', async () => {
-    alwaysOn();
-    const freedLittle = { floorTokens: 48_000, lastBefore: 70_000, lastAfter: 70_000 - (MIN_FREED - 1) };
-    context = { promptTokens: 85_000, assistantSeq: 10, ...freedLittle };
-    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
-    context = { promptTokens: freedLittle.lastAfter + MIN_GROWTH, assistantSeq: 10, ...freedLittle };
-    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
-  });
-
   test('triggerOf: the team threshold when nothing is known, and never lower than it', () => {
     expect(triggerOf(60_000, {})).toBe(60_000);
-    expect(triggerOf(60_000, { floorTokens: 20_000, lastBefore: 90_000, lastAfter: 20_000 })).toBe(60_000);
-    expect(triggerOf(60_000, { floorTokens: 48_461 })).toBe(78_461);
-    expect(triggerOf(90_000, { floorTokens: 48_461 })).toBe(90_000);
-    expect(triggerOf(60_000, { lastBefore: 60_000, lastAfter: 50_001 })).toBe(80_001);
-    expect(triggerOf(60_000, { lastBefore: 60_000, lastAfter: 50_000 })).toBe(60_000);
+    expect(triggerOf(60_000, { lastAfter: 20_000 })).toBe(60_000);
+    expect(triggerOf(60_000, { lastAfter: 48_461 })).toBe(78_461);
+    expect(triggerOf(90_000, { lastAfter: 48_461 })).toBe(90_000);
+    expect(triggerOf(60_000, { lastAfter: 83_000 })).toBe(113_000);
   });
 
   test('while a task is in progress for the member (submitted or working), but not once it is done or waits on the sender', async () => {
