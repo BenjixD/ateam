@@ -137,6 +137,9 @@ describe('G19 C7: round 2 findings (README.sh as docs, rule text in the default,
       expect(byDefault(patch(path, 1))).toBe('both');
       expect(withConfig(TEAM_FILE, patch(path, 1))).toBe('both');
     }
+    const broad = config({ docs: ['build/**', 'ops/**'] });
+    for (const path of ['build/Makefile', 'build/Dockerfile', 'ops/Rakefile', 'ops/Jenkins', 'ops/run']) expect(withConfig(broad, patch(path, 1))).toBe('both');
+    expect(withConfig(broad, patch('ops/README', 1), patch('ops/NOTICE', 1))).toBe('none');
     expect(byDefault(patch('README', 1), patch('README.md', 1), patch('pkg/README.rst', 1), patch('LICENSE.txt', 1), patch('CHANGELOG', 1))).toBe('none');
   });
 

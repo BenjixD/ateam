@@ -49,8 +49,8 @@ export const SENSITIVE_PATHS = [
 ];
 
 const MAX_LINE_LIMIT = 1000;
-/** Only prose is documentation, whatever a docs pattern says: a known prose extension, or a name with no extension at all (README, LICENSE). */
-const DOC_FILE = /(?:^|\/)(?:[^/.]+|[^/]+\.(?:md|mdx|markdown|rst|txt|adoc|asciidoc|org))$/i;
+/** Only prose is documentation, whatever a docs pattern says: a known prose extension, or one of the usual extensionless names (README, LICENSE; never Makefile or another build file). */
+const DOC_FILE = /(?:^|\/)(?:(?:readme|license|licence|changelog|changes|history|notice|authors|contributors|contributing|copying|overview)|[^/]+\.(?:md|mdx|markdown|rst|txt|adoc|asciidoc|org))$/i;
 /** A test needs test-path evidence beyond a test pattern: a test folder or a test file name. A general source glob in `tests` does not exempt production code. */
 const TEST_PATH = /(?:^|\/)(?:tests?|__tests__|specs?|e2e|__mocks__|fixtures?|testdata|testing)\/|(?:^|\/)[^/]*(?:\.|_|-)(?:test|spec)(?:\.|_|-)[^/]*$|(?:^|\/)test_[^/]*$/i;
 const KEYS = ['lineLimit', 'docs', 'tests', 'lowRisk', 'alwaysBoth'] as const;
