@@ -1,5 +1,5 @@
 import { readHung } from '../../server/team/hungFile';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -9,7 +9,7 @@ import { launchMember, type LaunchDeps } from '../../server/team/launch';
 import { Retirer } from '../../server/team/retire';
 import { recordMember } from '../../server/team/roster';
 import type { WindowManager } from '../../server/team/windows';
-import { realPath } from '../../server/worktrees';
+import { realPath, runGit } from '../../server/worktrees';
 import { git, makeRepo } from '../helpers/repo';
 import { harness, member, type Harness } from '../helpers/tasks';
 
@@ -1417,5 +1417,87 @@ describe('G9: a member that already exists keeps an off-list model (replace, sel
     h.store.save(team);
     await expect(launchMember(h.paseo.api, deps, h.team(), { member: 'coder' })).rejects.toThrow(/Not launched: coder: the model "anthropic\/claude-sonnet-4-6" is not on the user's allowed-models list/);
     expect(created()).toEqual([]);
+  });
+});
+
+describe('T-1362: a reset of a worktree member that has no worktree on record plans its worktree before anything is archived', () => {
+  beforeEach(() => setup());
+  const needsWorktree = () => h.store.update('guess', team => { team.charter!.members[0].worktree = true; });
+
+  test('a team folder that is not a repository, and an agent not in a worktree: the reset is refused naming how to set one, and the member keeps its session and its place', async () => {
+    needsWorktree();
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/coder was not reset: .*Name the repository coder's worktree is made from/s);
+    expect(launches).toEqual([]);
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(paneCloses).toEqual([]);
+    expect(entry().agentId).toBe('a-coder');
+    expect(h.team().charter!.members[0].state).toBe('active');
+    expect(history()).toContain('not reset');
+  });
+
+  test('with the charter naming a repository the reset goes on, and the new worktree is the launch\'s to make', async () => {
+    needsWorktree();
+    const r = makeRepo(h.root);
+    h.store.update('guess', team => { team.charter!.repo = r.repo; });
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).resolves.toMatchObject({ replaced: true });
+    expect(launches).toHaveLength(1);
+    expect(h.paseo.calls.archive).toEqual(['a-coder']);
+  });
+
+  test('a charter that names no repository: the new worktree is made from the repository the member\'s own worktree belongs to', async () => {
+    needsWorktree();
+    const r = makeRepo(h.root);
+    const mine = join(r.worktrees, 'coder-old');
+    git(r.repo, 'worktree', 'add', '-q', '-b', 'coder-old', mine);
+    h.paseo.agents.get('a-coder')!.cwd = mine;
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).resolves.toMatchObject({ replaced: true });
+    expect(launches).toHaveLength(1);
+    expect((launches[0].options as { worktreeRepo?: string }).worktreeRepo).toBe(realPath(r.repo));
+    expect(h.paseo.calls.archive).toEqual(['a-coder']);
+  });
+
+  test('the worktree the roster has no record of is guarded like a recorded one: unpushed work in it stops the reset (the agent in a folder inside it, a repository named), nothing archived', async () => {
+    needsWorktree();
+    const r = makeRepo(h.root);
+    const mine = join(r.worktrees, 'coder-old');
+    git(r.repo, 'worktree', 'add', '-q', '-b', 'coder-old', mine);
+    writeFileSync(join(mine, 'work.txt'), 'x\n');
+    git(mine, 'add', '.');
+    git(mine, 'commit', '-qm', 'work');
+    mkdirSync(join(mine, 'packages', 'plugin'), { recursive: true });
+    h.paseo.agents.get('a-coder')!.cwd = join(mine, 'packages', 'plugin');
+    h.store.update('guess', team => { team.charter!.repo = r.repo; });
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/coder was not reset: its worktree .*coder-old is not safe to start over from: .*push/s);
+    expect(launches).toEqual([]);
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(entry().agentId).toBe('a-coder');
+  });
+
+  test('a repository the charter names is used as it is: the agent\'s own is not looked up', async () => {
+    needsWorktree();
+    const r = makeRepo(h.root);
+    h.store.update('guess', team => { team.charter!.repo = r.repo; });
+    await health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' });
+    expect((launches[0].options as { worktreeRepo?: string }).worktreeRepo).toBeUndefined();
+  });
+
+  test('a task that arrives while the worktree is being planned stops the reset before anything is archived', async () => {
+    h.cleanup();
+    let arrived = false;
+    setup({ git: async (cwd, args) => { if (!arrived) { arrived = true; await sendTask(); } return runGit(cwd, args); } });
+    needsWorktree();
+    const r = makeRepo(h.root);
+    h.store.update('guess', team => { team.charter!.repo = r.repo; });
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/coder was not reset: it got a task while its new worktree was being checked/);
+    expect(arrived).toBe(true);
+    expect(launches).toEqual([]);
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(entry().agentId).toBe('a-coder');
+    expect(h.team().charter!.members[0].state).toBe('active');
+  });
+
+  test('a member with a worktree on record, or none wanted, is not checked: nothing changes for them', async () => {
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).resolves.toMatchObject({ replaced: true });
+    expect(launches).toHaveLength(1);
   });
 });

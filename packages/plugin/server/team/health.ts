@@ -13,7 +13,7 @@ import { ORCHESTRATOR_LABEL, sleep as defaultSleep } from '../shared';
 import type { Teller } from '../inbox/tell';
 import type { TaskService } from '../tasks';
 import { markCharterMember } from '../teams/charter';
-import { appendHistory, createMemberWorktree, type Git, planWorktree, runGit } from '../worktrees';
+import { appendHistory, createMemberWorktree, explainWorktreeError, type Git, listWorktrees, planWorktree, realPath, runGit, worktreeBlocker, worktreeSource } from '../worktrees';
 import type { AllowedModels } from '../models/allowed';
 import { type LaunchInput, type LaunchOptions, type LaunchResult, memberProvider } from './launch';
 import { clearHung, setHung } from './hungFile';
@@ -625,6 +625,30 @@ export class Health {
   }
 
   /**
+   * The linked git worktree the member's agent works in, for a worktree member the roster has no worktree for (an adopted team): its main checkout is the
+   * repository a fresh worktree is made from, and it is what a reset must not close over unsaved work. Undefined when the agent is not in a linked worktree.
+   */
+  private async worktreeOfAgent(paseo: PaseoApi, entry: RosterMember): Promise<WorktreeInfo | undefined> {
+    try {
+      const ref = (await this.apiOf(paseo, entry)).agents.ref(entry.agentId);
+      await ref.refresh();
+      const cwd = ref.cwd;
+      if (!cwd || !existsSync(cwd)) return undefined;
+      const git = this.deps.git ?? runGit;
+      // The agent may work in a folder inside its worktree: git names the worktree's top.
+      const top = await git(cwd, ['rev-parse', '--show-toplevel']);
+      if (!top.ok || !top.stdout.trim()) return undefined;
+      const listed = await listWorktrees(git, cwd);
+      if (!('worktrees' in listed)) return undefined;
+      const main = listed.worktrees.find(w => w.main);
+      const here = listed.worktrees.find(w => w.path === realPath(top.stdout.trim()));
+      return main && here && !here.main ? { path: here.path, branch: here.branch ?? 'HEAD', repo: main.path } : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * What a member that already exists is replaced on: the provider string its agent really ran on (Paseo, while the agent is still there),
    * else what the plugin recorded when it started (`launchedAs`, on the roster entry or its resume record), else what an earlier failed
    * replacement kept. Never the charter's or the provider's default model: when none of these gives a provider string with its model there
@@ -696,6 +720,23 @@ export class Health {
     const worktree = entry.worktree && existsSync(entry.worktree.path) ? entry.worktree : undefined;
     // A task that arrived while the reset was being checked: the member is not started over with work in hand. Nothing has changed yet.
     if (options.reset && open.length) return this.notReset(team, label, `it got a task (${open.join(', ')}) while it was being checked`);
+    // The new session's worktree is planned before the old one is closed: a repository that cannot host it leaves the member as it is, not archived.
+    let sourceRepo: string | undefined;
+    if (options.reset && planned?.worktree && !worktree && !(planned.checkout && existsSync(planned.checkout.path))) {
+      const found = await this.worktreeOfAgent(paseo, entry);
+      // A worktree the roster has no record of is still the member's: unpushed or uncommitted work in it stops the reset, as for a recorded one.
+      const blocker = found ? await worktreeBlocker(found, { git: this.deps.git ?? runGit }) : undefined;
+      if (blocker) return this.notReset(team, label, `its worktree ${found!.path} is not safe to start over from: ${blocker}`);
+      if (!planned.repo && !team.charter?.repo && found) sourceRepo = found.repo;
+      const source = sourceRepo ?? worktreeSource(planned, team.charter, team.directory);
+      try {
+        await planWorktree({ directory: source, label, teamName: team.name }, this.deps.git ?? runGit);
+      } catch (error) {
+        return this.notReset(team, label, explainWorktreeError(error, source, team.directory, label).message.replace(/\.$/, ''));
+      }
+    }
+    // The planning was awaited: a task that arrived meanwhile is checked for again, with no await before the member leaves the roster.
+    if (options.reset && this.deps.tasks.openTasksOf(team.id, label).length > open.length) return this.notReset(team, label, 'it got a task while its new worktree was being checked');
     this.deps.store.update(team.id, current => {
       current.members = current.members.filter(m => m.label !== label);
       if (current.charter) {
@@ -722,7 +763,7 @@ export class Health {
     const failures: string[] = [];
     // One attempt, on the model the member has: no automatic path falls back to the provider's default model (D250).
     try {
-      launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label, worktree) }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
+      launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label, worktree) }, { ...(worktree ? { reuseWorktree: worktree } : {}), ...(sourceRepo ? { worktreeRepo: sourceRepo } : {}), defaultModel: false, existing: true });
     } catch (error) {
       failures.push((error as Error).message);
     }
