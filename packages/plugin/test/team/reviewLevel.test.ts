@@ -20,7 +20,7 @@ describe('parseDiff', () => {
 
   test('a binary file is flagged and an empty text has no files', () => {
     expect(parseDiff('diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n').binary).toBe(true);
-    expect(parseDiff('')).toEqual({ files: [], lines: 0, binary: false, unreadable: false });
+    expect(parseDiff('')).toEqual({ files: [], lines: 0, binary: false, mode: false, unreadable: false });
   });
 });
 
@@ -83,6 +83,48 @@ describe('G19 C1: the review level comes from the diff', () => {
 
   test('none: documentation with a rename between docs is read from the rename lines', () => {
     expect(level('diff --git a/docs/a.md b/docs/b.md\nsimilarity index 100%\nrename from docs/a.md\nrename to docs/b.md\n')).toBe('none');
+  });
+
+  test.each(['setup', 'launch', 'start', 'store', 'providers', 'meta', 'plugin', 'reset', 'roster', 'turnEnd', 'pack'])('both: server/team/%s.ts is not on the list of ordinary source', name => {
+    expect(level(patch(`packages/plugin/server/team/${name}.ts`, 1))).toBe('both');
+  });
+  test('both: bin, shared, adopt, agent, gate and other server folders are not ordinary', () => {
+    for (const path of ['bin/agent-teams.ts', 'shared/settings.ts', 'server/agent/install.ts', 'server/gate/x.ts', 'server/shared/x.ts', 'server/teams/builtin.ts', 'server/reload/x.ts']) expect(level(patch(`packages/plugin/${path}`, 1))).toBe('both');
+  });
+
+  test('both: a patch that is cut short never counts as a small one', () => {
+    const header = 'diff --git a/packages/plugin/server/team/health.ts b/packages/plugin/server/team/health.ts\n';
+    expect(level(header)).toBe('both');
+    expect(level(header + '--- a/packages/plugin/server/team/health.ts\n+++ b/packages/plugin/server/team/health.ts\n@@ -1,3 +1,3 @@\n a\n-b\n+c\n')).toBe('both');
+    expect(level(header + '@@ -1,2 +1,2 @@\n a\n-b\n+c\n d\n+e\n')).toBe('both');
+    expect(level(patch('docs/a.md', 2) + 'diff --git a/docs/b.md b/docs/b.md\n')).toBe('both');
+    expect(level('stray text\n' + patch('docs/a.md', 2))).toBe('both');
+    expect(level(patch('packages/plugin/server/team/health.ts', 2))).toBe('one');
+  });
+
+  test('both: a rename or copy needs both its lines, and they must agree with the header', () => {
+    const doc = (extra: string) => `diff --git a/docs/a.md b/docs/b.md\n${extra}`;
+    expect(level(doc('rename from docs/a.md\n'))).toBe('both');
+    expect(level(doc('rename to docs/b.md\n'))).toBe('both');
+    expect(level(doc('rename from docs/a.md\nrename to docs/c.md\n'))).toBe('both');
+    expect(level(doc('rename from docs/a.md\nrename to docs/b.md\n'))).toBe('none');
+    expect(level(doc('copy from docs/a.md\ncopy to docs/b.md\n'))).toBe('none');
+  });
+
+  test('both: Markdown that is binary, or whose mode or type changed, is not prose', () => {
+    expect(level('diff --git a/docs/a.md b/docs/a.md\nBinary files a/docs/a.md and b/docs/a.md differ\n')).toBe('both');
+    expect(level('diff --git a/docs/a.md b/docs/a.md\nGIT binary patch\nliteral 5\nabcde\n\n')).toBe('both');
+    expect(level('diff --git a/docs/a.md b/docs/a.md\nold mode 100644\nnew mode 100755\n@@ -1 +1 @@\n-a\n+b\n')).toBe('both');
+    expect(level('diff --git a/docs/a.md b/docs/a.md\nold mode 100644\nnew mode 120000\n')).toBe('both');
+    expect(level('diff --git a/docs/a.md b/docs/a.md\nnew file mode 120000\n@@ -0,0 +1 @@\n+x\n')).toBe('both');
+    expect(level('diff --git a/docs/a.md b/docs/a.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/a.md\n@@ -0,0 +1 @@\n+x\n')).toBe('none');
+  });
+
+  test('content that looks like a header does not end a hunk or hide a file', () => {
+    const body = 'diff --git a/docs/a.md b/docs/a.md\n@@ -1 +1 @@\n--- a/server/team/policy.ts\n+++ b/server/team/policy.ts\n';
+    expect(parseDiff(body).lines).toBe(2);
+    expect(level(body)).toBe('none');
+    expect(level(patch('docs/a.md', 1) + '--- a/packages/plugin/server/team/policy.ts\n+++ b/packages/plugin/server/team/policy.ts\n')).toBe('both');
   });
 
   test('the command prints the level, the reason, and the short brief for one only', () => {
