@@ -1,7 +1,7 @@
 // The timers of the always-on support (the daily budget guard, the PR gate): armed only while something always-on exists on this machine (an
 // installed definition, or a team marked with `aoo enable`), and taken down again when the last one goes. On a machine without any, the
 // plugin has no timer of this kind at all. `ensure` is cheap and throttled; the plugin calls it when it loads and on its busiest hooks.
-interface RuntimeJob {
+export interface RuntimeJob {
   name: string;
   firstMs: number;
   everyMs: number;

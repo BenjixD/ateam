@@ -33,6 +33,7 @@ import { type Deliver, queueDelivery, TaskService, TaskStore } from './server/ta
 import { runGates } from './server/gate/prGate';
 import { repairAfterLoad, REPAIR_AFTER_LOAD_MS } from './server/reload/repair';
 import { aooActive, gateOn } from './server/aoo/legacy';
+import { aooJobs } from './server/aoo/jobs';
 import { AooRuntime } from './server/aoo/runtime';
 import { watchAoo } from './server/aoo/signal';
 import { BudgetGuard, RoutedNoticeBox, ScheduleCatchUp, Teller, tellUserTool } from './server/inbox';
@@ -50,12 +51,6 @@ const NOTE_SWEEP_FIRST_MS = 60_000;
 const NOTE_SWEEP_EVERY_MS = 10 * 60_000;
 const LATE_CHARGE_CHECKS_MS = [2 * 60_000, 10 * 60_000];
 const STARTUP_SETTLE_MS = 30_000;
-const BUDGET_FIRST_CHECK_MS = 60_000;
-const BUDGET_CHECK_MS = 5 * 60_000;
-const CATCH_UP_FIRST_MS = 120_000;
-const CATCH_UP_EVERY_MS = 5 * 60_000;
-const GATE_FIRST_MS = 90_000;
-const GATE_EVERY_MS = 5 * 60_000;
 
 const log = (message: string) => console.log(`[agent-teams] ${message}`);
 
@@ -216,11 +211,11 @@ export default function contribute(server: PluginServerContext) {
   const always = { store };
   const aoo = new AooRuntime({
     active: () => aooActive(always),
-    jobs: [
-      { name: 'budget guard', firstMs: BUDGET_FIRST_CHECK_MS, everyMs: BUDGET_CHECK_MS, run: () => budget.run() },
-      { name: 'schedule catch-up', firstMs: CATCH_UP_FIRST_MS, everyMs: CATCH_UP_EVERY_MS, run: () => catchUp.run() },
-      { name: 'pr gate', firstMs: GATE_FIRST_MS, everyMs: GATE_EVERY_MS, run: async () => { if (gateOn(always)) await runGates({ store, teller, log }); } },
-    ],
+    jobs: aooJobs({
+      budget: () => budget.run(),
+      catchUp: () => catchUp.run(),
+      gate: async () => { if (gateOn(always)) await runGates({ store, teller, log }); },
+    }),
     onError: (name, error) => log(`${name} failed: ${(error as Error).stack ?? error}`),
   });
   aooEnsure = () => aoo.ensure();
