@@ -35,7 +35,34 @@ const settled = (task: Task) => isTerminalState(task.status.state) || isInterrup
 const exists = (task: Task | undefined): task is Task => Boolean(task);
 
 export class TaskWaiter {
+  /** Per team and caller: the log position at which each task was last handed to the caller, so news is told once. */
+  private readonly handed = new Map<string, Map<string, number>>();
+
   constructor(private readonly deps: TaskWaiterDeps) {}
+
+  private handedTo(caller: Caller): Map<string, number> {
+    const key = `${caller.team.id}\u0000${caller.label}`;
+    let marks = this.handed.get(key);
+    if (!marks) this.handed.set(key, (marks = new Map()));
+    return marks;
+  }
+
+  /** Whether the caller was handed this task and nothing has happened to it since. */
+  private alreadyHanded(caller: Caller, taskId: string): boolean {
+    const mark = this.handedTo(caller).get(taskId);
+    if (mark === undefined) return false;
+    const all = this.deps.store.events(caller.team.id).entries();
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (all[i].name === 'task.updated' && all[i].data.taskId === taskId) return all[i].seq <= mark;
+    }
+    return true;
+  }
+
+  private markHanded(caller: Caller, tasks: Task[]): void {
+    const marks = this.handedTo(caller);
+    const at = this.deps.store.events(caller.team.id).lastSeq();
+    for (const task of tasks) marks.set(task.id, at);
+  }
 
   /** task_wait for `caller`. A cancelled `signal` ends the wait with an error. */
   async wait(caller: Caller, args: Args, signal?: AbortSignal) {
@@ -62,13 +89,19 @@ export class TaskWaiter {
     }
 
     const given = hasCursor(args.cursor) ? positionOf(args.cursor) : undefined;
-    const { start, truncated } = events.resume(given ?? this.deps.cursors?.get(teamId, caller.label) ?? this.baseline(teamId, caller.label));
+    // A kept place beyond the end of the log is from a log that was reset: it is no place, and a wait must not read the whole log for it.
+    const kept = this.deps.cursors?.get(teamId, caller.label);
+    const place = given ?? (kept !== undefined && kept <= events.lastSeq() ? kept : this.baseline(teamId, caller.label));
+    const { start, truncated } = events.resume(place);
     let seen = start;
     const truncatedFlag = truncated ? { truncated: true } : {};
 
+    // News is told once; a caller that names a cursor asks for what happened after it, and gets that again.
+    const isNews = (taskId: string) => given !== undefined || !this.alreadyHanded(caller, taskId);
+
     // A named task that is already settled is an update on the first call without a cursor.
     const alreadySettled = given === undefined && watch.named
-      ? [...watch.named].map(id => store.get(teamId, id)).filter(exists).filter(settled)
+      ? [...watch.named].map(id => store.get(teamId, id)).filter(exists).filter(settled).filter(task => isNews(task.id))
       : [];
     const changedIds = alreadySettled.map(task => task.id);
     let current: Task[] | undefined;
@@ -82,14 +115,23 @@ export class TaskWaiter {
         changedIds.push(id);
       }
 
+      // Another wait of the caller may have handed one of these over since it was noted.
+      for (let at = changedIds.length - 1; at >= 0; at--) if (!isNews(changedIds[at])) changedIds.splice(at, 1);
+
       if (watchedAtStart) {
         if (!current || fresh.some(event => event.name === 'task.updated')) current = watchedAtStart.map(task => store.get(teamId, task.id) ?? task);
-        if (current.every(settled)) return { changed: current.map(compactTask), cursor, ...truncatedFlag };
+        if (current.every(settled)) {
+          const news = current.filter(task => isNews(task.id));
+          this.markHanded(caller, news);
+          const none = news.length === 0 && current.length > 0 ? { message: 'Nothing new: every task you watch is settled and was already reported to you.' } : {};
+          return { changed: news.map(compactTask), ...none, cursor, ...truncatedFlag };
+        }
       }
       const hasNews = watch.returnWhen === 'any' && changedIds.length > 0;
       const timedOut = !hasNews && now() >= deadline;
       if (hasNews || timedOut) {
         const changed = changedIds.map(id => store.get(teamId, id)).filter(exists);
+        this.markHanded(caller, changed);
         const pending = this.pending(watch, watchedAtStart, changed);
         return { changed: changed.map(compactTask), ...(timedOut ? { timedOut: true } : {}), ...pending, cursor, ...truncatedFlag };
       }
