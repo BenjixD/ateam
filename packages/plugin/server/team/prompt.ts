@@ -124,7 +124,7 @@ Amend. A correction that changes what success means or what to avoid updates the
 const GOAL_ALWAYS = ['Goals engineering:', 'The directive is binding.', 'Read before you ask.', 'Tasks carry the criteria.'];
 export const GOAL_PROMPT_RULES = [
   ...GOAL_RULES.split('\n\n').filter(part => GOAL_ALWAYS.some(start => part.startsWith(start))),
-  'The rest of the goal rules (the climb, the ascertained directive, the spec\'s shape and versions, questions and hand-over, grading, amend) are in the team-status skill: load it before you write, answer, grade or amend a goal spec.',
+  'The rest of the goal rules (the climb, the ascertained directive, the spec\'s shape and versions, questions and hand-over, grading, amend) are in the team-status skill: load it before you write, answer, grade or amend a goal spec, or write a reviewer\'s task.',
 ].join('\n\n');
 
 /** What needs no approval from the user: operations. agents/orchestrator.md and the team-status skill say the same. */
@@ -196,7 +196,7 @@ function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string
       : `You are ${meta.label} on the team "${team?.name ?? meta.teamId}"${role ? `: ${role}` : ''}. Read ${teamFile} first, and ${projectFileOf(teamFile)} for the project your work moves forward.`,
     ...(charter ? [renderCharter(charter).join('\n'), ...(remoteHost ? [] : [`You may message directly: ${describeLinks(charter, meta.label)}.`])] : []),
     ...(remoteHost && projectSummary(team?.project) ? [`The project your work moves forward:\n${projectSummary(team?.project)}`] : []),
-    ...(planned?.context ? [`Your brief:\n${planned.context}`] : []),
+    ...(planned?.context ? [`Your brief:\n${render(planned.context, { label: meta.label, teamName: team?.name ?? meta.teamId, projectName: team?.name ?? meta.teamId, role: role ?? '', teamFile })}`] : []),
     WORKERS_DONT_ORCHESTRATE,
     ...(coder ? [CODER_MERGE_RULE] : []),
     ...(communicator
@@ -207,6 +207,11 @@ function memberPrompt({ meta, team, teamFile, remoteHost }: PromptInput): string
       ? 'Your work arrives as prompts starting "[task T-n from ...]". You have no task tools here: do the work, then end your turn with your result as your final message, one sentence of at most 200 characters (what was done, the PR or commit; it is recorded as the result of the task and the orchestrator is told). If you need an answer first, make your final message the question; the orchestrator answers with a new task.'
       : `Your work arrives as tasks, as a prompt starting "[task T-n from ...]". Do it, then answer with task_update (taskId, state "completed", message = the result in one sentence of at most 200 characters: what was done, the PR or commit), never only in the conversation: a task you answered in chat is still open for the orchestrator, which does not see your chat. Anything longer than the sentence (a review, findings, a plan) goes in a file at ${deliverablePath(teamFile)}, and its path is an artifact of that task_update (artifacts: [{ name, text: path }]). If you need an answer first, task_update with state "input-required" and the question, then end your turn. ${PROGRESS_RULE} ${PEER_RULE}`,
   ].join('\n\n');
+}
+
+/** Fills `{{label}}`, `{{teamName}}`, `{{role}}`, `{{teamFile}}` in a charter brief; a placeholder with no value stays as written. */
+export function render(text: string, values: Record<string, string>): string {
+  return text.replace(/\{\{(\w+)\}\}/g, (whole, key: string) => values[key] ?? whole);
 }
 
 export function buildTeamPrompt(input: PromptInput): string {

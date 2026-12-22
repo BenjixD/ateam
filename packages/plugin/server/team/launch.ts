@@ -13,7 +13,7 @@ import type { TaskService } from '../tasks';
 import { createMemberWorktree, explainWorktreeError, planWorktree, type Git, runGit, worktreeSource } from '../worktrees';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { readTeamMeta, type TeamMeta, teamMetaValue } from './meta';
-import { buildTeamPrompt, LAUNCH_TOOL, PROJECT_TOOL } from './prompt';
+import { buildTeamPrompt, LAUNCH_TOOL, PROJECT_TOOL, render } from './prompt';
 import { checkBrief, teamText } from './briefCheck';
 import { confirmedByUser } from './confirm';
 import { readRequest } from '../adopt/state';
@@ -55,10 +55,6 @@ export async function withModel(paseo: PaseoApi, provider: string): Promise<stri
   const choice = (models ?? []).find(model => model.isDefault) ?? (models ?? []).find(model => !model.legacy && model.isSelectable !== false) ?? models?.[0];
   if (!choice) throw new Error(`No model to start ${provider} with${error ? ` (${error})` : ''}: give the member a model in the template.`);
   return `${provider}/${choice.id}`;
-}
-
-function render(text: string, values: Record<string, string>): string {
-  return text.replace(/\{\{(\w+)\}\}/g, (whole, key: string) => values[key] ?? whole);
 }
 
 export interface LaunchInput {

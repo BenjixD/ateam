@@ -422,6 +422,13 @@ describe('agent.open.before: the team in the prompt', () => {
     expect((await plugin.onOpenBefore(openRequest({ agentId: 'c1', metadata: teamMeta('coder'), reason: 'resume' }), paseo.api)).appendSystemPrompt!.at(-1)).toContain('## Charter');
   });
 
+  test('G19 C3: the charter brief in a local member\'s system prompt has its placeholders filled in', async () => {
+    await plugin.onCreateAfter(member('c1', 'opencode', 'coder'), paseo.api);
+    store.update('big-change', team => { team.charter = buildCharter(solo()); team.charter!.members.find(m => m.label === 'coder')!.context = 'Put the result in {{label}}.md for {{teamName}}; keep {{unknown}}.'; });
+    const text = (await plugin.onOpenBefore(openRequest({ agentId: 'c1', metadata: teamMeta('coder') }), paseo.api)).appendSystemPrompt!.at(-1)!;
+    expect(text).toContain('Put the result in coder.md for Big change; keep {{unknown}}.');
+  });
+
   test('G19 C3: a member of a charter gets pr_review only as a reviewer and tell_user only on an always-on team; the orchestrator and an unnamed member keep every tool', async () => {
     const tool = (name: string) => defineAgentTool({ name, description: 'x', input: z.object({}), execute: () => ({ text: '' }) });
     const all = new TeamPlugin({
