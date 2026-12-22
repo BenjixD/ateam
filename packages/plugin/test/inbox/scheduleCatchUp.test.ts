@@ -26,7 +26,7 @@ type Taken = 'succeeded' | 'busy' | 'running' | 'none' | 'throws';
 function fakeApi(held: ScheduleRecord[], now: () => number) {
   const ran: string[] = [];
   const created: Parameters<ScheduleApi['create']>[0][] = [];
-  const state = { held, taken: 'succeeded' as Taken, listError: undefined as Error | undefined, calls: 0, createLost: false, onList: undefined as (() => void) | undefined };
+  const state = { held, taken: 'succeeded' as Taken, listError: undefined as Error | undefined, calls: 0, createLost: false, alsoManual: false, onList: undefined as (() => void) | undefined };
   const api: ScheduleApi = {
     list: async () => { if (state.listError) throw state.listError; state.onList?.(); return state.held; },
     create: async input => {
@@ -36,14 +36,18 @@ function fakeApi(held: ScheduleRecord[], now: () => number) {
       if (state.createLost) throw new Error('the answer was lost');
       return made;
     },
-    runOnce: async id => {
+    runOnce: async (id): Promise<ScheduleRecord | undefined> => {
       state.calls += 1;
       if (state.taken === 'throws') throw new Error('daemon unreachable');
       ran.push(id);
-      if (state.taken === 'none') return;
       const at = now();
-      const made = state.taken === 'busy' ? run(at + state.calls, 'failed', BUSY) : run(at + state.calls, state.taken === 'running' ? 'running' : 'succeeded');
-      state.held = state.held.map(sch => (sch.id === id ? { ...sch, runs: [...sch.runs, made] } : sch));
+      if (state.taken !== 'none') {
+        const made = state.taken === 'busy' ? run(at + state.calls, 'failed', BUSY) : run(at + state.calls, state.taken === 'running' ? 'running' : 'succeeded');
+        state.held = state.held.map(sch => (sch.id === id ? { ...sch, runs: [...sch.runs, made] } : sch));
+      }
+      const answer = state.held.find(sch => sch.id === id);
+      if (state.alsoManual) state.held = state.held.map(sch => (sch.id === id ? { ...sch, runs: [...sch.runs, run(at + 5_000, 'failed', 'model overloaded')] } : sch));
+      return state.taken === 'running' ? undefined : answer;
     },
   };
   return { api, ran, created, state };
@@ -189,16 +193,39 @@ describe('a schedule that fires on its orchestrator (G7 C13)', () => {
     expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'asked', schedule: 'ff1cf7c1', failed: 0 }]);
   });
 
-  test('a schedule the user paused before the restart and resumed before the first look: the slots of the pause are dropped', async () => {
+  test('a schedule the user paused before the restart and resumed after Paseo came back, before the first look: the slots of the pause are dropped', async () => {
     const w = world([schedule({ status: 'paused', runs: [run(NOW - 2 * HOUR, 'succeeded')] })]);
     w.clock.now = NOW - 2 * HOUR + 60_000;
     await w.catchUp.run();
     w.restart(NOW + 10 * 60_000);
-    w.fake.state.held = w.fake.state.held.map(sch => ({ ...sch, status: 'active' as const, updatedAt: iso(NOW + 5 * 60_000) }));
+    w.fake.state.held = w.fake.state.held.map(sch => ({ ...sch, status: 'active' as const, updatedAt: iso(NOW + 11 * 60_000) }));
+    w.clock.now = NOW + 12 * 60_000;
     await w.catchUp.run();
     w.clock.now += 5 * 60_000;
     await w.catchUp.run();
     expect(w.fake.ran).toEqual([]);
+  });
+
+  test('a schedule resumed before the outage: Paseo\'s start rewrites its updatedAt when it skips a slot, and that is not the resume: the skipped slot is run once', async () => {
+    const w = world([schedule({ status: 'paused', runs: [run(NOW - 2 * HOUR, 'succeeded')] })]);
+    w.clock.now = NOW - 2 * HOUR + 60_000;
+    await w.catchUp.run();
+    w.restart(NOW + 2 * 60_000);
+    w.fake.state.held = w.fake.state.held.map(sch => ({ ...sch, status: 'active' as const, updatedAt: iso(NOW + 60_000) }));
+    w.clock.now = NOW + 3 * 60_000;
+    expect(await w.catchUp.run()).toEqual([{ team: w.team.id, action: 'asked', schedule: 'ff1cf7c1', failed: 0 }]);
+  });
+
+  test('the ask is the run the daemon answered with: a model error of someone else\'s manual run in the same moments does not settle it', async () => {
+    const w = world([schedule({ runs: [run(NOW - HOUR, 'failed', BUSY)] })]);
+    w.fake.state.taken = 'busy';
+    w.fake.state.alsoManual = true;
+    await w.catchUp.run();
+    w.fake.state.alsoManual = false;
+    w.fake.state.taken = 'succeeded';
+    w.clock.now = NOW + 5 * 60_000;
+    await w.catchUp.run();
+    expect(w.fake.ran).toEqual(['ff1cf7c1', 'ff1cf7c1']);
   });
 
   test('a manual run long after the ask is not the ask either: the missed runs are still asked', async () => {
@@ -322,7 +349,7 @@ describe('a schedule that fires on its orchestrator (G7 C13)', () => {
     const b = schedule({ id: 'b', name: 'b', runs: [run(NOW - HOUR, 'failed', BUSY)] });
     const w = world([a, b]);
     const original = w.fake.api.runOnce;
-    w.fake.api.runOnce = async id => { if (id === 'b') throw new Error('boom'); await original(id); };
+    w.fake.api.runOnce = async id => { if (id === 'b') throw new Error('boom'); return original(id); };
     expect(await w.catchUp.run()).toMatchObject([{ action: 'asked', schedule: 'a' }, { action: 'error', error: 'boom' }]);
     w.fake.api.runOnce = original;
     await w.catchUp.run();

@@ -59,7 +59,8 @@ export interface ScheduleRecord {
 export interface ScheduleApi {
   list(): Promise<ScheduleRecord[]>;
   create(input: { name: string | null; prompt: string; cadence: { type: 'cron'; expression: string; timezone?: string }; agentId: string; maxRuns?: number; expiresAt?: string }): Promise<ScheduleRecord>;
-  runOnce(id: string): Promise<void>;
+  /** The schedule as the daemon answers once the run is over; nothing when it did not answer in time (the runs Paseo records then say what became of it). */
+  runOnce(id: string): Promise<ScheduleRecord | undefined>;
 }
 
 /** The minute's local fields in `timeZone` (UTC when a cron cadence names none, as Paseo reads it). */
@@ -95,6 +96,8 @@ interface Pending {
   /** When the run was asked for, and which runs the schedule held then: what is new after it is what the ask made. */
   since: string;
   before: string[];
+  /** The run the daemon's answer showed the ask made: the only run that settles it. Not set when the daemon did not answer, and then a run started by hand right after the ask is taken for it. */
+  runId?: string;
 }
 
 interface Entry {
@@ -185,12 +188,14 @@ export function daemonScheduleApi(url = process.env.PASEO_URL ?? 'ws://127.0.0.1
     },
     async runOnce(id) {
       try {
-        await call('schedule run-once', async client => {
+        return await call('schedule run-once', async client => {
           const reply = await client.scheduleRunOnce({ id });
           if (reply.error) throw new Error(reply.error);
+          return reply.schedule ? record(reply.schedule) : undefined;
         }, RUN_ONCE_WAIT_MS);
       } catch (error) {
         if ((error as Error).name !== 'DaemonTimeoutError') throw error;
+        return undefined;
       }
     },
   };
@@ -300,6 +305,11 @@ export class ScheduleCatchUp {
     const pending = entry.pending!;
     const before = new Set(pending.before);
     const at = Date.parse(pending.since);
+    if (pending.runId) {
+      const own = schedule.runs.find(run => run.id === pending.runId);
+      if (!own) return 'none';
+      return own.status === 'running' ? 'running' : isBusyFailure(own) ? 'busy' : 'taken';
+    }
     const made = schedule.runs.filter(run => !before.has(run.id) && Date.parse(run.startedAt) >= at && Date.parse(run.startedAt) <= at + ASK_WINDOW_MS && run.scheduledFor === run.startedAt);
     if (!made.length) {
       // The ask may have been taken after the window (a slow listing before the dispatch): a run of the orchestrator that succeeded since is the catch-up.
@@ -342,7 +352,8 @@ export class ScheduleCatchUp {
         const okAt = Math.max(lastSuccess(schedule.runs) ?? 0, known?.okAt ? Date.parse(known.okAt) : 0);
         if (okAt) entry.okAt = new Date(okAt).toISOString();
         entries.set(schedule.id, entry);
-        if (known?.paused && schedule.status === 'active') entry.floorAt = new Date(Date.parse(schedule.updatedAt) || now).toISOString();
+        // Paseo's start rewrites `updatedAt` of a schedule it skips a slot of, so it is a resume time only when it is after the plugin came back: a schedule paused through the whole outage.
+        if (known?.paused && schedule.status === 'active' && saved.down && Date.parse(schedule.updatedAt) > Date.parse(saved.down.to)) entry.floorAt = schedule.updatedAt;
         if (schedule.status !== 'active') continue;
 
         if (entry.pending) {
@@ -361,7 +372,12 @@ export class ScheduleCatchUp {
         if (state !== 'idle') { outcomes.push({ team: team.id, action: state === 'down' ? 'offline' : 'busy', role }); continue; }
         entry.pending = { since: new Date(this.now()).toISOString(), before: schedule.runs.map(run => run.id) };
         save();
-        await this.api.runOnce(schedule.id);
+        const reply = await this.api.runOnce(schedule.id);
+        if (reply) {
+          const fresh = reply.runs.filter(run => !entry.pending!.before.includes(run.id));
+          if (fresh.length === 1) entry.pending.runId = fresh[0]!.id;
+          else if (!fresh.length) delete entry.pending;
+        }
         this.deps.log?.(`schedule catch-up: ${team.name}: ${failed.length || 1} missed run${failed.length > 1 ? 's' : ''} of "${schedule.name ?? schedule.id}" asked for as one run`);
         outcomes.push({ team: team.id, action: 'asked', schedule: schedule.id, failed: failed.length });
       } catch (error) {
