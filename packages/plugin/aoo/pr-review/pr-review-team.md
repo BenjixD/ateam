@@ -10,7 +10,7 @@ orchestrator-model: anthropic/claude-sonnet-5-5
 ---
 Rules: read-only review. No code is changed and no branch is made. A reviewer reads the PR and reviews the code; it runs no test suites, builds
 or package installs on it (CI does that). A reviewer never posts on a GitHub PR on its own: a verdict is
-posted (by the reviewer, with `pr_review`, a few lines) or a comment (by the communicator) only after the orchestrator says so, and the orchestrator asks the user first. Every concern goes to the orchestrator for the user.
+posted (by the reviewer, with `pr_review`, a few lines) only after the orchestrator says so, and the orchestrator asks the user first; the permission prompt then shows the user the exact text. Every concern goes to the orchestrator for the user.
 Every issue gets a stable code `<repo>#<pr>-<R|S|G><n>` (for example `platform#123-S2`) so the user can refer to it; the codes stay the same
 across re-reviews of the same PR. Every review summarises the PR and its goal for the user, and says plainly when the direction cannot be
 identified. This team is made always-on with `agent-teams aoo install pr-review --team <name>`: it watches and tells the user, and posts

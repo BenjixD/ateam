@@ -27,10 +27,10 @@ const setUp = (opts: { gate?: object | null; alwaysOn?: boolean; ok?: boolean } 
   const calls: string[][] = [];
   const run: RunGh = async args => { calls.push(args); return opts.ok === false ? { ok: false, text: 'GraphQL: Can not approve your own pull request' } : { ok: true, text: 'https://github.com/acme/mono/pull/7#pullrequestreview-1' }; };
   const tool = prReviewTool(new Identity({ store: h.store }), { run, folder: id => h.store.folder(id) });
-  const callAs = async (label: string, input: Record<string, unknown>) => {
+  const callAs = async (label: string, input: Record<string, unknown>, unparsed = false) => {
     const agent = hookAgent({ id: `a-${label}`, metadata: { team: { id: 'Guess', label } } });
     const context: AgentToolContext = { agent, paseo: h.paseo.api, signal: new AbortController().signal };
-    return tool.execute(tool.input.parse(input), context);
+    return tool.execute((unparsed ? input : tool.input.parse(input)) as never, context);
   };
   return { calls, callAs, tool };
 };
@@ -81,10 +81,15 @@ describe('pr_review: the reviewer of an always-on PR-review team posts a short v
     expect(tool.input.safeParse({ pr: 7, repo: 'acme/mono', event: 'comment', body: 'x'.repeat(MAX_BODY) }).success).toBe(true);
     for (const event of ['approve', 'request_changes', 'comment']) {
       expect(tool.input.safeParse({ pr: 7, repo: 'acme/mono', event, body: 'x'.repeat(MAX_BODY + 1) }).success, event).toBe(false);
-      expect(await callAs('rev', { pr: 7, repo: 'acme/mono', event, body: 'a\nb\nc\nd' }), event).toMatchObject({ isError: true, text: expect.stringContaining('at most 3 lines') });
+      expect(await callAs('rev', { pr: 7, repo: 'acme/mono', event, body: 'a\nb\nc\nd' }, true), event).toMatchObject({ isError: true, text: expect.stringContaining('at most 3 lines') });
     }
-    expect((await callAs('rev', { pr: 7, repo: 'acme/mono', event: 'request_changes', body: 'a\n\nb\nc\n' })).isError).toBeUndefined();
-    expect(calls).toHaveLength(1);
+    for (const body of ['a\n\nb\nc', 'a\rb\rc\rd', 'a\u2028b\u2028c\u2028d']) {
+      expect(tool.input.safeParse({ pr: 7, repo: 'acme/mono', event: 'comment', body }).success, JSON.stringify(body)).toBe(false);
+      expect(await callAs('rev', { pr: 7, repo: 'acme/mono', event: 'comment', body }, true), JSON.stringify(body)).toMatchObject({ isError: true, text: expect.stringContaining('at most 3 lines') });
+    }
+    expect(await callAs('rev', { pr: 7, repo: 'acme/mono', event: 'comment', body: '  ' + 'x'.repeat(MAX_BODY + 1) }, true)).toMatchObject({ isError: true, text: expect.stringContaining('at most 400 characters') });
+    expect((await callAs('rev', { pr: 7, repo: 'acme/mono', event: 'request_changes', body: '\na\nb\nc\n' })).isError).toBeUndefined();
+    expect(calls).toEqual([[...REPO_ARGS, '7', '-R', 'github.com/acme/mono', '--request-changes', '--body', 'a\nb\nc']]);
   });
 
   test('an input that is not an approve, request_changes or comment on a positive integer is refused before anything runs', () => {
@@ -151,9 +156,9 @@ describe('the policy around pr_review: raw gh posts stay denied, merges stay the
     }
   });
 
-  test('a call of pr_review is an ordinary tool action: answered in autopilot and supervised, the user\'s in manual; Slack and Jira are unchanged', () => {
+  test('a call of pr_review is the user\'s to answer (they see the text) unless autopilot; Slack and Jira are unchanged', () => {
     const call: PolicyRequest = { name: 'paseo_pr_review', kind: 'tool', mcp: { server: 'paseo', tool: 'pr_review' } };
-    for (const [approval, action] of [['autopilot', 'allow'], ['supervised', 'allow'], ['manual', 'user']] as const) {
+    for (const [approval, action] of [['autopilot', 'allow'], ['supervised', 'user'], ['manual', 'user']] as const) {
       expect(decide(call, { provider: 'claude', policyClass: 'member', reviewer: true }, rules(approval)).action, approval).toBe(action);
     }
     const slack: PolicyRequest = { name: 'mcp__slack__slack_send_message', kind: 'tool', mcp: { server: 'slack', tool: 'slack_send_message' } };
@@ -193,15 +198,14 @@ describe('the policy around pr_review: raw gh posts stay denied, merges stay the
 });
 
 describe('what a reviewer is told', () => {
-  const input = (label: string, planned: object, alwaysOn?: object) => ({
-    meta: { teamId: 'big-change', label }, teamFile: '/t/TEAM.md', templatesDir: '/templates',
-    team: { id: 'big-change', name: 'big-change', members: [], ...(alwaysOn ? { alwaysOn } : {}), charter: { ...charter([member('rev', planned), member('coder-1')]) } } as never,
+  const input = (label: string, planned: object, postsReviews?: boolean) => ({
+    meta: { teamId: 'big-change', label }, teamFile: '/t/TEAM.md', templatesDir: '/templates', ...(postsReviews ? { postsReviews } : {}),
+    team: { id: 'big-change', name: 'big-change', members: [], charter: { ...charter([member('rev', planned), member('coder-1')]) } } as never,
   });
-  const always = { dailyBudget: 5, since: '2026-12-22T00:00:00Z', budgetCounts: 'all' };
 
-  test('the reviewer of an always-on team is pointed at pr_review (a verdict of 3 lines, never gh, no merge); a team reviewer and a coder are not', () => {
-    expect(buildTeamPrompt(input('rev', { kind: 'reviewer' }, always))).toMatch(/goes with pr_review \(pr, repo, event approve\|request_changes\|comment, body of at most 3 lines.*not with gh.*You do not merge/);
+  test('the reviewer that has pr_review is pointed at it (a verdict of 3 lines, never gh, the user asked first, no merge); a team reviewer and a coder are not', () => {
+    expect(buildTeamPrompt(input('rev', { kind: 'reviewer' }, true))).toMatch(/goes with pr_review \(pr, repo, event approve\|request_changes\|comment, body of at most 3 lines.*not with gh, and the user is asked first.*You do not merge/);
     expect(buildTeamPrompt(input('rev', { kind: 'reviewer' }))).not.toContain('pr_review');
-    expect(buildTeamPrompt(input('coder-1', {}, always))).not.toContain('pr_review');
+    expect(buildTeamPrompt(input('coder-1', {}, true))).not.toContain('pr_review');
   });
 });

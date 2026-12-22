@@ -46,7 +46,7 @@ export type RequestClass =
   | { kind: 'external'; server: string; tool: string; read: boolean; looksRead: boolean; service: string; services: DestinationService[] }
   /** A shell command that posts to GitHub (a comment, a review, an issue, an API write). */
   | { kind: 'gh-write' }
-  /** A reviewer's `pr_review` call: routine unless the mode is manual, and each call is its own question (never kept as a grant). */
+  /** A reviewer's `pr_review` call: the user's to answer unless the mode is autopilot, and each call is its own question (never kept as a grant). */
   | { kind: 'review-post' }
   /** A request the provider only raises because the plugin made it ask (opencode's reads): never the user's business. */
   | { kind: 'quiet' }
@@ -243,7 +243,7 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
     case 'interaction':
       return user('a plan, question or mode change is the user\'s to answer');
     case 'review-post':
-      return rules.approval === 'manual' || (rules.approval === 'supervised' && who.policyClass === 'orchestrator') ? user(`${rules.approval}: a review post goes to the user`) : allow(`a reviewer's review of the team's repository (${rules.approval})`);
+      return rules.approval === 'autopilot' ? allow('autopilot: a reviewer\'s verdict on a watched pull request') : user(`${rules.approval}: a review is posted on GitHub only with the user\'s yes, shown the text`);
     case 'quiet':
       return allow('read-only: the provider does not ask about it');
     case 'safe-read':

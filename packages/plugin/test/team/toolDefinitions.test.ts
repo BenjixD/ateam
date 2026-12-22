@@ -47,7 +47,7 @@ describe('member tool definitions', () => {
   // A new member tool: its name is new, so a running opencode server binds it at the next restart; from then on its definition is frozen like the others.
   // Redefined once (T-1348: the repo and the capped text): an opencode server already running refuses the new definition until it is restarted.
   test('pr_review is what the opencode server will bind', () => {
-    expect(fingerprint(prReviewTool({} as never, { folder: () => '' }))).toBe('453157176c0ecd41');
+    expect(fingerprint(prReviewTool({} as never, { folder: () => '' }))).toBe('49261bd012e38889');
   });
 
   // The orchestrator's tools are bound the same way, by name, in each orchestrator session.
