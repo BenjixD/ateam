@@ -39,7 +39,7 @@ const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the ses
        agent-teams team end [<team>] [--yes] [--url <ws-url>] [--json]
        agent-teams team pane <team> <member> [--url <ws-url>] [--json]
        agent-teams team approval <team> <autopilot|supervised|manual> [--yes] [--url <ws-url>] [--json]
-       agent-teams review-level [--team <team>] [--config <file>] [--json] | --print-default     (reads a diff on stdin: gh pr diff <n> | agent-teams review-level)
+       agent-teams review-level [--team <team>] [--config <file>] [--json] | --print-default     (the fast lane: how many reviewers a PR needs, none / one / both; reads a diff on stdin: gh pr diff <n> | agent-teams review-level)
        agent-teams aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts all|autonomous] [--json]
        agent-teams aoo available|new <name>|install <name>|uninstall <name> [--team <team>] [--set <key=value>] [--yes] [--dry-run] [--json]
        agent-teams team migrate <team id> | --all [--dry-run] [--json]
@@ -149,7 +149,7 @@ Options:
   --budget <dollars>    aoo enable: the daily budget (default 5)
   --budget-counts <what>  aoo enable: what the budget counts: all turns, the ones you type too (the default), or autonomous (schedule, event, restart) only
   --yes                 team end: the user's yes to ending an always-on orchestrator; team approval: the yes to autopilot; aoo install|uninstall: the yes to the plan
-  --team <team>         aoo install: the team a watcher is for; review-level: the team whose review-level.json to use (default: the team of this session or agent)
+  --team <team>         aoo install: the team a watcher is for; review-level (the fast lane): the team whose review-level.json to use (default: the team of this session or agent)
   --config <file>       review-level: a config file to use instead of the team's
   --print-default       review-level: print the built-in default config (a starting point for a team's review-level.json)
   --set <key=value>     aoo install: a setting of the definition (repeatable; a list is comma separated)

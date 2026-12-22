@@ -157,13 +157,22 @@ describe('G19 C1, C2: the rules', () => {
   const input = (label: string) => ({ meta: { teamId: 't', label }, teamFile: '/t/TEAM.md', templatesDir: '/templates', team: { charter } as never });
 
   test('the orchestrator has the review rule in its prompt (not repeated in its agent file); the reviewer rule names the short brief', () => {
+    expect(REVIEW_RULES).toContain('fast lane (review level: none / one / both)');
     expect(buildTeamPrompt(input('orchestrator'))).toContain(REVIEW_RULES);
     expect(readFileSync(join(__dirname, '../../agents/orchestrator.md'), 'utf8')).not.toContain(REVIEW_RULES);
     for (const word of ['review-level', 'none', 'one', 'both', 'review-level.json', 'lines of code', 'tests not counted', 'sensitive', 'never by anyone\'s word', 'short', 'may edit review-level.json only when your task']) expect(REVIEW_RULES).toContain(word);
   });
 
+  test('the term is the same in the CLI help and the glossary: fast lane', () => {
+    const cli = readFileSync(join(__dirname, '../../bin/agent-teams.ts'), 'utf8');
+    expect(cli).toMatch(/agent-teams review-level \[[^\n]*\(the fast lane: how many reviewers a PR needs, none \/ one \/ both;/);
+    expect(cli).toContain('review-level (the fast lane): the team whose review-level.json to use');
+    expect(readFileSync(join(__dirname, '../../../../docs/glossary.md'), 'utf8')).toMatch(/\| \*\*Fast lane\*\* \|[^\n]*`none`[^\n]*`one`[^\n]*`both`/);
+  });
+
   test('a coder is told to run the check and name the level; a reviewer is not', () => {
     expect(buildTeamPrompt(input('coder-1'))).toContain(CODER_MERGE_RULE);
+    expect(CODER_MERGE_RULE).toContain('fast lane');
     expect(CODER_MERGE_RULE).toContain('agent-teams review-level');
     expect(CODER_MERGE_RULE).toContain('review-level.json only if your task says so');
     expect(buildTeamPrompt(input('reviewer-1'))).not.toContain(CODER_MERGE_RULE);
