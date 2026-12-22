@@ -334,6 +334,29 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     expect(notified).toEqual([]);
   });
 
+  test('a turn that keeps reporting is never healed: a progress update just before the limit restarts the clock', async () => {
+    const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
+    h.service.turnBefore(agent('communicator'));
+    communicator().status = 'running';
+    communicator().onReload = () => { communicator().status = 'running'; };
+    clock.at += 3.9 * 3_600_000;
+    await h.call('communicator', 'task_update', { taskId: id, state: 'working', message: 'Progress: 5 of 9 channels read.' });
+    clock.at += 0.6 * 3_600_000;
+    await sweep();
+    expect(h.paseo.calls.reload).toEqual([]);
+    expect(await stateOf(id)).toBe('working');
+    // Any plugin tool counts, not only task_update.
+    await h.call('communicator', 'task_list', {});
+    clock.at += 3.9 * 3_600_000;
+    await sweep();
+    expect(h.paseo.calls.reload).toEqual([]);
+    // Four hours of silence after the last call: stuck.
+    clock.at += 0.2 * 3_600_000;
+    await sweep();
+    expect(h.paseo.calls.reload).toEqual(['a-communicator']);
+    expect(told).toEqual([]);
+  });
+
   test('a communicator that stays in one turn and cannot be reloaded keeps its task: held, the orchestrator is woken, and its launch and task_reply carry the brief', async () => {
     const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
     h.service.turnBefore(agent('communicator'));

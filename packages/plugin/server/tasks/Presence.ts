@@ -18,6 +18,8 @@ export class Presence {
   private readonly turnStart = new Map<string, number>();
   /** When the agent's last turn ended (ms). */
   private readonly turnEnd = new Map<string, number>();
+  /** When the agent last called one of the plugin's tools (a task_update with progress, a task_get, any task tool): the only activity inside a turn the plugin sees. */
+  private readonly toolCall = new Map<string, number>();
   /** Whether the agent's current turn is one the plugin asked for. */
   private readonly pluginTurn = new Set<string>();
 
@@ -50,6 +52,15 @@ export class Presence {
   lastSeenAt(agentId: string): number | undefined {
     const times = [this.turnStart.get(agentId), this.turnEnd.get(agentId)].filter((t): t is number => t !== undefined);
     return times.length ? Math.max(...times) : undefined;
+  }
+
+  toolCalled(agentId: string, at: number): void {
+    this.toolCall.set(agentId, at);
+  }
+
+  /** The agent's last call of a plugin tool (ms); absent: none since the plugin started. */
+  lastToolCallAt(agentId: string): number | undefined {
+    return this.toolCall.get(agentId);
   }
 
   isRunning(agentId: string): boolean {

@@ -47,7 +47,7 @@ An always-on orchestrator is a daemon: nobody types in its session, so it never 
 could not be brought back, may be hung, was replaced) wakes it like a task update. When a member dies with a task open the plugin waits for it:
 it reloads the agent, or creates a new one, and sends the task again; the orchestrator does not do the member's work. Only when nothing can
 bring the member back is the task held and the orchestrator woken to launch it again and task_reply the held task; the new agent gets the original brief with the reply.
-A routine replacement is quiet: it is in HISTORY.md, nobody is woken. A member that stays in one turn for four hours with an orchestrator
+A routine replacement is quiet: it is in HISTORY.md, nobody is woken. A member that makes no plugin tool call (a task_update with progress counts) for four hours with an orchestrator
 task open (a sweep takes about two) is healed the same way: reloaded, restored or replaced, and the task sent again with its brief (G7 C12).
 
 ## Legacy

@@ -194,7 +194,10 @@ export class TaskService {
    */
   async caller(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>): Promise<Caller> {
     const principal = await this.identity.resolve(paseo, agent, { verifySession: true });
-    if (principal) return { team: principal.team, label: principal.label, agentId: agent.id };
+    if (principal) {
+      this.presence.toolCalled(agent.id, this.now());
+      return { team: principal.team, label: principal.label, agentId: agent.id };
+    }
     const meta = readTeamMeta(agent.metadata);
     if (!meta) throw new Error('You are not a member of a team, so you can not use the team tools.');
     if (!this.teams.get(this.teams.idOf(meta.teamId))) throw new Error(`Team ${meta.teamId} is not recorded yet; try again in a moment.`);
@@ -664,6 +667,11 @@ export class TaskService {
   /** When the agent last started or ended a turn that the plugin saw (ms since the epoch). */
   lastActivityAt(agentId: string): number | undefined {
     return this.presence.lastSeenAt(agentId);
+  }
+
+  /** When the agent last called a plugin tool (ms since the epoch): a turn that keeps reporting is working. */
+  lastToolCallAt(agentId: string): number | undefined {
+    return this.presence.lastToolCallAt(agentId);
   }
 
   /** A member is being created with a first prompt: that turn is not the user's. */
