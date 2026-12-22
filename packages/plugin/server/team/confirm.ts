@@ -138,6 +138,21 @@ function approvedByRequest(entries: Entry[], live: Entry[], boundary: AdoptionBo
   return { ok: false, reason: reasons.length ? `The user's request is not explicit enough to approve this team without a proposal (${[...new Set(reasons)].join('; ')}).` : '' };
 }
 
+/** The newest earlier message of the user's before `before` that is a yes to what the orchestrator said last before it, with nothing the user wrote since taking it back. */
+function earlierYes(entries: Entry[], before: number, spoken: (entry: Entry, type: string) => string | undefined, wording: ConfirmWording, yes: (text: string) => boolean): Confirmation | undefined {
+  for (let index = before - 1; index >= 0; index--) {
+    const text = spoken(entries[index]!, 'user_message');
+    if (text === undefined) continue;
+    const said = entries.slice(0, index).filter(entry => spoken(entry, 'assistant_message') !== undefined);
+    const offered = said.length > 0 ? [spoken(said[said.length - 1]!, 'assistant_message')!] : [];
+    if (!yes(text) || !(offered.length > 0 || wording.alone?.(text) === true) || !wording.covers!(offered, text)) continue;
+    const later = entries.slice(index + 1).map(entry => spoken(entry, 'user_message')).filter((value): value is string => value !== undefined);
+    if (later.some(value => NO.test(value)) || wording.earlier!.withdrawn(later)) return undefined;
+    return { ok: true, reply: text, anchor: anchorOf(entries[index]!) };
+  }
+  return undefined;
+}
+
 /** What the refusals say: the tool to call again, and what to put to the user (default: the team, for approve_team). */
 export interface ConfirmWording {
   tool: string;
@@ -163,6 +178,12 @@ export interface ConfirmWording {
   covers?: (said: string[], reply: string) => boolean;
   /** The reply holds the whole proposal in itself (it names a follow-up the orchestrator recorded), so `covers` runs even when the orchestrator said nothing before it. */
   alone?: (reply: string) => boolean;
+  /**
+   * The user's yes may be an earlier message, not only the latest: one the plugin finds in the timeline (never one the orchestrator reports), that no
+   * later message of the user's has taken back. `withdrawn` gets what the user wrote after it; a "no" at the start of a later message always withdraws.
+   * It is for a change the user said yes to and nobody has made yet: the yes that was spent by an earlier change is never found again.
+   */
+  earlier?: { withdrawn: (later: string[]) => boolean };
 }
 
 /** A question compared apart from the markup and spacing the orchestrator's chat adds (bold, quotes, line breaks). */
@@ -242,6 +263,11 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   const impliedByRequest = implied && (unproposed || !yes(spoken(entries[reply], 'user_message')!)) ? approvedByRequest(all, entries, boundary, implied) : undefined;
   if (impliedByRequest?.ok) return { ...impliedByRequest, byRequest: true };
   const why = impliedByRequest?.reason ? ` ${impliedByRequest.reason} If the request is unclear, ask the one thing that is.` : '';
+
+  if (wording.earlier && asked === undefined && wording.covers && reply >= 0 && (unproposed || !yes(spoken(entries[reply], 'user_message')!))) {
+    const found = earlierYes(entries, reply, spoken, wording, yes);
+    if (found) return found;
+  }
 
   if (unproposed) {
     return { ok: false, reason: `The user has not been asked yet. ${wording.ask ?? `Tell the user in the conversation who is on ${names[0] ?? 'the team'} and what you would change, ask whether to go ahead, then end your turn.`} Call ${wording.tool} again after they answer.${why}` };
