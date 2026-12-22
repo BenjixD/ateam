@@ -18,8 +18,12 @@ function artifactLine(task: Task): string {
   return artifacts.length ? ` · artifacts: ${artifacts.map(a => (a.value ? `${a.name} = ${value(a.value)}` : a.name)).join('; ')}` : '';
 }
 
-/** What one task means for `label`, as a short block of text: its newest message, who wrote it and what to do. */
-function noticeFor(label: string, task: Task): string {
+/** The plugin's hold on a task whose member could not be replaced says this (`Health.giveUp`); the reply that frees it reaches a member that has never seen the task. */
+export const HELD_PHRASE = 'could not be replaced';
+const FOLLOW_UPS_MAX = 3;
+
+/** What one task means for `label`, as a short block of text: its newest message, who wrote it and what to do. `whole`: the member has not seen the task (a new agent), so the brief comes first. */
+function noticeFor(label: string, task: Task, whole: boolean): string {
   const meta = teamMeta(task);
   const last = task.history?.length ? task.history[task.history.length - 1] : undefined;
   const text = messageText(last ?? task.status.message);
@@ -29,6 +33,12 @@ function noticeFor(label: string, task: Task): string {
   if (label === meta.to) {
     if (state === 'TASK_STATE_CANCELED') return `[task ${task.id} canceled by ${meta.from}]${text ? ` ${text}` : ''}\nStop working on it.`;
     const first = (task.history?.length ?? 1) <= 1;
+    const history = task.history ?? [];
+    const held = history.slice(0, -1).some(message => messageText(message).includes(HELD_PHRASE));
+    if (!first && (whole || held)) {
+      const later = history.slice(1).map(message => messageText(message).trim()).filter(Boolean).slice(-FOLLOW_UPS_MAX);
+      return `[task ${task.id} from ${meta.from}] ${messageText(history[0])}${later.length ? `\nSince then:\n${later.map(line => `- ${line}`).join('\n')}` : ''}`;
+    }
     const head = first ? `[task ${task.id} from ${meta.from}]` : `[task ${task.id}: new message from ${meta.from}]`;
     return `${head} ${text}`;
   }
@@ -43,6 +53,6 @@ function noticeFor(label: string, task: Task): string {
 }
 
 /** The prompt for a member: one block per task, oldest first. */
-export function noticePrompt(label: string, tasks: Task[]): string {
-  return tasks.map(task => noticeFor(label, task)).join('\n\n');
+export function noticePrompt(label: string, tasks: Task[], options: { whole?: boolean } = {}): string {
+  return tasks.map(task => noticeFor(label, task, options.whole === true)).join('\n\n');
 }

@@ -3,7 +3,6 @@
 // that never ends) wakes it instead of waiting for a tool call an idle daemon never makes. Fakes only: no live daemon.
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { Health } from '../../server/team/health';
-import { resetDecision } from '../../server/team/reset';
 import { recordMember } from '../../server/team/roster';
 import { TaskService, TaskStore } from '../../server/tasks';
 import { NoticeBox } from '../../server/tasks/NoticeBox';
@@ -207,7 +206,9 @@ describe('the communicator dies before, during and after its hand-off (G7 C12)',
     expect(h.team().members.some(m => m.label === 'communicator' && m.agentId === started.agentId)).toBe(true);
     await h.call('orchestrator', 'task_reply', { taskId: id, message: 'Carry on.' });
     expect(await stateOf(id)).toBe('working');
-    expect(h.paseo.sends.filter(s => s.agentId === started.agentId).map(s => s.text).join('\n')).toContain(`[task ${id}`);
+    const sentToNew = h.paseo.sends.filter(s => s.agentId === started.agentId).map(s => s.text).join('\n');
+    expect(sentToNew).toContain(`[task ${id} from orchestrator] Review the ledger.`);
+    expect(sentToNew).toContain('Carry on.');
     await h.call('communicator', 'task_update', { taskId: id, state: 'completed', message: 'ledger checked' });
     expect(await stateOf(id)).toBe('completed');
     clock.at += 61_000;
@@ -264,35 +265,52 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     expect(toOrchestrator()).toEqual(['[team] communicator stopped.']);
   });
 
-  test('a communicator in one turn for two hours with the orchestrator\'s task open is told once, and nothing is stopped', async () => {
+  test('a communicator in one turn for two hours with the orchestrator\'s task open is reloaded and sent the task again with its brief, quietly, once', async () => {
+    const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
+    await h.call('orchestrator', 'task_reply', { taskId: id, message: 'Also check mono-go#1.' });
+    h.service.turnBefore(agent('communicator'));
+    communicator().status = 'running';
+    // Back from the reload it takes up the task it is sent again.
+    communicator().onReload = () => { communicator().status = 'running'; };
+    clock.at += 30 * 60_000;
+    await sweep();
+    expect(h.paseo.calls.reload).toEqual([]);
+    clock.at += 90 * 60_000;
+    const delivered = toCommunicator().length;
+    await sweep();
+    await sweep();
+    expect(h.paseo.calls.reload).toEqual(['a-communicator']);
+    const again = toCommunicator().slice(delivered).join('\n');
+    expect(again).toContain(`[task ${id} from orchestrator] Hourly sweep.`);
+    expect(again).toContain('Also check mono-go#1.');
+    expect(await stateOf(id)).not.toBe('canceled');
+    expect(launches).toEqual([]);
+    expect((await wake()).result).toBe('none');
+    expect(told).toEqual([]);
+    expect(notified).toEqual([]);
+  });
+
+  test('a communicator that stays in one turn and cannot be reloaded keeps its task: held, the orchestrator is woken, and its launch and task_reply carry the brief', async () => {
     const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
     h.service.turnBefore(agent('communicator'));
     communicator().status = 'running';
-    clock.at += 30 * 60_000;
+    communicator().reloadError = new Error('session cannot be loaded');
+    launchFails = true;
+    clock.at += 2 * 3_600_000;
     await sweep();
-    expect((await wake()).result).toBe('none');
-    clock.at += 90 * 60_000;
-    await sweep();
-    await sweep();
-    const { prompts } = await wake();
-    expect(prompts).toHaveLength(1);
-    expect(prompts[0]).toContain('communicator has been in one turn for 2 h');
-    expect(prompts[0]).toContain(id);
-    expect(prompts[0]).toContain('do not do the work yourself');
-    expect(h.paseo.calls.reload).toEqual([]);
-    expect(launches).toEqual([]);
-    expect(await stateOf(id)).toBe('working');
+    expect(await stateOf(id)).toBe('input-required');
+    const { result, prompts } = await wake();
+    expect(result).toBe('woken');
+    expect(prompts.join('\n')).toContain('launch_member communicator again, then task_reply each');
 
-    // The orchestrator does what the notice says: cancel the task (reset_member refuses a member that holds one), reset, send the brief again.
-    expect(resetDecision({ label: 'communicator', openTasks: [id], received: 1, lastGoals: [] } as never)).toMatchObject({ reset: false });
-    await h.call('orchestrator', 'task_cancel', { taskId: id });
-    expect(resetDecision({ label: 'communicator', openTasks: [], received: 1, lastGoals: [] } as never)).toEqual({ reset: true });
+    launchFails = false;
     nextId = 'a-communicator';
     communicator().status = 'idle';
-    await health.replaceNow(h.paseo.api, h.team(), 'communicator', 'reset for new work', { origin: 'reset' });
-    expect(launches).toHaveLength(1);
-    const again = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
-    expect(toCommunicator().filter(text => text.includes(`[task ${again}`))).toHaveLength(1);
+    communicator().reloadError = undefined;
+    await (health as unknown as { deps: { launch: (...a: unknown[]) => Promise<unknown> } }).deps.launch(h.paseo.api, h.team(), { member: 'communicator' });
+    await h.call('orchestrator', 'task_reply', { taskId: id, message: 'Carry on.' });
+    expect(await stateOf(id)).toBe('working');
+    expect(toCommunicator().join('\n')).toContain(`[task ${id} from orchestrator] Hourly sweep.`);
   });
 
   test('a team that is not always-on is not prompted for a notice: it keeps it for its next tool call', async () => {

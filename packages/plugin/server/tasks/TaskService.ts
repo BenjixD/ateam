@@ -578,7 +578,7 @@ export class TaskService {
     const member = this.memberOf(team, label);
     if (!member) throw new Error(`${label} is not on the team.`);
     const open = this.openTasksOf(team.id, label).reverse();
-    const prompt = [text, ...(open.length ? [noticePrompt(label, open)] : [])].join('\n\n');
+    const prompt = [text, ...(open.length ? [noticePrompt(label, open, { whole: true })] : [])].join('\n\n');
     this.presence.expectTurn(member.agentId, kind, originOfTasks(open));
     await this.deliver(paseo, member, prompt);
     if (open.length) {

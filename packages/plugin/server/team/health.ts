@@ -22,6 +22,7 @@ import { readTeamMeta } from './meta';
 import { isBridgeError, modelUnavailable, faultText, providerFault, type ProviderFaultKind } from './providerFault';
 import { exactProvider } from './providers';
 import { Panes } from './panes';
+import { HELD_PHRASE } from '../tasks/notices';
 import type { RemoteSupport } from './remote';
 import type { TeamStore } from './store';
 import { TeamNotes } from './teamState';
@@ -323,9 +324,10 @@ export class Health {
   }
 
   /**
-   * An always-on member in one turn for an hour with a task from the orchestrator open: the orchestrator is told, once per turn, and woken
-   * (the hung-member check above needs a worktree and a process under it, so a member that waits on a stuck tool call is never flagged by it).
-   * Nothing is stopped: the orchestrator decides (wait, or task_cancel, reset_member and send the task again).
+   * An always-on member in one turn for an hour with a task from the orchestrator open and nothing from it in that time (no event, no tool call):
+   * its turn is stuck, not slow. The plugin heals it like any silent member, once per turn: the agent is reloaded, else restored, else replaced,
+   * and the open tasks are sent to it again with their briefs (G7 C12). Nobody is told; if nothing can bring it back the tasks are held and the
+   * orchestrator is woken to launch it again (`giveUp`). The orchestrator never does the member's work.
    */
   private async checkLongTurn(paseo: PaseoApi, team: Team, entry: RosterMember): Promise<void> {
     if (!team.alwaysOn || isRemote(team, entry)) return;
@@ -342,7 +344,7 @@ export class Health {
     if (this.longTold.get(key) === turn) return;
     this.longTold.set(key, turn);
     const hours = Math.round(((this.now() - moved) / 3_600_000) * 10) / 10;
-    await this.deps.tasks.notifyOrchestrator(paseo, team, `[team] hung? ${entry.label} has been in one turn for ${hours} h with ${mine.map(task => task.id).join(', ')} open and no update. If it is still not done in a while: task_cancel ${mine.map(task => task.id).join(', ')}, reset_member ${entry.label} (it refuses a member that holds a task), then task_send the same brief to it again; do not do the work yourself.`);
+    await this.heal(paseo, team, entry, { kind: 'silent', reason: `in one turn for ${hours} h with ${mine.map(task => task.id).join(', ')} open and no activity` });
   }
 
   /**
@@ -748,7 +750,7 @@ export class Health {
   /** No member could be started: the open tasks are `input-required` with the reason, and the orchestrator is told in one line. */
   private async giveUp(paseo: PaseoApi, team: Team, entry: RosterMember, problem: Problem, why: string): Promise<never> {
     const label = entry.label;
-    const held = await this.deps.tasks.holdOpenTasks(paseo, team, label, `${label} stopped (${problem.reason}) and could not be replaced: ${why}. Fix that and launch_member ${label} again (without a task), then task_reply this task so it carries on under the same id; or task_cancel.`);
+    const held = await this.deps.tasks.holdOpenTasks(paseo, team, label, `${label} stopped (${problem.reason}) and ${HELD_PHRASE}: ${why}. Fix that and launch_member ${label} again (without a task), then task_reply this task so it carries on under the same id; or task_cancel.`);
     this.history(team, `${label}: ${problem.reason}; it could not be replaced: ${why}.`);
     await this.deps.tasks.notifyOrchestrator(paseo, this.deps.store.get(team.id) ?? team, `[team] ${label} stopped and no new worker could be started${held.length ? `; its tasks (${held.join(', ')}) wait for you: launch_member ${label} again, then task_reply each so ${label} carries on` : ''}: ${why}.`);
     throw new Error(`${label} stopped (${problem.reason}) and could not be replaced: ${why}.`);
