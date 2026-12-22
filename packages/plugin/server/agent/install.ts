@@ -23,6 +23,11 @@ export function cliShim(bundle: string): string {
   return `#!/bin/sh\nexec node "${bundle}" "$@"\n`;
 }
 
+/** The bundle a shim written by `cliShim` runs, or undefined for any other text: the whole file must be the shim, so a foreign wrapper is never taken for ours. */
+export function shimBundle(text: string): string | undefined {
+  return /^#!\/bin\/sh\nexec node "([^"\n]+agent-teams\.mjs)" "\$@"\n$/.exec(text)?.[1];
+}
+
 export function onPath(dir: string, env: NodeJS.ProcessEnv = process.env): boolean {
   return (env.PATH ?? '').split(delimiter).some(entry => entry && resolve(entry) === resolve(dir));
 }
@@ -92,7 +97,7 @@ export function installAgent(options: AgentInstallOptions): SkillResult[] {
       const cli = join(bin, name);
       const current = exists(cli) && !isLink(cli) ? readOr(cli) : undefined;
       if (current === text) results.push({ dir: bin, skill: name, action: 'unchanged' });
-      else if (exists(cli) && !options.force && !(current?.startsWith('#!/bin/sh\nexec node ') && current.includes('agent-teams'))) {
+      else if (exists(cli) && !options.force && !ours(name, current)) {
         results.push({ dir: bin, skill: name, action: 'skipped', detail: `${cli} exists and is not this command (use --force to replace it)` });
       } else {
         const was = exists(cli);
@@ -106,6 +111,13 @@ export function installAgent(options: AgentInstallOptions): SkillResult[] {
     }
   }
   return results;
+}
+
+/** Whether an existing command file is one this installer may replace: for `ateam` a shim exactly as `cliShim` writes it (any checkout); for `agent-teams`, which older versions wrote, the older looser shape as well. */
+function ours(name: string, current: string | undefined): boolean {
+  if (current === undefined) return false;
+  if (shimBundle(current)) return true;
+  return name === 'agent-teams' && current.startsWith('#!/bin/sh\nexec node ') && current.includes('agent-teams');
 }
 
 /** Removes the agent and the commands if they are ours: a link to this agent or an unchanged copy, and the commands this writes. */
@@ -122,7 +134,7 @@ export function removeAgent(options: Pick<AgentInstallOptions, 'source' | 'dir' 
     for (const name of CLI_NAMES) {
       const cli = join(options.binDir, name);
       if (!exists(cli)) results.push({ dir: options.binDir, skill: name, action: 'missing' });
-      else if (readOr(cli) !== cliShim(resolve(options.bundle))) results.push({ dir: options.binDir, skill: name, action: 'skipped', detail: `${cli} is not this command: left alone` });
+      else if (isLink(cli) || readOr(cli) !== cliShim(resolve(options.bundle))) results.push({ dir: options.binDir, skill: name, action: 'skipped', detail: `${cli} is not this command: left alone` });
       else {
         if (!options.dryRun) rmSync(cli, { force: true });
         results.push({ dir: options.binDir, skill: name, action: 'removed' });

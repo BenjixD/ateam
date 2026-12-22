@@ -139,18 +139,6 @@ describe('the reconnect', () => {
     expect(await reconnect(SESSION, s.run, 'agent-teams', async () => true)).toEqual({ ok: false, text: '--recover failed: agent is idle: closed', recovered: true });
   });
 
-  it('without a command named it runs ateam, and the agent-teams alias when ateam does not start', async () => {
-    const fine = script([done('{"ok":true}')]);
-    expect(await reconnect(SESSION, fine.run, undefined, async () => true)).toMatchObject({ ok: true });
-    expect(fine.calls).toEqual([`ateam team attach --session ${SESSION} --json`]);
-    const alias = script([{ code: null, stdout: '', stderr: '', error: 'spawn ateam ENOENT' }, done('{"ok":true}')]);
-    expect(await reconnect(SESSION, alias.run, undefined, async () => true)).toMatchObject({ ok: true });
-    expect(alias.calls).toEqual([`ateam team attach --session ${SESSION} --json`, `agent-teams team attach --session ${SESSION} --json`]);
-    const failing = script([{ code: 1, stdout: '', stderr: 'Error: no adopted team\n' }]);
-    expect((await reconnect(SESSION, failing.run, undefined, async () => true)).ok).toBe(false);
-    expect(failing.calls).toHaveLength(1);
-  });
-
   it('a failure that does not mention --recover is just reported; a program that does not start too', async () => {
     const s = script([{ code: 1, stdout: '', stderr: 'Error: no adopted team\n' }]);
     expect(await reconnect(SESSION, s.run, 'agent-teams', async () => true)).toEqual({ ok: false, text: 'Error: no adopted team', recovered: false });
@@ -169,7 +157,7 @@ describe('the monitor', () => {
       status = 'idle';
       return done('{"ok":true}');
     };
-    const monitor = new PaseoMonitor({ run, background: false });
+    const monitor = new PaseoMonitor({ run, background: false, cli: 'ateam' });
     const seen: (string | undefined)[] = [];
     monitor.onChange(() => seen.push(monitor.get(SESSION).busy ?? monitor.get(SESSION).state?.label));
     const stop = monitor.watch(SESSION, teamAt(folder(record)));

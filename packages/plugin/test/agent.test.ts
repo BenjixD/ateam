@@ -1,8 +1,8 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { agentsDirOf, cliShim, installAgent, onPath, removeAgent } from '../server/agent/install';
+import { agentsDirOf, cliShim, installAgent, onPath, removeAgent, shimBundle } from '../server/agent/install';
 
 let root: string;
 let source: string;
@@ -77,6 +77,35 @@ describe('installAgent', () => {
     expect(actions(installAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'linked'], ['ateam', 'skipped'], ['agent-teams', 'written']]);
     expect(readFileSync(join(binDir, 'ateam'), 'utf8')).toBe('#!/bin/sh\necho other\n');
     expect(actions(removeAgent({ source, dir, binDir, bundle }))).toEqual([['orchestrator.md', 'removed'], ['ateam', 'skipped'], ['agent-teams', 'removed']]);
+  });
+
+  test('a node wrapper of someone else\'s that merely mentions agent-teams is not ours: ateam is skipped, not overwritten', () => {
+    const foreign = '#!/bin/sh\nexec node "/opt/agent-teams-fork/run.js" "$@"\n';
+    write(join(binDir, 'ateam'), foreign);
+    expect(actions(installAgent({ source, dir, binDir, bundle }))[1]).toEqual(['ateam', 'skipped']);
+    expect(readFileSync(join(binDir, 'ateam'), 'utf8')).toBe(foreign);
+    expect(actions(removeAgent({ source, dir, binDir, bundle }))[1]).toEqual(['ateam', 'skipped']);
+    expect(readFileSync(join(binDir, 'ateam'), 'utf8')).toBe(foreign);
+  });
+
+  test('an ateam shim of an older checkout (this exact shape) is upgraded without --force', () => {
+    write(join(binDir, 'ateam'), cliShim('/old/checkout/dist/agent-teams.mjs'));
+    expect(actions(installAgent({ source, dir, binDir, bundle }))[1]).toEqual(['ateam', 'replaced']);
+    expect(readFileSync(join(binDir, 'ateam'), 'utf8')).toBe(cliShim(bundle));
+  });
+
+  test('a link named ateam is left alone by install and by remove, even when it points at the current shim', () => {
+    write(join(binDir, 'real'), cliShim(bundle));
+    symlinkSync(join(binDir, 'real'), join(binDir, 'ateam'));
+    expect(actions(installAgent({ source, dir, binDir, bundle }))[1]).toEqual(['ateam', 'skipped']);
+    expect(lstatSync(join(binDir, 'ateam')).isSymbolicLink()).toBe(true);
+    expect(actions(removeAgent({ source, dir, binDir, bundle }))[1]).toEqual(['ateam', 'skipped']);
+    expect(lstatSync(join(binDir, 'ateam')).isSymbolicLink()).toBe(true);
+  });
+
+  test('shimBundle reads the bundle only from the whole shim', () => {
+    expect(shimBundle(cliShim('/x/dist/agent-teams.mjs'))).toBe('/x/dist/agent-teams.mjs');
+    for (const text of ['', '#!/bin/sh\necho other\n', cliShim('/x/other.js'), `${cliShim('/x/agent-teams.mjs')}echo more\n`, '#!/bin/sh\nexec node "/x/agent-teams.mjs" "$@" extra\n']) expect(shimBundle(text)).toBeUndefined();
   });
 
   test('--dry-run reports and changes nothing', () => {

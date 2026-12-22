@@ -12,6 +12,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { shimBundle } from '../agent/install';
 import { runCommand, type Exec } from '../autostart/exec';
 import { fileLogger, logFile } from '../autostart/log';
 import { alwaysOnTeams, fileMemory, readToolsRecord, TOOLS_FILE, watchAlwaysOn, WATCH_LIMITS, type AlwaysOnTeam, type AttachResult, type Memory, type ToolsRecord, type WatchOutcome } from '../autostart/watchdog';
@@ -76,7 +77,7 @@ export function cliBundle(env: NodeJS.ProcessEnv = process.env, exists: (file: s
     try {
       // `agent install` writes ~/.local/bin/ateam and ~/.local/bin/agent-teams: `exec node "<this checkout>/dist/agent-teams.mjs" "$@"`.
       const wrapper = readFileSync(join(homedir(), '.local', 'bin', name), 'utf8');
-      candidates.push(/exec node "([^"]+agent-teams\.mjs)"/.exec(wrapper)?.[1]);
+      candidates.push(shimBundle(wrapper));
     } catch {
       // not installed
     }

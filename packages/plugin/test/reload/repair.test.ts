@@ -248,6 +248,9 @@ describe('the pieces', () => {
       expect(cliBundle({}, f => f === '/new/agent-teams.mjs')).toBe('/new/agent-teams.mjs');
       rmSync(join(home, '.local', 'bin', 'agent-teams'));
       expect(cliBundle({}, f => f === '/new/agent-teams.mjs')).toBe('/new/agent-teams.mjs');
+      writeFileSync(join(home, '.local', 'bin', 'agent-teams'), '#!/bin/sh\nexec node "/old/agent-teams.mjs" "$@"\n');
+      writeFileSync(join(home, '.local', 'bin', 'ateam'), '#!/bin/sh\nexec node "/foreign/agent-teams.mjs" "$@"\necho other\n');
+      expect(cliBundle({}, f => f.endsWith('/old/agent-teams.mjs') || f.startsWith('/foreign/'))).toBe('/old/agent-teams.mjs');
     } finally {
       if (was === undefined) delete process.env.HOME; else process.env.HOME = was;
       rmSync(home, { recursive: true, force: true });

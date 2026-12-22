@@ -20,6 +20,7 @@ import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { defaultCli } from './cli';
 import type { TeamRef } from './locate';
 
 export const TOOLS_FILE = 'orchestrator-tools.json';
@@ -53,13 +54,6 @@ export const run: Run = (file, args, timeoutMs) =>
       resolve({ code, stdout, stderr, ...(code === null ? { error: (error as { killed?: boolean }).killed ? 'timed out' : error.message } : {}) });
     });
   });
-
-/** The plugin's CLI: the one named, else `ateam` and, when that program does not start (not installed), the `agent-teams` alias. */
-export async function runCli(runIt: Run, cli: string | undefined, args: string[], timeoutMs: number): Promise<Ran> {
-  if (cli) return runIt(cli, args, timeoutMs);
-  const first = await runIt('ateam', args, timeoutMs);
-  return first.error && /ENOENT/.test(first.error) ? runIt('agent-teams', args, timeoutMs) : first;
-}
 
 export interface PaseoState {
   ok: boolean;
@@ -307,11 +301,11 @@ export interface Reconnect {
 }
 
 /**
- * `ateam team attach --session <id>` (`agent-teams` where only the alias is installed); when it fails and says `--recover` (a closed orchestrator Paseo cannot reload), the user is
+ * `ateam team attach --session <id>` (`agent-teams` where `ateam` is not this CLI's); when it fails and says `--recover` (a closed orchestrator Paseo cannot reload), the user is
  * asked once more and `--recover` is added: that archives the orchestrator record and imports the session again.
  */
-export async function reconnect(sessionID: string, runIt: Run, cli: string | undefined, confirmRecover: (why: string) => Promise<boolean>): Promise<Reconnect> {
-  const attach = (extra: string[]) => runCli(runIt, cli, ['team', 'attach', '--session', sessionID, ...extra, '--json'], ATTACH_MS);
+export async function reconnect(sessionID: string, runIt: Run, cli: string, confirmRecover: (why: string) => Promise<boolean>): Promise<Reconnect> {
+  const attach = (extra: string[]) => runIt(cli, ['team', 'attach', '--session', sessionID, ...extra, '--json'], ATTACH_MS);
   const first = await attach([]);
   if (!first.error && first.code === 0) return { ok: true, text: 'reconnected', recovered: false };
   const why = attachFailure(first);
@@ -427,7 +421,7 @@ export class PaseoMonitor {
     set({ busy: 'reconnecting…', last: undefined });
     let result: Reconnect;
     try {
-      result = await reconnect(sessionID, this.runIt, this.cli, confirmRecover);
+      result = await reconnect(sessionID, this.runIt, this.cli ?? defaultCli(), confirmRecover);
     } catch (error) {
       result = { ok: false, text: (error as Error).message, recovered: false };
     }

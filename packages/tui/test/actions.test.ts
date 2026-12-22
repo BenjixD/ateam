@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_ITERM_CLI, focusPane, openMemberPane, openPr, paneFailure, paneToast, plainReason, runCli, type Exec } from '../src/actions';
+import { DEFAULT_ITERM_CLI, focusPane, openMemberPane, openPr, paneFailure, paneToast, plainReason, type Exec } from '../src/actions';
 
 const recorder = (fail?: (file: string, args: string[]) => Error | undefined) => {
   const calls: [string, string[]][] = [];
@@ -72,7 +72,7 @@ describe('focus pane', () => {
 });
 
 describe('a click on a member row (openMemberPane)', () => {
-  const opts = (run: Exec) => ({ itermCli: '/cli/index.js', run });
+  const opts = (run: Exec) => ({ itermCli: '/cli/index.js', agentTeamsCli: 'ateam', run });
 
   it('a member whose pane is open is brought to the front, and the plugin is not asked', async () => {
     const { run, calls } = recorder();
@@ -158,44 +158,5 @@ describe('a failure never reaches the user raw', () => {
     for (const raw of ['agent-teams: Request failed: x. requestType=plugin.rpc.invoke.request code=handler_error', 'Request failed: y code=timeout', 'Command failed: z\nrequestType=a code=b']) {
       expect(paneFailure('m', new Error(raw))).not.toMatch(/requestType|code=|Request failed|Command failed/);
     }
-  });
-});
-
-describe('the plugin\'s command: ateam, with agent-teams as the fallback (G22 C1)', () => {
-  const missing = (name: string) => new Error(`spawn ${name} ENOENT`);
-
-  it('runs ateam when it is installed', async () => {
-    const { run, calls } = recorder();
-    await runCli(run, undefined, ['team', 'pane', 't1']);
-    expect(calls).toEqual([['ateam', ['team', 'pane', 't1']]]);
-  });
-
-  it('falls back to agent-teams when ateam is not installed', async () => {
-    const { run, calls } = recorder(file => (file === 'ateam' ? missing('ateam') : undefined));
-    await runCli(run, undefined, ['team', 'pane', 't1']);
-    expect(calls).toEqual([['ateam', ['team', 'pane', 't1']], ['agent-teams', ['team', 'pane', 't1']]]);
-  });
-
-  it('a failure of the command itself is not tried again under the other name', async () => {
-    const { run, calls } = recorder(() => new Error('no adopted team'));
-    await expect(runCli(run, undefined, ['team', 'pane', 't1'])).rejects.toThrow('no adopted team');
-    expect(calls).toHaveLength(1);
-  });
-
-  it('neither installed: the error of the alias is shown', async () => {
-    const { run } = recorder(file => missing(file));
-    await expect(runCli(run, undefined, ['x'])).rejects.toThrow('spawn agent-teams ENOENT');
-  });
-
-  it('a command named by the caller is run as it is, with no fallback', async () => {
-    const { run, calls } = recorder(file => missing(file));
-    await expect(runCli(run, '/bin/at', ['x'])).rejects.toThrow('ENOENT');
-    expect(calls).toEqual([['/bin/at', ['x']]]);
-  });
-
-  it('openMemberPane in the same way: only agent-teams installed still opens the pane', async () => {
-    const { run, calls } = recorder(file => (file === 'ateam' ? missing('ateam') : undefined));
-    await openMemberPane('t1', 'coder', undefined, { run });
-    expect(calls.map(([file]) => file)).toEqual(['ateam', 'agent-teams']);
   });
 });
