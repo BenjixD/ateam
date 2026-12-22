@@ -37,7 +37,7 @@ export const DEFAULT_REVIEW_CONFIG: ReviewConfig = {
  */
 export const SENSITIVE_WORDS = [
   'auth', 'permission', 'policy', 'consent', 'secret', 'token', 'crypto', 'payment', 'billing', 'migration', 'deploy', 'credential', 'password', 'security', 'privacy', 'approv', 'merge', 'signin', 'login',
-  'reviewlevel', 'review-level', 'reviewconfig', 'prompt', 'briefcheck', 'typedtimeline', 'confirm', 'explicit', 'shellcommands', 'prreview', 'amend', 'identity', 'gate', 'grant', 'ownpaths', 'destination', 'allowed', 'charter', 'packrules',
+  'rule', 'instruction', 'reviewlevel', 'review-level', 'reviewconfig', 'prompt', 'briefcheck', 'typedtimeline', 'confirm', 'explicit', 'shellcommands', 'prreview', 'amend', 'identity', 'gate', 'grant', 'ownpaths', 'destination', 'allowed', 'charter', 'packrules',
   'tasktools', 'taskservice', 'rolekind', 'retire', 'adopt', 'budget',
 ];
 
@@ -45,12 +45,14 @@ export const SENSITIVE_WORDS = [
 export const SENSITIVE_PATHS = [
   '.github/', '.gitlab-ci*', '.circleci/', 'Jenkinsfile*', 'azure-pipelines*', 'Dockerfile*', 'docker-compose*', 'terraform/', '*.tf', 'infra/',
   '*.lock', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'bun.lock*', 'go.sum', '.env*', '*.pem', '*.key', 'CODEOWNERS',
-  '**/server/team/tools.ts', 'agents/', 'skills/', 'templates/', 'pack/', 'aoo/', '.claude/', '.opencode/', '.cursor/', 'AGENTS.md', 'CLAUDE.md',
+  '**/server/team/tools.ts', 'agents/', 'skills/', 'templates/', 'pack/', 'aoo/', '.claude/', '.opencode/', '.cursor/', 'AGENTS*', 'CLAUDE*', 'GEMINI*', 'SKILL.md', '*.mdc', '.cursorrules', '.windsurfrules', '*instructions*',
 ];
 
 const MAX_LINE_LIMIT = 1000;
-/** Files with these extensions are code or configuration, never documentation, whatever a docs pattern says. */
-const CODE_EXTENSION = /\.(c|cc|cpp|cs|css|go|h|hpp|html|java|js|jsx|json|kt|lua|mjs|cjs|php|pl|py|rb|rs|scala|scss|sh|bash|zsh|sql|svelte|swift|ts|tsx|toml|vue|xml|yaml|yml|gradle|ini|cfg|mk|ps1|bat|cmd|tf|proto|graphql)$/i;
+/** Only prose is documentation, whatever a docs pattern says: a known prose extension, or a name with no extension at all (README, LICENSE). */
+const DOC_FILE = /(?:^|\/)(?:[^/.]+|[^/]+\.(?:md|mdx|markdown|rst|txt|adoc|asciidoc|org))$/i;
+/** A test needs test-path evidence beyond a test pattern: a test folder or a test file name. A general source glob in `tests` does not exempt production code. */
+const TEST_PATH = /(?:^|\/)(?:tests?|__tests__|specs?|e2e|__mocks__|fixtures?|testdata|testing)\/|(?:^|\/)[^/]*(?:\.|_|-)(?:test|spec)(?:\.|_|-)[^/]*$|(?:^|\/)test_[^/]*$/i;
 const KEYS = ['lineLimit', 'docs', 'tests', 'lowRisk', 'alwaysBoth'] as const;
 
 /** A glob over a path from the repository root: `*` within a segment, `**` across them, `?` one character. No slash: the file name, anywhere. A trailing slash: that folder, anywhere (or from the root when the pattern has another slash). Case does not matter. */
@@ -76,6 +78,8 @@ function list(value: unknown, key: string): string[] {
     const pattern = entry.trim();
     if (pattern.startsWith('/') || pattern.startsWith('./') || pattern.includes('..')) throw new Error(`"${key}": "${pattern}" must be a path from the repository root, without a leading / or ./ or ..`);
     if (!/[^*?/]/.test(pattern)) throw new Error(`"${key}": "${pattern}" would match every file`);
+    if (/^(?:\*\*\/)?\*\.\*$/.test(pattern) || /^(?:\*\*\/)?\*\.\*\*?$/.test(pattern)) throw new Error(`"${key}": "${pattern}" would match every file with an extension`);
+    if ((pattern.match(/\*\*/g) ?? []).length > 4) throw new Error(`"${key}": "${pattern}" has more than four ** (it would take too long to match)`);
     return pattern;
   });
 }
@@ -108,22 +112,24 @@ export type FileClass = 'sensitive' | 'doc' | 'test' | 'low' | 'other';
 
 /**
  * Sorts a path: sensitive first (built-in words and paths, then the config's alwaysBoth), then low-risk code (so a path a config
- * lists as code is never counted as zero lines by a test or docs pattern that also covers it), then documentation (never a code or
- * config file), tests, and everything else.
+ * lists as code is never counted as zero lines by a test or docs pattern that also covers it), then documentation (prose files only), tests
+ * (a test pattern plus a test folder or file name), and everything else.
  */
 export function fileClassifier(config: ReviewConfig): (path: string) => FileClass {
   const compile = (patterns: string[]) => patterns.map(globToRegExp);
-  const sensitive = compile([...SENSITIVE_PATHS, ...config.alwaysBoth]);
+  const sensitive = compile(SENSITIVE_PATHS);
+  const always = compile(config.alwaysBoth);
   const docs = compile(config.docs);
   const tests = compile(config.tests);
   const low = compile(config.lowRisk);
   const any = (patterns: RegExp[], path: string) => patterns.some(pattern => pattern.test(path));
   return path => {
     const lower = path.toLowerCase();
-    if (SENSITIVE_WORDS.some(word => lower.includes(word)) || any(sensitive, path)) return 'sensitive';
+    const folders = path.split('/').slice(0, -1).map((_, n, parts) => parts.slice(0, n + 1).join('/'));
+    if (SENSITIVE_WORDS.some(word => lower.includes(word)) || any(sensitive, path) || any(always, path) || folders.some(folder => any(always, folder))) return 'sensitive';
     if (any(low, path)) return 'low';
-    if (any(docs, path)) return CODE_EXTENSION.test(path) ? 'other' : 'doc';
-    if (any(tests, path)) return 'test';
+    if (any(docs, path)) return DOC_FILE.test(path) ? 'doc' : 'other';
+    if (any(tests, path)) return TEST_PATH.test(path) ? 'test' : 'other';
     return 'other';
   };
 }

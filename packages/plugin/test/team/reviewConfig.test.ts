@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -10,6 +10,8 @@ const patch = (path: string, added: number, removed = 0): string =>
   `diff --git a/${path} b/${path}\nindex 1..2 100644\n--- a/${path}\n+++ b/${path}\n@@ -1,${removed} +1,${added} @@\n${'-x\n'.repeat(removed)}${'+y\n'.repeat(added)}`;
 const withConfig = (config: ReviewConfig, ...parts: string[]) => reviewLevel(parseDiff(parts.join('')), config).level;
 const byDefault = (...parts: string[]) => withConfig(DEFAULT_REVIEW_CONFIG, ...parts);
+/** This team's own config, as the team folder holds it. */
+const TEAM_FILE = (parseReviewConfig(readFileSync(join(__dirname, 'reviewLevel.team.json'), 'utf8')) as { config: ReviewConfig }).config;
 const config = (over: Partial<ReviewConfig>): ReviewConfig => ({ ...DEFAULT_REVIEW_CONFIG, ...over });
 
 describe('G19 C7: the built-in default config', () => {
@@ -113,7 +115,8 @@ describe('G19 C7: a config cannot hide code or lower the gate (reviewer findings
     expect(withConfig(tricky, patch('src/a.ts', 10))).toBe('one');
     expect(withConfig(tricky, patch('src/a.ts', 11))).toBe('both');
     expect(withConfig(tricky, patch('src/a.ts', 500))).toBe('both');
-    expect(withConfig(config({ lineLimit: 10, tests: ['src/**'] }), patch('src/a.ts', 500))).toBe('one');
+    expect(withConfig(config({ lineLimit: 10, tests: ['src/**'] }), patch('src/a.ts', 500))).toBe('both');
+    expect(withConfig(config({ lineLimit: 10, tests: ['src/**'] }), patch('src/test/a.ts', 500))).toBe('one');
   });
 
   test.each([
@@ -125,6 +128,41 @@ describe('G19 C7: a config cannot hide code or lower the gate (reviewer findings
     const everything = config({ docs: [path], tests: [path], lowRisk: [path, '**/*.ts', '**/*.json'], alwaysBoth: [] });
     expect(withConfig(everything, patch(path, 1))).toBe('both');
     expect(withConfig(config({ docs: ['**/*.md', '**/*.ts', '**/*.json'], tests: ['**/*'].filter(() => false), lowRisk: ['x/*'] }), patch(path, 1))).toBe('both');
+  });
+});
+
+describe('G19 C7: round 2 findings (README.sh as docs, rule text in the default, test globs, hostile globs)', () => {
+  test('only prose is documentation: README.sh, LICENSE.py, CHANGELOG.js, README.mts are code, in the default and in this team\'s config', () => {
+    for (const path of ['README.sh', 'LICENSE.py', 'CHANGELOG.js', 'README.mts', 'pkg/README.cts', 'README.json', 'README.yml']) {
+      expect(byDefault(patch(path, 1))).toBe('both');
+      expect(withConfig(TEAM_FILE, patch(path, 1))).toBe('both');
+    }
+    expect(byDefault(patch('README', 1), patch('README.md', 1), patch('pkg/README.rst', 1), patch('LICENSE.txt', 1), patch('CHANGELOG', 1))).toBe('none');
+  });
+
+  test.each(['docs/rules.md', 'docs/prompt.md', 'packages/x/prompts/system.md', 'GEMINI.md', 'CLAUDE.local.md', 'AGENTS.override.md', 'x/SKILL.md', 'a/b.mdc', '.cursorrules', '.windsurfrules', '.github/copilot-instructions.md', 'docs/instructions.md'])(
+    'both: %s is rule text, in the default too', path => {
+      expect(byDefault(patch(path, 1))).toBe('both');
+    });
+
+  test('a tests pattern alone does not exempt production code: it also needs a test folder or a test file name', () => {
+    const wide = config({ lineLimit: 10, tests: ['src/**', '**/*.ts'] });
+    expect(withConfig(wide, patch('src/a.ts', 500))).toBe('both');
+    expect(withConfig(wide, patch('src/a.test.ts', 500))).toBe('one');
+    expect(withConfig(wide, patch('src/__tests__/a.ts', 500))).toBe('one');
+    expect(withConfig(wide, patch('src/spec/a.ts', 500))).toBe('one');
+    expect(withConfig(wide, patch('src/latest/a.ts', 500))).toBe('both');
+  });
+
+  test('alwaysBoth also matches a folder name, not only a file name', () => {
+    const c = config({ lowRisk: ['src/**/*.ts'], alwaysBoth: ['*billing*', 'src/legacy'] });
+    expect(withConfig(c, patch('src/ok/a.ts', 1))).toBe('one');
+    expect(withConfig(c, patch('src/billingz/a.ts', 1))).toBe('both');
+    expect(withConfig(c, patch('src/legacy/deep/a.ts', 1))).toBe('both');
+  });
+
+  test.each(['*.*', '**/*.*', '*.**', '**/**/**/**/**/a'])('refused: the pattern %s (every extension, or too many **)', pattern => {
+    for (const key of ['docs', 'tests', 'lowRisk']) expect(parseReviewConfig(JSON.stringify({ [key]: [pattern] }))).toHaveProperty('error');
   });
 });
 
