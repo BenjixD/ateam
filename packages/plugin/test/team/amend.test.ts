@@ -770,6 +770,13 @@ describe('amend_team', () => {
         expect(ids(charter())).not.toContain('old-compact');
       });
 
+      test('a counterproposal the user did not answer, and a reply to a later question, do not take the yes back', async () => {
+        retire();
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Shall I keep old-compact on the charter instead?' }, { type: 'assistant_message', text: 'Meanwhile, should I summarise the report?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }]);
+        expect(result.isError).toBeUndefined();
+        expect(ids(charter())).not.toContain('old-compact');
+      });
+
       test('a question that only contains a member id inside a longer label is not about that member', async () => {
         retire();
         const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: 'Shall I start old-compact-v2 on the research pass?' }, { type: 'user_message', text: 'not now', messageId: 'm-3' }, { type: 'user_message', text: 'what is coder doing?', messageId: 'm-4' }]);

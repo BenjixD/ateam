@@ -148,9 +148,9 @@ function earlierYes(entries: Entry[], before: number, spoken: (entry: Entry, typ
     if (!yes(text) || !(offered.length > 0 || wording.alone?.(text) === true) || !wording.covers!(offered, text)) continue;
     const later = entries.slice(index + 1).map(entry => spoken(entry, 'user_message')).filter((value): value is string => value !== undefined);
     if (later.some(value => NO.test(value)) || wording.earlier!.withdrawn(later)) return undefined;
-    // A question the orchestrator put about the same change after that yes, which the user then answered, is the newer word: a yes to "keep it" is no yes to the removal.
+    // A question the orchestrator put about the same change after that yes, which the user then answered (the next thing said, not a reply to a later question), is the newer word: a yes to "keep it" is no yes to the removal.
     const after = entries.slice(index + 1);
-    if (after.some((entry, at) => { const said = spoken(entry, 'assistant_message'); return said !== undefined && said.includes('?') && wording.earlier!.reasked(said) && after.slice(at + 1).some(next => spoken(next, 'user_message') !== undefined); })) return undefined;
+    if (after.some((entry, at) => { const said = spoken(entry, 'assistant_message'); return said !== undefined && said.includes('?') && wording.earlier!.reasked(said) && after.slice(at + 1).find(next => spoken(next, 'user_message') !== undefined || spoken(next, 'assistant_message') !== undefined)?.item.type === 'user_message'; })) return undefined;
     return { ok: true, reply: text, anchor: anchorOf(entries[index]!) };
   }
   return undefined;
