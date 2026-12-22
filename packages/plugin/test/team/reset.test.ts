@@ -105,3 +105,29 @@ describe('reset_member', () => {
     expect(h.paseo.sends.length).toBe(before);
   });
 });
+
+describe('C4: a send that is in flight while the member is reset', () => {
+  test('is refused when the roster entry is gone, and goes to the new agent when it is back', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    h.cleanup();
+    h = harness(['coder'], [member('coder', { state: 'active' })], { service: { originOf: async () => { await gate; return undefined; } } });
+    h.paseo.addAgent('a-orchestrator');
+    h.paseo.addAgent('a-coder');
+    const gone = h.call('orchestrator', 'task_send', { to: 'coder', message: 'late work' });
+    const team = h.team();
+    const entry = team.members.find(m => m.label === 'coder')!;
+    team.members = team.members.filter(m => m.label !== 'coder');
+    h.store.save(team);
+    release();
+    expect((await gone).json[0]).toMatchObject({ to: 'coder', error: expect.stringContaining('not started') });
+    expect(h.service.store.list('guess')).toEqual([]);
+    const back = h.team();
+    back.members.push({ ...entry, agentId: 'a-new' });
+    h.store.save(back);
+    h.paseo.addAgent('a-new');
+    const task = (await h.call('orchestrator', 'task_send', { to: 'coder', message: 'work' })).json[0].taskId;
+    expect(h.service.store.get('guess', task)!.metadata).toBeDefined();
+    expect(h.paseo.sends.some(send => send.agentId === 'a-new')).toBe(true);
+  });
+});
