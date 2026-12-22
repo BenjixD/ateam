@@ -52,6 +52,15 @@ tool, a progress task_update included) for 20 minutes with an orchestrator task 
 reloaded, restored or replaced, and the task sent again with its brief. It cannot see the member's own shell or Slack calls, so every task the orchestrator
 gives a member of an always-on team ends with the rule to send a progress task_update at least every 10 minutes during long work; the plugin heals only for a task it sent with that rule and the member has acknowledged with a task_update (the rule asks for one at once), counting the silence from the later of that acknowledgement and the last activity, so a turn that keeps reporting, or a task still queued behind a turn, is never healed (G7 C12).
 
+### What every always-on orchestrator gets
+
+Some things run for every always-on team, whichever definition made it (or `aoo enable`): a definition does not list them and cannot turn
+them off, and a new one (`aoo new`) has them from the start. They are the plugin's timer jobs in `server/aoo/jobs.ts`: the daily budget
+guard, the PR gate (for a team with a `gate.json`) and the **missed-run catch-up**. A scheduled run of an always-on orchestrator either runs on
+time or, when the orchestrator or Paseo was offline, all the runs it missed become one run when it is back (nothing missed, nothing runs): see
+`docs/inbox.md`, "Missed scheduled runs". The only thing that makes a team get them is being marked always-on, which the `always-on` step does.
+A new always-on behaviour for every orchestrator goes in `aooJobs`, with a test in `test/aoo/catchUpDefault.test.ts`.
+
 ## Legacy
 
 A machine that already ran an always-on team before this (the launchd job installed by hand, a team with a `gate.json`) is recognised the first

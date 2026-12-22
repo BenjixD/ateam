@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { goalFileOf, inScope, MEMORY_SECTIONS, renderProjectFile, usesFiles } from '../model';
+import { specTextOf } from '../model/projectGoals';
 import { parseSpecs } from '../model/specParse';
 import type { AscertainedRevision, GoalQuestion, MemoryEntry, MemorySection, Project, ProjectFileEntry, Team } from '../model';
 import { writeFileAtomic } from '../shared';
@@ -38,7 +39,7 @@ function directiveLines(project: Project, id: string): string[] {
   const ascertained = goalFileOf(project, id)?.ascertained;
   if (!ascertained) return [];
   const spec = goalFileOf(project, id)?.spec;
-  const verbatim = spec ? parseSpecs(spec.text, spec.directive).filter(s => s.goal === id.toUpperCase()).pop()?.directive : undefined;
+  const verbatim = spec ? parseSpecs(specTextOf(spec), spec.directive).filter(s => s.goal === id.toUpperCase()).pop()?.directive : undefined;
   return [
     '## Directive',
     '',
@@ -83,7 +84,7 @@ function renderGoalFile(project: Project, id: string): string {
     ...pendingLines(project, id),
     file?.spec ? `## Spec v${file.spec.version} (${day(file.spec.updatedAt)})` : '## Spec',
     '',
-    file?.spec?.text ?? 'None yet.',
+    file?.spec ? specTextOf(file.spec) : 'None yet.',
     '',
     '## Questions',
     '',

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { TaskService } from '../../server/tasks';
 import { agentCardTool, taskTools } from '../../server/team/taskTools';
 import { tellUserTool } from '../../server/inbox/tellTool';
-import { prReviewTool } from '../../server/team/prReview';
+import { prReviewTool, prVerdictTool } from '../../server/team/prReview';
 import { amendTeamTool, approveTeamTool } from '../../server/team/tools';
 import { permissionTool } from '../../server/team/approvals';
 import { mcpAuthTool } from '../../server/team/mcpSignIn';
@@ -45,8 +45,11 @@ describe('member tool definitions', () => {
   });
 
   // A new member tool: its name is new, so a running opencode server binds it at the next restart; from then on its definition is frozen like the others.
-  test('pr_review is what the opencode server will bind', () => {
-    expect(fingerprint(prReviewTool({} as never))).toBe('b10c8aeb73ede005');
+  // Redefined once (T-1348: the repo, the capped text): an opencode server already running refuses the new definition until it is restarted.
+  // Redefined again (T-1348 follow-up: only what every reviewer raised, no `event`) and `pr_verdict` added: both new to a running opencode server until it is restarted.
+  test('pr_verdict and pr_review are what the opencode server will bind', () => {
+    expect(fingerprint(prReviewTool({} as never, { folder: () => '' }))).toBe('e1d7754f6bd87030');
+    expect(fingerprint(prVerdictTool({} as never, { folder: () => '' }))).toBe('e07ae4e1e3643a2c');
   });
 
   // The orchestrator's tools are bound the same way, by name, in each orchestrator session.

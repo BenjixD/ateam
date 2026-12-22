@@ -14,3 +14,6 @@ file in the team's folder; `"{{name}}"` is a setting; a file that is there is le
 templates folder, so `team start <name>` finds it).
 
 See the plugin's `aoo/README.md` for the whole picture.
+
+You add nothing for the plugin's shared always-on jobs (the daily budget, the missed-run catch-up): a team the `always-on` step marks gets them
+all, yours included.

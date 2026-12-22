@@ -19,9 +19,15 @@ describe('reviewer rules: how sure', () => {
 
   test('the four rungs are named, only a run proves it, and the block stays within its gate', () => {
     const text = squash(rules);
-    for (const rung of ['you said so', 'file:line', 'walked the failure', 'ran a command', 'only a run proves it', 'run one touched file']) expect(text, rung).toContain(rung);
+    for (const rung of ['you said so', 'file:line', 'walked the failure', 'ran a command', "a failure needs the coder's output or your probe, never a test run", 'a user bug, file:line and input']) expect(text, rung).toContain(rung);
     expect(bytes(rules)).toBeLessThanOrEqual(1000);
     expect(PACK_RULES.reviewer).toBe(rules);
+  });
+
+  test('G20: blocks only on a failing command or a user-hit bug (a way past a permission, approval or consent rule counts), drops style remarks to a count, keeps no list', () => {
+    const text = squash(rules);
+    for (const phrase of ['block only on a command failing at this head', 'or a bug a user could hit, e.g. a way past a permission, approval or consent rule', 'style, naming, structure: drop, report only the count', 'track no minor notes']) expect(text, phrase).toContain(phrase);
+    expect(text).not.toContain('a finding counts only with its command and output');
   });
 
   test('it adds no test command and starts no one, and the text passes the firewall', () => {

@@ -25,7 +25,7 @@ import { IdleCompactor, opencodeAbort, opencodeCompact, opencodeContext, NoteLed
 import { Metrics, opencodeCompactionUsage, opencodeTokens, ratesFromFile } from './server/metrics';
 import { PrStates } from './server/team/prStates';
 import { TeamNotes, TeamState } from './server/team/teamState';
-import { prReviewTool } from './server/team/prReview';
+import { prReviewTool, prVerdictTool } from './server/team/prReview';
 import { teamStateTool } from './server/team/teamStateTool';
 import { projectUpdateTool } from './server/team/projectTool';
 import { readTeamMeta } from './server/team/meta';
@@ -33,9 +33,10 @@ import { type Deliver, queueDelivery, TaskService, TaskStore } from './server/ta
 import { runGates } from './server/gate/prGate';
 import { repairAfterLoad, REPAIR_AFTER_LOAD_MS } from './server/reload/repair';
 import { aooActive, gateOn } from './server/aoo/legacy';
+import { aooJobs } from './server/aoo/jobs';
 import { AooRuntime } from './server/aoo/runtime';
 import { watchAoo } from './server/aoo/signal';
-import { BudgetGuard, RoutedNoticeBox, Teller, tellUserTool } from './server/inbox';
+import { BudgetGuard, RoutedNoticeBox, ScheduleCatchUp, Teller, tellUserTool } from './server/inbox';
 import { WakeState } from './server/tasks/WakeState';
 import { CursorStore } from './server/tasks/CursorStore';
 import { RemoteHosts, RemoteWatcher, remoteTranscript } from './server/team/remote';
@@ -50,10 +51,6 @@ const NOTE_SWEEP_FIRST_MS = 60_000;
 const NOTE_SWEEP_EVERY_MS = 10 * 60_000;
 const LATE_CHARGE_CHECKS_MS = [2 * 60_000, 10 * 60_000];
 const STARTUP_SETTLE_MS = 30_000;
-const BUDGET_FIRST_CHECK_MS = 60_000;
-const BUDGET_CHECK_MS = 5 * 60_000;
-const GATE_FIRST_MS = 90_000;
-const GATE_EVERY_MS = 5 * 60_000;
 
 const log = (message: string) => console.log(`[agent-teams] ${message}`);
 
@@ -115,7 +112,7 @@ export default function contribute(server: PluginServerContext) {
     retirer,
     templatesDir: folder,
     allowedModels,
-    memberTools: () => [...taskTools(tasks), tellUserTool(identity, teller, { folder: id => store.folder(id) }), prReviewTool(identity)].map(tool => withDryRun(tool, dryRun)),
+    memberTools: () => [...taskTools(tasks), tellUserTool(identity, teller, { folder: id => store.folder(id) }), prVerdictTool(identity, { folder: id => store.folder(id) }), prReviewTool(identity, { folder: id => store.folder(id) })].map(tool => withDryRun(tool, dryRun)),
     orchestratorTools: ({ templatesDir: dir }) => [approveTeamTool(store, dir, undefined, identity, async () => (await read()).impliedApproval, allowedModels), amendTeamTool(store, { replace: (paseo, team, label, why, origin, modelChanged) => health.replaceNow(paseo, team, label, why, { strictModel: modelChanged, origin }), verify: async (paseo, team, label) => { const entry = team.members.find(m => m.label === label); return entry ? (await health.inspect(paseo, team.id, entry))?.reason : undefined; }, impliedApproval: async () => (await read()).impliedApproval, allowedModels, followUps: teamId => notes.followUps(teamId) }, identity), launchMemberTool(launchDeps), agentCardTool(tasks), teamStateTool(store, state, notes, identity), permissionTool(store, approvals, identity), mcpAuthTool(store, mcpSignIn, identity), projectUpdateTool(store, identity), retireMemberTool(store, retirer, identity), resumeMemberTool(store, retirer, identity), resetMemberTool(store, { replace: (paseo, team, label, why, origin) => health.replaceNow(paseo, team, label, why, { origin }), tasks, blocker: (team, label) => retirer.worktreeBlockerOf(team, label) }, identity), endTeamTool(store, retirer, undefined, identity)].map(tool => withDryRun(tool, dryRun)),
     log,
   });
@@ -210,13 +207,15 @@ export default function contribute(server: PluginServerContext) {
   // A compaction asked for before this process started and not recorded (the plugin stopped meanwhile) is charged once its session can be read.
   setTimeout(() => { for (const team of store.list()) void safely('late compaction charges', () => metrics.settleLate(team.id)); }, STARTUP_SETTLE_MS).unref();
   const budget = new BudgetGuard({ teller, store, log, settle: teamId => metrics.settleLate(teamId) });
+  const catchUp = new ScheduleCatchUp({ store, log });
   const always = { store };
   const aoo = new AooRuntime({
     active: () => aooActive(always),
-    jobs: [
-      { name: 'budget guard', firstMs: BUDGET_FIRST_CHECK_MS, everyMs: BUDGET_CHECK_MS, run: () => budget.run() },
-      { name: 'pr gate', firstMs: GATE_FIRST_MS, everyMs: GATE_EVERY_MS, run: async () => { if (gateOn(always)) await runGates({ store, teller, log }); } },
-    ],
+    jobs: aooJobs({
+      budget: () => budget.run(),
+      catchUp: () => catchUp.run(),
+      gate: async () => { if (gateOn(always)) await runGates({ store, teller, log }); },
+    }),
     onError: (name, error) => log(`${name} failed: ${(error as Error).stack ?? error}`),
   });
   aooEnsure = () => aoo.ensure();

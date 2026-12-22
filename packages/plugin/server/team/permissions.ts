@@ -14,7 +14,7 @@ import { Identity, type Principal } from './identity';
 import { readTeamMeta, teamMetaValue } from './meta';
 import { applyFolderGrants, folderGrantsOf, grantedDirs, insideFolders, insideGrants, insideOwnRoots, otherTeamRoots, ownedOnly, ownRoots, namedPaths, peerRoots, repoPathsOf, touchesRoots, worktreeHomes, type HomeNames } from './ownPaths';
 import { withProvenCommand } from './shellProof';
-import { classifyForMember, commandText, decide, rulesOf, type PolicyProvider, type PolicyClass, type Verdict } from './policy';
+import { classifyForMember, commandText, decide, reviewPostText, rulesOf, type PolicyProvider, type PolicyClass, type Verdict } from './policy';
 import { MCP_AUTH_TOOL, PERMISSION_TOOL } from './prompt';
 import { baseProvider } from './providers';
 import type { TeamStore } from './store';
@@ -66,6 +66,8 @@ const clip = (text: string, length: number) => (text.length > length ? `${text.s
 
 /** What a request asks for, in a short line the orchestrator can pass on. */
 export function describeRequest(request: AgentPermissionRequest): string {
+  const review = reviewPostText(request);
+  if (review) return review;
   const command = commandText(request).split('\n')[0];
   const what = command && command !== request.title ? command : request.title ?? request.name;
   return clip(`${request.name}: ${what}`.replace(/\s+/g, ' ').trim(), 240);

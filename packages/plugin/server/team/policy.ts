@@ -7,7 +7,7 @@ import { readStoredApproval } from '../model/approvalNames';
 import { serviceOf } from './grants';
 import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
-import { AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PR_REVIEW_TOOL, PROJECT_TOOL } from './prompt';
+import { AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PR_REVIEW_TOOL, PR_VERDICT_TOOL, PROJECT_TOOL } from './prompt';
 import { TEAM_STATE_TOOL } from './teamState';
 import { isGhMerge, isGhWrite, isProcessListing, isReadOnlyShell } from './shellCommands';
 
@@ -46,7 +46,7 @@ export type RequestClass =
   | { kind: 'external'; server: string; tool: string; read: boolean; looksRead: boolean; service: string; services: DestinationService[] }
   /** A shell command that posts to GitHub (a comment, a review, an issue, an API write). */
   | { kind: 'gh-write' }
-  /** A reviewer's `pr_review` call: routine unless the mode is manual, and each call is its own question (never kept as a grant). */
+  /** A reviewer's `pr_review` call: the user's to answer unless the mode is autopilot, and each call is its own question (never kept as a grant). */
   | { kind: 'review-post' }
   /** A request the provider only raises because the plugin made it ask (opencode's reads): never the user's business. */
   | { kind: 'quiet' }
@@ -60,7 +60,7 @@ export type Verdict =
   | { action: 'deny'; class: RequestClass; reason: string; message: string }
   | { action: 'user'; class: RequestClass; reason: string };
 
-export const TEAM_TOOLS: ReadonlySet<string> = new Set([...TASK_TOOL_NAMES, AGENT_CARD_TOOL, LAUNCH_TOOL, APPROVE_TOOL, AMEND_TOOL, TEAM_STATE_TOOL, PROJECT_TOOL, PERMISSION_TOOL, MCP_AUTH_TOOL]);
+export const TEAM_TOOLS: ReadonlySet<string> = new Set([...TASK_TOOL_NAMES, AGENT_CARD_TOOL, LAUNCH_TOOL, APPROVE_TOOL, AMEND_TOOL, TEAM_STATE_TOOL, PROJECT_TOOL, PERMISSION_TOOL, MCP_AUTH_TOOL, PR_VERDICT_TOOL]);
 
 /** opencode's own tools: any other action name is an MCP tool (`<server>_<tool>`). */
 const OPENCODE_BUILTINS: ReadonlySet<string> = new Set([
@@ -115,6 +115,18 @@ export function teamToolOf(request: Pick<PolicyRequest, 'name' | 'mcp'>): string
 /** Whether a request is a call of the `pr_review` tool (the same names as a team tool: its MCP identity, or `paseo_pr_review` and the like). */
 const isReviewPost = (request: Pick<PolicyRequest, 'name' | 'mcp'>): boolean =>
   request.mcp ? request.mcp.server === 'paseo' && request.mcp.tool === PR_REVIEW_TOOL : new RegExp(`^(?:mcp__paseo__|paseo[._])${PR_REVIEW_TOOL}$`).test(request.name);
+
+/**
+ * What a `pr_review` call would post, from the tool's own arguments as the tool uses them (trimmed): the repository and PR, that it is a request for changes (the only review it posts), and the whole text
+ * (at most 3 lines, 400 characters), as a JSON string so that two texts that differ only in their line breaks read differently. It is never clipped.
+ * The user's question shows this, so a yes is to exactly this post. Undefined for any other request, or one whose arguments are not those of the tool.
+ */
+export function reviewPostText(request: Pick<PolicyRequest, 'name' | 'mcp' | 'input'>): string | undefined {
+  if (!isReviewPost(request)) return undefined;
+  const input = request.input as Record<string, unknown> | undefined;
+  if (typeof input?.pr !== 'number' || typeof input.repo !== 'string' || typeof input.body !== 'string') return undefined;
+  return `${PR_REVIEW_TOOL}: request changes on ${input.repo.trim()}#${input.pr}, posting exactly this text (a JSON string, so line breaks show as \\n): ${JSON.stringify(input.body.trim())}`;
+}
 
 const globToRegExp = (glob: string) => new RegExp(`^${glob.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i');
 
@@ -243,7 +255,7 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
     case 'interaction':
       return user('a plan, question or mode change is the user\'s to answer');
     case 'review-post':
-      return rules.approval === 'manual' || (rules.approval === 'supervised' && who.policyClass === 'orchestrator') ? user(`${rules.approval}: a review post goes to the user`) : allow(`a reviewer's review of the team's repository (${rules.approval})`);
+      return rules.approval === 'autopilot' ? allow('autopilot: a reviewer\'s verdict on a watched pull request') : user(`${rules.approval}: a review is posted on GitHub only with the user\'s yes, shown the text`);
     case 'quiet':
       return allow('read-only: the provider does not ask about it');
     case 'safe-read':
@@ -260,7 +272,7 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       if (who.policyClass === 'member') return deny('only the communicator may post to GitHub', EXTERNAL_DENIED('This gh command'));
       return { ...communicatorPosts(rules, ['github']), class: cls };
     case 'action':
-      if (who.reviewer && isShellRequest(request.name, who.provider) && isGhMerge(shellCommand(request))) return deny('a reviewer does not merge', 'A reviewer approves or requests changes (pr_review); the merge is the coder\'s, after the reviewers\' approval. Do not run gh pr merge.');
+      if (who.reviewer && isShellRequest(request.name, who.provider) && isGhMerge(shellCommand(request))) return deny('a reviewer does not merge', 'A reviewer approves or requests changes in its report; the merge is the coder\'s, after the reviewers\' approval. Do not run gh pr merge.');
       switch (rules.approval) {
         case 'autopilot':
           return allow('autopilot');
