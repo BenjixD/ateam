@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
 import { describePane, openPaneViaDaemon } from '../server/team/paneClient';
+import { describeReviewLevel } from '../server/team/reviewLevel';
 import { describeApproval, setApprovalViaDaemon } from '../server/team/approvalClient';
 import { APPROVAL_MODES, readApproval } from '../server/model';
 import { runAdopt, runActivate, runAttach, runMigrate, runProceed, runRehome, runUnbind, unbindAfterEnd, type CliResult } from '../server/adopt/command';
@@ -37,6 +38,7 @@ const USAGE = `Usage: agent-teams team adopt [<template>] [options]     (the ses
        agent-teams team end [<team>] [--yes] [--url <ws-url>] [--json]
        agent-teams team pane <team> <member> [--url <ws-url>] [--json]
        agent-teams team approval <team> <autopilot|supervised|manual> [--yes] [--url <ws-url>] [--json]
+       agent-teams review-level [--json]     (reads a diff on stdin: gh pr diff <n> | agent-teams review-level)
        agent-teams aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts all|autonomous] [--json]
        agent-teams aoo available|new <name>|install <name>|uninstall <name> [--team <team>] [--set <key=value>] [--yes] [--dry-run] [--json]
        agent-teams team migrate <team id> | --all [--dry-run] [--json]
@@ -162,6 +164,10 @@ async function main(argv: string[]): Promise<number> {
     },
   });
   const [group, action, template, ...extra] = positionals;
+  if (group === 'review-level' && !action && !values.help) {
+    process.stdout.write(describeReviewLevel(readFileSync(0, 'utf8'), values.json ?? false));
+    return 0;
+  }
   if (group === 'skills' && (action === 'install' || action === 'remove') && !template && !values.help) return skills(action, values);
   if (group === 'agent' && (action === 'install' || action === 'remove') && !template && !values.help) return agent(action, values);
   if (group === 'autostart' && (ACTIONS as readonly string[]).includes(action) && !template && !values.help) {
