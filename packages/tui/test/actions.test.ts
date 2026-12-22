@@ -148,10 +148,12 @@ describe('a failure never reaches the user raw', () => {
   });
 
   it('says what to do when the CLI is missing or gave no reason', () => {
-    expect(paneFailure('coder', new Error('spawn agent-teams ENOENT'))).toMatch(/the `ateam` command was not found: install it/);
-    expect(paneFailure('coder', new Error('spawn ateam ENOENT'))).toMatch(/the `ateam` command was not found: install it/);
+    expect(paneFailure('coder', new Error('spawn agent-teams ENOENT'), 'agent-teams')).toMatch(/the `agent-teams` command was not found: install it/);
+    expect(paneFailure('coder', new Error('spawn /Users/me/.local/bin/ateam ENOENT'), '/Users/me/.local/bin/ateam')).toMatch(/the `ateam` command was not found: install it/);
+    expect(paneFailure('coder', new Error('spawn ateam ENOENT'), 'ateam')).toMatch(/the `ateam` command was not found: install it/);
     expect(paneFailure('coder', new Error('Command failed: agent-teams team pane t1 coder --json\n'), 'ateam')).toMatch(/run `ateam team pane <team> <member>` in a terminal/);
-    expect(paneFailure('coder', new Error('Command failed: x\n'), '/Users/me/.local/bin/ateam')).toMatch(/run `ateam team pane/);
+    expect(paneFailure('coder', new Error('Command failed: x\n'), '/Users/me/.local/bin/ateam')).toMatch(/run `\/Users\/me\/\.local\/bin\/ateam team pane/);
+    expect(paneFailure('coder', new Error('Command failed: x\n'), '/opt/tools/custom-cli')).toMatch(/run `\/opt\/tools\/custom-cli team pane/);
     expect(paneFailure('coder', new Error('Command failed: x\n'), 'agent-teams')).toMatch(/run `agent-teams team pane/);
     expect(paneFailure('coder', 'plain string')).toBe("Could not open coder's pane: plain string.");
   });

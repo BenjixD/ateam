@@ -83,7 +83,7 @@ export const paneToast = (label: string, shown: OpenedPane): string | undefined 
  * code=handler_error"), the shell's "Command failed: ..." echo and a missing CLI never reach the user as they are.
  */
 export function plainReason(raw: string, cli: string = defaultCli()): string {
-  if (/ENOENT|not found/i.test(raw) && /\b(?:agent-teams|ateam)\b/.test(raw) && !/Request failed/.test(raw)) return 'the `ateam` command was not found: install it with `node dist/agent-teams.mjs agent install` in the agent-teams repo';
+  if (/ENOENT|not found/i.test(raw) && /\b(?:agent-teams|ateam)\b/.test(raw) && !/Request failed/.test(raw)) return `the \`${cliName(cli)}\` command was not found: install it with \`node dist/agent-teams.mjs agent install\` in the agent-teams repo`;
   const lines = raw.split('\n').map(line => line.trim()).filter(line => line && !/^Command failed:/i.test(line));
   const line = (lines.length ? lines[lines.length - 1]! : '')
     .replace(/^(?:error:\s*)?agent-teams:\s*/i, '')
@@ -91,7 +91,7 @@ export function plainReason(raw: string, cli: string = defaultCli()): string {
     .replace(/\s*requestType=\S+.*$/i, '')
     .replace(/\s*code=\S+\s*$/i, '')
     .trim();
-  return line.replace(/[.\s]+$/, '') || 'the plugin gave no reason: run `' + cliName(cli) + ' team pane <team> <member>` in a terminal to see why';
+  return line.replace(/[.\s]+$/, '') || 'the plugin gave no reason: run `' + cli + ' team pane <team> <member>` in a terminal to see why';
 }
 
 /** What the user is told when a click opened nothing: the plugin's one-line reason, in plain words. */
