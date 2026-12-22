@@ -83,6 +83,19 @@ function safeGh(words: string[]): boolean {
   return Boolean(grammar) && matches(grammar, words.slice(3));
 }
 
+/**
+ * `agent-teams templates show <name>` and `templates list`, each with `--templates <folder>` (the only flag that takes a value): they print a
+ * template's text or the list and write nothing. `copy` writes a file, so it is not here, and neither is any other `agent-teams` command.
+ */
+function safeTemplates(words: string[]): boolean {
+  if (words[1] !== 'templates' || (words[2] !== 'show' && words[2] !== 'list')) return false;
+  const args = words.slice(3);
+  const at = args.indexOf('--templates');
+  if (at >= 0 && (at !== args.length - 2 || args[at + 1].startsWith('-'))) return false;
+  const operands = at >= 0 ? args.slice(0, at) : args;
+  return operands.every(word => !word.startsWith('-')) && operands.length === (words[2] === 'show' ? 1 : 0);
+}
+
 function matches(grammar: Grammar, args: readonly string[]): boolean {
   const operands = args.filter(a => !a.startsWith('-'));
   if (args.some(a => a.startsWith('-') && !grammar.flags.some(f => f.test(a)))) return false;
@@ -92,7 +105,7 @@ function matches(grammar: Grammar, args: readonly string[]): boolean {
 
 /**
  * Whether a shell command only reads: one simple command, matched word by word against a grammar per allowed command (git status,
- * log with a built-in format, describe, rev-parse and a few more; gh pr view/diff/list/status/checks, gh run view/list, gh repo view; pwd; ls). Every flag must be in
+ * log with a built-in format, describe, rev-parse and a few more; gh pr view/diff/list/status/checks, gh run view/list, gh repo view; agent-teams templates show/list; pwd; ls). Every flag must be in
  * that command's list, so a flag nobody listed (`--output`, `-c`, `--ext-diff`, `--exec`, `--web`, `--show-token`) is refused, and
  * the words are plain: no quotes, globs, variables, chaining, pipes, redirection or substitution. Anything else is not safe.
  */
@@ -104,6 +117,7 @@ export function isReadOnlyShell(text: string): boolean {
   switch (words[0]) {
     case 'git': return safeGit(words);
     case 'gh': return safeGh(words);
+    case 'agent-teams': return safeTemplates(words);
     case 'pwd': return words.length === 1;
     case 'ls': return words.slice(1).every(word => (word.startsWith('-') ? /^-[laRth1dF]+$/.test(word) : true));
     default: return false;

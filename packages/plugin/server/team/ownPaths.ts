@@ -237,6 +237,11 @@ export function insideOwnRoots(request: { input?: unknown; description?: unknown
   });
 }
 
+/** Whether every path the request names is inside one of `folders` (compared as real paths, so a link out of a folder does not count). */
+export function insideFolders(request: { input?: unknown; description?: unknown }, folders: readonly string[]): boolean {
+  return insideGrants(request, folders.map(folder => resolveClosed(folder)).filter((real): real is string => real !== undefined));
+}
+
 /** The folders the user let `label` reach, as the real paths they were granted for. A grant belongs to the member, so it outlives a replaced agent. */
 export function folderGrantsOf(team: Team | undefined, label: string): string[] {
   return (team?.folderGrants ?? []).filter(g => g.label === label).map(g => g.dir);

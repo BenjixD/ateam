@@ -99,7 +99,7 @@ export default function contribute(server: PluginServerContext) {
   const approvals = new Approvals({ store, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log, released: (teamId, label, ids) => permissions.release(teamId, label, ids), serviceStatus: (service, cwd) => mcpSignIn.status(service, cwd) });
   state = new TeamState({ store, tasks, notes, metrics, notices, prStates: new PrStates({ log }), allowedModels, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), pendingPermissions: (paseo, team) => approvals.needsYou(paseo, team), log });
   const touched = (paseo: Parameters<TeamState['touch']>[0], agent: { id?: string; metadata?: unknown }) => { aooEnsure(); const meta = readTeamMeta(agent.metadata as never); if (meta) state.touch(paseo, store.idOf(meta.teamId)); if (agent.id) plugin.onTeamHook({ id: agent.id, metadata: agent.metadata }); };
-  const permissions = new PermissionPolicy({ store, identity, notices, log });
+  const permissions = new PermissionPolicy({ store, identity, notices, templatesDir: folder, log });
   const windows = new WindowManager({ run: itermRunner(async () => (await read()).itermCli), log });
   const watcher = new RemoteWatcher({ store, tasks, hosts, permissions, turns: { began: agent => compactor.turnBegan(agent), ended: agent => compactor.turnEnded(agent) }, onTurnEnd: (paseo, agent) => retirer.onTurnEnd(paseo, agent), log });
   const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };
