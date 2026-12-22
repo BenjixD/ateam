@@ -104,12 +104,13 @@ const reverses = (said: string, id: string): boolean => {
   return new RegExp(`\\b${object}(?<![\\w-])${member}(?![\\w-])|(?<![\\w-])${member}(?![\\w-])${subject}`, 'i').test(said);
 };
 const OP_WORDS: Record<string, string> = { add: 'add|adding|added', remove: 'remove|removed|removing|removal|drop|dropping|delete|deleting|retire|retiring', replace: 'replace|replaced|replacing|replacement|swap|swapping', change: 'change|changing|edit|editing' };
-// A question that names this member and the op asked of it, close together in any wording ("shall I go ahead and remove old-compact?", "do you still want old-compact removed?"): its answer is newer than an earlier yes. Only filler words may stand between them, and the member is not a possessive ("remove old-compact's logs"), so "remove coder from the pass and check old-compact" and "remove the logs old-compact wrote" are other subjects.
+// A question that names this member and the op asked of it, close together in any wording ("shall I go ahead and remove old-compact?", "do you still want old-compact removed?"): its answer is newer than an earlier yes. Only filler words may stand between them, and the member is the whole target, not a possessive or the start of another object ("remove old-compact's logs", "remove the old-compact logs"), so "remove coder from the pass and check old-compact" and "remove the logs old-compact wrote" are other subjects.
 const namesOp = (said: string, change: { op: string; id: string }): boolean => {
   const member = `(?<![\\w-])${change.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`;
   const op = `\\b(?:${OP_WORDS[change.op] ?? change.op})\\b`;
-  const between = `(?:[ ]+(?:the|of|that|this|retired|old|member|agent|now|it|to|be|been|being|still|also|please|really|go|ahead|and)){0,3}[ ]+`;
-  return new RegExp(`${op}${between}${member}(?!['\u2019]s?\\b)|${member}${between}${op}`, 'i').test(said);
+  const between = `(?:[ ]+(?:the|of|that|this|should|shall|will|can|could|must|retired|old|member|agent|now|it|to|be|been|being|still|also|please|really|go|ahead|and)){0,3}[ ]+`;
+  const target = `${member}(?!['\u2019]s?\\b)(?![ ]+(?!(?:member|agent|now|from|too|and|or|please|today|then|as|before|after|for|so|if|when|because|since|to|with|on|in|at|but|while|until)\\b)\\w)`;
+  return new RegExp(`${op}${between}${target}|${member}${between}${op}`, 'i').test(said.replace(/[`*"\u201c\u201d]/g, ''));
 };
 
 /** A change with `provider`, taken from `agent` (its old name) when only that is given. */

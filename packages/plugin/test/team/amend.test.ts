@@ -777,14 +777,14 @@ describe('amend_team', () => {
         expect(ids(charter())).not.toContain('old-compact');
       });
 
-      test.each(['Shall I go ahead and remove old-compact now?', 'Do you still want old-compact removed?', 'Should I cancel the removal of old-compact?'])('"%s" names the same member and op, so its answer takes the earlier yes back', async question => {
+      test.each(['Shall I go ahead and remove old-compact now?', 'Do you still want old-compact removed?', 'Should I cancel the removal of old-compact?', 'Do you agree old-compact should be removed?', 'Should I cancel the removal of `old-compact`?', 'Should I remove **old-compact** now?'])('"%s" names the same member and op, so its answer takes the earlier yes back', async question => {
         retire();
         const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: question }, { type: 'user_message', text: 'hmm, let me think', messageId: 'm-3' }]);
         expect(result.isError).toBe(true);
         expect(ids(charter())).toContain('old-compact');
       });
 
-      test.each(["Shall I check old-compact's logs before removing it?", 'Shall I remove coder from the review pass and check the old-compact logs?', "Should I remove old-compact's logs?", 'Should I remove the logs old-compact wrote?'])('"%s" is about something else, so it leaves the yes alone', async question => {
+      test.each(["Shall I check old-compact's logs before removing it?", 'Shall I remove coder from the review pass and check the old-compact logs?', "Should I remove old-compact's logs?", 'Should I remove the logs old-compact wrote?', 'Should I remove the old-compact logs?'])('"%s" is about something else, so it leaves the yes alone', async question => {
         retire();
         const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: question }, { type: 'user_message', text: 'hmm, let me think', messageId: 'm-3' }, { type: 'user_message', text: 'what is coder doing?', messageId: 'm-4' }]);
         expect(result.isError).toBeUndefined();
