@@ -304,7 +304,7 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     expect(toOrchestrator()).toEqual(['[team] communicator stopped.']);
   });
 
-  test('a communicator in one turn for two hours with the orchestrator\'s task open is reloaded and sent the task again with its brief, quietly, once', async () => {
+  test('a communicator in one turn for five hours with the orchestrator\'s task open is reloaded and sent the task again with its brief, quietly, once; a turn of two hours is left alone', async () => {
     const id = (await h.call('orchestrator', 'task_send', { to: 'communicator', message: 'Hourly sweep.' })).json[0].taskId as string;
     await h.call('orchestrator', 'task_reply', { taskId: id, message: 'Also check mono-go#1.' });
     h.service.turnBefore(agent('communicator'));
@@ -314,7 +314,12 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     clock.at += 30 * 60_000;
     await sweep();
     expect(h.paseo.calls.reload).toEqual([]);
-    clock.at += 90 * 60_000;
+    // The pilot's sweep ran 122 minutes: a long turn is not a stuck one.
+    clock.at += 92 * 60_000;
+    await sweep();
+    expect(h.paseo.calls.reload).toEqual([]);
+    expect(await stateOf(id)).toBe('working');
+    clock.at += 3 * 3_600_000;
     const delivered = toCommunicator().length;
     await sweep();
     await sweep();
@@ -335,7 +340,7 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     communicator().status = 'running';
     communicator().reloadError = new Error('session cannot be loaded');
     launchFails = true;
-    clock.at += 2 * 3_600_000;
+    clock.at += 5 * 3_600_000;
     await sweep();
     expect(await stateOf(id)).toBe('input-required');
     const { result, prompts } = await wake();

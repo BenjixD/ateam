@@ -117,8 +117,12 @@ const defaultSchedule = (fn: () => void, ms: number) => {
 };
 
 const RESTORE_AGAIN_MS = 10 * 60_000;
-/** An always-on team's member in one turn this long with a task from the orchestrator open is told to the orchestrator: a turn that long is not a sweep, it is stuck. */
-const LONG_TURN_MS = 60 * 60_000;
+/**
+ * An always-on team's member in one turn this long with a task from the orchestrator open is stuck, not slow: it is healed. The plugin sees no tool
+ * call or stream event (Paseo's `updatedAt` does not move during one), so only the length of the turn is known and the limit is well above the longest
+ * sweep seen (122 min, the pilot's Slack and GitHub sweep).
+ */
+const LONG_TURN_MS = 4 * 3_600_000;
 
 export class Health {
   private readonly now: () => number;
@@ -324,10 +328,10 @@ export class Health {
   }
 
   /**
-   * An always-on member in one turn for an hour with a task from the orchestrator open and nothing from it in that time (no event, no tool call):
-   * its turn is stuck, not slow. The plugin heals it like any silent member, once per turn: the agent is reloaded, else restored, else replaced,
-   * and the open tasks are sent to it again with their briefs (G7 C12). Nobody is told; if nothing can bring it back the tasks are held and the
-   * orchestrator is woken to launch it again (`giveUp`). The orchestrator never does the member's work.
+   * An always-on member in one turn for four hours with a task from the orchestrator open: the plugin cannot see activity inside a turn, only its
+   * length, and no sweep runs that long. It is healed like a silent member, once per turn: reloaded, else restored, else replaced, and the open
+   * tasks are sent to it again with their briefs (G7 C12). Nobody is told; if nothing can bring it back the tasks are held and the orchestrator is
+   * woken (`giveUp`). The orchestrator never does the member's work. A shorter long turn is left alone.
    */
   private async checkLongTurn(paseo: PaseoApi, team: Team, entry: RosterMember): Promise<void> {
     if (!team.alwaysOn || isRemote(team, entry)) return;
@@ -344,7 +348,7 @@ export class Health {
     if (this.longTold.get(key) === turn) return;
     this.longTold.set(key, turn);
     const hours = Math.round(((this.now() - moved) / 3_600_000) * 10) / 10;
-    await this.heal(paseo, team, entry, { kind: 'silent', reason: `in one turn for ${hours} h with ${mine.map(task => task.id).join(', ')} open and no activity` });
+    await this.heal(paseo, team, entry, { kind: 'silent', reason: `in one turn for ${hours} h with ${mine.map(task => task.id).join(', ')} open` });
   }
 
   /**
