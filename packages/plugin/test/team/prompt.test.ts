@@ -276,7 +276,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
   test('G20: a finding blocks only with a rerun failure at this head or a user-hit bug; style remarks are a count; notes are not tracked', () => {
     const block = GOAL_RULES.slice(GOAL_RULES.indexOf('Grading.'), GOAL_RULES.indexOf('Amend.'));
     expect(block).toContain('A finding blocks only if a rerun at this head shows the failure');
-    expect(block).toContain("the coder's command and output at that head; never the suite, never a second full run");
+    expect(block).toContain("the coder's command and output at that head, or a targeted probe of yours that is not a test run; reviewers run no tests, P10");
     expect(block).toContain('a bug a user would hit, including a reachable way past a permission, consent or approval rule');
     expect(block).toContain('shown by file:line and the input that gets through (a run is not needed for that)');
     expect(block).not.toContain('a reviewer ran and saw fail');
@@ -298,7 +298,7 @@ describe('goals engineering (phase 1a, prompt only)', () => {
 
   test('what may block: a draft signal never does; only a user criterion, an approved signal that failed when run, or the directive', () => {
     const block = GOAL_RULES.slice(GOAL_RULES.indexOf('Grading.'), GOAL_RULES.indexOf('Amend.'));
-    expect(block).toContain("Only the directive's plain meaning, a user criterion with a quote you recognise, or an approved (or user) signal criterion whose check fails at this head (a reviewer's run, or the coder's command and output) may block");
+    expect(block).toContain("Only the directive's plain meaning, a user criterion with a quote you recognise, or an approved (or user) signal criterion whose check fails at this head (the coder's command and output, or a reviewer's probe) may block");
     expect(block).toContain('draft criteria (a draft signal too)');
     expect(block).not.toMatch(/or a signal check a reviewer ran/);
     expect(block).toContain('count per criterion and per PR or report only unmet verdicts on criteria that can block (user, or approved signal)');

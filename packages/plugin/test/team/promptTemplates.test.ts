@@ -28,15 +28,15 @@ describe('the reviewers grade against a goal\'s criteria', () => {
     for (const phrase of ['Goal G<n>', 'a claim, not evidence', 'take red to green from the coder\'s evidence', 'vacuous', '5 runs on the base and 5 on the change', "the directive's plain meaning", 'whose quote you recognise', '`draft` criteria (a `draft` signal too) and `grader` judgements are notes you report, never a reason to block', 'unverifiable: no executable signal', 'Criteria table (id | by | check | verdict | evidence | red to green)', 'coverage line', 'enforced in code and not only in prompt text', 'attributed to its real origin', 'Without a goal in the task, review as before'])
       expect(text, phrase).toContain(phrase);
     expect(text).toContain('Do not edit code.');
-    expect(text).toContain('a `signal` criterion marked `user` or `approved` whose check fails at this head (your probe or the coder\'s output)');
+    expect(text).toContain('a `signal` criterion marked `user` or `approved` whose check fails at this head (the coder\'s output or your probe)');
     expect(text).not.toMatch(/or a `signal` check you ran/);
-    expect(text).toContain('P10 reserves the full suite to the coder: never run it or a base worktree');
+    expect(text).toContain('P10 reserves test runs to the coder: you run no tests, no suite and no base worktree');
     expect(text).toContain('A finding blocks only on a failing command at this head or a bug a user would hit');
     expect(text).toContain('only their count is reported, and no list of minor notes is kept');
     expect(text).not.toContain('Run the checks yourself');
     const reviewerPart = text.slice(text.indexOf('Grade from evidence at this head'));
-    expect(reviewerPart).toContain('never run the full suite (the coder runs it once, P10)');
-    expect(reviewerPart).not.toContain('run the full suite at most once');
+    expect(reviewerPart).not.toContain('Running tests:');
+    expect(reviewerPart).not.toContain('npx vitest');
   });
 
   test('the templates still parse, keep their members and who each checks', () => {

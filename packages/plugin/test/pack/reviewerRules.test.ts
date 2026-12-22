@@ -19,7 +19,7 @@ describe('reviewer rules: how sure', () => {
 
   test('the four rungs are named, only a run proves it, and the block stays within its gate', () => {
     const text = squash(rules);
-    for (const rung of ['you said so', 'file:line', 'walked the failure', 'ran a command', 'a failure needs a run', 'one touched file', "or the coder's)", 'a user bug, file:line and input']) expect(text, rung).toContain(rung);
+    for (const rung of ['you said so', 'file:line', 'walked the failure', 'ran a command', "a failure needs the coder's output or your probe, never a test run", 'a user bug, file:line and input']) expect(text, rung).toContain(rung);
     expect(bytes(rules)).toBeLessThanOrEqual(1000);
     expect(PACK_RULES.reviewer).toBe(rules);
   });
