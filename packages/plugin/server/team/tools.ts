@@ -99,17 +99,17 @@ function addsByRole(ops: readonly string[] | undefined): Map<string, number> {
 // A question that puts the change on this member the other way round ("shall I keep old-compact instead?", "should old-compact remain?"): the user's answer to it is newer than an earlier yes. The member is the object or the subject of the reversal, so "keep the logs old-compact wrote" is not one.
 const reverses = (said: string, id: string): boolean => {
   const member = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const object = `(?:keep|retain|preserve|leave|restore|cancel|skip|undo|reconsider|(?:do not|don'?t|not)\\s+(?:remove|replace|delete))\\s+(?:(?:the|that|this|retired|old|member)\\s+)*`;
+  const object = `(?:keep|retain|preserve|leave|restore|cancel|skip|undo|reconsider|(?:do not|don'?t|not)\\s+(?:remove|replace|delete))\\s+(?:(?:the|of|that|this|retired|old|member)\\s+)*`;
   const subject = `\\s+(?:(?:should|shall|will|can|could)\\s+)?(?:stay|stays|remain|remains|be\\s+(?:kept|left|retained|preserved)|in\\s+place|still\\s+need(?:ed|s)?)\\b`;
   return new RegExp(`\\b${object}(?<![\\w-])${member}(?![\\w-])|(?<![\\w-])${member}(?![\\w-])${subject}`, 'i').test(said);
 };
 const OP_WORDS: Record<string, string> = { add: 'add|adding|added', remove: 'remove|removed|removing|removal|drop|dropping|delete|deleting|retire|retiring', replace: 'replace|replaced|replacing|replacement|swap|swapping', change: 'change|changing|edit|editing' };
-// A question that names this member and the op asked of it, close together in any wording ("shall I go ahead and remove old-compact?", "do you still want old-compact removed?"): its answer is newer than an earlier yes. Far apart ("remove coder from the pass and check old-compact") they are two subjects.
+// A question that names this member and the op asked of it, close together in any wording ("shall I go ahead and remove old-compact?", "do you still want old-compact removed?"): its answer is newer than an earlier yes. Only filler words may stand between them, and the member is not a possessive ("remove old-compact's logs"), so "remove coder from the pass and check old-compact" and "remove the logs old-compact wrote" are other subjects.
 const namesOp = (said: string, change: { op: string; id: string }): boolean => {
   const member = `(?<![\\w-])${change.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`;
   const op = `\\b(?:${OP_WORDS[change.op] ?? change.op})\\b`;
-  const between = `(?:[ ]+[\\w'-]+){0,2}[ ]+`;
-  return new RegExp(`${op}${between}${member}|${member}${between}${op}`, 'i').test(said);
+  const between = `(?:[ ]+(?:the|of|that|this|retired|old|member|agent|now|it|to|be|been|being|still|also|please|really|go|ahead|and)){0,3}[ ]+`;
+  return new RegExp(`${op}${between}${member}(?!['\u2019]s?\\b)|${member}${between}${op}`, 'i').test(said);
 };
 
 /** A change with `provider`, taken from `agent` (its old name) when only that is given. */

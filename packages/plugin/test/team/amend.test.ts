@@ -784,9 +784,9 @@ describe('amend_team', () => {
         expect(ids(charter())).toContain('old-compact');
       });
 
-      test.each(["Shall I check old-compact's logs before removing it?", 'Shall I remove coder from the review pass and check the old-compact logs?'])('"%s" is about something else, so it leaves the yes alone', async question => {
+      test.each(["Shall I check old-compact's logs before removing it?", 'Shall I remove coder from the review pass and check the old-compact logs?', "Should I remove old-compact's logs?", 'Should I remove the logs old-compact wrote?'])('"%s" is about something else, so it leaves the yes alone', async question => {
         retire();
-        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: question }, { type: 'user_message', text: 'sure', messageId: 'm-3' }, { type: 'user_message', text: 'what is coder doing?', messageId: 'm-4' }]);
+        const result = await call(remove, [...approved, offer, yes, { type: 'assistant_message', text: question }, { type: 'user_message', text: 'hmm, let me think', messageId: 'm-3' }, { type: 'user_message', text: 'what is coder doing?', messageId: 'm-4' }]);
         expect(result.isError).toBeUndefined();
       });
 
