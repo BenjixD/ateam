@@ -2,7 +2,7 @@ import { readHung } from '../../server/team/hungFile';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { RESUME_NOTE_MAX_BYTES } from '../../server/compaction';
 import { Health, type HealthDeps } from '../../server/team/health';
 import { launchMember, type LaunchDeps } from '../../server/team/launch';
@@ -1471,6 +1471,71 @@ describe('T-1362: a reset of a worktree member that has no worktree on record pl
     expect(launches).toEqual([]);
     expect(h.paseo.calls.archive).toEqual([]);
     expect(entry().agentId).toBe('a-coder');
+  });
+
+  test('an agent that is in no worktree (a team folder that is not a repository): the worktrees the member named in its task updates give the repository, the latest one still there', async () => {
+    needsWorktree();
+    const r = makeRepo(h.root);
+    const old = join(r.worktrees, 'coder-old');
+    const gone = join(r.worktrees, 'coder-gone');
+    git(r.repo, 'worktree', 'add', '-q', '-b', 'coder-old', old);
+    const named = (path: string) => { const t = h.service.store.create('guess', { from: 'orchestrator', to: 'coder', message: 'do it' }); h.service.store.update('guess', t.id, { by: 'coder', state: 'TASK_STATE_COMPLETED' as never, message: 'done', artifacts: [{ name: 'worktree', parts: [{ text: path }] }] }); };
+    named(old);
+    named(gone);
+    expect(h.service.worktreesOf('guess', 'coder')).toEqual([gone, old]);
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).resolves.toMatchObject({ replaced: true });
+    expect((launches[0].options as { worktreeRepo?: string }).worktreeRepo).toBe(realPath(r.repo));
+    expect(h.paseo.calls.archive).toEqual(['a-coder']);
+  });
+
+  test('the latest worktree reported is the one used, by when it was reported, not by which task changed last: unpushed work in it stops the reset though an older, clean one was closed later', async () => {
+    needsWorktree();
+    const r = makeRepo(h.root);
+    const clean = join(r.worktrees, 'coder-a');
+    const busy = join(r.worktrees, 'coder-b');
+    git(r.repo, 'worktree', 'add', '-q', '-b', 'coder-a', clean);
+    git(r.repo, 'worktree', 'add', '-q', '-b', 'coder-b', busy);
+    writeFileSync(join(busy, 'work.txt'), 'x\n');
+    git(busy, 'add', '.');
+    git(busy, 'commit', '-qm', 'work');
+    const first = h.service.store.create('guess', { from: 'orchestrator', to: 'coder', message: 'one' });
+    const second = h.service.store.create('guess', { from: 'orchestrator', to: 'coder', message: 'two' });
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-22T10:00:00Z'));
+      h.service.store.update('guess', first.id, { by: 'coder', state: 'TASK_STATE_WORKING' as never, artifacts: [{ name: 'worktree', parts: [{ text: clean }] }] });
+      vi.setSystemTime(new Date('2026-12-22T11:00:00Z'));
+      h.service.store.update('guess', second.id, { by: 'coder', state: 'TASK_STATE_COMPLETED' as never, message: 'done', artifacts: [{ name: 'worktree', parts: [{ text: busy }] }] });
+      vi.setSystemTime(new Date('2026-12-22T12:00:00Z'));
+      h.service.store.update('guess', first.id, { by: 'coder', state: 'TASK_STATE_COMPLETED' as never, message: 'done' });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(h.service.worktreesOf('guess', 'coder')).toEqual([busy, clean]);
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/coder was not reset: its worktree .*coder-b is not safe to start over from/s);
+    expect(h.paseo.calls.archive).toEqual([]);
+  });
+
+  test('every worktree the member named is gone, and the agent is in none: the reset is refused naming how to set a repository, nothing archived', async () => {
+    needsWorktree();
+    const t = h.service.store.create('guess', { from: 'orchestrator', to: 'coder', message: 'do it' });
+    h.service.store.update('guess', t.id, { by: 'coder', state: 'TASK_STATE_COMPLETED' as never, message: 'done', artifacts: [{ name: 'worktree', parts: [{ text: join(h.root, 'nowhere') }] }] });
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/coder was not reset: .*Name the repository/s);
+    expect(h.paseo.calls.archive).toEqual([]);
+  });
+
+  test('the worktree a task update named is guarded too: unpushed work in it stops the reset', async () => {
+    needsWorktree();
+    const r = makeRepo(h.root);
+    const mine = join(r.worktrees, 'coder-old');
+    git(r.repo, 'worktree', 'add', '-q', '-b', 'coder-old', mine);
+    writeFileSync(join(mine, 'work.txt'), 'x\n');
+    git(mine, 'add', '.');
+    git(mine, 'commit', '-qm', 'work');
+    const t = h.service.store.create('guess', { from: 'orchestrator', to: 'coder', message: 'do it' });
+    h.service.store.update('guess', t.id, { by: 'coder', state: 'TASK_STATE_COMPLETED' as never, message: 'done', artifacts: [{ name: 'worktree', parts: [{ text: mine }] }] });
+    await expect(health.replaceNow(h.paseo.api, h.team(), 'coder', 'reset for G12', { origin: 'reset' })).rejects.toThrow(/coder was not reset: its worktree .*coder-old is not safe to start over from/s);
+    expect(h.paseo.calls.archive).toEqual([]);
   });
 
   test('a repository the charter names is used as it is: the agent\'s own is not looked up', async () => {
