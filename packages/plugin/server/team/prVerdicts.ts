@@ -33,7 +33,7 @@ export interface Verdict {
 }
 
 export interface Entry {
-  /** The head commit the verdicts are about: a new head starts over. */
+  /** The head commit the verdicts are about (each head of a PR is its own entry, so a post is remembered whatever head the PR goes to next). */
   sha: string;
   verdicts: Record<string, Verdict>;
   /** The text that was posted for this head: it is posted once. */
@@ -42,7 +42,7 @@ export interface Entry {
 
 export type Verdicts = Record<string, Entry>;
 
-export const keyOf = (repo: string, pr: number): string => `${repo.toLowerCase()}#${pr}`;
+export const keyOf = (repo: string, pr: number, sha: string): string => `${repo.toLowerCase()}#${pr}@${sha.toLowerCase()}`;
 
 const FILE = 'pr-verdicts.json';
 const own = (record: object, key: string) => Object.hasOwn(record, key);
@@ -105,11 +105,25 @@ export function agreedBody(agreed: readonly Issue[]): string {
   return `+${lines.length} agreed blocking issues`;
 }
 
-/** Records `label`'s verdict for `sha` of `key` (a new head starts the entry over). Returns the entry; the caller writes it. */
-export function record(verdicts: Verdicts, key: string, sha: string, label: string, issues: Issue[], confirms: string[], now: string): Entry {
-  let entry = own(verdicts, key) ? verdicts[key] : undefined;
-  if (!entry || entry.sha !== sha) entry = verdicts[key] = { sha, verdicts: {} };
+/**
+ * Records `label`'s verdict for `sha` under `key`. Returns the entry (the caller writes it) and the codes of the other reviewers' confirmations that were
+ * withdrawn: when the anchor changes the text of an issue, or drops it, those who confirmed the earlier wording have not agreed to the new one.
+ */
+export function record(verdicts: Verdicts, key: string, sha: string, label: string, issues: Issue[], confirms: string[], now: string): { entry: Entry; withdrawn: string[] } {
+  const entry = own(verdicts, key) ? verdicts[key] : (verdicts[key] = { sha, verdicts: {} });
   const before = own(entry.verdicts, label) ? entry.verdicts[label] : undefined;
+  const isAnchor = !before ? Object.keys(entry.verdicts).length === 0 : anchorOf(entry) === label;
+  const withdrawn: string[] = [];
+  if (before && isAnchor) {
+    const now_ = new Map(issues.map(issue => [issue.code, issue.text]));
+    const was = new Map(before.issues.map(issue => [issue.code, issue.text]));
+    for (const [other, verdict] of Object.entries(entry.verdicts)) {
+      if (other === label) continue;
+      const kept = verdict.confirms.filter(code => !was.has(code) || was.get(code) === now_.get(code));
+      for (const code of verdict.confirms) if (!kept.includes(code)) withdrawn.push(`${other}:${code}`);
+      verdict.confirms = kept;
+    }
+  }
   entry.verdicts[label] = { issues, confirms, at: before?.at ?? now };
-  return entry;
+  return { entry, withdrawn };
 }

@@ -47,8 +47,8 @@ export const prVerdictDescription = [
 
 export const prReviewDescription = [
   'Reviewer of an always-on PR-review team only. Posts the joint verdict on GitHub: one request for changes with the blocking issues every reviewer raised, once all reviewers have recorded with pr_verdict.',
-  `\`body\` must be exactly the text pr_verdict gave you (at most ${MAX_BODY_LINES} lines and ${MAX_BODY} characters): the call is refused for any other text, for a head that is not the recorded one, and when nothing is agreed.`,
-  'It posts only that review (no approval, no comment, no merge, no close, no edit). The user is asked first and sees the exact text.',
+  `\`body\` must be exactly the text pr_verdict gave you (at most ${MAX_BODY_LINES} lines and ${MAX_BODY} characters): the call is refused for any other text, for a head that is no longer the PR's current one, and when nothing is agreed or a reviewer of the team has not recorded.`,
+  'It posts only that review, on the commit the reviewers reviewed (no approval, no comment, no merge, no close, no edit). The user is asked first and sees the exact text.',
 ].join(' ');
 
 const bad = (text: string) => ({ isError: true as const, text });
@@ -62,12 +62,9 @@ function target(caller: { repos: string[] }, input: { repo: string; sha: string 
   return { repo: watched, sha: input.sha.trim().toLowerCase() };
 }
 
-/** The charter reviewers running on the team: the ones whose verdict a post waits for. */
+/** The reviewers of the team's charter, started or not: a post waits for every one of them (one that is not running, or was never launched, has not agreed). */
 const reviewersOf = (team: Team): string[] =>
-  team.members.map(m => m.label).filter(label => {
-    const planned = charterMemberOf(team.charter, label);
-    return Boolean(planned) && resolveRoleKind(planned!.kind, planned!.label, planned!.role) === 'reviewer';
-  });
+  (team.charter?.members ?? []).filter(planned => resolveRoleKind(planned.kind, planned.label, planned.role) === 'reviewer').map(planned => planned.label);
 
 const listed = (issues: readonly Issue[]) => issues.map(issue => `${issue.code}: ${issue.text}`).join('\n');
 
@@ -96,12 +93,12 @@ export function prVerdictTool(identity: Identity, options: PrReviewOptions) {
       if (new Set(codes).size !== codes.length) return bad('Two of your issues have the same code: give each its own.');
       const folder = options.folder(caller.team.id);
       const all = readVerdicts(folder);
-      const key = keyOf(where.repo, input.pr);
-      const before = Object.hasOwn(all, key) && all[key].sha === where.sha ? all[key] : undefined;
+      const key = keyOf(where.repo, input.pr, where.sha);
+      const before = Object.hasOwn(all, key) ? all[key] : undefined;
       if (before?.posted !== undefined) return bad(`${where.repo}#${input.pr} at ${where.sha.slice(0, 8)} has its joint review posted already; a new head commit starts a new one.`);
       const confirms = [...new Set(input.confirms ?? [])];
       const seenBefore = Boolean(before && Object.hasOwn(before.verdicts, caller.label));
-      const entry = record(all, key, where.sha, caller.label, input.issues, [], now().toISOString());
+      const { entry, withdrawn } = record(all, key, where.sha, caller.label, input.issues, [], now().toISOString());
       const anchor = judge(entry, reviewersOf(caller.team)).anchor!;
       if (caller.label === anchor && confirms.length) return bad('You recorded first, so yours are the issues the others confirm: you have nothing to confirm.');
       const candidates = entry.verdicts[anchor].issues;
@@ -111,7 +108,7 @@ export function prVerdictTool(identity: Identity, options: PrReviewOptions) {
       writeVerdicts(folder, all);
 
       const joint = judge(entry, reviewersOf(caller.team));
-      const head = `Recorded for ${where.repo}#${input.pr} at ${where.sha.slice(0, 8)}: your ${input.issues.length} blocking issue${input.issues.length === 1 ? '' : 's'}${caller.label === anchor ? ' (you are the anchor)' : `, and ${confirms.length} of ${anchor}'s confirmed`}.`;
+      const head = `${withdrawn.length ? `You changed issues the others had confirmed: ${withdrawn.join(', ')} must be confirmed again. ` : ''}Recorded for ${where.repo}#${input.pr} at ${where.sha.slice(0, 8)}: your ${input.issues.length} blocking issue${input.issues.length === 1 ? '' : 's'}${caller.label === anchor ? ' (you are the anchor)' : `, and ${confirms.length} of ${anchor}'s confirmed`}.`;
       if (caller.label !== anchor && !confirms.length && candidates.length && !seenBefore) {
         return { text: `${head} ${anchor}'s blocking issues, to check against your own review of the code (call again with confirms for the ones you also found; confirms empty if none; this call is recorded as it is until then):\n${listed(candidates)}` };
       }
@@ -144,21 +141,27 @@ export function prReviewTool(identity: Identity, options: PrReviewOptions) {
       if (tooLong) return bad(tooLong);
       const folder = options.folder(caller.team.id);
       const all = readVerdicts(folder);
-      const key = keyOf(where.repo, input.pr);
+      const key = keyOf(where.repo, input.pr, where.sha);
       const entry = Object.hasOwn(all, key) ? all[key] : undefined;
-      if (!entry || entry.sha !== where.sha) return bad(`No reviewer has recorded for ${where.repo}#${input.pr} at ${where.sha.slice(0, 8)}${entry ? ` (they recorded for ${entry.sha.slice(0, 8)})` : ''}: record with ${PR_VERDICT_TOOL} first.`);
+      if (!entry) return bad(`No reviewer has recorded for ${where.repo}#${input.pr} at ${where.sha.slice(0, 8)}: record with ${PR_VERDICT_TOOL} first.`);
       if (entry.posted !== undefined) return bad(`${where.repo}#${input.pr} at ${where.sha.slice(0, 8)} has its joint review posted already.`);
       const joint = judge(entry, reviewersOf(caller.team));
       if (joint.pending.length || !joint.complete) return bad(`Not every reviewer has recorded (waiting for ${joint.pending.join(', ') || 'the first'}): nothing is posted until they have.`);
       if (!joint.agreed.length) return bad('No blocking issue is raised by every reviewer: nothing is posted, not even an approval.');
       const expected = agreedBody(joint.agreed);
       if (body !== expected) return bad(`The text is not what the reviewers agree on. It is exactly:\n${expected}`);
-      entry.posted = body;
-      writeVerdicts(folder, all);
-      const result = await run(['pr', 'review', String(input.pr), '-R', `github.com/${where.repo}`, '--request-changes', '--body', body]);
+      const head = await run(['pr', 'view', String(input.pr), '-R', `github.com/${where.repo}`, '--json', 'headRefOid', '--jq', '.headRefOid']);
+      if (!head.ok) return bad(`The head of ${where.repo}#${input.pr} could not be read, so nothing is posted: ${head.text.slice(0, 300)}`);
+      if (head.text.trim().toLowerCase() !== where.sha) return bad(`${where.repo}#${input.pr} is at ${head.text.trim().slice(0, 40) || 'an unknown commit'} now, not ${where.sha.slice(0, 8)}: the reviewers' verdicts are for an older head. Nothing is posted; review the new head.`);
+      // Claimed with no await between the read and the write: two reviewers calling at once post once.
+      const claim = readVerdicts(folder);
+      if (!Object.hasOwn(claim, key) || claim[key].posted !== undefined) return bad(`${where.repo}#${input.pr} at ${where.sha.slice(0, 8)} has its joint review posted already.`);
+      claim[key].posted = body;
+      writeVerdicts(folder, claim);
+      const result = await run(['api', '--hostname', 'github.com', '-X', 'POST', `repos/${where.repo}/pulls/${input.pr}/reviews`, '-f', 'event=REQUEST_CHANGES', '-f', `commit_id=${where.sha}`, '-f', `body=${body}`, '--jq', '.html_url']);
       if (!result.ok) {
         const current = readVerdicts(folder);
-        if (Object.hasOwn(current, key) && current[key].sha === where.sha) { delete current[key].posted; writeVerdicts(folder, current); }
+        if (Object.hasOwn(current, key)) { delete current[key].posted; writeVerdicts(folder, current); }
         return bad(`GitHub did not take the review: ${result.text.slice(0, 500)}`);
       }
       return { text: `Posted: request changes on ${where.repo}#${input.pr} with ${joint.agreed.length} agreed blocking issue${joint.agreed.length === 1 ? '' : 's'}.${result.text ? ` ${result.text.slice(0, 300)}` : ''}` };
