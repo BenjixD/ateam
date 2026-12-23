@@ -13,8 +13,8 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@getpaseo/client": "0.20.3",
-    "@getpaseo/plugin": "0.20.3",
+    "@getpaseo/client": "0.22.4",
+    "@getpaseo/plugin": "0.22.4",
     "@getpaseo/protocol": "0.20.3",
     "@types/node": "20.19.43",
     "typescript": "5.9.3",
