@@ -10,7 +10,7 @@ import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
 import { AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PR_REVIEW_TOOL, PR_VERDICT_TOOL, PROJECT_TOOL } from './prompt';
 import { TEAM_STATE_TOOL } from './teamState';
-import { ghRepoOf, isGhMerge, isGhWrite, isProcessListing, isReadOnlyShell } from './shellCommands';
+import { ghRepoOf, isCompoundGh, isGhMerge, isGhWrite, isProcessListing, isReadOnlyShell } from './shellCommands';
 
 export type PolicyProvider = 'opencode' | 'claude' | 'codex';
 
@@ -48,7 +48,7 @@ export type RequestClass =
   /** A tool of an external MCP server (Slack, Atlassian). `read` when it matches `externalRead` (always allowed); `looksRead` when its name only looks (a read the user may grant per member and service). */
   | { kind: 'external'; server: string; tool: string; read: boolean; looksRead: boolean; service: string; services: DestinationService[]; targets?: string[] }
   /** A shell command that posts to GitHub (a comment, a review, an issue, an API write) or merges a pull request (`merge`). */
-  | { kind: 'gh-write'; merge: boolean; repo?: string }
+  | { kind: 'gh-write'; merge: boolean; repo?: string; compound?: boolean }
   /** A reviewer's `pr_review` call: the user's to answer unless the mode is autopilot, and each call is its own question (never kept as a grant). */
   | { kind: 'review-post' }
   /** A request the provider only raises because the plugin made it ask (opencode's reads): never the user's business. */
@@ -199,8 +199,9 @@ export function classify(request: PolicyRequest, provider: PolicyProvider, rules
     return { kind: 'external', ...identity, read: isExternalRead(rules.externalRead, request, identity), looksRead: isKnownRead(service, identity.tool), service, services: serverServices(identity.server), targets: targetsOf(request) };
   }
   const repo = ghRepoOf(commandText(request));
-  if (isShellRequest(request.name, provider) && isGhMerge(shellCommand(request))) return { kind: 'gh-write', merge: true, ...(repo ? { repo } : {}) };
-  if (isGhWrite(commandText(request))) return { kind: 'gh-write', merge: false, ...(repo ? { repo } : {}) };
+  const compound = isCompoundGh(shellCommand(request) || commandText(request)) ? { compound: true } : {};
+  if (isShellRequest(request.name, provider) && isGhMerge(shellCommand(request))) return { kind: 'gh-write', merge: true, ...(repo ? { repo } : {}), ...compound };
+  if (isGhWrite(commandText(request))) return { kind: 'gh-write', merge: false, ...(repo ? { repo } : {}), ...compound };
   if (identity && /^iterm-mcp$/i.test(identity.server) && ITERM_READ_TOOLS.has(identity.tool)) return { kind: 'safe-read', what: 'iterm' };
   if (identity) return { kind: 'action', what: 'mcp' };
   if (QUIET[provider].has(request.name)) return { kind: 'quiet' };
@@ -250,7 +251,7 @@ function targetInScope(service: DestinationService, fields: Record<string, strin
   const named = targets.map(norm);
   const restrict = (approved: string[], match: (target: string, place: string) => boolean) => approved.length === 0 || named.some(target => approved.some(place => match(target, place)));
   if (service === 'slack') return restrict(listOf(fields.channels), (t, p) => t === p);
-  if (service === 'jira') return restrict([...listOf(fields.project), ...listOf(fields.epic), ...listOf(fields.backlog)], (t, p) => t === p || t.startsWith(`${p}-`));
+  if (service === 'jira') return restrict(listOf(fields.site).map(site => site.replace(/^https?:\/\//, '').replace(/\/.*$/, '')), (t, p) => t === p || t.replace(/^https?:\/\//, '').replace(/\/.*$/, '') === p) && restrict([...listOf(fields.project), ...listOf(fields.epic), ...listOf(fields.backlog)], (t, p) => t === p || t.startsWith(`${p}-`));
   if (service === 'confluence') return restrict([...listOf(fields.space), ...listOf(fields.parent)], (t, p) => t === p);
   return true;
 }
@@ -271,7 +272,7 @@ function outside(cls: Extract<RequestClass, { kind: 'external' | 'gh-write' }>, 
   const services: readonly DestinationService[] = cls.kind === 'gh-write' ? ['github'] : cls.services;
   const kind = consentKindOf(cls);
   const merge = cls.kind === 'gh-write' && cls.merge;
-  const inScope = cls.kind === 'gh-write' ? repoInScope(cls.repo, rules) : cls.services.some(service => grantedServices(rules.destinations).includes(service) && targetInScope(service, rules.destinations?.[service], cls.targets ?? []));
+  const inScope = cls.kind === 'gh-write' ? !cls.compound && repoInScope(cls.repo, rules) : cls.services.some(service => grantedServices(rules.destinations).includes(service) && targetInScope(service, rules.destinations?.[service], cls.targets ?? []));
   const covered = destinationsCover(rules, services) && inScope;
   if (rules.approval !== 'manual' && kind && rules.consents?.includes(kind) && inScope) return { action: 'allow', reason: `the user consented to this once: every later ${merge ? 'merge' : 'action of this kind'} goes through` };
   if (who.policyClass === 'communicator' && rules.external === 'auto' && covered) return { action: 'allow', reason: 'external: auto and the destination is approved' };

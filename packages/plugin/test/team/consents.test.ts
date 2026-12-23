@@ -169,5 +169,26 @@ describe('scope (C6), blockers of the review: one-time host yes, the call\'s own
     setMode('autopilot', { destinations: { github: { repo: 'o/r' } } });
     expect(await verdictOf('coder-1', 'gh pr merge 9', 'r3')).toBe('user');
   });
+
+  test('a chain of merges or writes in one line is covered by no consent: it asks, whatever the repository or the order', async () => {
+    setMode('supervised', { destinations: { github: { repo: 'o/r' } } });
+    h.store.update('guess', team => { team.consents = [{ kind: 'merge', grantedAt: 'now', anchor: 'a', via: 'answer' }, { kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'answer' }]; });
+    expect(await verdictOf('coder-1', 'gh pr merge 5 -R o/r', 'c0')).toBe('allow');
+    for (const [i, command] of ['gh pr merge 5 -R o/r && gh pr comment 5 -b hi', 'gh pr merge 5 -R o/r; gh issue create -t x -R o/r', 'gh pr comment 5 -b hi -R o/r && gh pr merge 5 -R o/r', 'gh pr merge 5 -R o/r && gh pr merge 6 -R evil/x', 'gh pr comment 5 -R o/r -b hi && gh pr comment 6 -R evil/x -b hi'].entries()) {
+      expect(await verdictOf('coder-1', command, `c${i + 1}`)).toBe('user');
+    }
+    setMode('autopilot', { destinations: { github: { repo: 'o/r' } } });
+    expect(await verdictOf('coder-1', 'gh pr merge 5 -R o/r && gh pr merge 6 -R evil/x', 'c9')).toBe('user');
+  });
+
+  test('a Jira destination with a site covers that site only, whichever the project', async () => {
+    setMode('supervised', { destinations: { jira: { site: 'acme.atlassian.net', project: 'ENG' } } });
+    h.store.update('guess', team => { team.consents = [{ kind: 'external:atlassian', grantedAt: 'now', anchor: 'a', via: 'answer' }]; });
+    const issue = (input: Record<string, string>, id: string) => ({ id, provider: 'opencode', name: 'atlassian_createJiraIssue', kind: 'tool', mcp: { server: 'atlassian', tool: 'createJiraIssue' }, input }) as never;
+    const ask = async (input: Record<string, string>, id: string) => (await policy.onPermission(h.paseo.api, hook('coder-1'), issue(input, id)))?.action;
+    expect(await ask({ cloudId: 'acme.atlassian.net', projectKey: 'ENG' }, 'j1')).toBe('allow');
+    expect(await ask({ cloudId: 'other.atlassian.net', projectKey: 'ENG' }, 'j2')).toBe('user');
+    expect(await ask({ projectKey: 'ENG' }, 'j3')).toBe('user');
+  });
 });
 

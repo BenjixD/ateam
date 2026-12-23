@@ -189,6 +189,11 @@ export function ghRepoOf(text: string): string | undefined {
   return /\bpr-merge\s+(?:--[\w-]+\s+)*([\w.-]+\/[\w.-]+)\b/.exec(text)?.[1];
 }
 
+/** Whether one shell line runs more than one merge or GitHub write (`gh pr merge 5 && gh pr comment 5`, two merges of different repositories): a consent or a repository covers one action, not a chain. */
+export function isCompoundGh(text: string): boolean {
+  return text.split(/&&|\|\||[;|\n]/).filter(part => isGhMerge(part) || isGhWrite(part)).length > 1;
+}
+
 /**
  * Whether a command posts to GitHub: `gh pr comment|review`, `gh issue ...`, or `gh api` with a method
  * other than GET or with fields (`graphql` only when it is a mutation). The match is over the text, so it also sees `bash -c '...'`. A
