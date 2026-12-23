@@ -101,7 +101,6 @@ export default Plugin.define({
         const result = await changeApproval({
           team,
           select: current => context.ui.dialog.select({ title: 'Permission mode', current: current ?? 'supervised', options: approvalOptions(current) }),
-          confirm: message => context.ui.dialog.confirm({ title: 'Autopilot?', message, label: { confirm: 'Autopilot', cancel: 'Cancel' } }).then(answer => !!answer),
           agentTeamsCli: typeof options.agentTeamsCli === 'string' ? options.agentTeamsCli : undefined,
         });
         if (result) toast(approvalToast(result), result.changed ? 'success' : 'info');

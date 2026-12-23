@@ -10,7 +10,7 @@ import { describeDestinations } from '../model/destinations';
 import { truncate } from '../shared';
 import { applyConsent, revokeConsents } from './consents';
 import { confirmedByUser, replyKind } from './confirm';
-import { setApprovalMode } from './approvalMode';
+import { APPROVAL_RANK, setApprovalMode } from './approvalMode';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { readTeamMeta } from './meta';
 import { AMEND_PERMISSIONS_TOOL } from './prompt';
@@ -19,7 +19,7 @@ import type { TeamNotes } from './teamState';
 
 const SERVICES = ['slack', 'jira', 'confluence', 'github'] as const;
 const KIND = /^(?:merge|github-write|external:[a-z][\w-]*)$/;
-const RANK: Record<ApprovalMode, number> = { manual: 0, supervised: 1, autopilot: 2 };
+const RANK = APPROVAL_RANK;
 
 type Fields = Record<string, string | string[] | boolean>;
 export interface PermissionChange {

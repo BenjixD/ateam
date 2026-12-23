@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { prMerge, refusedForStack, type GhRun } from '../../server/team/prMerge';
-import { ghRepoOf, isApprovalChange, isGhAlias, isGhMerge, isGhWrite, isUndeterminedGraphql } from '../../server/team/shellCommands';
+import { ghRepoOf, isApprovalChange, hasUnknownGhVerb, isGhAlias, isGhMerge, isGhWrite, isUndeterminedGraphql } from '../../server/team/shellCommands';
 
 const stub = (...replies: Array<{ status: number; stdout?: string; stderr?: string }>) => {
   const calls: string[][] = [];
@@ -129,6 +129,18 @@ describe('G24 verification, second review: spellings gh and the shell accept', (
   test('the mode change is caught with a flag value before `team`, a bun or node script, and a quoted word', () => {
     for (const command of ['ateam --url ws://127.0.0.1:6767 team approval G autopilot --yes', 'bun run packages/plugin/bin/agent-teams.ts team approval G manual', 'ateam team "approval" G manual', "~/.local/bin/ateam team 'approval' G manual"]) expect(isApprovalChange(command), command).toBe(true);
     for (const command of ['grep -rn "team approval" ~/projects/agent-teams/docs', 'ateam team start G && echo approval', 'git log --grep="team approval"']) expect(isApprovalChange(command), command).toBe(false);
+  });
+
+  test('the last -X/--method is the one gh uses', () => {
+    expect(isGhMerge('gh api repos/o/r/pulls/5/merge-async -X GET -XPUT')).toBe(true);
+    expect(isGhMerge('gh api repos/o/r/pulls/5/merge-async -X PUT --method GET')).toBe(false);
+    expect(isGhWrite('gh api repos/o/r/issues/5/comments -X GET --method POST -f body=x')).toBe(true);
+    expect(isGhWrite('gh api repos/o/r/issues/5/comments --method POST -X GET -f body=x')).toBe(false);
+  });
+
+  test('a word after gh that is not a gh command is an alias: unknown', () => {
+    for (const command of ['gh m 5', "bash -c 'gh co 5'", 'cd x && gh land 5', 'gh -R o/r m 5']) expect(hasUnknownGhVerb(command), command).toBe(true);
+    for (const command of ['gh pr merge 5', 'gh api graphql', 'gh --version', 'git log --grep gh', 'echo ghost story', 'ateam pr-merge o/r 5']) expect(hasUnknownGhVerb(command), command).toBe(false);
   });
 });
 

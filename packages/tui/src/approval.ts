@@ -3,7 +3,7 @@
 // plugin in the daemon to set it (so the next request a member raises is decided under it) and to note it in the team's notes.
 import { exec, plainReason, type Exec } from './actions';
 import { defaultCli } from './cli';
-import { APPROVAL_MODES, APPROVAL_TEXT, readApproval, type ApprovalMode } from './approvalNames';
+import { APPROVAL_MODES, APPROVAL_RANK, APPROVAL_TEXT, readApproval, type ApprovalMode } from './approvalNames';
 import type { TeamRef } from './locate';
 
 /** The mode the plugin assumes while a team has no charter. */
@@ -21,16 +21,17 @@ export const approvalRow = (approval: ApprovalMode | undefined): { glyph: string
 export const approvalOptions = (current: ApprovalMode | undefined): Array<{ title: string; value: ApprovalMode; description: string; footer?: string }> =>
   APPROVAL_MODES.map(mode => ({ title: APPROVAL_TEXT[mode].label, value: mode, description: APPROVAL_TEXT[mode].meaning, ...((current ?? DEFAULT_MODE) === mode ? { footer: 'current' } : {}) }));
 
-export const autopilotMessage = (team: string): string =>
-  `Team ${team} will run everything without asking you (an outside post still asks). It applies at once, to the next request, and is noted in Team notes.`;
+/** What a widening is answered with: the daemon only makes a change to a stricter mode, because only the user's own words widen what members may do. */
+export const widenMessage = (mode: ApprovalMode): string =>
+  `Widening the permissions needs your own words: tell the orchestrator "set permissions to ${mode}" in this session. It asks you to confirm and applies it.`;
 
 /** What the user is told after a change: the plugin's one-line result, or why nothing changed. */
 export interface ApprovalResult { team: string; from: ApprovalMode; to: ApprovalMode; changed: boolean }
 
-/** `ateam team approval <team> <mode> [--yes] --json`; `yes` is the user's yes to autopilot, asked for by the caller first. */
-export async function setApproval(team: string, mode: ApprovalMode, yes: boolean, options: { agentTeamsCli?: string; run?: Exec } = {}): Promise<ApprovalResult> {
+/** `ateam team approval <team> <mode> --json`: a change to a stricter mode. */
+export async function setApproval(team: string, mode: ApprovalMode, options: { agentTeamsCli?: string; run?: Exec } = {}): Promise<ApprovalResult> {
   const run = options.run ?? exec;
-  const stdout = await run(options.agentTeamsCli ?? defaultCli(), ['team', 'approval', team, mode, ...(yes ? ['--yes'] : []), '--json']);
+  const stdout = await run(options.agentTeamsCli ?? defaultCli(), ['team', 'approval', team, mode, '--json']);
   try {
     const parsed = JSON.parse(stdout.trim().split('\n').pop() ?? '') as Partial<ApprovalResult>;
     if (readApproval(parsed.to) !== mode) throw new Error('unexpected');
@@ -49,17 +50,15 @@ export interface ChangeApprovalInput {
   team: Pick<TeamRef, 'id' | 'name' | 'approval'>;
   /** The modal: the mode the user chose, or undefined when they closed it. */
   select: (current: ApprovalMode | undefined) => Promise<ApprovalMode | undefined>;
-  /** The confirmation before autopilot. */
-  confirm: (message: string) => Promise<boolean>;
   agentTeamsCli?: string;
   run?: Exec;
 }
 
-/** The whole click: modal, the confirmation autopilot asks for, then the change. Resolves to what to tell the user, or undefined when they backed out. */
+/** The whole click: modal, then the change when it only tightens; a widening is refused with where to go instead. Resolves to what to tell the user, or undefined when they backed out. */
 export async function changeApproval(input: ChangeApprovalInput): Promise<ApprovalResult | undefined> {
   const chosen = await input.select(input.team.approval);
   if (!chosen) return undefined;
   if (chosen === (input.team.approval ?? DEFAULT_MODE)) return { team: input.team.name, from: chosen, to: chosen, changed: false };
-  if (chosen === 'autopilot' && !(await input.confirm(autopilotMessage(input.team.name)))) return undefined;
-  return setApproval(input.team.id, chosen, chosen === 'autopilot', { agentTeamsCli: input.agentTeamsCli, run: input.run });
+  if (APPROVAL_RANK[chosen] > APPROVAL_RANK[input.team.approval ?? DEFAULT_MODE]) throw new Error(widenMessage(chosen));
+  return setApproval(input.team.id, chosen, { agentTeamsCli: input.agentTeamsCli, run: input.run });
 }

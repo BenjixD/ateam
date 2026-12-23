@@ -168,6 +168,9 @@ const GH_API = /\bgh\s+api\b([^\n;|&]*)/g;
 
 /** `ateam pr-merge` / `agent-teams pr-merge`: the helper that runs `gh pr merge` and, when GitHub refuses because the PR is in a stack, the merge-async endpoint. */
 const PR_MERGE_HELPER = /(?:^|[\s;&|(`'"])(?:ateam|agent-teams)\s+pr-merge\b/;
+/** The method gh uses for an `api` call: `-X` and `--method` are one flag, so the last one given wins. */
+const lastMethod = (args: string): string | undefined => [...args.matchAll(/(?:^|\s)(?:-X|--method)[=\s]*['"]?([A-Za-z]+)/g)].pop()?.[1]?.toUpperCase();
+
 /** `gh api` that merges: PUT (or POST) on `.../pulls/<n>/merge` or `.../merge-async`. */
 const MERGE_ENDPOINT = /\bpulls\/\d+\/merge(?:-async)?\b/;
 
@@ -175,7 +178,7 @@ const MERGE_ENDPOINT = /\bpulls\/\d+\/merge(?:-async)?\b/;
 export function isGhMerge(text: string): boolean {
   if (GH_MERGE.test(text) || PR_MERGE_HELPER.test(text)) return true;
   for (const match of text.matchAll(GH_API)) {
-    if (MERGE_ENDPOINT.test(match[1]) && /(?:^|\s)(?:-X|--method)[=\s]*['"]?(?:PUT|POST)\b/i.test(match[1])) return true;
+    if (MERGE_ENDPOINT.test(match[1]) && ['PUT', 'POST'].includes(lastMethod(match[1]) ?? '')) return true;
     if (/\bgraphql\b/.test(match[1]) && /\bmutation\b/i.test(text) && MERGE_MUTATION.test(text)) return true;
   }
   return false;
@@ -202,6 +205,17 @@ export function isUndeterminedGraphql(text: string): boolean {
 
 /** `gh alias set|import`: gives a verb a new meaning in gh's own config (`gh alias set m 'pr merge'`, then `gh m 5`), so a later command no longer says what it does. Treated as an unknown write. */
 export const isGhAlias = (text: string): boolean => /\bgh\b[^;&|\n]*?\balias\s+(?:set|import)\b/.test(text);
+
+/** The commands `gh` itself has. Any other word after `gh` is an alias (or an extension): what it runs is in gh's config, not in the command text. */
+const GH_COMMANDS = new Set(['pr', 'issue', 'repo', 'api', 'run', 'workflow', 'release', 'gist', 'auth', 'browse', 'codespace', 'config', 'extension', 'label', 'org', 'project', 'search', 'secret', 'ssh-key', 'gpg-key', 'status', 'variable', 'cache', 'completion', 'help', 'ruleset', 'attestation', 'alias', 'agent-task', 'copilot', 'preview', 'version']);
+/** Whether `gh` is run with a word that is not one of its commands (`gh m 5` after `gh alias set m 'pr merge'`): an alias can run a merge or a post, so it is an unknown write. */
+export function hasUnknownGhVerb(text: string): boolean {
+  for (const match of text.matchAll(/(?:^|[;&|(`'"]\s*)gh\s+((?:-\S+\s+)*)([A-Za-z][\w-]*)/g)) if (!GH_COMMANDS.has(match[2])) return true;
+  return false;
+}
+
+/** A `gh` command whose effect the command text does not show: a GraphQL query from elsewhere, an alias being defined, an alias being run. No consent covers it. */
+export const isOpaqueGh = (text: string): boolean => isUndeterminedGraphql(text) || isGhAlias(text) || hasUnknownGhVerb(text);
 
 const REPO_SHAPE = /^[\w.-]+\/[\w.-]+$/;
 /**
@@ -262,9 +276,9 @@ export function isGhWrite(text: string): boolean {
       if (/\bmutation\b/i.test(text)) return true;
       continue;
     }
-    const method = /(?:^|\s)(?:-X|--method)[=\s]*['"]?([A-Za-z]+)/.exec(args);
-    if (method && method[1].toUpperCase() !== 'GET') return true;
-    if (/(?:^|\s)(?:-f|-F|--field|--raw-field|--input)\b/.test(args) && !(method && method[1].toUpperCase() === 'GET')) return true;
+    const method = lastMethod(args);
+    if (method && method !== 'GET') return true;
+    if (/(?:^|\s)(?:-f|-F|--field|--raw-field|--input)\b/.test(args) && method !== 'GET') return true;
   }
   return false;
 }

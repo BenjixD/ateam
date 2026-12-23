@@ -12,6 +12,9 @@ export function readStoredApproval(value: unknown): ApprovalMode | undefined {
   return value === 'automatic' ? 'autopilot' : readApproval(value);
 }
 
+/** The modes from the strictest up: a change to a higher one widens what members may do without asking. */
+export const APPROVAL_RANK: Record<ApprovalMode, number> = { manual: 0, supervised: 1, autopilot: 2 };
+
 /** The names the modes had before the rename, and what each is now. */
 export const APPROVAL_ALIASES: Record<string, ApprovalMode> = { 'approve-all': 'autopilot', 'orchestrator-only': 'supervised', everywhere: 'manual' };
 

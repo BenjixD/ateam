@@ -72,7 +72,8 @@ start:  from an opencode session this is \`adopt\`. With --spawn (also implied b
 pane:  opens the member's iTerm pane (opencode attached to its session), or brings it to the front when one is open: what a click on the member in
         the sidebar runs. The plugin opens no pane on its own. A closed or retired member's last session is shown read only; nothing is restarted.
 approval: sets the running team's approval mode (what the sidebar's permission modal runs): the next request a member raises is decided under it,
-        and a team note records the change. autopilot needs --yes (the modal asks first). Needs an approved charter.
+        and a team note records the change. Only a change to a stricter mode is made here: widening needs the user's own words (ask the orchestrator,
+        which uses amend_permissions); --yes is ignored. Needs an approved charter.
 migrate: copies teams from ~/.local/state/agent-teams/teams (left untouched, read only) to ~/.agent-teams/teams.
 end:   (an always-on orchestrator asks first: type y at the prompt, or pass --yes; without a terminal it refuses without --yes)
        every member retires under the same checks as retire_member (its worktree clean and pushed), what could not be closed

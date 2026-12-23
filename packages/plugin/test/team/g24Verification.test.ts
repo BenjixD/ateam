@@ -414,13 +414,21 @@ describe('S10 round-2 probes after the first review: spellings of the same comma
   test('a merge-async PUT is a merge with the method attached (-XPUT), and gh alias set/import is an unknown write no consent covers', async () => {
     setMode('supervised', { destinations: { github: { repo: 'o/r' } } });
     h.store.update('guess', team => { team.consents = [{ kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
-    for (const [i, command] of ['gh api repos/o/r/pulls/5/merge-async -XPUT', 'gh api repos/o/r/pulls/5/merge -XPUT -f merge_method=squash', 'gh api repos/o/r/pulls/5/merge -X=PUT', "gh alias set m 'pr merge'", 'gh alias import aliases.yml'].entries()) {
+    for (const [i, command] of ['gh api repos/o/r/pulls/5/merge-async -XPUT', 'gh api repos/o/r/pulls/5/merge -XPUT -f merge_method=squash', 'gh api repos/o/r/pulls/5/merge -X=PUT', "gh alias set m 'pr merge'", 'gh alias import aliases.yml', 'gh m 5 -R o/r', 'gh api repos/o/r/pulls/5/merge-async -X GET -XPUT'].entries()) {
       expect(await verdictOf('coder-1', command, `xp${i}`), command).toBe('user');
     }
     h.store.update('guess', team => { team.consents = [{ kind: 'merge', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
     expect(await verdictOf('coder-1', 'gh api repos/o/r/pulls/5/merge-async -XPUT', 'xp10')).toBe('allow');
     expect(await verdictOf('coder-1', "gh alias set m 'pr merge'", 'xp11')).toBe('user');
     expect(await verdictOf('coder-1', 'gh api repos/o/r/pulls/5 -X GET', 'xp12')).not.toBe('user');
+    h.store.update('guess', team => { team.consents = []; });
+    expect(await verdictOf('coder-1', 'gh api repos/o/r/issues/5/comments -X GET --method POST -f body=x', 'xp13')).toBe('user');
+  });
+
+  test('what gh runs for a word that is not one of its commands is unknown, with a merge consent held; its own commands are not', async () => {
+    h.store.update('guess', team => { team.consents = [{ kind: 'merge', grantedAt: 'now', anchor: 'a', via: 'words' }, { kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
+    for (const [i, command] of ['gh m 5', "bash -c 'gh co 5'", 'git push && gh land 5'].entries()) expect(await verdictOf('coder-1', command, `av${i}`), command).toBe('user');
+    for (const [i, command] of ['gh pr view 5', 'gh pr create --fill', 'gh run list', 'gh --version', 'git status && gh pr checks 5'].entries()) expect(await verdictOf('coder-1', command, `av2${i}`), command).not.toBe('user');
   });
 });
 
