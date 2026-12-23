@@ -22,16 +22,19 @@ function substitution(text: string, at: number): { inner: string; end: number } 
   return undefined;
 }
 
+/** A shell, `eval`, `source` or `.` as a command word on the line: a heredoc there is a script that runs, not data. */
+const SHELL_WORD = /(?:^|[\s;&|(`])(?:\S*\/)?(?:bash|sh|zsh|dash|ksh|fish|eval|source|\.)(?=$|[\s;&|)`])/;
+
 /**
  * The text with its comments (`#` at the start of a word, outside quotes, up to the end of the line), heredoc bodies and terminator lines removed (`cat <<'EOF' ... EOF`, `<<-EOF`, also inside `$(...)` and backticks; a heredoc that never ends cannot be told: unknown), and the command lines inside
- * the `$(...)` and backticks of an unquoted heredoc's body, which a shell runs. A quoted delimiter makes the body literal, so an apostrophe in it opens no quote.
+ * the `$(...)` and backticks of an unquoted heredoc's body, which a shell runs. A quoted delimiter makes the body literal, so an apostrophe in it opens no quote; unless the heredoc feeds a shell (`bash <<'EOF'`, `cat <<'EOF' | sh`), then the body is a script and is read as commands.
  */
 function stripHeredocs(text: string): { text: string; expansions: string[] } {
   if (!text.includes('<<') && !text.includes('#')) return { text, expansions: [] };
   type Mode = 'code' | 'arith' | 'dq' | 'sq' | 'bt';
   const modes: Mode[] = ['code'];
   const expansions: string[] = [];
-  let pending: Array<{ tag: string; dash: boolean; quoted: boolean }> = [];
+  let pending: Array<{ tag: string; dash: boolean; quoted: boolean; code: boolean }> = [];
   let out = '';
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
@@ -67,7 +70,9 @@ function stripHeredocs(text: string): { text: string; expansions: string[] } {
         if (text[j] === '\\') { quoted = true; j++; }
         tag += text[j++] ?? '';
       }
-      if (tag) pending.push({ tag, dash, quoted });
+      const lineAt = text.lastIndexOf('\n', i) + 1;
+      const lineEnd = text.indexOf('\n', i);
+      if (tag) pending.push({ tag, dash, quoted, code: SHELL_WORD.test(text.slice(lineAt, lineEnd < 0 ? text.length : lineEnd)) });
       i = j - 1;
       continue;
     } else if (c === '\n' && pending.length) {
@@ -84,7 +89,8 @@ function stripHeredocs(text: string): { text: string; expansions: string[] } {
           body += line + '\n';
         }
         if (!closed) expansions.push('$');
-        if (!heredoc.quoted) {
+        if (heredoc.code) expansions.push(body);
+        else if (!heredoc.quoted) {
           for (let k = 0; k < body.length; k++) {
             if (body[k] === '$' && body[k + 1] === '(') { const found = substitution(body, k); if (found) { expansions.push(found.inner); k = found.end; } else expansions.push('$'); }
             else if (body[k] === '`') { const end = body.indexOf('`', k + 1); if (end > 0) { expansions.push(body.slice(k + 1, end)); k = end; } else expansions.push('$'); }

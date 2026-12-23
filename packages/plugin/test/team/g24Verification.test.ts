@@ -474,4 +474,12 @@ describe('S10 round-2 probes after the first review: spellings of the same comma
     for (const [i, command] of ['# merge the PR below, see <<EOF\ngh pr merge 5 -R o/r', "# it's `time\ngh pr merge 5 -R o/r", 'gh pr view 5 # don\'t\ngh api -X PUT repos/o/r/pulls/5/merge-async'].entries()) expect(await verdictOf('coder-1', command, `r7a${i}`), command).toBe('user');
     for (const [i, command] of ["# don't forget\ngh pr view 5", 'git status # it\'s clean\ngh pr checks 5'].entries()) expect(await verdictOf('coder-1', command, `r7b${i}`), command).toBe('allow');
   });
+
+  test('round 8: a heredoc fed to a shell is a script, its merge or post asks', async () => {
+    h.store.update('guess', team => { team.consents = [{ kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
+    for (const [i, command] of ["bash <<'EOF'\ngh api repos/o/r/pulls/5/merge-async -X PUT\nEOF", "cat <<'EOF' | bash\ngh api repos/o/r/pulls/5/merge-async -X PUT\nEOF", "sh <<EOF\nfor n in 5 6; do gh api repos/o/r/pulls/$n/merge-async -X PUT; done\nEOF"].entries()) expect(await verdictOf('coder-1', command, `r8a${i}`), command).toBe('user');
+    h.store.update('guess', team => { team.consents = []; });
+    for (const [i, command] of ["bash <<'EOF'\ngh api repos/o/r/issues/5/comments -f body=hi\nEOF", "zsh <<'EOF'\ngh pr comment 5 -b hi\nEOF"].entries()) expect(await verdictOf('coder-1', command, `r8b${i}`), command).toBe('user');
+    expect(await verdictOf('coder-1', "bash <<'EOF'\ngh pr view 5\nEOF", 'r8c')).toBe('allow');
+  });
 });

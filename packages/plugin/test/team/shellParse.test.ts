@@ -132,6 +132,14 @@ describe('what a gh call does (default-deny)', () => {
     expect(effects("git commit -F - <<'EOF' # message\nit's\nEOF\ngh pr merge 5")).toEqual(['merge']);
   });
 
+  test('a heredoc that feeds a shell is a script: its commands are read, quoted delimiter or not', () => {
+    for (const command of ["bash <<'EOF'\ngh api repos/o/r/pulls/5/merge-async -X PUT\nEOF", "sh <<EOF\ngh api repos/o/r/pulls/5/merge-async -X PUT\nEOF", "sh -s <<'EOF'\ngh api repos/o/r/pulls/5/merge-async -X PUT\nEOF", "cat <<'EOF' | bash\ngh api repos/o/r/pulls/5/merge-async -X PUT\nEOF", "zsh <<'EOF'\nfor n in 5 6; do gh api repos/o/r/pulls/$n/merge-async -X PUT; done\nEOF", "/bin/bash <<-'EOF'\n\tgh pr merge 5\n\tEOF", "eval \"$(cat <<'EOF'\ngh pr merge 5\nEOF\n)\"", "source /dev/stdin <<'EOF'\ngh pr merge 5\nEOF", ". /dev/stdin <<'EOF'\ngh pr merge 5\nEOF"]) expect(effects(command), command).toContain('merge');
+    for (const command of ["bash <<'EOF'\ngh api repos/o/r/issues/5/comments -f body=hi\nEOF", "zsh <<'EOF'\ngh pr comment 5 -b hi\nEOF"]) expect(effects(command), command).toEqual(['write']);
+    expect(effects("bash <<'EOF'\ngh pr view 5\nEOF")).toEqual(['read']);
+    expect(effects("bash <<'EOF'\ngh pr merge 5 # it's\nEOF")).toEqual(['merge']);
+    expect(effects("git commit -m \"$(cat <<'EOF'\ngh pr merge 5\nEOF\n)\"")).toEqual([]);
+  });
+
   test('every call in a line counts', () => {
     expect(effects('gh pr view 5 && /usr/bin/gh pr comment 5 -b x; gh m 1')).toEqual(['read', 'write', 'unknown']);
     expect(ghEffect([])).toBe('read');
