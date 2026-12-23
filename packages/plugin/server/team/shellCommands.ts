@@ -175,7 +175,7 @@ const MERGE_ENDPOINT = /\bpulls\/\d+\/merge(?:-async)?\b/;
 export function isGhMerge(text: string): boolean {
   if (GH_MERGE.test(text) || PR_MERGE_HELPER.test(text)) return true;
   for (const match of text.matchAll(GH_API)) {
-    if (MERGE_ENDPOINT.test(match[1]) && /(?:-X|--method)[=\s]+['"]?(?:PUT|POST)\b/i.test(match[1])) return true;
+    if (MERGE_ENDPOINT.test(match[1]) && /(?:^|\s)(?:-X|--method)[=\s]*['"]?(?:PUT|POST)\b/i.test(match[1])) return true;
     if (/\bgraphql\b/.test(match[1]) && /\bmutation\b/i.test(text) && MERGE_MUTATION.test(text)) return true;
   }
   return false;
@@ -184,9 +184,43 @@ export function isGhMerge(text: string): boolean {
 /** The GraphQL mutations that merge a pull request, queue it or turn on auto-merge: a merge, whatever the command that runs them. */
 const MERGE_MUTATION = /\b(?:mergePullRequest|enablePullRequestAutoMerge|addPullRequestToMergeQueue)\b/;
 
-/** `ateam team approval <team> <mode>`: the command that sets a running team's mode (the sidebar's modal runs it). Only the user changes the mode; nothing a member runs may. */
-const APPROVAL_COMMAND = /(?:^|[\s;&|(`'"])(?:ateam|agent-teams)(?:\s+-\S+)*\s+team\s+approval\b/;
-export const isApprovalChange = (text: string): boolean => APPROVAL_COMMAND.test(text);
+/**
+ * `ateam team approval <team> <mode>`: the command that sets a running team's mode (the sidebar's modal runs it). Only the user changes the mode; nothing a member runs may.
+ * The command is read under any spelling that reaches it: a bare or path-qualified `ateam` / `agent-teams`, the CLI's own script run with node, or the RPC it calls.
+ */
+const APPROVAL_COMMAND = /\b(?:ateam|agent-teams)(?:\.[cm]?[jt]s)?\b[^;&|\n]*?\bteam['"]?\s+['"]?approval\b/;
+export const isApprovalChange = (text: string): boolean => APPROVAL_COMMAND.test(text) || (/\binvokePluginRpc\b/.test(text) && /\bteam\.approval\b/.test(text));
+
+/**
+ * Whether a `gh api graphql` call takes its query from somewhere the command text does not show (`--input`, a field that reads a file, a variable or a substitution):
+ * what it runs, a read or a merge, cannot be told, so it is treated as an unknown write that no consent covers.
+ */
+export function isUndeterminedGraphql(text: string): boolean {
+  for (const match of text.matchAll(GH_API)) if (/\bgraphql\b/.test(match[1]) && /(?:--input\b|=\s*['"]?[@$`])/.test(match[1])) return true;
+  return false;
+}
+
+/** `gh alias set|import`: gives a verb a new meaning in gh's own config (`gh alias set m 'pr merge'`, then `gh m 5`), so a later command no longer says what it does. Treated as an unknown write. */
+export const isGhAlias = (text: string): boolean => /\bgh\b[^;&|\n]*?\balias\s+(?:set|import)\b/.test(text);
+
+const REPO_SHAPE = /^[\w.-]+\/[\w.-]+$/;
+/**
+ * The values of every `-R` / `--repo` in a command, as gh's flag parser reads them: `--repo x`, `--repo=x`, `-R x`, `-R=x`, `-Rx`, and `-R` at the end of a cluster of
+ * short flags (`-dR x`). A value that is not `owner/name` (a variable, a quoted space) comes back as an empty string: the repository cannot be told.
+ */
+function repoFlagValues(text: string): string[] {
+  const words = text.trim().split(/\s+/);
+  const values: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const long = /^--repo(?:=(.*))?$/.exec(words[i]);
+    const short = long ? null : /^-[A-Za-z]*R(?:=?(.*))?$/.exec(words[i]);
+    const inline = long ? long[1] : short ? short[1] : undefined;
+    if (!long && !short) continue;
+    const raw = (inline ? inline : words[++i] ?? '').replace(/^['"]|['"]$/g, '');
+    values.push(REPO_SHAPE.test(raw) ? raw : '');
+  }
+  return values;
+}
 
 /**
  * The repository (`owner/name`) a `gh` or `ateam pr-merge` command names (`-R`, `--repo`, a PR URL, a `repos/<o>/<r>/` API path), or undefined when it names none
@@ -199,8 +233,10 @@ export function ghRepoOf(line: string): string | undefined {
   if (command === undefined) return undefined;
   // What a comment, title or field says is not where the command goes: those values are dropped before the destination is read.
   const text = command.replace(/(?:^|\s)(?:-b|--body|-t|--title|-m|--message|-F|--field|-f|--raw-field|--notes|--subject)(?:=|\s+)(?:"(?:[^"\\]|\\.)*"|'[^']*'|\S+)/g, ' ');
+  const flagged = repoFlagValues(text);
+  if (flagged.includes('')) return undefined;
   const named = [
-    ...[...text.matchAll(/(?:^|\s)(?:-R|--repo)[=\s]+['"]?([\w.-]+\/[\w.-]+)/g)].map(m => m[1]),
+    ...flagged,
     ...[...text.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\//g)].map(m => m[1]),
     ...[...text.matchAll(/\brepos\/([\w.-]+\/[\w.-]+)\//g)].map(m => m[1]),
     ...[...text.matchAll(/\bpr-merge\s+(?:--[\w-]+\s+)*([\w.-]+\/[\w.-]+)\b/g)].map(m => m[1]),
@@ -226,7 +262,7 @@ export function isGhWrite(text: string): boolean {
       if (/\bmutation\b/i.test(text)) return true;
       continue;
     }
-    const method = /(?:-X|--method)[=\s]+['"]?([A-Za-z]+)/.exec(args);
+    const method = /(?:^|\s)(?:-X|--method)[=\s]*['"]?([A-Za-z]+)/.exec(args);
     if (method && method[1].toUpperCase() !== 'GET') return true;
     if (/(?:^|\s)(?:-f|-F|--field|--raw-field|--input)\b/.test(args) && !(method && method[1].toUpperCase() === 'GET')) return true;
   }

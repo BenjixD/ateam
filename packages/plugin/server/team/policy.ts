@@ -10,7 +10,7 @@ import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
 import { AMEND_PERMISSIONS_TOOL, AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PR_REVIEW_TOOL, PR_VERDICT_TOOL, PROJECT_TOOL } from './prompt';
 import { TEAM_STATE_TOOL } from './teamState';
-import { ghRepoOf, isApprovalChange, isCompoundGh, isGhMerge, isGhWrite, isProcessListing, isReadOnlyShell } from './shellCommands';
+import { ghRepoOf, isApprovalChange, isCompoundGh, isGhMerge, isGhWrite, isGhAlias, isProcessListing, isReadOnlyShell, isUndeterminedGraphql } from './shellCommands';
 
 export type PolicyProvider = 'opencode' | 'claude' | 'codex';
 
@@ -203,6 +203,7 @@ export function classify(request: PolicyRequest, provider: PolicyProvider, rules
   // The destination is read from the command itself, never from a title or description. A request with no structured command (opencode's) only has a description Paseo fills in: a merge named there is still gated (and with no repository read from a command, a repository restriction asks).
   const structured = shellCommand(request);
   if (isShellRequest(request.name, provider) && isApprovalChange(structured || commandText(request))) return { kind: 'mode-change' };
+  if (isShellRequest(request.name, provider) && (isUndeterminedGraphql(structured || commandText(request)) || isGhAlias(structured || commandText(request)))) return { kind: 'gh-write', merge: true, compound: true };
   const repo = ghRepoOf(structured);
   const compound = isCompoundGh(structured || commandText(request)) ? { compound: true } : {};
   if (isShellRequest(request.name, provider) && isGhMerge(structured || commandText(request))) return { kind: 'gh-write', merge: true, ...(repo ? { repo } : {}), ...compound };

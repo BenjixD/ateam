@@ -381,3 +381,46 @@ describe('S9 round-2 probes: the orchestrator, reviewers and the consent kinds',
   });
 });
 
+describe('S10 round-2 probes after the first review: spellings of the same command', () => {
+  test('the mode change is caught in a path-qualified CLI, the CLI script run with node, and a direct RPC call; code that only names it is not', async () => {
+    for (const [i, command] of ['/opt/homebrew/bin/ateam team approval Guess autopilot --yes', './node_modules/.bin/ateam team approval Guess manual', '/usr/local/bin/ateam --url ws://127.0.0.1:6767 team approval Guess autopilot --yes', 'bun run packages/plugin/bin/agent-teams.ts team approval Guess autopilot --yes', 'ateam team "approval" Guess autopilot --yes', 'node dist/agent-teams.mjs team approval Guess autopilot --yes', 'npx tsx bin/agent-teams.ts team approval Guess autopilot --yes', `node -e "client.invokePluginRpc('agent-teams','team.approval',{project:'Guess',mode:'autopilot',confirmAutopilot:true})"`].entries()) {
+      expect(await verdictOf('coder-1', command, `pm${i}`), command).toBe('deny');
+    }
+    expect(await verdictOf('coder-1', 'grep -rn team.approval server', 'pm9')).not.toBe('deny');
+    expect(await verdictOf('coder-1', 'git log --oneline', 'pm10')).not.toBe('deny');
+  });
+
+  test('a repository named by an attached or clustered -R is the repository gh uses: a restriction asks when two differ or the value cannot be read', async () => {
+    setMode('supervised', { destinations: { github: { repo: 'o/r' } } });
+    h.store.update('guess', team => { team.consents = [{ kind: 'merge', grantedAt: 'now', anchor: 'a', via: 'words' }, { kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
+    for (const [i, command] of ['gh pr merge 5 -R o/r -Revil/x', 'gh pr merge 5 -R o/r -R=evil/x', 'gh pr merge 5 -Ro/r --repo evil/x', 'gh pr merge 5 --squash -dR evil/x', 'gh pr merge 5 -Revil/x', 'gh pr merge 5 -R "$REPO"', 'gh pr comment 5 -R o/r -Revil/x -b hi'].entries()) {
+      expect(await verdictOf('coder-1', command, `at${i}`), command).toBe('user');
+    }
+    expect(await verdictOf('coder-1', 'gh pr merge 5 -Ro/r --squash', 'at20')).toBe('allow');
+    expect(await verdictOf('coder-1', 'gh pr merge 5 -R=o/r', 'at21')).toBe('allow');
+    expect(await verdictOf('coder-1', 'gh pr merge 5 -dR o/r', 'at22')).toBe('allow');
+  });
+
+  test('a GraphQL call whose query the command text does not show is an unknown write: no consent covers it, and a plain inline query is still a read', async () => {
+    h.store.update('guess', team => { team.consents = [{ kind: 'merge', grantedAt: 'now', anchor: 'a', via: 'words' }, { kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
+    for (const [i, command] of ['gh api graphql -F query=@merge.graphql', 'gh api graphql --input merge.json', 'cat merge.json | gh api graphql --input -', 'gh api graphql -f query="$QUERY"', 'gh api graphql -f query=@merge.graphql'].entries()) {
+      expect(await verdictOf('coder-1', command, `gf${i}`), command).toBe('user');
+    }
+    expect(await verdictOf('coder-1', "gh api graphql -f query='query { viewer { login } }'", 'gf9')).toBe('allow');
+    setMode('autopilot');
+    expect(await verdictOf('coder-1', 'gh api graphql -F query=@merge.graphql', 'gf10')).toBe('user');
+  });
+
+  test('a merge-async PUT is a merge with the method attached (-XPUT), and gh alias set/import is an unknown write no consent covers', async () => {
+    setMode('supervised', { destinations: { github: { repo: 'o/r' } } });
+    h.store.update('guess', team => { team.consents = [{ kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
+    for (const [i, command] of ['gh api repos/o/r/pulls/5/merge-async -XPUT', 'gh api repos/o/r/pulls/5/merge -XPUT -f merge_method=squash', 'gh api repos/o/r/pulls/5/merge -X=PUT', "gh alias set m 'pr merge'", 'gh alias import aliases.yml'].entries()) {
+      expect(await verdictOf('coder-1', command, `xp${i}`), command).toBe('user');
+    }
+    h.store.update('guess', team => { team.consents = [{ kind: 'merge', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
+    expect(await verdictOf('coder-1', 'gh api repos/o/r/pulls/5/merge-async -XPUT', 'xp10')).toBe('allow');
+    expect(await verdictOf('coder-1', "gh alias set m 'pr merge'", 'xp11')).toBe('user');
+    expect(await verdictOf('coder-1', 'gh api repos/o/r/pulls/5 -X GET', 'xp12')).not.toBe('user');
+  });
+});
+

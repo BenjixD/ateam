@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { prMerge, refusedForStack, type GhRun } from '../../server/team/prMerge';
-import { ghRepoOf, isApprovalChange, isGhMerge, isGhWrite } from '../../server/team/shellCommands';
+import { ghRepoOf, isApprovalChange, isGhAlias, isGhMerge, isGhWrite, isUndeterminedGraphql } from '../../server/team/shellCommands';
 
 const stub = (...replies: Array<{ status: number; stdout?: string; stderr?: string }>) => {
   const calls: string[][] = [];
@@ -96,3 +96,39 @@ describe('G24 verification: what a command names and does', () => {
     for (const command of ['ateam team approvals', 'ateam team start Guess', 'ateam templates show full-team', 'git log --oneline']) expect(isApprovalChange(command), command).toBe(false);
   });
 });
+
+describe('G24 verification, second review: spellings gh and the shell accept', () => {
+  test('the repository follows gh\'s flag parser: attached, `=`, clustered and repeated -R, and a value that cannot be read is no repository', () => {
+    expect(ghRepoOf('gh pr merge 5 -Ro/r')).toBe('o/r');
+    expect(ghRepoOf('gh pr merge 5 -R=o/r')).toBe('o/r');
+    expect(ghRepoOf('gh pr merge 5 -dR o/r')).toBe('o/r');
+    expect(ghRepoOf('gh pr merge 5 -R "o/r"')).toBe('o/r');
+    for (const command of ['gh pr merge 5 -R o/r -Revil/x', 'gh pr merge 5 -Ro/r --repo=evil/x', 'gh pr merge 5 -R "$REPO"', 'gh pr merge 5 -R']) expect(ghRepoOf(command), command).toBeUndefined();
+  });
+
+  test('a GraphQL call is undetermined when its query is read from a file, stdin, a variable or a substitution', () => {
+    for (const command of ['gh api graphql -F query=@q.graphql', 'gh api graphql --input q.json', 'cat q.json | gh api graphql --input -', 'gh api graphql -f query="$Q"', 'gh api graphql -f query=$(cat q)']) expect(isUndeterminedGraphql(command), command).toBe(true);
+    for (const command of ["gh api graphql -f query='query { viewer { login } }'", 'gh api repos/o/r/pulls/5', 'gh pr merge 5 -R o/r']) expect(isUndeterminedGraphql(command), command).toBe(false);
+  });
+
+  test('the mode change is caught path-qualified, run through node, and as a direct RPC call', () => {
+    for (const command of ['/opt/homebrew/bin/ateam team approval G manual', 'node dist/agent-teams.mjs team approval G autopilot --yes', "node -e \"c.invokePluginRpc('agent-teams','team.approval',{})\""]) expect(isApprovalChange(command), command).toBe(true);
+    for (const command of ['grep -rn team.approval server', 'cat team-approval.md', 'ateam team approvals']) expect(isApprovalChange(command), command).toBe(false);
+  });
+
+  test('the method can be attached (-XPUT, -X=PUT) and still merges or writes; gh alias set and import are told apart', () => {
+    expect(isGhMerge('gh api repos/o/r/pulls/5/merge-async -XPUT')).toBe(true);
+    expect(isGhMerge('gh api repos/o/r/pulls/5/merge -X=PUT -f merge_method=squash')).toBe(true);
+    expect(isGhMerge('gh api repos/o/r/pulls/5/merge -XGET')).toBe(false);
+    expect(isGhWrite('gh api repos/o/r/issues/5 -XPATCH')).toBe(true);
+    expect(isGhWrite('gh api repos/o/r/issues/5 -XGET')).toBe(false);
+    for (const command of ["gh alias set m 'pr merge'", 'gh alias import a.yml', 'gh -R o/r alias set x y']) expect(isGhAlias(command), command).toBe(true);
+    for (const command of ['gh alias list', 'gh pr view 5', 'echo alias set']) expect(isGhAlias(command), command).toBe(false);
+  });
+
+  test('the mode change is caught with a flag value before `team`, a bun or node script, and a quoted word', () => {
+    for (const command of ['ateam --url ws://127.0.0.1:6767 team approval G autopilot --yes', 'bun run packages/plugin/bin/agent-teams.ts team approval G manual', 'ateam team "approval" G manual', "~/.local/bin/ateam team 'approval' G manual"]) expect(isApprovalChange(command), command).toBe(true);
+    for (const command of ['grep -rn "team approval" ~/projects/agent-teams/docs', 'ateam team start G && echo approval', 'git log --grep="team approval"']) expect(isApprovalChange(command), command).toBe(false);
+  });
+});
+

@@ -41,6 +41,16 @@ describe('changing the approval mode of a running team', () => {
     expect((await policy.onPermission(h.paseo.api, coder, shell()))?.reason).toMatch(/^supervised/);
   });
 
+  test('a caller that is a member of the team is refused, whatever the command that reached the daemon looked like; the orchestrator and a caller outside the team are not', () => {
+    const { notes } = setUp('supervised');
+    expect(() => setApprovalMode(h.store, notes, 'guess', 'autopilot', { confirmAutopilot: true, caller: 'a-coder-1' })).toThrow(/Only the user changes/);
+    expect(() => setApprovalMode(h.store, notes, 'guess', 'manual', { caller: 'a-coder-1' })).toThrow(/Only the user changes/);
+    expect(h.team().charter?.approval).toBe('supervised');
+    expect(setApprovalMode(h.store, notes, 'guess', 'manual', { caller: 'a-somebody-else' }).changed).toBe(true);
+    expect(setApprovalMode(h.store, notes, 'guess', 'supervised', { caller: 'a-orchestrator' }).changed).toBe(true);
+    expect(setApprovalRpc.input.parse({ project: 'p', mode: 'manual', caller: 'a-1' }).caller).toBe('a-1');
+  });
+
   test('switching to manual drops what the plugin kept on its own, never what the user allowed, and says so', async () => {
     const { notes, policy } = setUp('supervised');
     await policy.onPermission(h.paseo.api, coder, shell());

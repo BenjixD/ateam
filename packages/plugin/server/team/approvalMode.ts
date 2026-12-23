@@ -19,6 +19,8 @@ export const setApprovalRpc = defineRpc({
     mode: spellingSchema,
     /** The user's yes to autopilot, asked for in the modal before the call: autopilot is not set without it. */
     confirmAutopilot: z.boolean().optional(),
+    /** The agent whose shell ran the CLI ($PASEO_AGENT_ID), when there is one: a member of the team is refused, however it spelled the command. */
+    caller: z.string().min(1).optional(),
   }),
   output: z.object({ team: z.string(), from: modeSchema, to: modeSchema, changed: z.boolean() }),
 });
@@ -32,16 +34,18 @@ export const approvalNote = (from: ApprovalMode, to: ApprovalMode, dropped = 0):
   `Approval mode changed from ${from} to ${to} by the user, from the sidebar; it governs every request raised from now on.${dropped ? ` ${dropped} allow${dropped === 1 ? '' : 's'} the plugin had kept on its own for members ${dropped === 1 ? 'was' : 'were'} dropped, so those requests ask the user again.` : ''}`;
 
 /**
- * Sets the team's approval mode and records it. Refuses (nothing changes) for an unknown or ended team, a team with no charter (the mode
+ * Sets the team's approval mode and records it. Refuses (nothing changes) for a caller that is a member of the team (the mode is the user's: the orchestrator and
+ * the user's own shell may run it, a coder, reviewer or communicator may not), for an unknown or ended team, a team with no charter (the mode
  * is the charter's: approve a team first) and autopilot without the user's yes. The same mode again changes and records nothing.
  */
-export function setApprovalMode(store: TeamStore, notes: Pick<TeamNotes, 'apply'>, project: string, spelling: ApprovalSpelling, options: { confirmAutopilot?: boolean; log?: (message: string) => void } = {}): ApprovalChange {
+export function setApprovalMode(store: TeamStore, notes: Pick<TeamNotes, 'apply'>, project: string, spelling: ApprovalSpelling, options: { confirmAutopilot?: boolean; caller?: string; log?: (message: string) => void } = {}): ApprovalChange {
   const mode = readApproval(spelling);
   if (!mode) throw new Error(`The mode is ${APPROVAL_MODES.join(', ')} (not "${spelling}").`);
   const id = store.idOf(project);
   const team = store.get(id);
   if (!team) throw new Error(`No team ${project}: it has not been started on this machine.`);
   if (team.endedAt) throw new Error(`Team ${team.name} has ended: its approval mode cannot be changed.`);
+  if (options.caller && team.members.some(m => m.agentId === options.caller && m.label !== 'orchestrator' && m.agentId !== team.orchestrator?.agentId)) throw new Error(`Only the user changes the team's approval mode: ${team.name}'s members do not (this ran in a member's shell).`);
   if (!team.charter) throw new Error(`Team ${team.name} has no approved charter yet, so no mode to change: approve a team first.`);
   if (mode === 'autopilot' && !options.confirmAutopilot) throw new Error('autopilot lets every member request through without asking: it needs the user\'s yes (confirmAutopilot).');
   let from: ApprovalMode = readStoredApproval(team.charter.approval) ?? team.charter.approval;
