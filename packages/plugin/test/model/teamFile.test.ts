@@ -32,7 +32,8 @@ describe('TEAM.md of a team with a charter', () => {
     expect(text).toContain('Rules: coders own disjoint files');
     expect(text).toContain('Authority: the orchestrator changes the team and tells the user. The watcher only proposes');
     expect(text).toContain('the "When done" column of the Team table');
-    expect(text).toContain("External: posting to slack, atlassian, GitHub comments is the communicator's job, and needs the user's yes each time (`external: ask`).");
+    expect(text).toContain('Permissions: one control for folders, commands, outside posts (slack, atlassian, GitHub comments and merges): automatic goes ahead, supervised asks the user once');
+    expect(text).not.toContain('external: auto');
   });
 
   test('says where the file is, the team id and the directory', () => {
@@ -74,7 +75,7 @@ describe('TEAM.md of a team with a charter', () => {
     const text = renderTeamFile(team, PATH);
     expect(text).toContain('This team keeps everyone (`retire: keep`).');
     expect(text).toContain('| coder-1 | Implements one work package in its own worktree, tests it, pushes its branch, opens a PR | — | planned | stays on call |');
-    expect(text).toContain('needs no extra yes from the user (`external: auto`)');
+    expect(text).toContain('The charter also says `external: auto` (an older setting)');
   });
 
   test('the code-change rule says to push and open a PR', () => {

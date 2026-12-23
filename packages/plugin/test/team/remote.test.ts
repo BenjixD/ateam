@@ -346,7 +346,7 @@ describe('a task for a member on another host', () => {
 describe('approvals for a member whose hooks run on the host', () => {
   const request = (command: string, id = 'req_1') => ({ id, provider: 'opencode', name: 'bash', kind: 'tool', input: { command } });
 
-  test('the policy answers a request the host streams: allow and deny go to host B', async () => {
+  test('the policy answers a request the host streams: an allow goes to host B, a post is left to the user', async () => {
     setup({ members: [member('r-claude', { host: 'b', cwd: '/b/dir', state: 'planned', provider: 'opencode' })] });
     h.store.update('guess', team => { team.charter!.approval = 'autopilot'; });
     const { agentId } = await launch({ member: 'r-claude' });
@@ -355,7 +355,7 @@ describe('approvals for a member whose hooks run on the host', () => {
     expect(b.permissionResponses).toEqual([{ agentId, requestId: 'req_1', response: { behavior: 'allow' } }]);
     b.emit(agentId, { type: 'permission_requested', request: request('gh pr comment 1 --body hi', 'req_2') });
     await settle();
-    expect(b.permissionResponses[1]).toMatchObject({ requestId: 'req_2', response: { behavior: 'deny' } });
+    expect(b.permissionResponses).toHaveLength(1);
     expect(h.paseo.permissionResponses).toEqual([]);
   });
 

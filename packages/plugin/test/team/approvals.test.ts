@@ -304,9 +304,10 @@ describe('team_permission', () => {
     expect((await restarted.onPermission(h.paseo.api, hook('comm', 'a-comm-2'), slackRead('r10', '#new')))?.action).toBe('allow');
   });
 
-  test('a read the charter names in externalRead needs no grant, and a request the policy denies stays denied with a grant', async () => {
+  test('a read the charter names in externalRead needs no grant, and a member reads only what the user granted it', async () => {
+    expect((await policy.onPermission(h.paseo.api, hook('coder'), slackRead()))?.action).toBe('user');
     h.store.update('guess', team => { team.readGrants = [{ label: 'coder', agentId: 'a-coder', service: 'slack', grantedAt: 'now', anchor: 'x' }]; });
-    expect((await policy.onPermission(h.paseo.api, hook('coder'), slackRead()))?.action).toBe('deny');
+    expect((await policy.onPermission(h.paseo.api, hook('coder'), slackRead('r2')))?.action).toBe('allow');
   });
 
   test('an allow of a read says when the service is not signed in, so the orchestrator signs it in (C4)', async () => {

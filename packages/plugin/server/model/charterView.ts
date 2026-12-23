@@ -53,14 +53,15 @@ export function renderHierarchy(charter: Charter): string {
 const stamp = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 
 function externalLine(charter: Charter): string {
-  const where = [...charter.externalTools, 'GitHub comments'].join(', ');
-  const poster = charter.members.some(m => m.kind === 'communicator');
-  if (!poster) return `External: nobody on this team posts to ${where}; ask the orchestrator.`;
+  const where = [...charter.externalTools, 'GitHub comments and merges'].join(', ');
   const destinations = describeDestinations(charter.destinations);
-  const rule = charter.external === 'auto'
-    ? `External: posting to ${where} is the communicator's job, and it needs no extra yes from the user (\`external: auto\`).`
-    : `External: posting to ${where} is the communicator's job, and needs the user's yes each time (\`external: ask\`).`;
-  return [rule, '', 'Destinations (the only places the communicator may post; `external: auto` counts only for a service with a place granted):', ...(destinations.length ? destinations.map(line => `- ${line}`) : ['- none approved: the communicator only drafts, nothing is posted.'])].join('\n');
+  const legacy = charter.external === 'auto' ? ' The charter also says `external: auto` (an older setting): the communicator posts to an approved destination with no further yes until the user changes the permissions.' : '';
+  return [
+    `Permissions: one control for folders, commands, outside posts (${where}): automatic goes ahead, supervised asks the user once for each new kind of action and the answer then stands for every later one, manual asks every time. Reviewers never merge or post.${legacy}`,
+    '',
+    'Destinations (the places outside posts may go; a service with none is draft-only):',
+    ...(destinations.length ? destinations.map(line => `- ${line}`) : ['- none approved: nothing is posted to an outside service.']),
+  ].join('\n');
 }
 
 /** The repositories the members' worktrees are made from, one phrase each; empty when the charter names none. */

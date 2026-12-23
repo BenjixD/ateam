@@ -145,6 +145,21 @@ export interface FolderGrant {
   grantedAt: string;
   /** The id of the user's message that granted it. */
   anchor: string;
+  /** The orchestrator session (`OrchestratorIdentity.sessionId`) it was granted in: it ends with that session. Absent on a grant from before sessions were recorded: it stands as it did. */
+  session?: string;
+}
+
+/**
+ * A standing consent of the user's: every later action of this kind needs no question while the mode is not `manual`. Kinds: `merge`,
+ * `github-write` (a comment, a review, an issue, another GitHub write) and `external:<service>` (a post to Slack, Atlassian). It is recorded
+ * only from the user: their yes to the question about a request of that kind, or their own words (`amend_permissions`).
+ */
+export interface Consent {
+  kind: string;
+  grantedAt: string;
+  /** The id of the user's message that gave it, or what the user answered in the host. */
+  anchor: string;
+  via: 'answer' | 'words';
 }
 
 /** A request the user let a member make (an allow of an action that is not a folder, a read or a post): the same tool with the same command, for the agent the member has now. It is never recorded for a post, which asks every time. */
@@ -453,6 +468,8 @@ export interface Team {
   readGrants?: ReadGrant[];
   /** The folders the user let a member reach, from the same yes as an allow of a directory request: a grant covers the folder and everything under it for the member's agent, so the same folder, or one inside it, is not asked again. */
   folderGrants?: FolderGrant[];
+  /** What the user consented to for the whole team, once (see `Consent`): merges, GitHub writes, posts to an outside service. */
+  consents?: Consent[];
   /** The actions the user let a member run, from the same yes as an allow of a request: the same tool with the same command is not asked again, for the member's agent. */
   actionGrants?: ActionGrant[];
   /** What the orchestrator put to the user through `team_permission` (member, no answer): an allow is accepted only for one of these, by its `ref`, once. */

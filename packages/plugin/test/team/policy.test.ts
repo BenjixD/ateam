@@ -94,8 +94,7 @@ describe('the policy table: mode x role x provider x kind', () => {
 
     test.each(Object.entries(external))(`${who}: %s`, (_name, byProvider) => {
       const verdict = decide(byProvider[provider], { provider, policyClass: role }, base);
-      expect(verdict.action).toBe(role === 'member' ? 'deny' : 'user');
-      if (verdict.action === 'deny') expect(verdict.message).toMatch(/only the communicator/);
+      expect(verdict.action).toBe('user');
     });
   }
 });
@@ -115,14 +114,25 @@ describe('external posting', () => {
     }
   });
 
-  test('auto never frees anyone else: members are denied and the orchestrator is asked', () => {
-    const auto = rules({ external: 'auto', approval: 'autopilot', destinations: { ...granted, github: { comments: true } } });
+  test('external: auto frees a member only in autopilot and only at an approved destination; the orchestrator is always asked', () => {
+    const dest = { ...granted, github: { comments: true } };
+    const auto = rules({ external: 'auto', approval: 'autopilot', destinations: dest });
     for (const provider of PROVIDERS) {
-      expect(decide(post[provider], { provider, policyClass: 'member' }, auto).action).toBe('deny');
+      expect(decide(post[provider], { provider, policyClass: 'member' }, auto).action).toBe('allow');
+      expect(decide(post[provider], { provider, policyClass: 'member' }, rules({ ...auto, approval: 'supervised' })).action).toBe('user');
+      expect(decide(post[provider], { provider, policyClass: 'member' }, rules({ ...auto, destinations: {} })).action).toBe('user');
+      expect(decide(post[provider], { provider, policyClass: 'member' }, rules({ ...auto, external: 'ask' })).action).toBe('user');
       expect(decide(post[provider], { provider, policyClass: 'orchestrator' }, auto).action).toBe('user');
-      expect(decide(external['gh pr comment'][provider], { provider, policyClass: 'member' }, auto).action).toBe('deny');
+      expect(decide(external['gh pr comment'][provider], { provider, policyClass: 'member' }, auto).action).toBe('allow');
       expect(decide(external['gh pr comment'][provider], { provider, policyClass: 'orchestrator' }, auto).action).toBe('user');
       expect(decide(external['gh pr comment'][provider], { provider, policyClass: 'communicator' }, auto).action).toBe('allow');
+    }
+  });
+
+  test('a reviewer never posts or merges, whatever the mode, destination or consent', () => {
+    const all = rules({ external: 'auto', approval: 'autopilot', destinations: { ...granted, github: { comments: true } }, consents: ['merge', 'github-write', 'external:slack'] });
+    for (const provider of PROVIDERS) {
+      for (const request of [post[provider], external['gh pr comment'][provider]]) expect(decide(request, { provider, policyClass: 'member', reviewer: true }, all).action).toBe('deny');
     }
   });
 
@@ -140,7 +150,7 @@ describe('external posting', () => {
       codex: { name: 'linear.create_issue', kind: 'tool' },
     };
     for (const provider of PROVIDERS) {
-      expect(decide(linear[provider], { provider, policyClass: 'member' }, custom).action).toBe('deny');
+      expect(decide(linear[provider], { provider, policyClass: 'member' }, custom).action).toBe('user');
       expect(decide(post[provider], { provider, policyClass: 'member' }, custom).action).toBe('allow');
     }
   });
@@ -148,14 +158,14 @@ describe('external posting', () => {
   test('an external read for the orchestrator or a member is allowed; a write that merely resembles one is not', () => {
     const read = rules({ externalRead: ['*_get*', 'getJira*'] });
     expect(decide({ name: 'atlassian_getJiraIssue', kind: 'tool' }, { provider: 'opencode', policyClass: 'member' }, read).action).toBe('allow');
-    expect(decide({ name: 'atlassian_createJiraIssue', kind: 'tool' }, { provider: 'opencode', policyClass: 'member' }, read).action).toBe('deny');
+    expect(decide({ name: 'atlassian_createJiraIssue', kind: 'tool' }, { provider: 'opencode', policyClass: 'member' }, read).action).toBe('user');
   });
 });
 
 describe('a team with no charter', () => {
   test('gets the defaults: supervised, slack and atlassian external, external: ask', () => {
     expect(rulesOf(undefined)).toMatchObject({ approval: 'supervised', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
-    expect(decide(external['slack post'].claude, { provider: 'claude', policyClass: 'member' }, rulesOf(undefined)).action).toBe('deny');
+    expect(decide(external['slack post'].claude, { provider: 'claude', policyClass: 'member' }, rulesOf(undefined)).action).toBe('user');
     expect(decide(requests.shell.claude, { provider: 'claude', policyClass: 'orchestrator' }, rulesOf(undefined)).action).toBe('user');
     expect(decide(requests.shell.claude, { provider: 'claude', policyClass: 'member' }, rulesOf(undefined)).action).toBe('allow');
   });
@@ -189,7 +199,7 @@ describe('classify', () => {
     expect(cls({ name: 'x', kind: 'tool', mcp: { server: 'github', tool: 'task_send' } })).toMatchObject({ kind: 'action', what: 'mcp' });
     expect(cls({ name: 'mcp__slack__post', kind: 'tool' })).toMatchObject({ kind: 'external', server: 'slack', tool: 'post', read: false, services: ['slack'] });
     expect(cls({ name: 'mcp__claude_ai_Atlassian__x', kind: 'tool' })).toMatchObject({ kind: 'external', services: ['jira', 'confluence'] });
-    expect(cls({ name: 'Bash', kind: 'tool', input: { command: 'gh issue create' } })).toEqual({ kind: 'gh-write' });
+    expect(cls({ name: 'Bash', kind: 'tool', input: { command: 'gh issue create' } })).toEqual({ kind: 'gh-write', merge: false });
     expect(cls({ name: 'Write', kind: 'tool' })).toEqual({ kind: 'action', what: 'edit' });
     expect(cls({ name: 'WebFetch', kind: 'tool' })).toEqual({ kind: 'action', what: 'other' });
     expect(cls({ name: 'Read', kind: 'tool' })).toEqual({ kind: 'quiet' });
@@ -206,7 +216,7 @@ describe('classify', () => {
       { name: 'x', kind: 'tool', detail: { type: 'shell', command: 'gh pr review 3 --approve' } },
       { name: 'shell', kind: 'tool', description: 'gh pr review 3 --approve' },
       { name: 'x', kind: 'tool', title: 'Run command: gh pr review 3 --approve' },
-    ] as PolicyRequest[]) expect(cls(request)).toEqual({ kind: 'gh-write' });
+    ] as PolicyRequest[]) expect(cls(request)).toEqual({ kind: 'gh-write', merge: false });
   });
 });
 
@@ -480,9 +490,9 @@ describe('a read the user let a member do (G10)', () => {
     expect(readsOpen({ ...DEFAULT_RULES, externalTools: ['atlassian'] }, 'slack')).toBe(false);
   });
 
-  test('F566: manual still asks for a read, and only the communicator reads: a member is denied, the orchestrator asks', () => {
+  test('F566: manual still asks for a read, and only the communicator reads with no grant: a member asks, the orchestrator asks', () => {
     expect(decide(slack('slack_slack_read_channel'), communicator, MANUAL).action).toBe('user');
-    expect(decide(slack('slack_slack_read_channel'), { provider: 'opencode', policyClass: 'member' }, DEFAULT_RULES).action).toBe('deny');
+    expect(decide(slack('slack_slack_read_channel'), { provider: 'opencode', policyClass: 'member' }, DEFAULT_RULES).action).toBe('user');
     expect(decide(slack('slack_slack_read_channel'), { provider: 'opencode', policyClass: 'orchestrator' }, DEFAULT_RULES).action).toBe('user');
   });
 
@@ -495,8 +505,8 @@ describe('a read the user let a member do (G10)', () => {
     expect(decide({ name: 'mcp__not-slack__slack_read_channel', kind: 'tool' }, { provider: 'claude', policyClass: 'communicator', readGrants: ['slack'] }, DEFAULT_RULES).action).toBe('user');
   });
 
-  test('a member or the orchestrator gets nothing from a grant', () => {
-    expect(decide(slack('slack_slack_read_channel'), { provider: 'opencode', policyClass: 'member', readGrants: ['slack'] }, DEFAULT_RULES).action).toBe('deny');
+  test('a member reads what the user granted it; the orchestrator gets nothing from a grant', () => {
+    expect(decide(slack('slack_slack_read_channel'), { provider: 'opencode', policyClass: 'member', readGrants: ['slack'] }, DEFAULT_RULES).action).toBe('allow');
     expect(decide(slack('slack_slack_read_channel'), { provider: 'opencode', policyClass: 'orchestrator', readGrants: ['slack'] }, DEFAULT_RULES).action).toBe('user');
   });
 });

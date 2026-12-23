@@ -141,7 +141,8 @@ describe('spoofing', () => {
     const real = await ask(hookAgent({ id: AGENT, provider: 'claude-team', metadata: {} }));
     const fake = await ask(hookAgent({ id: 'evil', provider: 'claude-team', metadata: meta('orchestrator') }));
     expect(real?.reason).toMatch(/orchestrator's posts always go to the user/);
-    expect(fake).toMatchObject({ action: 'deny', reason: 'only the communicator may use external tools' });
+    expect(fake?.action).toBe('user');
+    expect(fake?.reason).not.toMatch(/orchestrator's posts always go to the user/);
   });
 });
 

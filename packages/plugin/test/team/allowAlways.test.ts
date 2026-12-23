@@ -70,7 +70,7 @@ describe('the allow that is sent', () => {
     expect(persistsAllow({ kind: 'action', what: 'shell' })).toBe(true);
     expect(persistsAllow({ kind: 'external', server: 's', tool: 't', read: false, looksRead: true, service: 's', services: [] })).toBe(true);
     expect(persistsAllow({ kind: 'external', server: 's', tool: 't', read: false, looksRead: false, service: 's', services: [] })).toBe(false);
-    expect(persistsAllow({ kind: 'gh-write' })).toBe(false);
+    expect(persistsAllow({ kind: 'gh-write', merge: false })).toBe(false);
     expect(persistsAllow({ kind: 'interaction' })).toBe(false);
   });
 

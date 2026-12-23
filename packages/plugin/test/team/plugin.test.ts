@@ -399,13 +399,14 @@ describe('agent.open.before: the team in the prompt', () => {
     expect(text).toContain('"[permission]"');
   });
 
-  test('a member is told it cannot post outside the team; the communicator that it may', async () => {
+  test('a member is told outside posts and merges follow the Permissions; the communicator that it posts where the charter allows', async () => {
     await plugin.onCreateAfter(member('c1', 'opencode', 'coder'), paseo.api);
     store.update('big-change', team => { team.charter = buildCharter(parseTemplate(readFileSync(join(__dirname, '../../templates/full-team.md'), 'utf8')).template!); });
     const coder = (await plugin.onOpenBefore(openRequest({ metadata: teamMeta('coder-1') }), paseo.api)).appendSystemPrompt!.at(-1)!;
-    expect(coder).toContain('is denied to you; only the communicator does it');
+    expect(coder).toContain("follow the team's Permissions");
+    expect(coder).not.toContain('only the communicator does it');
     const communicator = (await plugin.onOpenBefore(openRequest({ metadata: teamMeta('communicator') }), paseo.api)).appendSystemPrompt!.at(-1)!;
-    expect(communicator).toContain('the only member that may post outside the team');
+    expect(communicator).toContain('follows the team\'s Permissions');
   });
 
   test('once there is a charter the orchestrator is told to keep within it', async () => {

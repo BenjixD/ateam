@@ -8,12 +8,13 @@ import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
 import { defineAgentTool } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import { randomBytes } from 'node:crypto';
-import { orchestratorMember, type PermissionAsk, type PermissionBatchItem, type Team } from '../model';
+import { orchestratorMember, readStoredApproval, type PermissionAsk, type PermissionBatchItem, type Team } from '../model';
 import { confirmedByUser, mentioned, replyKind } from './confirm';
 import { applyFolderGrants, grantedDirs, insideGrants } from './ownPaths';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { applyGrant, serviceName, serviceOf } from './grants';
 import { describeRequest } from './permissions';
+import { applyConsent, consentToRecord } from './consents';
 import { allowResponse, applyActionGrant, equivalenceKey, grantableAction } from './actionGrants';
 import { classifyForMember, exactServer, mcpIdentity, rulesOf, type PolicyProvider } from './policy';
 import { baseProvider } from './providers';
@@ -83,10 +84,22 @@ const FOLDER_SCOPE = (label: string) => `this folder and everything under it, fo
 
 /** What a yes to this request lets the member do: a read group, a folder or a command is saved for it (allow always); a post and a request that names nothing to save are this one request. */
 function scopeOf(team: Team, p: PendingRequest): string {
+  const consent = consentOf(team, p);
+  if (consent && readStoredApproval(team.charter?.approval) !== 'manual') return `this one request, and your standing consent to every later ${consentWords(consent)} by the team, so it is not asked again (say so if you want to keep asking: it can be taken back)`;
   if (p.readService) return `read-only ${serviceName(p.readService)} access for ${p.label}, saved for it; posting always asks`;
   if (folderOf(p.request)) return FOLDER_SCOPE(p.label);
   return actionOf(team, p) ? `this command, for ${p.label}, always (saved for it: the same command is not asked again)` : 'this one request only';
 }
+
+/** The consent kind a request of this member falls under (a merge, a GitHub write, a post to an outside service), if any. */
+function consentOf(team: Team, p: PendingRequest): string | undefined {
+  const member = team.members.find(m => m.label === p.label);
+  if (!member || p.readService) return undefined;
+  const found = classifyForMember(p.request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
+  return consentToRecord(team, found);
+}
+
+const consentWords = (kind: string): string => kind === 'merge' ? 'merge of a pull request' : kind === 'github-write' ? 'GitHub comment, review or other write' : `post to ${serviceName(kind.replace(/^external:/, ''))}`;
 
 /** The question put to the user, in one fixed shape: it names the member, the service, the request and the scope, and holds the ref. */
 function permissionQuestion(q: { member: string; requestId: string; service: string | undefined; scope: string; what: string; ref: string }): string {
@@ -518,6 +531,8 @@ export class Approvals {
         if (ask.read) applyGrant(current, chosen, ask.service!, confirmation.anchor);
         if (dirs) applyFolderGrants(current, chosen, dirs, confirmation.anchor);
         for (const p of group) { const request = actionOf(team, p); if (request) applyActionGrant(current, p, request, confirmation.anchor); }
+        const consent = consentOf(team, chosen);
+        if (consent && current.charter && readStoredApproval(current.charter.approval) !== 'manual') applyConsent(current, consent, confirmation.anchor, 'answer');
       });
       if (spent) throw new Error(`That question or that yes was already used. Ask the user again. Nothing was sent to ${input.member}.`);
     } else {

@@ -23,8 +23,8 @@ describe('renderHierarchy', () => {
 describe('destinations in the charter section', () => {
   const render = (destinations?: Parameters<typeof buildCharter>[0]['destinations']) => renderCharter(buildCharter({ ...fullTeam(), destinations: destinations ?? {} })).join('\n');
 
-  test('none approved: the communicator only drafts', () => {
-    expect(render()).toContain('- none approved: the communicator only drafts, nothing is posted.');
+  test('none approved: nothing is posted to an outside service', () => {
+    expect(render()).toContain('- none approved: nothing is posted to an outside service.');
   });
 
   test('approved ones are listed per service', () => {
