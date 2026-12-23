@@ -468,4 +468,10 @@ describe('S10 round-2 probes after the first review: spellings of the same comma
     for (const [i, command] of ["git commit -m \"$(cat <<'EOF'\nfix: don't crash\nEOF\n)\"", "gh pr create --title fix --body \"$(cat <<'EOF'\n## Summary\n- it's done (really)\nEOF\n)\"", "gh pr edit 5 --body \"$(cat <<'EOF'\nit's `code` here\nEOF\n)\"", "git commit -F - <<'EOF'\ndoesn't\nEOF", "gh pr create --body-file - <<'EOF'\nit's\nEOF"].entries()) expect(await verdictOf('coder-1', command, `r6a${i}`), command).toBe('allow');
     for (const [i, command] of ['cat <<EOF\n$(gh pr merge 5)\nEOF', "cat <<'EOF'\nx\nEOF\ngh pr merge 5"].entries()) expect(await verdictOf('coder-1', command, `r6b${i}`), command).toBe('user');
   });
+
+  test('round 7: a comment hides nothing from the consent check, and a comment with a quote is not a question', async () => {
+    h.store.update('guess', team => { team.consents = [{ kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
+    for (const [i, command] of ['# merge the PR below, see <<EOF\ngh pr merge 5 -R o/r', "# it's `time\ngh pr merge 5 -R o/r", 'gh pr view 5 # don\'t\ngh api -X PUT repos/o/r/pulls/5/merge-async'].entries()) expect(await verdictOf('coder-1', command, `r7a${i}`), command).toBe('user');
+    for (const [i, command] of ["# don't forget\ngh pr view 5", 'git status # it\'s clean\ngh pr checks 5'].entries()) expect(await verdictOf('coder-1', command, `r7b${i}`), command).toBe('allow');
+  });
 });

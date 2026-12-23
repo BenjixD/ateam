@@ -23,11 +23,11 @@ function substitution(text: string, at: number): { inner: string; end: number } 
 }
 
 /**
- * The text with its heredoc bodies and terminator lines removed (`cat <<'EOF' ... EOF`, `<<-EOF`, also inside `$(...)` and backticks), and the command lines inside
+ * The text with its comments (`#` at the start of a word, outside quotes, up to the end of the line), heredoc bodies and terminator lines removed (`cat <<'EOF' ... EOF`, `<<-EOF`, also inside `$(...)` and backticks; a heredoc that never ends cannot be told: unknown), and the command lines inside
  * the `$(...)` and backticks of an unquoted heredoc's body, which a shell runs. A quoted delimiter makes the body literal, so an apostrophe in it opens no quote.
  */
 function stripHeredocs(text: string): { text: string; expansions: string[] } {
-  if (!text.includes('<<')) return { text, expansions: [] };
+  if (!text.includes('<<') && !text.includes('#')) return { text, expansions: [] };
   type Mode = 'code' | 'arith' | 'dq' | 'sq' | 'bt';
   const modes: Mode[] = ['code'];
   const expansions: string[] = [];
@@ -48,7 +48,11 @@ function stripHeredocs(text: string): { text: string; expansions: string[] } {
     if (c === "'" && mode !== 'arith') modes.push('sq');
     else if (c === '"') modes.push('dq');
     else if (c === '`') { if (mode === 'bt') modes.pop(); else modes.push('bt'); }
-    else if (c === '(') modes.push(mode === 'arith' ? 'arith' : 'code');
+    else if (c === '#' && mode !== 'arith' && /^[\s;&|(]?$/.test(out.slice(-1))) {
+      const end = text.indexOf('\n', i);
+      i = (end < 0 ? text.length : end) - 1;
+      continue;
+    } else if (c === '(') modes.push(mode === 'arith' ? 'arith' : 'code');
     else if (c === ')') { if (modes.length > 1 && (mode === 'code' || mode === 'arith')) modes.pop(); }
     else if (c === '<' && text[i + 1] === '<' && mode !== 'arith') {
       if (text[i + 2] === '<') { out += '<<<'; i += 2; continue; }
@@ -64,7 +68,6 @@ function stripHeredocs(text: string): { text: string; expansions: string[] } {
         tag += text[j++] ?? '';
       }
       if (tag) pending.push({ tag, dash, quoted });
-      out += text.slice(i, j);
       i = j - 1;
       continue;
     } else if (c === '\n' && pending.length) {
@@ -72,13 +75,15 @@ function stripHeredocs(text: string): { text: string; expansions: string[] } {
       let pos = i + 1;
       for (const heredoc of pending) {
         let body = '';
+        let closed = false;
         while (pos < text.length) {
           const end = text.indexOf('\n', pos);
           const line = text.slice(pos, end < 0 ? text.length : end);
           pos = end < 0 ? text.length : end + 1;
-          if ((heredoc.dash ? line.replace(/^\t+/, '') : line) === heredoc.tag) break;
+          if ((heredoc.dash ? line.replace(/^\t+/, '') : line) === heredoc.tag) { closed = true; break; }
           body += line + '\n';
         }
+        if (!closed) expansions.push('$');
         if (!heredoc.quoted) {
           for (let k = 0; k < body.length; k++) {
             if (body[k] === '$' && body[k + 1] === '(') { const found = substitution(body, k); if (found) { expansions.push(found.inner); k = found.end; } else expansions.push('$'); }

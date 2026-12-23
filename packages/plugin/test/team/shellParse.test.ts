@@ -120,6 +120,18 @@ describe('what a gh call does (default-deny)', () => {
     expect(effects("cat <<'EOF'\ngh pr merge 5\nEOF")).toEqual([]);
   });
 
+  test('a comment ends at the line: what follows it is read, a quote or backtick in it opens nothing, and a heredoc in it is no heredoc', () => {
+    expect(effects('# note\ngh pr merge 5')).toEqual(['merge']);
+    expect(effects('gh pr view 5 # don\'t panic\ngh pr merge 5')).toEqual(['read', 'merge']);
+    expect(effects("# it's `odd\ngh pr merge 5")).toEqual(['merge']);
+    expect(effects('# see <<EOF below\ngh api repos/o/r/pulls/5/merge-async -X PUT\ngh pr view 5')).toEqual(['merge', 'read']);
+    expect(effects('echo "# not a comment" && gh pr merge 5')).toEqual(['merge']);
+    expect(effects('echo a#b; gh pr merge 5 -R o/r#x')).toEqual(['merge']);
+    expect(effects('gh pr view ${#arr[@]}; gh pr merge 5')).toEqual(['read', 'merge']);
+    expect(effects("cat <<'EOF'\n# no end here\ngh pr merge 5")).toEqual(['unknown']);
+    expect(effects("git commit -F - <<'EOF' # message\nit's\nEOF\ngh pr merge 5")).toEqual(['merge']);
+  });
+
   test('every call in a line counts', () => {
     expect(effects('gh pr view 5 && /usr/bin/gh pr comment 5 -b x; gh m 1')).toEqual(['read', 'write', 'unknown']);
     expect(ghEffect([])).toBe('read');
