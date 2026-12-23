@@ -22,41 +22,72 @@ function substitution(text: string, at: number): { inner: string; end: number } 
   return undefined;
 }
 
-/** A shell, `eval`, `source` or `.` as a command word on the line: a heredoc there is a script that runs, not data. */
-const SHELL_WORD = /(?:^|[\s;&|(`])(?:\S*\/)?(?:bash|sh|zsh|dash|ksh|fish|eval|source|\.)(?=$|[\s;&|)`])/;
+/** Programs whose standard input or argument is a script they run: a heredoc fed to one is code. */
+const CODE_PROGRAMS = new Set([...SHELLS, 'source', '.']);
+/** Stands in for a heredoc operator in the text handed on: a word of its own, so the command that carries it is still seen. */
+const HEREDOC_MARK = '\u0001';
+
+/** Whether a heredoc whose command line is `segment` feeds a program that runs it: the carrying command is a shell (by its program, not by a word of its arguments), or pipes into one. */
+function feedsShell(segment: string): boolean {
+  const { commands, piped } = lex(segment, true);
+  return commands.some((words, k) => {
+    if (!words.includes(HEREDOC_MARK)) return false;
+    const isCode = (at: number) => CODE_PROGRAMS.has(programOf(commands[at])?.program ?? '');
+    return isCode(k) || (k + 1 < commands.length && piped[k + 1] && isCode(k + 1));
+  });
+}
+
+/** Whether the last command of `partial` (a command line that stops inside a word, as before a `$(`) is a shell. */
+function endsInShell(partial: string): boolean {
+  const { commands } = lex(partial, true);
+  const last = commands[commands.length - 1];
+  return !!last && CODE_PROGRAMS.has(programOf(last)?.program ?? '');
+}
 
 /**
  * The text with its comments (`#` at the start of a word, outside quotes, up to the end of the line), heredoc bodies and terminator lines removed (`cat <<'EOF' ... EOF`, `<<-EOF`, also inside `$(...)` and backticks; a heredoc that never ends cannot be told: unknown), and the command lines inside
  * the `$(...)` and backticks of an unquoted heredoc's body, which a shell runs. A quoted delimiter makes the body literal, so an apostrophe in it opens no quote; unless the heredoc feeds a shell (`bash <<'EOF'`, `cat <<'EOF' | sh`), then the body is a script and is read as commands.
  */
-function stripHeredocs(text: string): { text: string; expansions: string[] } {
+function stripHeredocs(text: string, decide = true): { text: string; expansions: string[] } {
   if (!text.includes('<<') && !text.includes('#')) return { text, expansions: [] };
   type Mode = 'code' | 'arith' | 'dq' | 'sq' | 'bt';
   const modes: Mode[] = ['code'];
+  // For each open level: where its command text starts, and whether it is inside the argument of a shell (`eval "$(cat <<'EOF'`): a heredoc there is code too.
+  const starts: number[] = [0];
+  const inShell: boolean[] = [false];
+  const push = (mode: Mode, start: number, shell: boolean) => { modes.push(mode); starts.push(start); inShell.push(shell); };
+  const pop = () => { modes.pop(); starts.pop(); inShell.pop(); };
+  const enter = (mode: Mode, at: number, start: number) => {
+    const frame = modes.length - 1;
+    let code = frame;
+    while (code > 0 && modes[code] === 'dq') code--;
+    const lineStart = Math.max(text.lastIndexOf('\n', at) + 1, starts[code]);
+    push(mode, start, inShell[frame] || (decide && mode !== 'arith' && endsInShell(text.slice(lineStart, at))));
+  };
   const expansions: string[] = [];
   let pending: Array<{ tag: string; dash: boolean; quoted: boolean; code: boolean }> = [];
   let out = '';
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     const mode = modes[modes.length - 1];
-    if (mode === 'sq') { if (c === "'") modes.pop(); out += c; continue; }
+    if (mode === 'sq') { if (c === "'") pop(); out += c; continue; }
     if (c === '\\') { out += c + (text[i + 1] ?? ''); i++; continue; }
     if (mode === 'dq') {
-      if (c === '"') modes.pop();
-      else if (c === '$' && text[i + 1] === '(') { modes.push(text[i + 2] === '(' ? 'arith' : 'code'); out += '$('; i++; continue; }
-      else if (c === '`') modes.push('bt');
+      if (c === '"') pop();
+      else if (c === '$' && text[i + 1] === '(') { enter(text[i + 2] === '(' ? 'arith' : 'code', i, i + 2); out += '$('; i++; continue; }
+      else if (c === '`') enter('bt', i, i + 1);
       out += c;
       continue;
     }
-    if (c === "'" && mode !== 'arith') modes.push('sq');
-    else if (c === '"') modes.push('dq');
-    else if (c === '`') { if (mode === 'bt') modes.pop(); else modes.push('bt'); }
+    if (c === "'" && mode !== 'arith') push('sq', i, inShell[inShell.length - 1]);
+    else if (c === '"') push('dq', i, inShell[inShell.length - 1]);
+    else if (c === '`') { if (mode === 'bt') pop(); else enter('bt', i, i + 1); }
     else if (c === '#' && mode !== 'arith' && /^[\s;&|(]?$/.test(out.slice(-1))) {
       const end = text.indexOf('\n', i);
       i = (end < 0 ? text.length : end) - 1;
       continue;
-    } else if (c === '(') modes.push(mode === 'arith' ? 'arith' : 'code');
-    else if (c === ')') { if (modes.length > 1 && (mode === 'code' || mode === 'arith')) modes.pop(); }
+    } else if (c === '(') enter(mode === 'arith' ? 'arith' : 'code', i, i + 1);
+    else if (c === ')') { if (modes.length > 1 && (mode === 'code' || mode === 'arith')) pop(); }
     else if (c === '<' && text[i + 1] === '<' && mode !== 'arith') {
       if (text[i + 2] === '<') { out += '<<<'; i += 2; continue; }
       let j = i + 2;
@@ -70,9 +101,10 @@ function stripHeredocs(text: string): { text: string; expansions: string[] } {
         if (text[j] === '\\') { quoted = true; j++; }
         tag += text[j++] ?? '';
       }
-      const lineAt = text.lastIndexOf('\n', i) + 1;
+      const lineAt = Math.max(text.lastIndexOf('\n', i) + 1, starts[starts.length - 1]);
       const lineEnd = text.indexOf('\n', i);
-      if (tag) pending.push({ tag, dash, quoted, code: SHELL_WORD.test(text.slice(lineAt, lineEnd < 0 ? text.length : lineEnd)) });
+      if (tag) pending.push({ tag, dash, quoted, code: inShell[inShell.length - 1] || (decide && feedsShell(text.slice(lineAt, lineEnd < 0 ? text.length : lineEnd))) });
+      out += ` ${HEREDOC_MARK} `;
       i = j - 1;
       continue;
     } else if (c === '\n' && pending.length) {
@@ -110,15 +142,17 @@ function stripHeredocs(text: string): { text: string; expansions: string[] } {
  * The simple commands of the text, their words unquoted (operators `;`, `&`, `|`, parentheses, backticks and newlines outside quotes end a command), and the
  * command lines inside `$(...)` and backticks within double quotes, which a shell runs before the word is used. `dynamic` is set when one of them never closes.
  */
-function lex(source: string): { commands: string[][]; nested: string[]; dynamic: boolean } {
-  const { text, expansions } = stripHeredocs(source);
+function lex(source: string, keepMarks = false): { commands: string[][]; piped: boolean[]; nested: string[]; dynamic: boolean } {
+  const { text, expansions } = stripHeredocs(source, !keepMarks);
   const commands: string[][] = [[]];
+  // piped[k]: command k is the right side of a `|`.
+  const piped: boolean[] = [false];
   const nested: string[] = [...expansions];
   let dynamic = false;
   let word: string | null = null;
   let quote: string | null = null;
-  const endWord = () => { if (word !== null) commands[commands.length - 1].push(word); word = null; };
-  const endCommand = () => { endWord(); if (commands[commands.length - 1].length) commands.push([]); };
+  const endWord = () => { if (word !== null && (keepMarks || word !== HEREDOC_MARK)) commands[commands.length - 1].push(word); word = null; };
+  const endCommand = (op = '') => { endWord(); if (commands[commands.length - 1].length) { commands.push([]); piped.push(op === '|'); } else if (op === '|') piped[piped.length - 1] = true; };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (quote === "'") { if (c === "'") quote = null; else word += c; continue; }
@@ -137,12 +171,12 @@ function lex(source: string): { commands: string[][]; nested: string[]; dynamic:
     if (c === '\\') { word = (word ?? '') + (text[++i] ?? ''); continue; }
     if (c === "'" || c === '"') { word ??= ''; quote = c; continue; }
     if (c === ' ' || c === '\t') { endWord(); continue; }
-    if (';&|()`\n'.includes(c)) { endCommand(); continue; }
+    if (';&|()`\n'.includes(c)) { endCommand(c); continue; }
     word = (word ?? '') + c;
   }
   if (quote) dynamic = true;
   endCommand();
-  return { commands: commands.filter(command => command.length), nested, dynamic };
+  return { commands: commands.filter(command => command.length), piped: piped.filter((_, k) => commands[k].length), nested, dynamic };
 }
 
 /** The program a command runs (its basename) and the words after it, once variable assignments and wrappers (`env`, `sudo`, `xargs`...) are skipped. */

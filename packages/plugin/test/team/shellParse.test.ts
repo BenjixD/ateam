@@ -140,6 +140,15 @@ describe('what a gh call does (default-deny)', () => {
     expect(effects("git commit -m \"$(cat <<'EOF'\ngh pr merge 5\nEOF\n)\"")).toEqual([]);
   });
 
+  test('whether a heredoc is a script comes from the command it feeds, never from a word of its arguments or comment', () => {
+    for (const command of ["gh pr create --title 'Support bash scripts' --body-file - <<'EOF'\nit's here\nEOF", "git commit -F - <<'EOF' # source of release notes\ndon't\nEOF", "git commit -m \"fix sh and eval\" -F - <<'EOF'\ndoesn't\nEOF", "gh pr create --title \"fix . source\" --body \"$(cat <<'EOF'\nit's bash\nEOF\n)\"", "echo bash && gh pr create --body-file - <<'EOF'\nit's\nEOF", "gh pr comment 5 --body-file - <<'EOF' # | sh\nit's\nEOF"]) expect(effects(command), command).not.toContain('unknown');
+    expect(effects("cat <<'EOF' | sudo -n bash\ngh pr merge 5\nEOF")).toContain('merge');
+    expect(effects("env FOO=1 bash -s <<'EOF'\ngh pr merge 5\nEOF")).toContain('merge');
+    expect(effects("echo \"$(echo \"$(cat <<'EOF'\ngh pr merge 5\nEOF\n)\")\"")).toEqual([]);
+    expect(effects("eval \"$(echo \"$(cat <<'EOF'\ngh pr merge 5\nEOF\n)\")\"")).toContain('merge');
+    expect(effects("bash -c \"$(cat <<'EOF'\ngh pr merge 5\nEOF\n)\"")).toContain('merge');
+  });
+
   test('every call in a line counts', () => {
     expect(effects('gh pr view 5 && /usr/bin/gh pr comment 5 -b x; gh m 1')).toEqual(['read', 'write', 'unknown']);
     expect(ghEffect([])).toBe('read');

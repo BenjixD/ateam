@@ -482,4 +482,10 @@ describe('S10 round-2 probes after the first review: spellings of the same comma
     for (const [i, command] of ["bash <<'EOF'\ngh api repos/o/r/issues/5/comments -f body=hi\nEOF", "zsh <<'EOF'\ngh pr comment 5 -b hi\nEOF"].entries()) expect(await verdictOf('coder-1', command, `r8b${i}`), command).toBe('user');
     expect(await verdictOf('coder-1', "bash <<'EOF'\ngh pr view 5\nEOF", 'r8c')).toBe('allow');
   });
+
+  test('round 9: a shell name in a title or a comment does not make a heredoc a script', async () => {
+    h.store.update('guess', team => { team.consents = []; });
+    for (const [i, command] of ["gh pr create --title 'Support bash scripts' --body-file - <<'EOF'\nit's here\nEOF", "git commit -F - <<'EOF' # source of release notes\ndon't\nEOF", "gh pr create --title \"fix sh\" --body \"$(cat <<'EOF'\nit's bash\nEOF\n)\""].entries()) expect(await verdictOf('coder-1', command, `r9a${i}`), command).toBe('allow');
+    expect(await verdictOf('coder-1', "cat <<'EOF' | sudo bash\ngh pr comment 5 -b hi\nEOF", 'r9b')).toBe('user');
+  });
 });
