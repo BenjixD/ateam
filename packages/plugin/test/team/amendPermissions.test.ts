@@ -141,3 +141,28 @@ describe('narrowing needs no yes (C2)', () => {
     expect((await policy.onPermission(h.paseo.api, agent, { ...(merge as object), id: 'r2' } as never))?.action).toBe('user');
   });
 });
+
+describe('removing a restriction widens (review of #178)', () => {
+  const merge = { id: 'r1', provider: 'opencode', name: 'shell', kind: 'tool', input: { command: 'gh pr merge 7 -R other/repo' } } as never;
+  const coder = hookAgent({ id: 'a-coder-1', provider: 'opencode-team', metadata: { team: { id: 'Guess', label: 'coder-1' } } });
+
+  test('taking the GitHub repository away, or the whole destination, is refused without the user\'s yes; the merge to another repository still asks', async () => {
+    setMode('supervised', { destinations: { github: { repo: 'o/r' } } });
+    h.store.update('guess', team => { team.consents = [{ kind: 'merge', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
+    const policy = new PermissionPolicy({ store: h.store, notices: new NoticeBox(), log: () => {} });
+    for (const destinations of [{ github: null }, { github: { comments: true } }]) {
+      const asked = await askedOf({ destinations });
+      expect(asked.question).toContain('no longer limited');
+      expect((await call({ destinations, ref: asked.ref })).isError).toBe(true);
+      expect(h.team().charter!.destinations).toEqual({ github: { repo: 'o/r' } });
+    }
+    expect((await policy.onPermission(h.paseo.api, coder, merge))?.action).toBe('user');
+  });
+
+  test('taking a Slack service away entirely narrows: no yes', async () => {
+    setMode('supervised', { destinations: { slack: { channels: ['#eng'] } } });
+    expect((await call({ destinations: { slack: null } })).isError).toBeUndefined();
+    expect(h.team().charter!.destinations).toBeUndefined();
+  });
+});
+

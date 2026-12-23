@@ -42,13 +42,23 @@ function fieldsWiden(now: Fields | undefined, next: Fields): boolean {
   });
 }
 
+const RESTRICTS = ['repo', 'channels', 'project', 'epic', 'backlog', 'space', 'parent'];
+
+/** Whether taking `next` (null: the service's places away) in place of `now` lifts a restriction the policy reads: a repository, channels, a project or a space. Without it a post or merge reaches more than it did (GitHub has no restriction left: any repository). */
+function dropsRestriction(service: string, now: Fields | undefined, next: Fields | null): boolean {
+  if (!now) return false;
+  if (next === null && service !== 'github') return false;
+  return RESTRICTS.some(key => asList(now[key] as never).length > 0 && asList(next?.[key] as never).length === 0);
+}
+
 /** The parts of the change that widen what the team may do without asking the user, in words (empty: it only narrows). */
 export function wideningOf(team: Team, change: PermissionChange): string[] {
   const parts: string[] = [];
   const from = readStoredApproval(team.charter?.approval ?? 'supervised') ?? 'supervised';
   if (change.mode && RANK[change.mode] > RANK[from]) parts.push(`the mode goes from ${from} to ${change.mode}`);
   for (const [service, fields] of Object.entries(change.destinations ?? {})) {
-    if (fields && fieldsWiden(team.charter?.destinations?.[service as keyof Destinations] as Fields | undefined, fields)) parts.push(`outside posts may go to ${service}: ${describeDestinations({ [service]: fields } as Destinations).join('; ') || 'as set'}`);
+    if (dropsRestriction(service, team.charter?.destinations?.[service as keyof Destinations] as Fields | undefined, fields ?? null)) parts.push(`outside posts and merges on ${service} are no longer limited to ${describeDestinations({ [service]: team.charter?.destinations?.[service as keyof Destinations] } as Destinations).join('; ')}`);
+    else if (fields && fieldsWiden(team.charter?.destinations?.[service as keyof Destinations] as Fields | undefined, fields)) parts.push(`outside posts may go to ${service}: ${describeDestinations({ [service]: fields } as Destinations).join('; ') || 'as set'}`);
   }
   const held = new Set((team.consents ?? []).map(c => c.kind));
   for (const kind of change.grant ?? []) if (!held.has(kind)) parts.push(`the team may ${kind === 'merge' ? 'merge pull requests' : kind === 'github-write' ? 'comment, review and write on GitHub' : `post to ${kind.replace(/^external:/, '')}`} without asking again`);
