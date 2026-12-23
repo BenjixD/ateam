@@ -101,6 +101,25 @@ describe('what a gh call does (default-deny)', () => {
     expect(ghRepos(['pr', 'comment', 'https://github.com/o/r/pull/1', '-bx'])).toEqual(['o/r']);
   });
 
+  test('a heredoc body is data: an apostrophe or a parenthesis in it opens nothing, an unquoted one still runs its substitutions', () => {
+    const commit = "git commit -m \"$(cat <<'EOF'\nfix: don't crash (really) :)\nEOF\n)\"";
+    const create = "gh pr create --title fix --body \"$(cat <<'EOF'\n## Summary\n- it's done `code` $(gh pr merge 5)\nEOF\n)\"";
+    expect(simpleCommands(commit).map(c => c.program).sort()).toEqual(['cat', 'git']);
+    expect(effects(create)).toEqual(['read']);
+    expect(effects("git commit -F - <<'EOF'\ndon't\nEOF")).toEqual([]);
+    expect(effects("gh pr create --body-file - <<'EOF'\nit's here\nEOF")).toEqual(['read']);
+    expect(effects("gh pr create --body-file - <<-'EOF'\n\tdon't\n\tEOF\ngh pr view 5")).toEqual(['read', 'read']);
+    expect(effects('cat <<"EOF" | gh pr comment 5 -F -\nhi\nEOF')).toEqual(['write']);
+    expect(effects('cat <<EOF\nplain $(gh pr merge 5) text\nEOF')).toEqual(['merge']);
+    expect(effects('cat <<EOF\nplain `gh m 5` text\nEOF')).toEqual(['unknown']);
+    expect(effects("cat <<'EOF'\n$(gh pr merge 5)\nEOF")).toEqual([]);
+    expect(effects('cat <<EOF\n$(gh pr merge 5\nEOF')).toEqual(['unknown']);
+    expect(effects('echo $((1 << 2)); gh pr view 5')).toEqual(['read']);
+    expect(effects('cat <<<"don\'t"; gh pr merge 5')).toEqual(['merge']);
+    expect(effects("cat <<'EOF'\nx\nEOF\ngh pr merge 5")).toEqual(['merge']);
+    expect(effects("cat <<'EOF'\ngh pr merge 5\nEOF")).toEqual([]);
+  });
+
   test('every call in a line counts', () => {
     expect(effects('gh pr view 5 && /usr/bin/gh pr comment 5 -b x; gh m 1')).toEqual(['read', 'write', 'unknown']);
     expect(ghEffect([])).toBe('read');

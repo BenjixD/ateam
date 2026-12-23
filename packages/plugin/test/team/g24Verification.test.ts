@@ -462,4 +462,10 @@ describe('S10 round-2 probes after the first review: spellings of the same comma
     for (const [i, command] of ['gh pr comment 5 -b"see https://github.com/o/r/pull/1"', 'gh pr comment 5 --body=https://github.com/o/r/pull/1', 'gh api /user/x -fbody=https://github.com/o/r/pull/1 -XPOST', 'gh pr close 5 -c https://github.com/o/r/pull/1'].entries()) expect(await verdictOf('coder-1', command, `r5b${i}`), command).toBe('user');
     expect(await verdictOf('coder-1', 'gh pr comment https://github.com/o/r/pull/1 -b hi', 'r5c')).toBe('allow');
   });
+
+  test('round 6: a heredoc message with an apostrophe is not a question; a merge hidden in an unquoted heredoc still is', async () => {
+    h.store.update('guess', team => { team.consents = []; });
+    for (const [i, command] of ["git commit -m \"$(cat <<'EOF'\nfix: don't crash\nEOF\n)\"", "gh pr create --title fix --body \"$(cat <<'EOF'\n## Summary\n- it's done (really)\nEOF\n)\"", "gh pr edit 5 --body \"$(cat <<'EOF'\nit's `code` here\nEOF\n)\"", "git commit -F - <<'EOF'\ndoesn't\nEOF", "gh pr create --body-file - <<'EOF'\nit's\nEOF"].entries()) expect(await verdictOf('coder-1', command, `r6a${i}`), command).toBe('allow');
+    for (const [i, command] of ['cat <<EOF\n$(gh pr merge 5)\nEOF', "cat <<'EOF'\nx\nEOF\ngh pr merge 5"].entries()) expect(await verdictOf('coder-1', command, `r6b${i}`), command).toBe('user');
+  });
 });
