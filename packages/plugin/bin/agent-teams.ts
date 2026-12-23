@@ -11,6 +11,7 @@ import { describeEnd, endTeamViaDaemon } from '../server/team/endClient';
 import { describePane, openPaneViaDaemon } from '../server/team/paneClient';
 import { DEFAULT_REVIEW_CONFIG, loadReviewConfig } from '../server/team/reviewConfig';
 import { describeReviewLevel } from '../server/team/reviewLevel';
+import { prMerge } from '../server/team/prMerge';
 import { describeApproval, setApprovalViaDaemon } from '../server/team/approvalClient';
 import { APPROVAL_MODES, readApproval } from '../server/model';
 import { runAdopt, runActivate, runAttach, runMigrate, runProceed, runRehome, runUnbind, unbindAfterEnd, type CliResult } from '../server/adopt/command';
@@ -41,6 +42,7 @@ Usage: ateam team adopt [<template>] [options]     (the session you are in becom
        ateam team end [<team>] [--yes] [--url <ws-url>] [--json]
        ateam team pane <team> <member> [--url <ws-url>] [--json]
        ateam team approval <team> <autopilot|supervised|manual> [--yes] [--url <ws-url>] [--json]
+       ateam pr-merge <owner/repo> <n> [--squash|--merge|--rebase] [--delete-branch]     (merges a PR; if gh refuses because it is in a stack, merges through merge-async instead)
        ateam review-level [--team <team>] [--config <file>] [--json] | --print-default     (the fast lane: how many reviewers a PR needs, none / one / both; reads a diff on stdin: gh pr diff <n> | ateam review-level)
        ateam aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts all|autonomous] [--json]
        ateam aoo available|new <name>|install <name>|uninstall <name> [--team <team>] [--set <key=value>] [--yes] [--dry-run] [--json]
@@ -165,7 +167,7 @@ async function main(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       dir: { type: 'string' }, project: { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' },
-      mode: { type: 'string' }, hint: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, config: { type: 'string' }, 'print-default': { type: 'boolean' }, team: { type: 'string' }, set: { type: 'string', multiple: true }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, recover: { type: 'boolean' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, budget: { type: 'string' }, 'budget-counts': { type: 'string' }, yes: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      mode: { type: 'string' }, hint: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, config: { type: 'string' }, 'print-default': { type: 'boolean' }, squash: { type: 'boolean' }, merge: { type: 'boolean' }, rebase: { type: 'boolean' }, 'delete-branch': { type: 'boolean' }, team: { type: 'string' }, set: { type: 'string', multiple: true }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, recover: { type: 'boolean' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, budget: { type: 'string' }, 'budget-counts': { type: 'string' }, yes: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   const [group, action, template, ...extra] = positionals;
@@ -181,6 +183,13 @@ async function main(argv: string[]): Promise<number> {
       process.stdout.write(`both: both reviewers of the pair approve the exact head (the command failed: ${error instanceof Error ? error.message : String(error)})\n`);
       return 1;
     }
+  }
+  if (group === 'pr-merge' && action && template && /^\d+$/.test(template) && !extra.length && !values.help) {
+    const method = (['squash', 'merge', 'rebase'] as const).find(m => values[m]);
+    const { code, out, err } = prMerge(action, template, { ...(method ? { method } : {}), deleteBranch: values['delete-branch'] ?? false });
+    if (out) process.stdout.write(out);
+    if (err) process.stderr.write(err);
+    return code;
   }
   if (group === 'skills' && (action === 'install' || action === 'remove') && !template && !values.help) return skills(action, values);
   if (group === 'agent' && (action === 'install' || action === 'remove') && !template && !values.help) return agent(action, values);
