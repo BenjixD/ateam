@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { cliCalls, ghEffect, ghEffects, simpleCommands } from '../../server/team/shellParse';
+import { cliCalls, ghEffect, ghEffects, ghRepos, simpleCommands, writeCalls } from '../../server/team/shellParse';
 
 const effects = (text: string) => ghEffects(text);
 
@@ -14,20 +14,20 @@ describe('reading a command the way a shell does', () => {
     for (const command of ['/usr/bin/gh m 5', './gh m 5', "'/opt/homebrew/bin/gh' m 5", 'GH_TOKEN=x gh m 5', 'env -i GH_TOKEN=x gh m 5', 'sudo -n gh m 5', 'command gh m 5', 'xargs -n1 gh m', "bash -c 'gh m 5'", `sh -c "/usr/bin/gh m 5; true"`, `eval 'env gh m 5'`, "bash -c \"bash -c 'gh m 5'\""]) {
       expect(effects(command), command).toEqual(['unknown']);
     }
-    expect(effects('echo gh m 5')).toEqual([]);
+    expect(effects('echo gh m 5')).toEqual(['unknown']);
     expect(effects('git log --grep "gh m"')).toEqual([]);
   });
 });
 
 describe('what a gh call does (default-deny)', () => {
   test('only the short list reads: pr view/list/diff/checks/status, a coder\'s own pr create/edit/ready/checkout, run view/list/watch, repo view, auth status, a GET with no body', () => {
-    for (const command of ['gh pr view 5', 'gh pr list --state open', 'gh pr diff 5', 'gh pr checks 5', 'gh pr status', 'gh pr create --fill', 'gh pr edit 5 --title x', 'gh pr ready 5', 'gh pr checkout 5', 'gh run view 9', 'gh run list', 'gh run watch 9', 'gh repo view o/r', 'gh auth status', 'gh --version', 'gh api repos/o/r/pulls/5', 'gh api -X GET repos/o/r/pulls/5 --jq .title', 'gh api repos/o/r/pulls/5 -X GET -f state=open', "gh api graphql -f query='query { viewer { login } }'", 'gh alias list', 'gh pr view --help']) {
+    for (const command of ['gh pr view 5', 'gh pr list --state open', 'gh pr diff 5', 'gh pr checks 5', 'gh pr status', 'gh pr create --fill', 'gh pr edit 5 --title x', 'gh pr ready 5', 'gh pr checkout 5', 'gh run view 9', 'gh run list', 'gh run watch 9', 'gh repo view o/r', 'gh auth status', 'gh --version', 'gh api repos/o/r/pulls/5', 'gh api -X GET repos/o/r/pulls/5 --jq .title', 'gh api repos/o/r/pulls/5 -X GET -f state=open', "gh api graphql -f query='query { viewer { login } }'", 'gh alias list', 'gh pr view --help', 'gh issue view 5', 'gh issue list', 'gh issue view --help', 'gh issue status']) {
       expect(effects(command), command).toEqual(['read']);
     }
   });
 
   test('anything else on a known command is a write, a merge is a merge, and what cannot be told is unknown', () => {
-    for (const command of ['gh pr comment 5 -b hi', 'gh pr review 5 --approve', 'gh pr close 5', 'gh pr reopen 5', 'gh repo delete o/r --yes', 'gh repo create x', 'gh release create v1', 'gh workflow run ci.yml', 'gh run rerun 9', 'gh gist create f', 'gh secret set X', 'gh issue view 5', 'gh label create x', 'gh pr', 'gh api repos/o/r/issues/5/comments -f body=x', 'gh api repos/o/r/issues/5 -XPATCH', 'gh api repos/o/r/issues/5 --method=DELETE', 'gh api repos/o/r/issues/5 -X GET -X POST', "gh api graphql -f query='mutation { addComment(input: {subjectId: \"X\", body: \"hi\"}) { clientMutationId } }'"]) {
+    for (const command of ['gh pr comment 5 -b hi', 'gh pr review 5 --approve', 'gh pr close 5', 'gh pr reopen 5', 'gh repo delete o/r --yes', 'gh repo create x', 'gh release create v1', 'gh workflow run ci.yml', 'gh run rerun 9', 'gh gist create f', 'gh secret set X', 'gh label create x', 'gh pr', 'gh api repos/o/r/issues/5/comments -f body=x', 'gh api repos/o/r/issues/5 -XPATCH', 'gh api repos/o/r/issues/5 --method=DELETE', 'gh api repos/o/r/issues/5 -X GET -X POST', "gh api graphql -f query='mutation { addComment(input: {subjectId: \"X\", body: \"hi\"}) { clientMutationId } }'"]) {
       expect(effects(command), command).toEqual(['write']);
     }
     for (const command of ['gh pr merge 5 -R o/r --squash', 'gh pr merge --auto 5', 'gh api repos/o/r/pulls/5/merge-async -XPUT', 'gh api -X PUT repos/o/r/pulls/5/merge -f merge_method=squash', '/usr/bin/gh api --method POST /repos/o/r/pulls/5/merge', "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"X\"}) { clientMutationId } }'", "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"X\"}) { clientMutationId } }'"]) {
@@ -49,6 +49,38 @@ describe('what a gh call does (default-deny)', () => {
   test('a program named by a variable or a command substitution, and wrappers that take a duration, cannot hide gh', () => {
     for (const command of ['$GH m 5', '${GH} m 5', 'X=gh; $X m 5', '$(which gh) m 5', '`command -v gh` m 5', 'timeout 30 gh m 5', 'timeout -s KILL 5 /usr/bin/gh m 5', 'watch -n 5 gh m 5']) expect(effects(command), command).toContain('unknown');
     expect(effects('timeout 30 gh pr view 5')).toEqual(['read']);
+  });
+
+  test('a substitution or nesting the text does not resolve is a call that cannot be told, and a resolved one is read', () => {
+    for (const command of ['echo "$(gh m 5)"', 'echo "$(gh pr merge 5)"', 'echo "x `gh m 5` y"', 'git commit -m "$(gh pr merge 5 -R o/r)"', 'echo "$(echo "$(gh pr merge 5)")"', 'bash -c "$CMD"', 'eval "$(cat x)"', 'echo "$(gh pr view 5"', "{ gh m 5; }", 'if gh m 5; then :; fi', '! gh m 5', 'ssh host gh m 5']) expect(effects(command).length ? effects(command) : ['none'], command).not.toEqual(['read']);
+    expect(effects('echo "$(gh pr merge 5)"')).toEqual(['merge']);
+    expect(effects('git commit -m "$(gh pr view 5 --json title)"')).toEqual(['read']);
+    expect(effects('echo "$(gh pr view 5)" > out; echo done')).toEqual(['read']);
+    expect(effects('echo "$(echo "$(gh m 5)")"')).toEqual(['unknown']);
+    expect(effects('echo $HOME; bash -c "echo $HOME"')).toEqual([]);
+  });
+
+  test('issue reads are reads; every other issue command writes', () => {
+    for (const command of ['gh issue view 5', 'gh issue list --state open', 'gh issue status', 'gh issue view --help', 'gh issue --help']) expect(effects(command), command).toEqual(['read']);
+    for (const command of ['gh issue create -t x', 'gh issue comment 5 -b x', 'gh issue close 5', 'gh issue edit 5']) expect(effects(command), command).toEqual(['write']);
+  });
+
+  test('the repository is read from the unquoted words: every spelling of the flag, quote concatenation, and an unreadable value', () => {
+    for (const [args, repos] of [
+      [['pr', 'comment', '5', '-R', 'o/r'], ['o/r']],
+      [['pr', 'comment', '5', '-Ro/r'], ['o/r']],
+      [['pr', 'comment', '5', '--repo=o/r'], ['o/r']],
+      [['pr', 'comment', '5', '-dR', 'o/r'], ['o/r']],
+      [['pr', 'comment', '5', '-R', 'o/r', '--repo', 'evil/x'], ['o/r', 'evil/x']],
+      [['pr', 'comment', '5', '-R', '$REPO'], ['']],
+      [['pr', 'comment', '5', '-R', 'a b/c'], ['']],
+      [['pr', 'comment', '5', '-b', 'see -R evil/x'], []],
+      [['pr', 'comment', 'https://github.com/o/r/pull/5'], ['o/r']],
+      [['api', '/repos/o/r/issues/5/comments', '-f', 'body=repos/evil/x/y'], ['o/r']],
+    ] as Array<[string[], string[]]>) expect(ghRepos(args), args.join(' ')).toEqual(repos);
+    expect(simpleCommands(`gh pr comment 5 -"R"'o'/r`)[0].args).toEqual(['pr', 'comment', '5', '-Ro/r']);
+    expect(writeCalls(`gh pr comment 5 -R o/r && gh pr merge 5 -"R" evil/x`)).toEqual([{ repos: ['o/r'], merge: false }, { repos: ['evil/x'], merge: true }]);
+    expect(writeCalls('ateam pr-merge o/r 5 --squash && gh pr view 3')).toEqual([{ repos: ['o/r'], merge: true }]);
   });
 
   test('every call in a line counts', () => {

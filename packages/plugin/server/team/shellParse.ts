@@ -7,10 +7,29 @@ const MAX_DEPTH = 4;
 const WRAPPERS = new Set(['env', 'command', 'exec', 'sudo', 'time', 'nohup', 'builtin', 'nice', 'xargs', 'timeout', 'setsid', 'stdbuf', 'caffeinate', 'watch']);
 /** Programs that run a string as a shell command line. */
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'eval']);
+/** Words that only introduce a command (`{ gh m; }`, `if gh m; then`, `! gh m`). */
+const KEYWORDS = new Set(['{', '!', 'if', 'then', 'elif', 'else', 'do', 'while', 'until', 'coproc']);
+/** What stands in for a command the text does not show (a program named by a variable, a shell run on a variable, a substitution that never closes). */
+const DYNAMIC: { program: string; args: string[] } = { program: '$', args: [] };
 
-/** One simple command: its words, unquoted. Operators (`;`, `&`, `|`, parentheses, backticks, newlines) outside quotes end a command. */
-function lex(text: string): string[][] {
+/** The text of a `$(...)` that starts at `text[at]` (the `$`), up to its matching parenthesis; undefined when it never closes. */
+function substitution(text: string, at: number): { inner: string; end: number } | undefined {
+  let depth = 0;
+  for (let i = at + 1; i < text.length; i++) {
+    if (text[i] === '(') depth++;
+    else if (text[i] === ')' && --depth === 0) return { inner: text.slice(at + 2, i), end: i };
+  }
+  return undefined;
+}
+
+/**
+ * The simple commands of the text, their words unquoted (operators `;`, `&`, `|`, parentheses, backticks and newlines outside quotes end a command), and the
+ * command lines inside `$(...)` and backticks within double quotes, which a shell runs before the word is used. `dynamic` is set when one of them never closes.
+ */
+function lex(text: string): { commands: string[][]; nested: string[]; dynamic: boolean } {
   const commands: string[][] = [[]];
+  const nested: string[] = [];
+  let dynamic = false;
   let word: string | null = null;
   let quote: string | null = null;
   const endWord = () => { if (word !== null) commands[commands.length - 1].push(word); word = null; };
@@ -21,7 +40,13 @@ function lex(text: string): string[][] {
     if (quote === '"') {
       if (c === '"') quote = null;
       else if (c === '\\' && i + 1 < text.length && '"\\$`'.includes(text[i + 1])) word += text[++i];
-      else word += c;
+      else if (c === '$' && text[i + 1] === '(') {
+        const found = substitution(text, i);
+        if (found) { nested.push(found.inner); i = found.end; word += '$()'; } else { dynamic = true; word += c; }
+      } else if (c === '`') {
+        const end = text.indexOf('`', i + 1);
+        if (end > 0) { nested.push(text.slice(i + 1, end)); i = end; word += '$()'; } else { dynamic = true; word += c; }
+      } else word += c;
       continue;
     }
     if (c === '\\') { word = (word ?? '') + (text[++i] ?? ''); continue; }
@@ -30,8 +55,9 @@ function lex(text: string): string[][] {
     if (';&|()`\n'.includes(c)) { endCommand(); continue; }
     word = (word ?? '') + c;
   }
+  if (quote) dynamic = true;
   endCommand();
-  return commands.filter(command => command.length);
+  return { commands: commands.filter(command => command.length), nested, dynamic };
 }
 
 /** The program a command runs (its basename) and the words after it, once variable assignments and wrappers (`env`, `sudo`, `xargs`...) are skipped. */
@@ -39,7 +65,7 @@ function programOf(words: readonly string[]): { program: string; args: string[] 
   let i = 0;
   while (i < words.length) {
     const word = words[i];
-    if (/^[A-Za-z_]\w*=/.test(word)) { i++; continue; }
+    if (/^[A-Za-z_]\w*=/.test(word) || KEYWORDS.has(word)) { i++; continue; }
     const base = word.split('/').pop() ?? word;
     if (WRAPPERS.has(base)) {
       const gh = words.findIndex((w, at) => at > i && w.split('/').pop() === 'gh');
@@ -50,14 +76,29 @@ function programOf(words: readonly string[]): { program: string; args: string[] 
   return undefined;
 }
 
-/** Every simple command in the text, also those inside a quoted string a shell would run (`bash -c '...'`, `eval "..."`), as `{ program, args }`. */
+/**
+ * Every simple command in the text, also those inside a quoted string a shell would run (`bash -c '...'`, `eval "..."`) and inside `$(...)` or backticks
+ * within double quotes, as `{ program, args }`. A shell run on a word that is a variable or a substitution, or a substitution that never closes, comes back as
+ * a program named `$`: it cannot be told.
+ */
 export function simpleCommands(text: string, depth = 0): Array<{ program: string; args: string[] }> {
   const found: Array<{ program: string; args: string[] }> = [];
-  for (const words of lex(text)) {
+  const { commands, nested, dynamic } = lex(text);
+  if (dynamic || (nested.length && depth >= MAX_DEPTH)) found.push(DYNAMIC);
+  if (depth < MAX_DEPTH) for (const inner of nested) found.push(...simpleCommands(inner, depth + 1));
+  for (const words of commands) {
     const run = programOf(words);
     if (!run) continue;
     found.push(run);
-    if (SHELLS.has(run.program) && depth < MAX_DEPTH) for (const word of run.args) if (/\s/.test(word)) found.push(...simpleCommands(word, depth + 1));
+    // `gh` as a later word (`ssh host gh m`, a title: `Run command: gh pr review 3`): what follows it is read as its call.
+    const later = SHELLS.has(run.program) || run.program === 'gh' ? -1 : run.args.findIndex(word => word.split('/').pop() === 'gh');
+    if (later >= 0) found.push({ program: 'gh', args: run.args.slice(later + 1) });
+    if (SHELLS.has(run.program)) {
+      if (depth >= MAX_DEPTH || run.args.some(word => /[$`]/.test(word) && !/\s/.test(word.replace(/\$\(\)/g, '')))) found.push(DYNAMIC);
+      else if (run.args.some(word => /\s/.test(word))) for (const word of run.args) { if (/\s/.test(word)) found.push(...simpleCommands(word, depth + 1)); }
+      // A command line handed over as separate words (an argv list, `bash -c gh pr view`): the shell runs the first word after the flags.
+      else found.push(...simpleCommands(run.args.filter(word => !word.startsWith('-')).join(' '), depth + 1));
+    }
   }
   return found;
 }
@@ -70,6 +111,7 @@ const GH_COMMANDS = new Set(['pr', 'issue', 'repo', 'api', 'run', 'workflow', 'r
 /** `gh <group> <verb>` that only read, plus what a coder does to its own pull request (create, edit, ready, checkout): not an outside action. */
 const READ_VERBS: Record<string, readonly string[]> = {
   pr: ['view', 'list', 'diff', 'checks', 'status', 'create', 'edit', 'ready', 'checkout'],
+  issue: ['view', 'list', 'status'],
   run: ['view', 'list', 'watch'],
   repo: ['view'],
   auth: ['status'],
@@ -147,6 +189,48 @@ export function ghEffects(text: string): GhEffect[] {
   // A program named by a variable or by `$(which gh)` may be gh: what it runs is not in the text.
   if (calls.some(command => command.program.startsWith('$')) || /(?:\$\(|`)\s*(?:which|command\s+-v|type)\s+gh\b/.test(text)) effects.push('unknown');
   return effects;
+}
+
+const REPO_SHAPE = /^[\w.-]+\/[\w.-]+$/;
+/** The flags whose value is a comment, title, field or header, never where the command goes. */
+const VALUE_FLAGS = new Set(['-b', '--body', '-t', '--title', '-m', '--message', '-F', '--field', '-f', '--raw-field', '--notes', '--subject', '-H', '--header', '-q', '--jq', '--template']);
+
+/**
+ * The repositories a `gh` call names, as gh reads them after unquoting: every `-R`/`--repo` (`-R x`, `-R=x`, `-Rx`, `--repo=x`, `-dR x`), a pull request URL, and a
+ * `repos/<owner>/<name>/` API path. A repo flag whose value is not `owner/name` (a variable, a substitution, a host-qualified name) is an empty string: unreadable.
+ */
+export function ghRepos(args: readonly string[]): string[] {
+  const repos: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (VALUE_FLAGS.has(word)) { i++; continue; }
+    if (/^--(?:body|title|message|field|raw-field|notes|subject|header|jq|template)=/.test(word)) continue;
+    const long = /^--repo(?:=(.*))?$/.exec(word);
+    const short = long ? null : /^-[A-Za-z]*R(?:=?(.*))?$/.exec(word);
+    if (long || short) {
+      const value = (long ? long[1] : short![1]) || args[++i] || '';
+      repos.push(REPO_SHAPE.test(value) ? value : '');
+      continue;
+    }
+    for (const match of word.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\//g)) repos.push(match[1]);
+    for (const match of word.matchAll(/(?:^|\/)repos\/([\w.-]+\/[\w.-]+)\//g)) repos.push(match[1]);
+  }
+  return repos;
+}
+
+/** Every merge or other write the command runs, each with the repositories it names: a `gh` call that merges or writes, or an `ateam pr-merge`. Read over the same words as the effect. */
+export function writeCalls(text: string): Array<{ repos: string[]; merge: boolean }> {
+  const calls: Array<{ repos: string[]; merge: boolean }> = [];
+  for (const { program, args } of simpleCommands(text)) {
+    if (program !== 'gh') continue;
+    const effect = ghEffect(args);
+    if (effect === 'merge' || effect === 'write') calls.push({ repos: ghRepos(args), merge: effect === 'merge' });
+  }
+  for (const words of cliCalls(text)) {
+    const at = words.indexOf('pr-merge');
+    if (at >= 0) calls.push({ repos: [REPO_SHAPE.test(words[at + 1] ?? '') ? words[at + 1] : ''], merge: true });
+  }
+  return calls;
 }
 
 const CLI_NAMES = /^(?:ateam|agent-teams)(?:\.[cm]?[jt]s)?$/;

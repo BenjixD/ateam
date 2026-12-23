@@ -4,7 +4,7 @@
 /** A word of a safe command: letters, digits and the punctuation of paths, refs, URLs and `--flag=value`. No quote, glob, space, `$`, `~user` tricks beyond `~`, or shell syntax. */
 const SAFE_WORD = /^[\w@%+=:,./~^-]+$/;
 
-import { cliCalls, ghEffects } from './shellParse';
+import { cliCalls, ghEffects, writeCalls } from './shellParse';
 
 /** What one read-only command accepts: every word that starts with `-` must match `flags` (exactly; there is no other way in), the rest are operands. */
 interface Grammar {
@@ -163,9 +163,7 @@ export function isProcessListing(text: string): boolean {
 }
 
 const GH_FLAGS = String.raw`(?:\s+-{1,2}[\w-]+(?:[=\s]+[^\s-]\S*)?)*`;
-const GH_COMMENT = new RegExp(String.raw`\bgh${GH_FLAGS}\s+pr${GH_FLAGS}\s+(?:comment|review)\b`);
 const GH_MERGE = new RegExp(String.raw`\bgh${GH_FLAGS}\s+pr${GH_FLAGS}\s+merge\b`);
-const GH_ISSUE = new RegExp(String.raw`\bgh${GH_FLAGS}\s+issue\b`);
 
 /** `ateam pr-merge` / `agent-teams pr-merge`: the helper that runs `gh pr merge` and, when GitHub refuses because the PR is in a stack, the merge-async endpoint. */
 const PR_MERGE_HELPER = /(?:^|[\s;&|(`'"])(?:ateam|agent-teams)\s+pr-merge\b/;
@@ -193,50 +191,20 @@ export const isApprovalChange = (text: string): boolean => APPROVAL_COMMAND.test
  */
 export const isOpaqueGh = (text: string): boolean => ghEffects(text).includes('unknown');
 
-const REPO_SHAPE = /^[\w.-]+\/[\w.-]+$/;
 /**
- * The values of every `-R` / `--repo` in a command, as gh's flag parser reads them: `--repo x`, `--repo=x`, `-R x`, `-R=x`, `-Rx`, and `-R` at the end of a cluster of
- * short flags (`-dR x`). A value that is not `owner/name` (a variable, a quoted space) comes back as an empty string: the repository cannot be told.
- */
-function repoFlagValues(text: string): string[] {
-  const words = text.trim().split(/\s+/);
-  const values: string[] = [];
-  for (let i = 0; i < words.length; i++) {
-    const long = /^--repo(?:=(.*))?$/.exec(words[i]);
-    const short = long ? null : /^-[A-Za-z]*R(?:=?(.*))?$/.exec(words[i]);
-    const inline = long ? long[1] : short ? short[1] : undefined;
-    if (!long && !short) continue;
-    const raw = (inline ? inline : words[++i] ?? '').replace(/^['"]|['"]$/g, '');
-    values.push(REPO_SHAPE.test(raw) ? raw : '');
-  }
-  return values;
-}
-
-/**
- * The repository (`owner/name`) a `gh` or `ateam pr-merge` command names (`-R`, `--repo`, a PR URL, a `repos/<o>/<r>/` API path), or undefined when it names none
- * (the repository of the working directory) or names more than one (`-R o/r --repo evil/x`, a PR URL of another repository than `-R`): gh uses only one of them,
- * so the command is not read as going to the one that happens to come first.
+ * The repository (`owner/name`) a command's merge or write goes to (`-R`, `--repo`, a PR URL, a `repos/<o>/<r>/` API path, `ateam pr-merge <o/r>`), read from the
+ * same parsed words as what the command does: undefined when it names none (the repository of the working directory), names more than one (`-R o/r --repo evil/x`,
+ * two commands for two repositories), or one that cannot be read (a variable, a substitution): the command is not read as going to the one that happens to come first.
  */
 export function ghRepoOf(line: string): string | undefined {
-  // Only the part of the line that merges or writes names its destination: an `echo -R o/r;` before it does not.
-  const command = line.split(/[&|;\n`(){}]|\$\(/).find(part => isGhMerge(part) || isGhWrite(part));
-  if (command === undefined) return undefined;
-  // What a comment, title or field says is not where the command goes: those values are dropped before the destination is read.
-  const text = command.replace(/(?:^|\s)(?:-b|--body|-t|--title|-m|--message|-F|--field|-f|--raw-field|--notes|--subject)(?:=|\s+)(?:"(?:[^"\\]|\\.)*"|'[^']*'|\S+)/g, ' ');
-  const flagged = repoFlagValues(text);
-  if (flagged.includes('')) return undefined;
-  const named = [
-    ...flagged,
-    ...[...text.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\//g)].map(m => m[1]),
-    ...[...text.matchAll(/\brepos\/([\w.-]+\/[\w.-]+)\//g)].map(m => m[1]),
-    ...[...text.matchAll(/\bpr-merge\s+(?:--[\w-]+\s+)*([\w.-]+\/[\w.-]+)\b/g)].map(m => m[1]),
-  ];
+  const named = writeCalls(line).flatMap(call => call.repos);
+  if (named.includes('')) return undefined;
   return new Set(named.map(repo => repo.toLowerCase())).size === 1 ? named[0] : undefined;
 }
 
 /** Whether one shell line runs more than one merge or GitHub write (`gh pr merge 5 && gh pr comment 5`, two merges of different repositories): a consent or a repository covers one action, not a chain. */
 export function isCompoundGh(text: string): boolean {
-  return text.split(/[&|;\n`(){}]|\$\(/).filter(part => isGhMerge(part) || isGhWrite(part)).length > 1;
+  return writeCalls(text).length > 1;
 }
 
 /**
@@ -245,7 +213,6 @@ export function isCompoundGh(text: string): boolean {
  * would run, so a path (`/usr/bin/gh`), quotes, `env` and `bash -c '...'` change nothing. A coder's own `git push` and `gh pr create` are not external.
  */
 export function isGhWrite(text: string): boolean {
-  if (GH_COMMENT.test(text) || GH_ISSUE.test(text)) return true;
   const effects = ghEffects(text);
-  return effects.includes('write') || effects.includes('merge');
+  return effects.includes('write') || effects.includes('merge') || effects.includes('unknown');
 }

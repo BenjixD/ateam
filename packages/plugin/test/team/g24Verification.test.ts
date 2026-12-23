@@ -442,5 +442,15 @@ describe('S10 round-2 probes after the first review: spellings of the same comma
     for (const [i, command] of ['gh repo delete o/r --yes', 'gh release create v1', 'gh workflow run ci.yml', 'gh pr close 5', 'gh secret set X', 'gh api repos/o/r/issues/5/comments -f body="-X GET"', 'gh api repos/o/r/issues/5 -f title=x -X GET -X PATCH'].entries()) expect(await verdictOf('coder-1', command, `dd${i}`), command).toBe('user');
     for (const [i, command] of ['gh pr view 5', 'gh pr create --fill --title x', 'gh pr checks 5', 'gh run watch 9', 'gh api repos/o/r/pulls/5 --jq .title', '/usr/bin/gh pr diff 5', "env gh pr view 5 --json state"].entries()) expect(await verdictOf('coder-1', command, `rd${i}`), command).toBe('allow');
   });
-});
 
+  test('round 4: issue reads are not outside writes; a gh call inside a substitution is seen; a quoted repo flag is read as gh reads it', async () => {
+    for (const [i, command] of ['gh issue view 5', 'gh issue list --state open', 'gh issue view --help', 'echo "$(gh pr view 5 --json title)"'].entries()) expect(await verdictOf('coder-1', command, `r4a${i}`), command).toBe('allow');
+    expect(await verdictOf('rev', 'gh issue view 5', 'r4b')).not.toBe('deny');
+    h.store.update('guess', team => { team.consents = [{ kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
+    for (const [i, command] of ['echo "$(gh pr merge 5 -R o/r)"', 'git commit -m "$(gh pr merge 5)"', 'echo "x `gh pr merge 5` y"', 'echo "$(echo "$(gh m 5)")"', 'bash -c "$CMD"', 'echo "$(gh pr merge 5"', '{ gh pr merge 5; }', 'if gh pr merge 5; then :; fi'].entries()) expect(await verdictOf('coder-1', command, `r4c${i}`), command).toBe('user');
+    setMode('supervised', { destinations: { github: { repo: 'o/r' } } });
+    h.store.update('guess', team => { team.consents = [{ kind: 'merge', grantedAt: 'now', anchor: 'a', via: 'words' }, { kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
+    expect(await verdictOf('coder-1', 'gh pr merge 5 -R o/r', 'r4d0')).toBe('allow');
+    for (const [i, command] of [`gh pr merge 5 -R o/r -"R"evil/x`, `gh pr comment 5 -R o/r -b hi --"repo"=evil/x`, `gh pr merge 5 -R o/r && gh pr merge 6 -'R' evil/x`, 'gh pr merge 5 -R "$REPO"', `gh pr merge 5 --re"po" evil/x`].entries()) expect(await verdictOf('coder-1', command, `r4e${i}`), command).toBe('user');
+  });
+});
