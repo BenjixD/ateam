@@ -191,7 +191,7 @@ export function ghRepoOf(text: string): string | undefined {
 
 /** Whether one shell line runs more than one merge or GitHub write (`gh pr merge 5 && gh pr comment 5`, two merges of different repositories): a consent or a repository covers one action, not a chain. */
 export function isCompoundGh(text: string): boolean {
-  return text.split(/&&|\|\||[;|\n]/).filter(part => isGhMerge(part) || isGhWrite(part)).length > 1;
+  return text.split(/[&|;\n`(){}]|\$\(/).filter(part => isGhMerge(part) || isGhWrite(part)).length > 1;
 }
 
 /**

@@ -174,7 +174,7 @@ describe('scope (C6), blockers of the review: one-time host yes, the call\'s own
     setMode('supervised', { destinations: { github: { repo: 'o/r' } } });
     h.store.update('guess', team => { team.consents = [{ kind: 'merge', grantedAt: 'now', anchor: 'a', via: 'answer' }, { kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'answer' }]; });
     expect(await verdictOf('coder-1', 'gh pr merge 5 -R o/r', 'c0')).toBe('allow');
-    for (const [i, command] of ['gh pr merge 5 -R o/r && gh pr comment 5 -b hi', 'gh pr merge 5 -R o/r; gh issue create -t x -R o/r', 'gh pr comment 5 -b hi -R o/r && gh pr merge 5 -R o/r', 'gh pr merge 5 -R o/r && gh pr merge 6 -R evil/x', 'gh pr comment 5 -R o/r -b hi && gh pr comment 6 -R evil/x -b hi'].entries()) {
+    for (const [i, command] of ['gh pr merge 5 -R o/r && gh pr comment 5 -b hi', 'gh pr merge 5 -R o/r; gh issue create -t x -R o/r', 'gh pr comment 5 -b hi -R o/r && gh pr merge 5 -R o/r', 'gh pr merge 5 -R o/r && gh pr merge 6 -R evil/x', 'gh pr comment 5 -R o/r -b hi && gh pr comment 6 -R evil/x -b hi', 'gh pr merge 5 -R o/r & gh pr comment 5 -b hi', 'gh pr merge 5 -R o/r $(gh pr comment 5 -b hi)', 'gh pr merge 5 -R o/r `gh pr comment 5 -b hi`', 'gh pr comment 5 -R o/r -b hi & gh pr comment 6 -R evil/x -b hi', '(gh pr merge 5 -R o/r; gh pr merge 6 -R evil/x)'].entries()) {
       expect(await verdictOf('coder-1', command, `c${i + 1}`)).toBe('user');
     }
     setMode('autopilot', { destinations: { github: { repo: 'o/r' } } });
