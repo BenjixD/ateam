@@ -304,29 +304,29 @@ describe('pr_verdict and pr_review: only the blocking issues every reviewer rais
   });
 });
 
-describe('the policy around pr_review: raw gh posts stay denied, merges stay the coder\'s, and manual still asks', () => {
+describe('the policy around pr_review: a reviewer never posts or merges, a coder\'s merge follows the Permissions control, and manual still asks', () => {
   const rules = (approval: ApprovalMode) => ({ ...DEFAULT_RULES, approval });
   const shell = (command: string, provider: PolicyProvider): PolicyRequest =>
     provider === 'opencode' ? { name: 'shell', kind: 'tool', input: { command } } : provider === 'claude' ? { name: 'Bash', kind: 'tool', input: { command } } : { name: 'CodexBash', kind: 'tool', input: { command: `/bin/zsh -lc ${JSON.stringify(command)}` } };
   const providers: PolicyProvider[] = ['opencode', 'claude', 'codex'];
 
-  test('a reviewer\'s own gh pr review and gh pr comment are denied as for any member', () => {
+  test('a reviewer\'s own gh pr review and gh pr comment are denied; another member asks the user', () => {
     for (const provider of providers) {
       for (const command of ['gh pr review 7 -R BenjixD/agent-teams --approve', 'gh pr comment 7 -R BenjixD/agent-teams --body x']) {
         for (const reviewer of [true, false]) {
           const verdict = decide(shell(command, provider), { provider, policyClass: 'member', ...(reviewer ? { reviewer } : {}) }, rules('autopilot'));
-          expect([verdict.action, verdict.class.kind], `${provider} ${command}`).toEqual(['deny', 'gh-write']);
+          expect([verdict.action, verdict.class.kind], `${provider} ${command}`).toEqual([reviewer ? 'deny' : 'user', 'gh-write']);
         }
       }
     }
   });
 
-  test('a reviewer is denied gh pr merge in every mode; a coder is not', () => {
+  test('a reviewer is denied gh pr merge in every mode; a coder merges in autopilot and asks in supervised', () => {
     for (const provider of providers) {
       for (const approval of ['autopilot', 'supervised'] as ApprovalMode[]) {
         for (const command of ['gh pr merge 7 --squash', 'bash -c "gh pr merge 7"']) {
           expect(decide(shell(command, provider), { provider, policyClass: 'member', reviewer: true }, rules(approval)).action, `${provider} ${command}`).toBe('deny');
-          expect(decide(shell(command, provider), { provider, policyClass: 'member' }, rules(approval)).action).toBe('allow');
+          expect(decide(shell(command, provider), { provider, policyClass: 'member' }, rules(approval)).action).toBe(approval === 'autopilot' ? 'allow' : 'user');
         }
       }
     }
@@ -367,9 +367,9 @@ describe('the policy around pr_review: raw gh posts stay denied, merges stay the
     const agent = (label: string) => hookAgent({ id: `a-${label}`, provider: 'claude-team', metadata: { team: { id: 'Guess', label } } });
     const bash = (command: string, id: string) => ({ id, provider: 'claude', name: 'Bash', kind: 'tool', input: { command } }) as never;
     for (const label of ['rev', 'reviewer-x']) expect((await policy.onPermission(h.paseo.api, agent(label), bash('gh pr merge 7 --squash', `m-${label}`)))?.action, label).toBe('deny');
-    expect((await policy.onPermission(h.paseo.api, agent('coder-1'), bash('gh pr merge 7 --squash', 'c1')))?.action).toBe('allow');
+    expect((await policy.onPermission(h.paseo.api, agent('coder-1'), bash('gh pr merge 7 --squash', 'c1')))?.action).toBe('user');
     expect((await policy.onPermission(h.paseo.api, agent('rev'), bash('gh pr review 7 -R BenjixD/agent-teams --approve', 'r1')))?.action).toBe('deny');
-    expect(h.paseo.sends).toEqual([]);
+    expect(h.paseo.sends.map(send => send.text.includes('coder-1') && send.text.startsWith('[permission]'))).toEqual([true]);
   });
 });
 

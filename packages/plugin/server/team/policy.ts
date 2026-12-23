@@ -3,13 +3,14 @@
 // is, so the whole table is testable without Paseo. The hook (permissions.ts) applies the verdict.
 import type { AgentPermissionRequest } from '@getpaseo/protocol/agent-types';
 import { DEFAULT_EXTERNAL_TOOLS, grantedServices, serverServices } from '../model/destinations';
+import { consentKindOf } from './consents';
 import { readStoredApproval } from '../model/approvalNames';
 import { serviceOf } from './grants';
 import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
 import { AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PR_REVIEW_TOOL, PR_VERDICT_TOOL, PROJECT_TOOL } from './prompt';
 import { TEAM_STATE_TOOL } from './teamState';
-import { isGhMerge, isGhWrite, isProcessListing, isReadOnlyShell } from './shellCommands';
+import { ghRepoOf, isCompoundGh, isGhMerge, isGhWrite, isProcessListing, isReadOnlyShell } from './shellCommands';
 
 export type PolicyProvider = 'opencode' | 'claude' | 'codex';
 
@@ -26,14 +27,16 @@ export interface PolicyRules {
   externalTools: string[];
   externalRead: string[];
   destinations?: Charter['destinations'];
+  /** What the user consented to for the whole team (`team.consents`): merges, GitHub writes, posts to a service. Ignored under `manual`. */
+  consents?: readonly string[];
 }
 
 /** A team with no charter yet (the orchestrator before approval, a member added by hand): the safe defaults. */
 export const DEFAULT_RULES: PolicyRules = { approval: 'supervised', external: 'ask', externalTools: [...DEFAULT_EXTERNAL_TOOLS], externalRead: [] };
 
-export function rulesOf(charter: Charter | undefined): PolicyRules {
-  if (!charter) return DEFAULT_RULES;
-  return { approval: readStoredApproval(charter.approval) ?? DEFAULT_RULES.approval, external: charter.external, externalTools: charter.externalTools, externalRead: charter.externalRead, destinations: charter.destinations };
+export function rulesOf(charter: Charter | undefined, consents?: readonly string[]): PolicyRules {
+  if (!charter) return consents?.length ? { ...DEFAULT_RULES, consents } : DEFAULT_RULES;
+  return { approval: readStoredApproval(charter.approval) ?? DEFAULT_RULES.approval, external: charter.external, externalTools: charter.externalTools, externalRead: charter.externalRead, destinations: charter.destinations, ...(consents?.length ? { consents } : {}) };
 }
 
 /** What a request is, for the policy. */
@@ -43,9 +46,9 @@ export type RequestClass =
   /** A plan, a question or a mode switch: the user's to answer, never auto-allowed. */
   | { kind: 'interaction' }
   /** A tool of an external MCP server (Slack, Atlassian). `read` when it matches `externalRead` (always allowed); `looksRead` when its name only looks (a read the user may grant per member and service). */
-  | { kind: 'external'; server: string; tool: string; read: boolean; looksRead: boolean; service: string; services: DestinationService[] }
-  /** A shell command that posts to GitHub (a comment, a review, an issue, an API write). */
-  | { kind: 'gh-write' }
+  | { kind: 'external'; server: string; tool: string; read: boolean; looksRead: boolean; service: string; services: DestinationService[]; targets?: string[] }
+  /** A shell command that posts to GitHub (a comment, a review, an issue, an API write) or merges a pull request (`merge`). */
+  | { kind: 'gh-write'; merge: boolean; repo?: string; compound?: boolean }
   /** A reviewer's `pr_review` call: the user's to answer unless the mode is autopilot, and each call is its own question (never kept as a grant). */
   | { kind: 'review-post' }
   /** A request the provider only raises because the plugin made it ask (opencode's reads): never the user's business. */
@@ -193,9 +196,14 @@ export function classify(request: PolicyRequest, provider: PolicyProvider, rules
   const identity = mcpIdentity(request, provider);
   if (identity && matchesExternal(rules.externalTools, identity)) {
     const service = serviceOf(exactServer(request, provider, identity));
-    return { kind: 'external', ...identity, read: isExternalRead(rules.externalRead, request, identity), looksRead: isKnownRead(service, identity.tool), service, services: serverServices(identity.server) };
+    return { kind: 'external', ...identity, read: isExternalRead(rules.externalRead, request, identity), looksRead: isKnownRead(service, identity.tool), service, services: serverServices(identity.server), targets: targetsOf(request) };
   }
-  if (isGhWrite(commandText(request))) return { kind: 'gh-write' };
+  // The destination is read from the command itself, never from a title or description. A request with no structured command (opencode's) only has a description Paseo fills in: a merge named there is still gated (and with no repository read from a command, a repository restriction asks).
+  const structured = shellCommand(request);
+  const repo = ghRepoOf(structured);
+  const compound = isCompoundGh(structured || commandText(request)) ? { compound: true } : {};
+  if (isShellRequest(request.name, provider) && isGhMerge(structured || commandText(request))) return { kind: 'gh-write', merge: true, ...(repo ? { repo } : {}), ...compound };
+  if (isGhWrite(commandText(request))) return { kind: 'gh-write', merge: false, ...(repo ? { repo } : {}), ...compound };
   if (identity && /^iterm-mcp$/i.test(identity.server) && ITERM_READ_TOOLS.has(identity.tool)) return { kind: 'safe-read', what: 'iterm' };
   if (identity) return { kind: 'action', what: 'mcp' };
   if (QUIET[provider].has(request.name)) return { kind: 'quiet' };
@@ -220,15 +228,62 @@ export function classify(request: PolicyRequest, provider: PolicyProvider, rules
   return { kind: 'action', what: 'other' };
 }
 
-const EXTERNAL_DENIED = (what: string) =>
-  `${what} posts outside the team, and only the communicator may do that. Send the request to the communicator with task_send (or to the orchestrator, who asks the user); do not try another way.`;
+const REVIEWER_NO_POST = (what: string) =>
+  `${what} posts outside the team or merges, and a reviewer does not: its verdict is its report (or pr_review on a PR gate). Say in your task_update what should be posted; do not try another way.`;
 
-/** What the communicator may do with a post: ask the user, or go ahead when the charter says `auto` and the user approved that destination. */
-function communicatorPosts(rules: PolicyRules, services: readonly DestinationService[]): { action: 'allow' | 'user'; reason: string } {
-  if (rules.external === 'ask') return { action: 'user', reason: 'the charter says external: ask' };
+/** Whether the destinations the user approved cover this request: GitHub when the charter names a repo or comments, else the services of the tool. */
+function destinationsCover(rules: PolicyRules, services: readonly DestinationService[]): boolean {
   const granted = grantedServices(rules.destinations);
-  if (services.length > 0 && services.some(service => granted.includes(service))) return { action: 'allow', reason: 'external: auto and the destination is approved' };
-  return { action: 'user', reason: 'external: auto, but no approved destination covers this tool' };
+  return services.length > 0 && services.some(service => granted.includes(service));
+}
+
+/** The places a tool call names (a channel, a project or issue key, a space): every string value under a key that reads like one. */
+function targetsOf(request: PolicyRequest): string[] {
+  const input = (request as { input?: unknown }).input;
+  if (!input || typeof input !== 'object') return [];
+  return Object.entries(input as Record<string, unknown>).filter(([key]) => /channel|project|space|issue|parent|epic|key|id$/i.test(key)).flatMap(([, value]) => (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === 'string' && v.length > 0));
+}
+
+const norm = (value: string): string => value.trim().replace(/^[#@]/, '').toLowerCase();
+const listOf = (value: string | string[] | boolean | undefined): string[] => (Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[\s,]+/) : []).filter(Boolean).map(norm);
+
+/** Whether the place a post names is one the user approved for that service. A destination that names its places needs a call that names one of them: when the call does not say, it is not covered. */
+function targetInScope(service: DestinationService, fields: Record<string, string | string[] | boolean> | undefined, targets: readonly string[]): boolean {
+  if (!fields) return false;
+  const named = targets.map(norm);
+  const restrict = (approved: string[], match: (target: string, place: string) => boolean) => approved.length === 0 || named.some(target => approved.some(place => match(target, place)));
+  if (service === 'slack') return restrict(listOf(fields.channels), (t, p) => t === p);
+  if (service === 'jira') return restrict(listOf(fields.site).map(site => site.replace(/^https?:\/\//, '').replace(/\/.*$/, '')), (t, p) => t === p || t.replace(/^https?:\/\//, '').replace(/\/.*$/, '') === p) && restrict([...listOf(fields.project), ...listOf(fields.epic), ...listOf(fields.backlog)], (t, p) => t === p || t.startsWith(`${p}-`));
+  if (service === 'confluence') return restrict([...listOf(fields.space), ...listOf(fields.parent)], (t, p) => t === p);
+  return true;
+}
+
+/** Whether the repository a gh command names is one the user approved. A repository restriction needs the command to name the repository: when it does not (the repository of the working directory), it is not covered. */
+function repoInScope(repo: string | undefined, rules: PolicyRules): boolean {
+  const list = listOf(rules.destinations?.github?.repo);
+  return list.length === 0 || (repo !== undefined && list.includes(repo.toLowerCase()));
+}
+
+/**
+ * What happens to a request that leaves the team (a post to Slack or Atlassian, a GitHub comment or review, a merge), for anyone but a reviewer. The
+ * Permissions control decides: `manual` asks the user; `supervised` asks unless the user consented once to this kind of action (`consents`: a yes that
+ * stands for every later one); `autopilot` lets a merge through, and a post only where the charter says `external: auto` and the user approved the
+ * destination. The communicator's `external: auto` with an approved destination goes through in any mode, as it always did. Anything else is the user's.
+ */
+function outside(cls: Extract<RequestClass, { kind: 'external' | 'gh-write' }>, who: { policyClass: PolicyClass }, rules: PolicyRules): { action: 'allow' | 'user'; reason: string } {
+  const services: readonly DestinationService[] = cls.kind === 'gh-write' ? ['github'] : cls.services;
+  const kind = consentKindOf(cls);
+  const merge = cls.kind === 'gh-write' && cls.merge;
+  const inScope = cls.kind === 'gh-write' ? !cls.compound && repoInScope(cls.repo, rules) : cls.services.some(service => grantedServices(rules.destinations).includes(service) && targetInScope(service, rules.destinations?.[service], cls.targets ?? []));
+  const covered = destinationsCover(rules, services) && inScope;
+  if (rules.approval !== 'manual' && kind && rules.consents?.includes(kind) && inScope) return { action: 'allow', reason: `the user consented to this once: every later ${merge ? 'merge' : 'action of this kind'} goes through` };
+  if (who.policyClass === 'communicator' && rules.external === 'auto' && covered) return { action: 'allow', reason: 'external: auto and the destination is approved' };
+  if (rules.approval === 'autopilot' && merge && inScope) return { action: 'allow', reason: 'autopilot: a merge needs no question' };
+  if (rules.approval === 'autopilot' && who.policyClass !== 'orchestrator' && rules.external === 'auto' && covered) return { action: 'allow', reason: 'autopilot with external: auto and an approved destination' };
+  if (who.policyClass === 'orchestrator') return { action: 'user', reason: 'the orchestrator\'s posts always go to the user' };
+  if (rules.approval === 'manual') return { action: 'user', reason: 'manual: every outside action goes to the user' };
+  if (rules.external === 'auto') return { action: 'user', reason: 'external: auto, but no approved destination covers this tool' };
+  return { action: 'user', reason: rules.approval === 'supervised' && !merge ? 'the charter says external: ask' : `${rules.approval}: ${merge ? 'a merge' : 'this'} goes to the user until they consent once` };
 }
 
 /** The class a team member's request has for the policy: a read-only command is an action for a member like any other (the safe list is the orchestrator's). */
@@ -262,17 +317,19 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       return allow(cls.what === 'process' ? 'read-only: process listing (ps, pgrep) is never asked about' : 'read-only: on the orchestrator\'s safe list');
     case 'external':
       if (cls.read) return allow('matches external-read');
-      if (who.policyClass === 'orchestrator') return user('the orchestrator\'s posts always go to the user');
-      if (who.policyClass === 'member') return deny('only the communicator may use external tools', EXTERNAL_DENIED(`${cls.server} ${cls.tool}`.trim()));
-      if (cls.looksRead && who.readGrants?.includes(cls.service)) return allow('the user let this member read this service');
-      if (cls.looksRead && readsOpen(rules, cls.service)) return allow(`read-only: a known read of ${cls.service} is routine, so it is not the user's to answer (${rules.approval})`);
-      return { ...communicatorPosts(rules, cls.services), class: cls };
+      if (who.reviewer) return deny('a reviewer does not use external tools', REVIEWER_NO_POST(`${cls.server} ${cls.tool}`.trim()));
+      if (who.policyClass !== 'orchestrator') {
+        if (cls.looksRead && who.readGrants?.includes(cls.service)) return allow('the user let this member read this service');
+        if (cls.looksRead && who.policyClass === 'communicator' && readsOpen(rules, cls.service)) return allow(`read-only: a known read of ${cls.service} is routine, so it is not the user's to answer (${rules.approval})`);
+      } else if (cls.looksRead) {
+        return user('the orchestrator\'s posts always go to the user');
+      }
+      return { ...outside(cls, who, rules), class: cls };
     case 'gh-write':
-      if (who.policyClass === 'orchestrator') return user('the orchestrator\'s posts always go to the user');
-      if (who.policyClass === 'member') return deny('only the communicator may post to GitHub', EXTERNAL_DENIED('This gh command'));
-      return { ...communicatorPosts(rules, ['github']), class: cls };
+      if (who.reviewer && cls.merge) return deny('a reviewer does not merge', 'A reviewer approves or requests changes in its report; the merge is the coder\'s, after the reviewers\' approval. Do not run gh pr merge.');
+      if (who.reviewer) return deny('a reviewer does not post to GitHub', REVIEWER_NO_POST('This gh command'));
+      return { ...outside(cls, who, rules), class: cls };
     case 'action':
-      if (who.reviewer && isShellRequest(request.name, who.provider) && isGhMerge(shellCommand(request))) return deny('a reviewer does not merge', 'A reviewer approves or requests changes in its report; the merge is the coder\'s, after the reviewers\' approval. Do not run gh pr merge.');
       switch (rules.approval) {
         case 'autopilot':
           return allow('autopilot');

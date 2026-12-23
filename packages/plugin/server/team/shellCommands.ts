@@ -166,12 +166,42 @@ const GH_MERGE = new RegExp(String.raw`\bgh${GH_FLAGS}\s+pr${GH_FLAGS}\s+merge\b
 const GH_ISSUE = new RegExp(String.raw`\bgh${GH_FLAGS}\s+issue\b`);
 const GH_API = /\bgh\s+api\b([^\n;|&]*)/g;
 
-/** Whether a command merges a pull request (`gh pr merge`, also inside `bash -c '...'`). */
-export const isGhMerge = (text: string): boolean => GH_MERGE.test(text);
+/** `ateam pr-merge` / `agent-teams pr-merge`: the helper that runs `gh pr merge` and, when GitHub refuses because the PR is in a stack, the merge-async endpoint. */
+const PR_MERGE_HELPER = /(?:^|[\s;&|(`'"])(?:ateam|agent-teams)\s+pr-merge\b/;
+/** `gh api` that merges: PUT (or POST) on `.../pulls/<n>/merge` or `.../merge-async`. */
+const MERGE_ENDPOINT = /\bpulls\/\d+\/merge(?:-async)?\b/;
+
+/** Whether a command merges a pull request (`gh pr merge`, `ateam pr-merge`, a PUT on the merge or merge-async endpoint, also inside `bash -c '...'`). */
+export function isGhMerge(text: string): boolean {
+  if (GH_MERGE.test(text) || PR_MERGE_HELPER.test(text)) return true;
+  for (const match of text.matchAll(GH_API)) if (MERGE_ENDPOINT.test(match[1]) && /(?:-X|--method)[=\s]+['"]?(?:PUT|POST)\b/i.test(match[1])) return true;
+  return false;
+}
+
+/** The repository (`owner/name`) a `gh` or `ateam pr-merge` command names (`-R`, `--repo`, a PR URL, a `repos/<o>/<r>/` API path), or undefined when it names none (the repository of the working directory). */
+export function ghRepoOf(line: string): string | undefined {
+  // Only the part of the line that merges or writes names its destination: an `echo -R o/r;` before it does not.
+  const command = line.split(/[&|;\n`(){}]|\$\(/).find(part => isGhMerge(part) || isGhWrite(part));
+  if (command === undefined) return undefined;
+  // What a comment, title or field says is not where the command goes: those values are dropped before the destination is read.
+  const text = command.replace(/(?:^|\s)(?:-b|--body|-t|--title|-m|--message|-F|--field|-f|--raw-field|--notes|--subject)(?:=|\s+)(?:"(?:[^"\\]|\\.)*"|'[^']*'|\S+)/g, ' ');
+  const flag = /(?:^|\s)(?:-R|--repo)[=\s]+['"]?([\w.-]+\/[\w.-]+)/.exec(text);
+  if (flag) return flag[1];
+  const url = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\//.exec(text);
+  if (url) return url[1];
+  const api = /\brepos\/([\w.-]+\/[\w.-]+)\//.exec(text);
+  if (api) return api[1];
+  return /\bpr-merge\s+(?:--[\w-]+\s+)*([\w.-]+\/[\w.-]+)\b/.exec(text)?.[1];
+}
+
+/** Whether one shell line runs more than one merge or GitHub write (`gh pr merge 5 && gh pr comment 5`, two merges of different repositories): a consent or a repository covers one action, not a chain. */
+export function isCompoundGh(text: string): boolean {
+  return text.split(/[&|;\n`(){}]|\$\(/).filter(part => isGhMerge(part) || isGhWrite(part)).length > 1;
+}
 
 /**
- * Whether a command posts to GitHub: `gh pr comment|review`, `gh issue ...`, or `gh api` with a method other than GET or
- * with fields (`graphql` only when it is a mutation). The match is over the text, so it also sees `bash -c '...'`. A
+ * Whether a command posts to GitHub: `gh pr comment|review`, `gh issue ...`, or `gh api` with a method
+ * other than GET or with fields (`graphql` only when it is a mutation). The match is over the text, so it also sees `bash -c '...'`. A
  * coder's own `git push` and `gh pr create` are not external.
  */
 export function isGhWrite(text: string): boolean {

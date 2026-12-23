@@ -9,6 +9,7 @@ import { charterMemberOf, isAdopted, orchestratorMember, type ApprovalMode, type
 import { resolveRoleKind } from '../model/roleKind';
 import type { NoticeBox } from '../tasks/NoticeBox';
 import { serviceName, readGrantsOf, applyGrant } from './grants';
+import { consentKindsOf } from './consents';
 import { allowResponse, applyActionGrant, equivalenceKey, grantableAction, insideActionGrants, persistsAllow } from './actionGrants';
 import { Identity, type Principal } from './identity';
 import { readTeamMeta, teamMetaValue } from './meta';
@@ -177,9 +178,9 @@ export class PermissionPolicy {
     const team = principal?.team ?? this.deps.store.get(this.deps.store.idOf(meta!.teamId));
     const label = principal?.label ?? meta!.label;
     const policyClass = policyClassOf(team, principal);
-    const rules = rulesOf(team?.charter);
+    const rules = rulesOf(team?.charter, consentKindsOf(team));
     const shown = provider === 'opencode' ? await withProvenCommand(paseo, agent.id, request) : request;
-    const decided = decide(shown, { provider: provider as PolicyProvider, policyClass, ...(policyClass === 'communicator' ? { readGrants: readGrantsOf(team, label) } : {}), ...(team && principal?.kind === 'member' && policyClass === 'member' && isReviewer(team, principal.label) ? { reviewer: true } : {}) }, rules);
+    const decided = decide(shown, { provider: provider as PolicyProvider, policyClass, ...(policyClass !== 'orchestrator' ? { readGrants: readGrantsOf(team, label) } : {}), ...(team && principal?.kind === 'member' && policyClass === 'member' && isReviewer(team, principal.label) ? { reviewer: true } : {}) }, rules);
     const own = await this.templatesFolder(decided, request, provider, policyClass) ?? this.ownDirectory(decided, request, provider, principal, policyClass, rules.approval);
     const verdict: Verdict = own.action === 'user' && policyClass !== 'orchestrator' && grantableAction(own.class, request) && insideActionGrants(team, label, request)
       ? { action: 'allow', class: own.class, reason: 'the user let this member run this request' }
@@ -198,7 +199,7 @@ export class PermissionPolicy {
         this.asked.set(`${agent.id}:${request.id}`, { request, teamId: team.id, label });
         if (this.asked.size > 500) this.asked.delete(this.asked.keys().next().value!);
       }
-      await this.tellOrchestrator(remote?.home ?? paseo, team, label, request, verdict, remote?.host, policyClass === 'communicator' && verdict.class.kind === 'external' && verdict.class.looksRead ? { service: verdict.class.service } : undefined, async () => { await ref.refresh(); return (ref.pendingPermissions ?? []).map(p => p.id); });
+      await this.tellOrchestrator(remote?.home ?? paseo, team, label, request, verdict, remote?.host, verdict.class.kind === 'external' && verdict.class.looksRead ? { service: verdict.class.service } : undefined, async () => { await ref.refresh(); return (ref.pendingPermissions ?? []).map(p => p.id); });
     }
     return verdict;
   }

@@ -242,9 +242,13 @@ export function insideFolders(request: { input?: unknown; description?: unknown 
   return insideGrants(request, folders.map(folder => resolveClosed(folder)).filter((real): real is string => real !== undefined));
 }
 
-/** The folders the user let `label` reach, as the real paths they were granted for. A grant belongs to the member, so it outlives a replaced agent. */
+/**
+ * The folders the user let `label` reach, as the real paths they were granted for. A grant belongs to the member, so it outlives a replaced agent;
+ * it lasts as long as the orchestrator session it was given in (one granted in another session no longer counts).
+ */
 export function folderGrantsOf(team: Team | undefined, label: string): string[] {
-  return (team?.folderGrants ?? []).filter(g => g.label === label).map(g => g.dir);
+  const session = team?.orchestrator?.sessionId;
+  return (team?.folderGrants ?? []).filter(g => g.label === label && (!g.session || !session || g.session === session)).map(g => g.dir);
 }
 
 /** Whether every path the request names is inside a folder the user granted: a grant covers the folder and everything under it, whoever else's it is. */
@@ -269,5 +273,5 @@ export function grantedDirs(request: { input?: unknown; description?: unknown })
 export function applyFolderGrants(team: Team, member: { label: string; agentId: string }, dirs: readonly string[], anchor: string): void {
   const kept = (team.folderGrants ?? []).filter(g => !(g.label === member.label && dirs.includes(g.dir)));
   const grantedAt = new Date().toISOString();
-  team.folderGrants = [...kept, ...dirs.map((dir): FolderGrant => ({ label: member.label, agentId: member.agentId, dir, grantedAt, anchor }))];
+  team.folderGrants = [...kept, ...dirs.map((dir): FolderGrant => ({ label: member.label, agentId: member.agentId, dir, grantedAt, anchor, ...(team.orchestrator?.sessionId ? { session: team.orchestrator.sessionId } : {}) }))];
 }

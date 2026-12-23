@@ -144,7 +144,7 @@ describe('external_directory inside a member\'s own roots is answered without th
     const slack = { id: 'm', provider: 'opencode', name: 'slack_slack_post_message', kind: 'tool', mcp: { server: 'slack', tool: 'slack_post_message' }, input: { patterns: [`${wt1}/*`] } } as never;
     expect((await asks('coder-1', shell)).verdict?.action).toBe('user');
     expect((await asks('coder-1', edit)).verdict?.action).toBe('user');
-    expect((await asks('coder-1', slack)).verdict).toMatchObject({ action: 'deny' });
+    expect((await asks('coder-1', slack)).verdict).toMatchObject({ action: 'user' });
   });
 
   test('the shared OpenCode temp folder is not granted wholesale: another member\'s dir, another team\'s dir, the folder and an unrecorded child ask', async () => {

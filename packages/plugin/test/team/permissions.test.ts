@@ -22,7 +22,7 @@ afterEach(() => h?.cleanup());
 
 const agent = (label: string, provider = 'opencode-team') => hookAgent({ id: `a-${label}`, provider, metadata: { team: { id: 'Guess', label } } });
 const claudeBash = (command: string, id = 'req_1') => ({ id, provider: 'claude', name: 'Bash', kind: 'tool', input: { command } }) as never;
-const slackPost = (id = 'req_2') => ({ id, provider: 'claude', name: 'mcp__slack__slack_send_message', kind: 'tool', mcp: { server: 'slack', tool: 'slack_send_message' } }) as never;
+const slackPost = (id = 'req_2') => ({ id, provider: 'claude', name: 'mcp__slack__slack_send_message', kind: 'tool', mcp: { server: 'slack', tool: 'slack_send_message' }, input: { channel: '#eng' } }) as never;
 
 describe('the hook applies the verdict', () => {
   test('allow answers the request', async () => {
@@ -33,10 +33,11 @@ describe('the hook applies the verdict', () => {
     expect(paseo.sends).toEqual([]);
   });
 
-  test('deny answers it with a message that says who to ask', async () => {
+  test('a member\'s post is not answered by the plugin: it goes to the user like anyone\'s', async () => {
     setUp('autopilot');
-    await policy.onPermission(paseo.api, agent('coder-1', 'claude-team'), slackPost());
-    expect(paseo.permissionResponses).toEqual([{ agentId: 'a-coder-1', requestId: 'req_2', response: { behavior: 'deny', message: expect.stringContaining('only the communicator') } }]);
+    const verdict = await policy.onPermission(paseo.api, agent('coder-1', 'claude-team'), slackPost());
+    expect(verdict?.action).toBe('user');
+    expect(paseo.permissionResponses).toEqual([]);
   });
 
   test('a request left to the user is not answered', async () => {
@@ -57,14 +58,15 @@ describe('the hook applies the verdict', () => {
   test('who is the communicator comes from the charter, not from a label that looks like one', async () => {
     setUp('autopilot');
     h.store.update('guess', team => { team.members.push({ label: 'communicator', serverId: 'srv_1', agentId: 'a-communicator', provider: 'claude', addedAt: 'now' }); });
+    h.store.update('guess', team => { team.charter!.approval = 'supervised'; team.charter!.external = 'auto'; team.charter!.destinations = { slack: { channels: ['#eng'] } }; });
     const verdict = await policy.onPermission(paseo.api, agent('communicator', 'claude-team'), slackPost());
-    expect(verdict?.action).toBe('deny');
+    expect(verdict?.action).toBe('user');
   });
 
   test('a team with no charter uses the defaults', async () => {
     setUp('autopilot');
     h.store.update('guess', team => { delete team.charter; });
-    expect((await policy.onPermission(paseo.api, agent('coder-1', 'claude-team'), slackPost()))?.action).toBe('deny');
+    expect((await policy.onPermission(paseo.api, agent('coder-1', 'claude-team'), slackPost()))?.action).toBe('user');
     expect((await policy.onPermission(paseo.api, agent('orchestrator', 'claude-team'), claudeBash('npm test')))?.action).toBe('user');
   });
 
@@ -98,7 +100,7 @@ describe('telling the orchestrator what is left to the user', () => {
     setUp('supervised');
     await policy.onPermission(paseo.api, agent('orchestrator', 'claude-team'), claudeBash('ls'));
     await policy.onPermission(paseo.api, agent('coder-1', 'claude-team'), claudeBash('ls', 'r2'));
-    await policy.onPermission(paseo.api, agent('coder-1', 'claude-team'), slackPost('r3'));
+    await policy.onPermission(paseo.api, agent('coder-1', 'claude-team'), claudeBash('cat x', 'r3'));
     expect(paseo.sends).toEqual([]);
   });
 
@@ -145,9 +147,11 @@ describe('who is asking comes from the team\'s record', () => {
     setUp('autopilot');
     adopt();
     const forged = hookAgent({ id: 'evil', provider: 'claude-team', metadata: { team: { id: 'Guess', label: 'orchestrator' } } });
-    expect((await policy.onPermission(paseo.api, forged, slackPost()))?.action).toBe('deny');
+    h.store.update('guess', team => { team.charter!.approval = 'supervised'; team.charter!.external = 'auto'; team.charter!.destinations = { slack: { channels: ['#eng'] } }; });
+    expect((await policy.onPermission(paseo.api, forged, slackPost()))?.action).toBe('user');
     const forgedCommunicator = hookAgent({ id: 'evil2', provider: 'claude-team', metadata: { team: { id: 'Guess', label: 'comm' } } });
-    expect((await policy.onPermission(paseo.api, forgedCommunicator, slackPost('r9')))?.action).toBe('deny');
+    expect((await policy.onPermission(paseo.api, forgedCommunicator, slackPost('r9')))?.action).toBe('user');
+    expect((await policy.onPermission(paseo.api, agent('comm', 'claude-team'), slackPost('r10')))?.action).toBe('allow');
   });
 
   test('an adopted orchestrator is not asked to approve what the policy allows, and its safe reads pass', async () => {

@@ -45,7 +45,7 @@ afterEach(() => {
 const agent = (label: string) => hookAgent({ id: `a-${label}`, provider: 'opencode-team', metadata: { team: { id: 'Guess', label } } });
 const dir = (patterns: string[], id = 'req_1') => ({ id, provider: 'opencode', name: 'external_directory', kind: 'tool', input: { patterns }, actions: ALWAYS }) as never;
 const bash = (command: string, id = 'req_b') => ({ id, provider: 'opencode', name: 'bash', kind: 'tool', input: { command }, actions: ALWAYS }) as never;
-const slack = (name: string, tool: string, id: string) => ({ id, provider: 'opencode', name, kind: 'tool', mcp: { server: 'slack', tool }, actions: ALWAYS }) as never;
+const slack = (name: string, tool: string, id: string) => ({ id, provider: 'opencode', name, kind: 'tool', mcp: { server: 'slack', tool }, input: { channel: '#eng' }, actions: ALWAYS }) as never;
 const verdictOf = async (label: string, request: never) => (await policy.onPermission(h.paseo.api, agent(label), request))?.action;
 const waiting = (label: string, ...requests: unknown[]) => { (h.paseo.agents.get(`a-${label}`) ?? h.paseo.addAgent(`a-${label}`)).pendingPermissions = requests as never; };
 const conversation = (...entries: Array<{ type: 'user_message' | 'assistant_message'; text: string; messageId?: string }>) => { (h.paseo.agents.get('a-orchestrator') ?? h.paseo.addAgent('a-orchestrator')).timeline = entries; };
@@ -70,7 +70,7 @@ describe('the allow that is sent', () => {
     expect(persistsAllow({ kind: 'action', what: 'shell' })).toBe(true);
     expect(persistsAllow({ kind: 'external', server: 's', tool: 't', read: false, looksRead: true, service: 's', services: [] })).toBe(true);
     expect(persistsAllow({ kind: 'external', server: 's', tool: 't', read: false, looksRead: false, service: 's', services: [] })).toBe(false);
-    expect(persistsAllow({ kind: 'gh-write' })).toBe(false);
+    expect(persistsAllow({ kind: 'gh-write', merge: false })).toBe(false);
     expect(persistsAllow({ kind: 'interaction' })).toBe(false);
   });
 
