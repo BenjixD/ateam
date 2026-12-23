@@ -23,17 +23,22 @@ function substitution(text: string, at: number): { inner: string; end: number } 
 }
 
 /** Programs whose standard input or argument is a script they run: a heredoc fed to one is code. */
-const CODE_PROGRAMS = new Set([...SHELLS, 'source', '.']);
+const CODE_PROGRAMS = new Set([...SHELLS, 'source', '.', DYNAMIC.program]);
 /** Stands in for a heredoc operator in the text handed on: a word of its own, so the command that carries it is still seen. */
 const HEREDOC_MARK = '\u0001';
 
-/** Whether a heredoc whose command line is `segment` feeds a program that runs it: the carrying command is a shell (by its program, not by a word of its arguments), or pipes into one. */
+/**
+ * Whether a heredoc whose command line is `segment` feeds a program that runs it: the carrying command is a shell (by its program, not by a word of its
+ * arguments), or any later stage of its pipeline is one (`| tee log | bash`, `|&`, `(cat <<EOF) | bash`). `segment` may end with the line that closes a group (`} | bash`).
+ */
 function feedsShell(segment: string): boolean {
   const { commands, piped } = lex(segment, true);
+  const isCode = (at: number) => CODE_PROGRAMS.has(programOf(commands[at])?.program ?? '');
   return commands.some((words, k) => {
     if (!words.includes(HEREDOC_MARK)) return false;
-    const isCode = (at: number) => CODE_PROGRAMS.has(programOf(commands[at])?.program ?? '');
-    return isCode(k) || (k + 1 < commands.length && piped[k + 1] && isCode(k + 1));
+    if (isCode(k)) return true;
+    for (let at = k + 1; at < commands.length; at++) if (piped[at] && isCode(at)) return true;
+    return false;
   });
 }
 
@@ -65,7 +70,7 @@ function stripHeredocs(text: string, decide = true): { text: string; expansions:
     push(mode, start, inShell[frame] || (decide && mode !== 'arith' && endsInShell(text.slice(lineStart, at))));
   };
   const expansions: string[] = [];
-  let pending: Array<{ tag: string; dash: boolean; quoted: boolean; code: boolean }> = [];
+  let pending: Array<{ tag: string; dash: boolean; quoted: boolean; shell: boolean; segment: string }> = [];
   let out = '';
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
@@ -103,7 +108,7 @@ function stripHeredocs(text: string, decide = true): { text: string; expansions:
       }
       const lineAt = Math.max(text.lastIndexOf('\n', i) + 1, starts[starts.length - 1]);
       const lineEnd = text.indexOf('\n', i);
-      if (tag) pending.push({ tag, dash, quoted, code: inShell[inShell.length - 1] || (decide && feedsShell(text.slice(lineAt, lineEnd < 0 ? text.length : lineEnd))) });
+      if (tag) pending.push({ tag, dash, quoted, shell: inShell[inShell.length - 1], segment: text.slice(lineAt, lineEnd < 0 ? text.length : lineEnd) });
       out += ` ${HEREDOC_MARK} `;
       i = j - 1;
       continue;
@@ -121,7 +126,8 @@ function stripHeredocs(text: string, decide = true): { text: string; expansions:
           body += line + '\n';
         }
         if (!closed) expansions.push('$');
-        if (heredoc.code) expansions.push(body);
+        const closer = /^[ \t]*[})][^\n]*/.exec(text.slice(pos))?.[0] ?? '';
+        if (heredoc.shell || (decide && feedsShell(`${heredoc.segment}; ${closer}`))) expansions.push(body);
         else if (!heredoc.quoted) {
           for (let k = 0; k < body.length; k++) {
             if (body[k] === '$' && body[k + 1] === '(') { const found = substitution(body, k); if (found) { expansions.push(found.inner); k = found.end; } else expansions.push('$'); }

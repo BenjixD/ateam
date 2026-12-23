@@ -149,6 +149,12 @@ describe('what a gh call does (default-deny)', () => {
     expect(effects("bash -c \"$(cat <<'EOF'\ngh pr merge 5\nEOF\n)\"")).toContain('merge');
   });
 
+  test('a heredoc is a script when any later stage of its pipeline is a shell, or its group is piped into one', () => {
+    for (const command of ["cat <<'EOF' | tee log | bash\ngh pr merge 5\nEOF", "cat <<'EOF' |& tee log |& sh\ngh pr merge 5\nEOF", "cat <<'EOF' | tee a | tee b | sudo bash\ngh pr merge 5\nEOF", "(cat <<'EOF') | bash\ngh pr merge 5\nEOF", "{ cat <<'EOF'; } | bash\ngh pr merge 5\nEOF", "{\ncat <<'EOF'\ngh pr merge 5\nEOF\n} | tee log | bash", "cat <<'EOF' | tee log | zsh\ngh pr merge 5\nEOF"]) expect(effects(command), command).toContain('merge');
+    for (const command of ["(\ncat <<'EOF'\ngh pr merge 5\nEOF\n) | $SHELL", "cat <<'EOF' | tee log | $SHELL\ngh pr merge 5\nEOF"]) expect(effects(command), command).not.toEqual([]);
+    for (const command of ["cat <<'EOF' | tee log\nit's\nEOF", "{\ncat <<'EOF'\nit's\nEOF\n} > out.txt", "git commit -F - <<'EOF' | tee log\ndon't\nEOF"]) expect(effects(command), command).not.toContain('unknown');
+  });
+
   test('every call in a line counts', () => {
     expect(effects('gh pr view 5 && /usr/bin/gh pr comment 5 -b x; gh m 1')).toEqual(['read', 'write', 'unknown']);
     expect(ghEffect([])).toBe('read');

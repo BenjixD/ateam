@@ -488,4 +488,10 @@ describe('S10 round-2 probes after the first review: spellings of the same comma
     for (const [i, command] of ["gh pr create --title 'Support bash scripts' --body-file - <<'EOF'\nit's here\nEOF", "git commit -F - <<'EOF' # source of release notes\ndon't\nEOF", "gh pr create --title \"fix sh\" --body \"$(cat <<'EOF'\nit's bash\nEOF\n)\""].entries()) expect(await verdictOf('coder-1', command, `r9a${i}`), command).toBe('allow');
     expect(await verdictOf('coder-1', "cat <<'EOF' | sudo bash\ngh pr comment 5 -b hi\nEOF", 'r9b')).toBe('user');
   });
+
+  test('round 10: a logging stage or a group between a heredoc and its shell hides nothing', async () => {
+    h.store.update('guess', team => { team.consents = []; });
+    for (const [i, command] of ["cat <<'EOF' | tee log | bash\ngh api repos/o/r/issues/5/comments -f body=hi\nEOF", "{\ncat <<'EOF'\ngh pr comment 5 -b hi\nEOF\n} | bash"].entries()) expect(await verdictOf('coder-1', command, `r10a${i}`), command).toBe('user');
+    expect(await verdictOf('coder-1', "git commit -F - <<'EOF' | tee log\ndon't\nEOF", 'r10b')).toBe('allow');
+  });
 });
