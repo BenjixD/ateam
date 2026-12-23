@@ -32,6 +32,27 @@ function substitution(text: string, at: number): { inner: string; end: number } 
   return undefined;
 }
 
+/** Whether the newline at `at` is escaped by a backslash (a line continuation: the shell reads the two lines as one). */
+function continued(text: string, at: number): boolean {
+  let n = 0;
+  while (at - 1 - n >= 0 && text[at - 1 - n] === '\\') n++;
+  return n % 2 === 1;
+}
+
+/** Where the logical line (physical lines joined by a backslash-newline) that holds `at` starts. */
+function logicalLineStart(text: string, at: number): number {
+  let nl = text.lastIndexOf('\n', at - 1);
+  while (nl > 0 && continued(text, nl)) nl = text.lastIndexOf('\n', nl - 1);
+  return nl + 1;
+}
+
+/** Where the logical line that holds `at` ends: the index of its newline, or -1. */
+function logicalLineEnd(text: string, at: number): number {
+  let nl = text.indexOf('\n', at);
+  while (nl >= 0 && continued(text, nl)) nl = text.indexOf('\n', nl + 1);
+  return nl;
+}
+
 /** Programs whose standard input or argument is a script they run: a heredoc fed to one is code. */
 const CODE_PROGRAMS = new Set([...SHELLS, 'source', '.', DYNAMIC.program]);
 /** Stands in for a heredoc operator in the text handed on: a word of its own, so the command that carries it is still seen. */
@@ -80,7 +101,7 @@ function stripHeredocs(text: string, decide = true): { text: string; expansions:
     const frame = modes.length - 1;
     let code = frame;
     while (code > 0 && modes[code] === 'dq') code--;
-    const lineStart = Math.max(text.lastIndexOf('\n', at) + 1, starts[code]);
+    const lineStart = Math.max(logicalLineStart(text, at), starts[code]);
     push(mode, start, inShell[frame] || (decide && mode !== 'arith' && endsInShell(text.slice(lineStart, at))));
   };
   const expansions: string[] = [];
@@ -120,8 +141,8 @@ function stripHeredocs(text: string, decide = true): { text: string; expansions:
         if (text[j] === '\\') { quoted = true; j++; }
         tag += text[j++] ?? '';
       }
-      const lineAt = Math.max(text.lastIndexOf('\n', i) + 1, starts[starts.length - 1]);
-      const lineEnd = text.indexOf('\n', i);
+      const lineAt = Math.max(logicalLineStart(text, i), starts[starts.length - 1]);
+      const lineEnd = logicalLineEnd(text, i);
       if (tag) pending.push({ tag, dash, quoted, shell: inShell[inShell.length - 1], segment: text.slice(lineAt, lineEnd < 0 ? text.length : lineEnd) });
       out += ` ${HEREDOC_MARK} `;
       i = j - 1;
@@ -178,6 +199,7 @@ function lex(source: string, keepMarks = false): { commands: string[][]; piped: 
     if (quote === "'") { if (c === "'") quote = null; else word += c; continue; }
     if (quote === '"') {
       if (c === '"') quote = null;
+      else if (c === '\\' && text[i + 1] === '\n') i++;
       else if (c === '\\' && i + 1 < text.length && '"\\$`'.includes(text[i + 1])) word += text[++i];
       else if (c === '$' && text[i + 1] === '(') {
         const found = substitution(text, i);
@@ -188,7 +210,7 @@ function lex(source: string, keepMarks = false): { commands: string[][]; piped: 
       } else word += c;
       continue;
     }
-    if (c === '\\') { word = (word ?? '') + (text[++i] ?? ''); continue; }
+    if (c === '\\') { if (text[i + 1] === '\n') i++; else word = (word ?? '') + (text[++i] ?? ''); continue; }
     if (c === "'" || c === '"') { word ??= ''; quote = c; continue; }
     if (c === ' ' || c === '\t') { endWord(); continue; }
     if (c === '|' && text[i + 1] === '|') { endCommand(); i++; continue; }

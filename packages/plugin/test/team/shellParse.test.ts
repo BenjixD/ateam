@@ -163,6 +163,13 @@ describe('what a gh call does (default-deny)', () => {
     expect(effects('xargs -n 1 -I{} sh -c "gh pr merge {}"')).toContain('merge');
   });
 
+  test('a backslash-newline joins the lines: nothing behind a continuation is hidden', () => {
+    for (const command of ["cat <<'EOF' | tee log \\\n  | bash\ngh pr merge 5\nEOF", "cat <<'EOF' |\\\ntee log | bash\ngh pr merge 5\nEOF", "cat \\\n<<'EOF' | bash\ngh pr merge 5\nEOF", "cat <<'EOF' | sudo \\\n -u runner \\\n bash\ngh pr merge 5\nEOF", "gh pr \\\n  merge 5", "gh api \\\n -X PUT \\\n repos/o/r/pulls/5/merge-async", "gh pr \"mer\\\nge\" 5", "echo a \\\n && gh pr merge 5"]) expect(effects(command), command).toContain('merge');
+    for (const command of ["git commit -F - <<'EOF' \\\n  --no-verify\ndon't\nEOF", "git commit \\\n -F - <<'EOF'\ndon't\nEOF", "git commit -F - <<'EOF' \\\n  | tee log\ndon't\nEOF"]) expect(effects(command), command).not.toContain('unknown');
+    expect(effects("git commit -F - <<'EOF' \\\n  && echo | bash\ndon't\nEOF")).not.toContain('unknown');
+    expect(effects('echo \\\\\ngh pr merge 5')).toEqual(['merge']);
+  });
+
   test('every call in a line counts', () => {
     expect(effects('gh pr view 5 && /usr/bin/gh pr comment 5 -b x; gh m 1')).toEqual(['read', 'write', 'unknown']);
     expect(ghEffect([])).toBe('read');

@@ -500,4 +500,10 @@ describe('S10 round-2 probes after the first review: spellings of the same comma
     expect(await verdictOf('coder-1', "git commit -F - <<'EOF' && printf x | bash\ndon't\nEOF", 'r11a')).toBe('allow');
     for (const [i, command] of ["sudo -u runner bash <<'EOF'\ngh pr comment 5 -b hi\nEOF", "cat <<'EOF' | sudo -u runner bash\ngh pr comment 5 -b hi\nEOF"].entries()) expect(await verdictOf('coder-1', command, `r11b${i}`), command).toBe('user');
   });
+
+  test('round 12: a line continuation hides nothing', async () => {
+    h.store.update('guess', team => { team.consents = []; });
+    for (const [i, command] of ["cat <<'EOF' | tee log \\\n  | bash\ngh pr comment 5 -b hi\nEOF", "gh pr \\\n comment 5 -b hi"].entries()) expect(await verdictOf('coder-1', command, `r12a${i}`), command).toBe('user');
+    expect(await verdictOf('coder-1', "git commit \\\n -F - <<'EOF'\ndon't\nEOF", 'r12b')).toBe('allow');
+  });
 });
