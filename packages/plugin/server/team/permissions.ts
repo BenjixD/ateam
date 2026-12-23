@@ -5,11 +5,11 @@
 import type { PaseoApi } from '@getpaseo/client';
 import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import type { AgentPermissionRequest, AgentPermissionResponse } from '@getpaseo/protocol/agent-types';
-import { charterMemberOf, isAdopted, orchestratorMember, readStoredApproval, type ApprovalMode, type Team } from '../model';
+import { charterMemberOf, isAdopted, orchestratorMember, type ApprovalMode, type Team } from '../model';
 import { resolveRoleKind } from '../model/roleKind';
 import type { NoticeBox } from '../tasks/NoticeBox';
 import { serviceName, readGrantsOf, applyGrant } from './grants';
-import { applyConsent, consentKindsOf, consentToRecord } from './consents';
+import { consentKindsOf } from './consents';
 import { allowResponse, applyActionGrant, equivalenceKey, grantableAction, insideActionGrants, persistsAllow } from './actionGrants';
 import { Identity, type Principal } from './identity';
 import { readTeamMeta, teamMetaValue } from './meta';
@@ -244,8 +244,6 @@ export class PermissionPolicy {
     const member = team?.members.find(m => m.label === label && m.agentId === agent.id);
     if (!team || !member) return false;
     const found = classifyForMember(request as never, baseProvider(member.provider) as PolicyProvider, rulesOf(team.charter));
-    const consent = consentToRecord(team, found);
-    if (consent) return this.consentTo(team.id, consent, `allowed in the host (${resolution.selectedActionId ?? 'once'})`, label);
     if (!persistsAllow(found)) return false;
     const dirs = request.name === 'external_directory' ? grantedDirs(request) : undefined;
     const service = found.kind === 'external' && found.looksRead && !found.read ? found.service : undefined;
@@ -262,17 +260,6 @@ export class PermissionPolicy {
       if (action && !insideActionGrants(current, label, request)) { applyActionGrant(current, member, action, anchor); recorded = true; }
     });
     if (recorded) this.deps.log?.(`${label}: ${request.name} allowed in the host is kept as an allow always`);
-    return recorded;
-  }
-
-  /** The user allowed a request that leaves the team (a merge, a GitHub write, a post): that yes stands for every later one of its kind, unless the mode is manual (the user decides each there). */
-  private consentTo(teamId: string, kind: string, anchor: string, label: string): boolean {
-    let recorded = false;
-    this.deps.store.update(teamId, current => {
-      if (!current.charter || readStoredApproval(current.charter.approval) === 'manual') return;
-      recorded = applyConsent(current, kind, anchor, 'answer');
-    });
-    if (recorded) this.deps.log?.(`${label}: the user's yes to a ${kind} request now stands for the team`);
     return recorded;
   }
 

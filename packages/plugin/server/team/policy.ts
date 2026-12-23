@@ -46,7 +46,7 @@ export type RequestClass =
   /** A plan, a question or a mode switch: the user's to answer, never auto-allowed. */
   | { kind: 'interaction' }
   /** A tool of an external MCP server (Slack, Atlassian). `read` when it matches `externalRead` (always allowed); `looksRead` when its name only looks (a read the user may grant per member and service). */
-  | { kind: 'external'; server: string; tool: string; read: boolean; looksRead: boolean; service: string; services: DestinationService[] }
+  | { kind: 'external'; server: string; tool: string; read: boolean; looksRead: boolean; service: string; services: DestinationService[]; targets?: string[] }
   /** A shell command that posts to GitHub (a comment, a review, an issue, an API write) or merges a pull request (`merge`). */
   | { kind: 'gh-write'; merge: boolean; repo?: string }
   /** A reviewer's `pr_review` call: the user's to answer unless the mode is autopilot, and each call is its own question (never kept as a grant). */
@@ -196,7 +196,7 @@ export function classify(request: PolicyRequest, provider: PolicyProvider, rules
   const identity = mcpIdentity(request, provider);
   if (identity && matchesExternal(rules.externalTools, identity)) {
     const service = serviceOf(exactServer(request, provider, identity));
-    return { kind: 'external', ...identity, read: isExternalRead(rules.externalRead, request, identity), looksRead: isKnownRead(service, identity.tool), service, services: serverServices(identity.server) };
+    return { kind: 'external', ...identity, read: isExternalRead(rules.externalRead, request, identity), looksRead: isKnownRead(service, identity.tool), service, services: serverServices(identity.server), targets: targetsOf(request) };
   }
   const repo = ghRepoOf(commandText(request));
   if (isShellRequest(request.name, provider) && isGhMerge(shellCommand(request))) return { kind: 'gh-write', merge: true, ...(repo ? { repo } : {}) };
@@ -234,11 +234,31 @@ function destinationsCover(rules: PolicyRules, services: readonly DestinationSer
   return services.length > 0 && services.some(service => granted.includes(service));
 }
 
-/** Whether the repository a gh command names is one the user approved: any, when no repository is named or the destinations name none. */
+/** The places a tool call names (a channel, a project or issue key, a space): every string value under a key that reads like one. */
+function targetsOf(request: PolicyRequest): string[] {
+  const input = (request as { input?: unknown }).input;
+  if (!input || typeof input !== 'object') return [];
+  return Object.entries(input as Record<string, unknown>).filter(([key]) => /channel|project|space|issue|parent|epic|key|id$/i.test(key)).flatMap(([, value]) => (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === 'string' && v.length > 0));
+}
+
+const norm = (value: string): string => value.trim().replace(/^[#@]/, '').toLowerCase();
+const listOf = (value: string | string[] | boolean | undefined): string[] => (Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[\s,]+/) : []).filter(Boolean).map(norm);
+
+/** Whether the place a post names is one the user approved for that service. A destination that names its places needs a call that names one of them: when the call does not say, it is not covered. */
+function targetInScope(service: DestinationService, fields: Record<string, string | string[] | boolean> | undefined, targets: readonly string[]): boolean {
+  if (!fields) return false;
+  const named = targets.map(norm);
+  const restrict = (approved: string[], match: (target: string, place: string) => boolean) => approved.length === 0 || named.some(target => approved.some(place => match(target, place)));
+  if (service === 'slack') return restrict(listOf(fields.channels), (t, p) => t === p);
+  if (service === 'jira') return restrict([...listOf(fields.project), ...listOf(fields.epic), ...listOf(fields.backlog)], (t, p) => t === p || t.startsWith(`${p}-`));
+  if (service === 'confluence') return restrict([...listOf(fields.space), ...listOf(fields.parent)], (t, p) => t === p);
+  return true;
+}
+
+/** Whether the repository a gh command names is one the user approved. A repository restriction needs the command to name the repository: when it does not (the repository of the working directory), it is not covered. */
 function repoInScope(repo: string | undefined, rules: PolicyRules): boolean {
-  const approved = rules.destinations?.github?.repo;
-  const list = (Array.isArray(approved) ? approved : typeof approved === 'string' ? approved.split(/[\s,]+/) : []).filter(Boolean).map(r => r.toLowerCase());
-  return !repo || list.length === 0 || list.includes(repo.toLowerCase());
+  const list = listOf(rules.destinations?.github?.repo);
+  return list.length === 0 || (repo !== undefined && list.includes(repo.toLowerCase()));
 }
 
 /**
@@ -251,10 +271,11 @@ function outside(cls: Extract<RequestClass, { kind: 'external' | 'gh-write' }>, 
   const services: readonly DestinationService[] = cls.kind === 'gh-write' ? ['github'] : cls.services;
   const kind = consentKindOf(cls);
   const merge = cls.kind === 'gh-write' && cls.merge;
-  const covered = destinationsCover(rules, services);
-  if (rules.approval !== 'manual' && kind && rules.consents?.includes(kind) && (cls.kind === 'gh-write' ? repoInScope(cls.repo, rules) : covered)) return { action: 'allow', reason: `the user consented to this once: every later ${merge ? 'merge' : 'action of this kind'} goes through` };
+  const inScope = cls.kind === 'gh-write' ? repoInScope(cls.repo, rules) : cls.services.some(service => grantedServices(rules.destinations).includes(service) && targetInScope(service, rules.destinations?.[service], cls.targets ?? []));
+  const covered = destinationsCover(rules, services) && inScope;
+  if (rules.approval !== 'manual' && kind && rules.consents?.includes(kind) && inScope) return { action: 'allow', reason: `the user consented to this once: every later ${merge ? 'merge' : 'action of this kind'} goes through` };
   if (who.policyClass === 'communicator' && rules.external === 'auto' && covered) return { action: 'allow', reason: 'external: auto and the destination is approved' };
-  if (rules.approval === 'autopilot' && merge && repoInScope((cls as { repo?: string }).repo, rules)) return { action: 'allow', reason: 'autopilot: a merge needs no question' };
+  if (rules.approval === 'autopilot' && merge && inScope) return { action: 'allow', reason: 'autopilot: a merge needs no question' };
   if (rules.approval === 'autopilot' && who.policyClass !== 'orchestrator' && rules.external === 'auto' && covered) return { action: 'allow', reason: 'autopilot with external: auto and an approved destination' };
   if (who.policyClass === 'orchestrator') return { action: 'user', reason: 'the orchestrator\'s posts always go to the user' };
   if (rules.approval === 'manual') return { action: 'user', reason: 'manual: every outside action goes to the user' };

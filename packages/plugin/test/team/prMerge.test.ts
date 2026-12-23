@@ -27,6 +27,19 @@ describe('ateam pr-merge (C3, with a stubbed gh)', () => {
     expect(calls[1]).toEqual(['api', '-X', 'PUT', 'repos/o/r/pulls/12/merge-async', '-f', 'merge_method=merge']);
   });
 
+  test('--delete-branch on the stack path: the branch is read before the merge and deleted after it; a fork\'s is left, a failure is reported', () => {
+    const calls = stub({ status: 1, stderr: 'in a stack' }, { status: 0, stdout: 'feat/x\tfalse' }, { status: 0, stdout: '{}' }, { status: 0 });
+    const done = prMerge('o/r', '12', { deleteBranch: true }, calls.gh);
+    expect(done.out).toContain('Deleted the branch feat/x');
+    expect(calls.calls[1]).toEqual(['pr', 'view', '12', '-R', 'o/r', '--json', 'headRefName,isCrossRepository', '-q', '[.headRefName,.isCrossRepository]|@tsv']);
+    expect(calls.calls[3]).toEqual(['api', '-X', 'DELETE', 'repos/o/r/git/refs/heads/feat/x']);
+    const fork = stub({ status: 1, stderr: 'in a stack' }, { status: 0, stdout: 'feat/x\ttrue' }, { status: 0 });
+    expect(prMerge('o/r', '12', { deleteBranch: true }, fork.gh).out).toContain('on a fork and was not deleted');
+    expect(fork.calls).toHaveLength(3);
+    const failing = stub({ status: 1, stderr: 'in a stack' }, { status: 0, stdout: 'feat/x\tfalse' }, { status: 0 }, { status: 1, stderr: '422 protected' });
+    expect(prMerge('o/r', '12', { deleteBranch: true }, failing.gh)).toMatchObject({ code: 0, out: expect.stringContaining('was not deleted: 422 protected') });
+  });
+
   test('any other refusal is returned as it is, with no second call', () => {
     const { gh, calls } = stub({ status: 1, stderr: 'Pull request is not mergeable: required checks have not passed' });
     expect(prMerge('o/r', '12', {}, gh)).toMatchObject({ code: 1, err: expect.stringContaining('not mergeable') });

@@ -39,14 +39,14 @@ const requests: Record<string, Record<PolicyProvider, PolicyRequest>> = {
 
 const external: Record<string, Record<PolicyProvider, PolicyRequest>> = {
   'slack post': {
-    opencode: { name: 'slack_slack_send_message', kind: 'tool' },
-    claude: { name: 'mcp__plugin_sigma-engineering_slack__slack_send_message', kind: 'tool', mcp: { server: 'plugin_sigma-engineering_slack', tool: 'slack_send_message' } },
-    codex: { name: 'slack.slack_send_message', kind: 'tool' },
+    opencode: { name: 'slack_slack_send_message', kind: 'tool', input: { channel: '#eng' } },
+    claude: { name: 'mcp__plugin_sigma-engineering_slack__slack_send_message', kind: 'tool', input: { channel: '#eng' }, mcp: { server: 'plugin_sigma-engineering_slack', tool: 'slack_send_message' } },
+    codex: { name: 'slack.slack_send_message', kind: 'tool', input: { channel: '#eng' } },
   },
   'atlassian write': {
-    opencode: { name: 'atlassian_createJiraIssue', kind: 'tool' },
-    claude: { name: 'mcp__claude_ai_Atlassian__createJiraIssue', kind: 'tool' },
-    codex: { name: 'atlassian.createJiraIssue', kind: 'tool' },
+    opencode: { name: 'atlassian_createJiraIssue', kind: 'tool', input: { projectKey: 'ENG' } },
+    claude: { name: 'mcp__claude_ai_Atlassian__createJiraIssue', kind: 'tool', input: { projectKey: 'ENG' } },
+    codex: { name: 'atlassian.createJiraIssue', kind: 'tool', input: { projectKey: 'ENG' } },
   },
   'gh pr comment': {
     opencode: { name: 'shell', kind: 'tool', description: 'gh pr comment 12 --body "looks good"' },
@@ -139,7 +139,10 @@ describe('external posting', () => {
   test('gh comments need a github destination for auto', () => {
     const who = { provider: 'claude' as const, policyClass: 'communicator' as const };
     expect(decide(external['gh pr comment'].claude, who, rules({ external: 'auto', destinations: granted })).action).toBe('user');
-    expect(decide(external['gh pr comment'].claude, who, rules({ external: 'auto', destinations: { github: { repo: 'o/r' } } })).action).toBe('allow');
+    expect(decide(external['gh pr comment'].claude, who, rules({ external: 'auto', destinations: { github: { repo: 'o/r' } } })).action).toBe('user');
+    const named = { name: 'Bash', kind: 'tool', input: { command: 'gh pr comment 12 -R o/r --body hi' } } as PolicyRequest;
+    expect(decide(named, who, rules({ external: 'auto', destinations: { github: { repo: 'o/r' } } })).action).toBe('allow');
+    expect(decide(named, who, rules({ external: 'auto', destinations: { github: { repo: 'x/y' } } })).action).toBe('user');
   });
 
   test('the servers are the charter\'s external-tools, matched by name in any of the three namings', () => {

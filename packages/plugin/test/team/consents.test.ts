@@ -140,3 +140,34 @@ describe('scope (C6): a consent covers the destinations the user approved and no
     expect((await policy.onPermission(h.paseo.api, hook('coder-1'), post))?.action).toBe('user');
   });
 });
+
+describe('scope (C6), blockers of the review: one-time host yes, the call\'s own destination, an unresolved repo', () => {
+  const slackPost = (channel: string, id: string) => ({ id, provider: 'opencode', name: 'slack_slack_send_message', kind: 'tool', mcp: { server: 'slack', tool: 'slack_send_message' }, input: { channel_id: channel } }) as never;
+
+  test('a yes given in the host to one merge stays that merge: it is no standing consent', async () => {
+    setMode('supervised');
+    const agent = hookAgent({ id: 'a-coder-1', provider: 'opencode-team', metadata: { team: { id: 'Guess', label: 'coder-1' } } });
+    expect(await verdictOf('coder-1', MERGE)).toBe('user');
+    await policy.onResolved(agent as never, 'req_1', { behavior: 'allow', selectedActionId: 'once' } as never);
+    expect(h.team().consents).toBeUndefined();
+    expect(await verdictOf('coder-1', 'gh pr merge 9 -R o/r', 'r2')).toBe('user');
+  });
+
+  test('a Slack destination with channels covers those channels only; a call that names no channel is not covered', async () => {
+    setMode('supervised', { destinations: { slack: { channels: ['#eng'] } } });
+    h.store.update('guess', team => { team.consents = [{ kind: 'external:slack', grantedAt: 'now', anchor: 'a', via: 'answer' }]; });
+    setMode('autopilot', { destinations: { slack: { channels: ['#eng'] } }, external: 'auto' });
+    expect((await policy.onPermission(h.paseo.api, hook('coder-1'), slackPost('eng', 'p1')))?.action).toBe('allow');
+    expect((await policy.onPermission(h.paseo.api, hook('coder-1'), slackPost('general', 'p2')))?.action).toBe('user');
+    expect((await policy.onPermission(h.paseo.api, hook('coder-1'), { ...(slackPost('x', 'p3') as object), input: {} } as never))?.action).toBe('user');
+  });
+
+  test('with a repo restriction, a command that names no repository asks, in supervised and in automatic', async () => {
+    setMode('supervised', { destinations: { github: { repo: 'o/r' } } });
+    await userSaysYes('coder-1', MERGE);
+    expect(await verdictOf('coder-1', 'gh pr merge 9', 'r2')).toBe('user');
+    setMode('autopilot', { destinations: { github: { repo: 'o/r' } } });
+    expect(await verdictOf('coder-1', 'gh pr merge 9', 'r3')).toBe('user');
+  });
+});
+

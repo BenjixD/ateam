@@ -22,7 +22,7 @@ afterEach(() => h?.cleanup());
 
 const agent = (label: string, provider = 'opencode-team') => hookAgent({ id: `a-${label}`, provider, metadata: { team: { id: 'Guess', label } } });
 const claudeBash = (command: string, id = 'req_1') => ({ id, provider: 'claude', name: 'Bash', kind: 'tool', input: { command } }) as never;
-const slackPost = (id = 'req_2') => ({ id, provider: 'claude', name: 'mcp__slack__slack_send_message', kind: 'tool', mcp: { server: 'slack', tool: 'slack_send_message' } }) as never;
+const slackPost = (id = 'req_2') => ({ id, provider: 'claude', name: 'mcp__slack__slack_send_message', kind: 'tool', mcp: { server: 'slack', tool: 'slack_send_message' }, input: { channel: '#eng' } }) as never;
 
 describe('the hook applies the verdict', () => {
   test('allow answers the request', async () => {
