@@ -41,7 +41,7 @@ Usage: ateam team adopt [<template>] [options]     (the session you are in becom
        ateam team start [<template>] [--spawn] [options]
        ateam team end [<team>] [--yes] [--url <ws-url>] [--json]
        ateam team pane <team> <member> [--url <ws-url>] [--json]
-       ateam team approval <team> <autopilot|supervised|manual> [--yes] [--url <ws-url>] [--json]
+       ateam team approval <team> <supervised|manual> [--url <ws-url>] [--json]     (only a stricter mode: widening goes through the orchestrator)
        ateam pr-merge <owner/repo> <n> [--squash|--merge|--rebase] [--delete-branch]     (merges a PR; if gh refuses because it is in a stack, merges through merge-async instead)
        ateam review-level [--team <team>] [--config <file>] [--json] | --print-default     (the fast lane: how many reviewers a PR needs, none / one / both; reads a diff on stdin: gh pr diff <n> | ateam review-level)
        ateam aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts all|autonomous] [--json]
@@ -153,7 +153,7 @@ Options:
   --unattended          Nobody will say yes to the team: approve_team does not check with the user (the eval; never for real work)
   --budget <dollars>    aoo enable: the daily budget (default 5)
   --budget-counts <what>  aoo enable: what the budget counts: all turns, the ones you type too (the default), or autonomous (schedule, event, restart) only
-  --yes                 team end: the user's yes to ending an always-on orchestrator; team approval: the yes to autopilot; aoo install|uninstall: the yes to the plan
+  --yes                 team end: the user's yes to ending an always-on orchestrator; aoo install|uninstall: the yes to the plan
   --team <team>         aoo install: the team a watcher is for; review-level (the fast lane): the team whose review-level.json to use (default: the team of this session or agent)
   --config <file>       review-level: a config file to use instead of the team's
   --print-default       review-level: print the built-in default config (a starting point for a team's review-level.json)

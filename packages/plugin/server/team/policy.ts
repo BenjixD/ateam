@@ -207,7 +207,7 @@ export function classify(request: PolicyRequest, provider: PolicyProvider, rules
   const repo = ghRepoOf(structured);
   const compound = isCompoundGh(structured || commandText(request)) ? { compound: true } : {};
   if (isShellRequest(request.name, provider) && isGhMerge(structured || commandText(request))) return { kind: 'gh-write', merge: true, ...(repo ? { repo } : {}), ...compound };
-  if (isGhWrite(commandText(request))) return { kind: 'gh-write', merge: false, ...(repo ? { repo } : {}), ...compound };
+  if (isGhWrite(commandText(request)) && (isShellRequest(request.name, provider) || !isGhMerge(commandText(request)))) return { kind: 'gh-write', merge: false, ...(repo ? { repo } : {}), ...compound };
   if (identity && /^iterm-mcp$/i.test(identity.server) && ITERM_READ_TOOLS.has(identity.tool)) return { kind: 'safe-read', what: 'iterm' };
   if (identity) return { kind: 'action', what: 'mcp' };
   if (QUIET[provider].has(request.name)) return { kind: 'quiet' };

@@ -1,0 +1,68 @@
+import { describe, expect, test } from 'vitest';
+import { cliCalls, ghEffect, ghEffects, simpleCommands } from '../../server/team/shellParse';
+
+const effects = (text: string) => ghEffects(text);
+
+describe('reading a command the way a shell does', () => {
+  test('quotes, escapes and operators: words are unquoted and each simple command stands alone', () => {
+    expect(simpleCommands(`gh pr merge 5 -R "o/r" && echo 'a b'`)).toEqual([{ program: 'gh', args: ['pr', 'merge', '5', '-R', 'o/r'] }, { program: 'echo', args: ['a b'] }]);
+    expect(simpleCommands(`'g'"h" pr\\ view`)).toEqual([{ program: 'gh', args: ['pr view'] }]);
+    expect(simpleCommands('a; b | c\nd')).toHaveLength(4);
+  });
+
+  test('the program is its basename, through assignments and wrappers, and inside bash -c', () => {
+    for (const command of ['/usr/bin/gh m 5', './gh m 5', "'/opt/homebrew/bin/gh' m 5", 'GH_TOKEN=x gh m 5', 'env -i GH_TOKEN=x gh m 5', 'sudo -n gh m 5', 'command gh m 5', 'xargs -n1 gh m', "bash -c 'gh m 5'", `sh -c "/usr/bin/gh m 5; true"`, `eval 'env gh m 5'`, "bash -c \"bash -c 'gh m 5'\""]) {
+      expect(effects(command), command).toEqual(['unknown']);
+    }
+    expect(effects('echo gh m 5')).toEqual([]);
+    expect(effects('git log --grep "gh m"')).toEqual([]);
+  });
+});
+
+describe('what a gh call does (default-deny)', () => {
+  test('only the short list reads: pr view/list/diff/checks/status, a coder\'s own pr create/edit/ready/checkout, run view/list/watch, repo view, auth status, a GET with no body', () => {
+    for (const command of ['gh pr view 5', 'gh pr list --state open', 'gh pr diff 5', 'gh pr checks 5', 'gh pr status', 'gh pr create --fill', 'gh pr edit 5 --title x', 'gh pr ready 5', 'gh pr checkout 5', 'gh run view 9', 'gh run list', 'gh run watch 9', 'gh repo view o/r', 'gh auth status', 'gh --version', 'gh api repos/o/r/pulls/5', 'gh api -X GET repos/o/r/pulls/5 --jq .title', 'gh api repos/o/r/pulls/5 -X GET -f state=open', "gh api graphql -f query='query { viewer { login } }'", 'gh alias list', 'gh pr view --help']) {
+      expect(effects(command), command).toEqual(['read']);
+    }
+  });
+
+  test('anything else on a known command is a write, a merge is a merge, and what cannot be told is unknown', () => {
+    for (const command of ['gh pr comment 5 -b hi', 'gh pr review 5 --approve', 'gh pr close 5', 'gh pr reopen 5', 'gh repo delete o/r --yes', 'gh repo create x', 'gh release create v1', 'gh workflow run ci.yml', 'gh run rerun 9', 'gh gist create f', 'gh secret set X', 'gh issue view 5', 'gh label create x', 'gh pr', 'gh api repos/o/r/issues/5/comments -f body=x', 'gh api repos/o/r/issues/5 -XPATCH', 'gh api repos/o/r/issues/5 --method=DELETE', 'gh api repos/o/r/issues/5 -X GET -X POST', "gh api graphql -f query='mutation { addComment(input: {subjectId: \"X\", body: \"hi\"}) { clientMutationId } }'"]) {
+      expect(effects(command), command).toEqual(['write']);
+    }
+    for (const command of ['gh pr merge 5 -R o/r --squash', 'gh pr merge --auto 5', 'gh api repos/o/r/pulls/5/merge-async -XPUT', 'gh api -X PUT repos/o/r/pulls/5/merge -f merge_method=squash', '/usr/bin/gh api --method POST /repos/o/r/pulls/5/merge', "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"X\"}) { clientMutationId } }'", "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"X\"}) { clientMutationId } }'"]) {
+      expect(effects(command), command).toEqual(['merge']);
+    }
+    for (const command of ['gh m 5', 'gh alias set m "pr merge"', 'gh alias import a.yml', 'gh alias delete m', 'gh -R o/r pr view 5', 'gh api repos/o/r --frobnicate', 'gh api', 'gh api graphql -F query=@q.graphql', 'gh api graphql --input q.json', 'gh api graphql -f query="$Q"', 'gh api graphql -f query=$(cat q)', 'gh api graphql -f "query=`cat q`"']) {
+      expect(effects(command), command).toEqual(['unknown']);
+    }
+  });
+
+  test('a flag-shaped word inside a field value is a value, not a flag: it cannot hide the method or the endpoint', () => {
+    expect(effects(`gh api repos/o/r/issues/5/comments -f body="try: gh api x -X GET --method GET"`)).toEqual(['write']);
+    expect(effects(`gh api repos/o/r/issues/5/comments -f 'body=--method GET' -X POST`)).toEqual(['write']);
+    expect(effects(`gh api repos/o/r/issues/5/comments -H 'X-Note: -X GET' --raw-field body=x`)).toEqual(['write']);
+    expect(effects(`gh api repos/o/r/pulls/5/merge-async --header "-X GET" -X PUT`)).toEqual(['merge']);
+    expect(effects(`gh api repos/o/r/issues/5 --jq '.title | "-X POST"'`)).toEqual(['read']);
+  });
+
+  test('a program named by a variable or a command substitution, and wrappers that take a duration, cannot hide gh', () => {
+    for (const command of ['$GH m 5', '${GH} m 5', 'X=gh; $X m 5', '$(which gh) m 5', '`command -v gh` m 5', 'timeout 30 gh m 5', 'timeout -s KILL 5 /usr/bin/gh m 5', 'watch -n 5 gh m 5']) expect(effects(command), command).toContain('unknown');
+    expect(effects('timeout 30 gh pr view 5')).toEqual(['read']);
+  });
+
+  test('every call in a line counts', () => {
+    expect(effects('gh pr view 5 && /usr/bin/gh pr comment 5 -b x; gh m 1')).toEqual(['read', 'write', 'unknown']);
+    expect(ghEffect([])).toBe('read');
+  });
+});
+
+describe('the team CLI, by any path or runner', () => {
+  test('its subcommand words are found with a path, node, bun or npx in front, a flag value in between, or inside bash -c', () => {
+    expect(cliCalls('/usr/local/bin/ateam pr-merge o/r 5 --squash')).toEqual([['pr-merge', 'o/r', '5']]);
+    expect(cliCalls('node dist/agent-teams.mjs team approval G manual')[0]).toEqual(['team', 'approval', 'G', 'manual']);
+    expect(cliCalls('bun run packages/plugin/bin/agent-teams.ts --url ws://x team "approval" G manual')[0]).toContain('approval');
+    expect(cliCalls("bash -c 'env ateam pr-merge o/r 5'")).toEqual([['pr-merge', 'o/r', '5']]);
+    expect(cliCalls('grep -rn pr-merge docs')).toEqual([]);
+  });
+});

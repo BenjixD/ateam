@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { prMerge, refusedForStack, type GhRun } from '../../server/team/prMerge';
-import { ghRepoOf, isApprovalChange, hasUnknownGhVerb, isGhAlias, isGhMerge, isGhWrite, isUndeterminedGraphql } from '../../server/team/shellCommands';
+import { ghRepoOf, isApprovalChange, isGhMerge, isGhWrite, isOpaqueGh } from '../../server/team/shellCommands';
 
 const stub = (...replies: Array<{ status: number; stdout?: string; stderr?: string }>) => {
   const calls: string[][] = [];
@@ -107,8 +107,8 @@ describe('G24 verification, second review: spellings gh and the shell accept', (
   });
 
   test('a GraphQL call is undetermined when its query is read from a file, stdin, a variable or a substitution', () => {
-    for (const command of ['gh api graphql -F query=@q.graphql', 'gh api graphql --input q.json', 'cat q.json | gh api graphql --input -', 'gh api graphql -f query="$Q"', 'gh api graphql -f query=$(cat q)']) expect(isUndeterminedGraphql(command), command).toBe(true);
-    for (const command of ["gh api graphql -f query='query { viewer { login } }'", 'gh api repos/o/r/pulls/5', 'gh pr merge 5 -R o/r']) expect(isUndeterminedGraphql(command), command).toBe(false);
+    for (const command of ['gh api graphql -F query=@q.graphql', 'gh api graphql --input q.json', 'cat q.json | gh api graphql --input -', 'gh api graphql -f query="$Q"', 'gh api graphql -f query=$(cat q)']) expect(isOpaqueGh(command), command).toBe(true);
+    for (const command of ["gh api graphql -f query='query { viewer { login } }'", 'gh api repos/o/r/pulls/5', 'gh pr merge 5 -R o/r']) expect(isOpaqueGh(command), command).toBe(false);
   });
 
   test('the mode change is caught path-qualified, run through node, and as a direct RPC call', () => {
@@ -122,8 +122,8 @@ describe('G24 verification, second review: spellings gh and the shell accept', (
     expect(isGhMerge('gh api repos/o/r/pulls/5/merge -XGET')).toBe(false);
     expect(isGhWrite('gh api repos/o/r/issues/5 -XPATCH')).toBe(true);
     expect(isGhWrite('gh api repos/o/r/issues/5 -XGET')).toBe(false);
-    for (const command of ["gh alias set m 'pr merge'", 'gh alias import a.yml', 'gh -R o/r alias set x y']) expect(isGhAlias(command), command).toBe(true);
-    for (const command of ['gh alias list', 'gh pr view 5', 'echo alias set']) expect(isGhAlias(command), command).toBe(false);
+    for (const command of ["gh alias set m 'pr merge'", 'gh alias import a.yml', 'gh -R o/r alias set x y']) expect(isOpaqueGh(command), command).toBe(true);
+    for (const command of ['gh alias list', 'gh pr view 5', 'echo alias set']) expect(isOpaqueGh(command), command).toBe(false);
   });
 
   test('the mode change is caught with a flag value before `team`, a bun or node script, and a quoted word', () => {
@@ -139,8 +139,8 @@ describe('G24 verification, second review: spellings gh and the shell accept', (
   });
 
   test('a word after gh that is not a gh command is an alias: unknown', () => {
-    for (const command of ['gh m 5', "bash -c 'gh co 5'", 'cd x && gh land 5', 'gh -R o/r m 5']) expect(hasUnknownGhVerb(command), command).toBe(true);
-    for (const command of ['gh pr merge 5', 'gh api graphql', 'gh --version', 'git log --grep gh', 'echo ghost story', 'ateam pr-merge o/r 5']) expect(hasUnknownGhVerb(command), command).toBe(false);
+    for (const command of ['gh m 5', "bash -c 'gh co 5'", 'cd x && gh land 5', 'gh -R o/r m 5']) expect(isOpaqueGh(command), command).toBe(true);
+    for (const command of ['gh pr merge 5', 'gh api graphql', 'gh --version', 'git log --grep gh', 'echo ghost story', 'ateam pr-merge o/r 5']) expect(isOpaqueGh(command), command).toBe(false);
   });
 });
 

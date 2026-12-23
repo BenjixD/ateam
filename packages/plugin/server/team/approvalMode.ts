@@ -52,9 +52,9 @@ export function setApprovalMode(store: TeamStore, notes: Pick<TeamNotes, 'apply'
   if (!team) throw new Error(`No team ${project}: it has not been started on this machine.`);
   if (team.endedAt) throw new Error(`Team ${team.name} has ended: its approval mode cannot be changed.`);
   if (!team.charter) throw new Error(`Team ${team.name} has no approved charter yet, so no mode to change: approve a team first.`);
-  if (mode === 'autopilot' && !options.confirmAutopilot) throw new Error('autopilot lets every member request through without asking: it needs the user\'s yes (confirmAutopilot).');
   let from: ApprovalMode = readStoredApproval(team.charter.approval) ?? team.charter.approval;
   if (options.viaRpc && APPROVAL_RANK[mode] > APPROVAL_RANK[from]) throw new Error(widenRefusal(mode));
+  if (mode === 'autopilot' && !options.confirmAutopilot) throw new Error('autopilot lets every member request through without asking: it needs the user\'s yes (confirmAutopilot).');
   let dropped = 0;
   store.update(id, current => {
     if (!current.charter) throw new Error(`Team ${current.name} has no approved charter yet, so no mode to change: approve a team first.`);

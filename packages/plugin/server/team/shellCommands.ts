@@ -4,6 +4,8 @@
 /** A word of a safe command: letters, digits and the punctuation of paths, refs, URLs and `--flag=value`. No quote, glob, space, `$`, `~user` tricks beyond `~`, or shell syntax. */
 const SAFE_WORD = /^[\w@%+=:,./~^-]+$/;
 
+import { cliCalls, ghEffects } from './shellParse';
+
 /** What one read-only command accepts: every word that starts with `-` must match `flags` (exactly; there is no other way in), the rest are operands. */
 interface Grammar {
   flags: readonly RegExp[];
@@ -164,24 +166,15 @@ const GH_FLAGS = String.raw`(?:\s+-{1,2}[\w-]+(?:[=\s]+[^\s-]\S*)?)*`;
 const GH_COMMENT = new RegExp(String.raw`\bgh${GH_FLAGS}\s+pr${GH_FLAGS}\s+(?:comment|review)\b`);
 const GH_MERGE = new RegExp(String.raw`\bgh${GH_FLAGS}\s+pr${GH_FLAGS}\s+merge\b`);
 const GH_ISSUE = new RegExp(String.raw`\bgh${GH_FLAGS}\s+issue\b`);
-const GH_API = /\bgh\s+api\b([^\n;|&]*)/g;
 
 /** `ateam pr-merge` / `agent-teams pr-merge`: the helper that runs `gh pr merge` and, when GitHub refuses because the PR is in a stack, the merge-async endpoint. */
 const PR_MERGE_HELPER = /(?:^|[\s;&|(`'"])(?:ateam|agent-teams)\s+pr-merge\b/;
-/** The method gh uses for an `api` call: `-X` and `--method` are one flag, so the last one given wins. */
-const lastMethod = (args: string): string | undefined => [...args.matchAll(/(?:^|\s)(?:-X|--method)[=\s]*['"]?([A-Za-z]+)/g)].pop()?.[1]?.toUpperCase();
-
 /** `gh api` that merges: PUT (or POST) on `.../pulls/<n>/merge` or `.../merge-async`. */
 const MERGE_ENDPOINT = /\bpulls\/\d+\/merge(?:-async)?\b/;
 
-/** Whether a command merges a pull request (`gh pr merge`, `ateam pr-merge`, a PUT on the merge or merge-async endpoint, also inside `bash -c '...'`). */
+/** Whether a command merges a pull request (`gh pr merge`, `ateam pr-merge`, a PUT on the merge or merge-async endpoint, a GraphQL merge mutation), however it is spelled: by path, quoted, through `env` or `bash -c '...'`. */
 export function isGhMerge(text: string): boolean {
-  if (GH_MERGE.test(text) || PR_MERGE_HELPER.test(text)) return true;
-  for (const match of text.matchAll(GH_API)) {
-    if (MERGE_ENDPOINT.test(match[1]) && ['PUT', 'POST'].includes(lastMethod(match[1]) ?? '')) return true;
-    if (/\bgraphql\b/.test(match[1]) && /\bmutation\b/i.test(text) && MERGE_MUTATION.test(text)) return true;
-  }
-  return false;
+  return GH_MERGE.test(text) || PR_MERGE_HELPER.test(text) || ghEffects(text).includes('merge') || cliCalls(text).some(words => words.includes('pr-merge'));
 }
 
 /** The GraphQL mutations that merge a pull request, queue it or turn on auto-merge: a merge, whatever the command that runs them. */
@@ -192,30 +185,13 @@ const MERGE_MUTATION = /\b(?:mergePullRequest|enablePullRequestAutoMerge|addPull
  * The command is read under any spelling that reaches it: a bare or path-qualified `ateam` / `agent-teams`, the CLI's own script run with node, or the RPC it calls.
  */
 const APPROVAL_COMMAND = /\b(?:ateam|agent-teams)(?:\.[cm]?[jt]s)?\b[^;&|\n]*?\bteam['"]?\s+['"]?approval\b/;
-export const isApprovalChange = (text: string): boolean => APPROVAL_COMMAND.test(text) || (/\binvokePluginRpc\b/.test(text) && /\bteam\.approval\b/.test(text));
+export const isApprovalChange = (text: string): boolean => APPROVAL_COMMAND.test(text) || cliCalls(text).some(words => words.some((word, i) => word === 'team' && words[i + 1] === 'approval')) || (/\binvokePluginRpc\b/.test(text) && /\bteam\.approval\b/.test(text));
 
 /**
- * Whether a `gh api graphql` call takes its query from somewhere the command text does not show (`--input`, a field that reads a file, a variable or a substitution):
- * what it runs, a read or a merge, cannot be told, so it is treated as an unknown write that no consent covers.
+ * Whether a `gh` call in the command does something the text does not show (an alias, a query read from a file or a variable, a flag nobody listed): it is an
+ * unknown write that no consent covers.
  */
-export function isUndeterminedGraphql(text: string): boolean {
-  for (const match of text.matchAll(GH_API)) if (/\bgraphql\b/.test(match[1]) && /(?:--input\b|=\s*['"]?[@$`])/.test(match[1])) return true;
-  return false;
-}
-
-/** `gh alias set|import`: gives a verb a new meaning in gh's own config (`gh alias set m 'pr merge'`, then `gh m 5`), so a later command no longer says what it does. Treated as an unknown write. */
-export const isGhAlias = (text: string): boolean => /\bgh\b[^;&|\n]*?\balias\s+(?:set|import)\b/.test(text);
-
-/** The commands `gh` itself has. Any other word after `gh` is an alias (or an extension): what it runs is in gh's config, not in the command text. */
-const GH_COMMANDS = new Set(['pr', 'issue', 'repo', 'api', 'run', 'workflow', 'release', 'gist', 'auth', 'browse', 'codespace', 'config', 'extension', 'label', 'org', 'project', 'search', 'secret', 'ssh-key', 'gpg-key', 'status', 'variable', 'cache', 'completion', 'help', 'ruleset', 'attestation', 'alias', 'agent-task', 'copilot', 'preview', 'version']);
-/** Whether `gh` is run with a word that is not one of its commands (`gh m 5` after `gh alias set m 'pr merge'`): an alias can run a merge or a post, so it is an unknown write. */
-export function hasUnknownGhVerb(text: string): boolean {
-  for (const match of text.matchAll(/(?:^|[;&|(`'"]\s*)gh\s+((?:-\S+\s+)*)([A-Za-z][\w-]*)/g)) if (!GH_COMMANDS.has(match[2])) return true;
-  return false;
-}
-
-/** A `gh` command whose effect the command text does not show: a GraphQL query from elsewhere, an alias being defined, an alias being run. No consent covers it. */
-export const isOpaqueGh = (text: string): boolean => isUndeterminedGraphql(text) || isGhAlias(text) || hasUnknownGhVerb(text);
+export const isOpaqueGh = (text: string): boolean => ghEffects(text).includes('unknown');
 
 const REPO_SHAPE = /^[\w.-]+\/[\w.-]+$/;
 /**
@@ -264,21 +240,12 @@ export function isCompoundGh(text: string): boolean {
 }
 
 /**
- * Whether a command posts to GitHub: `gh pr comment|review`, `gh issue ...`, or `gh api` with a method
- * other than GET or with fields (`graphql` only when it is a mutation). The match is over the text, so it also sees `bash -c '...'`. A
- * coder's own `git push` and `gh pr create` are not external.
+ * Whether a command changes something on GitHub (default-deny): `gh pr comment|review`, `gh issue ...`, `gh api` with a method other than GET or with fields
+ * (`graphql` only when it is a mutation), and any other `gh` command that is not on the short read-only list in `shellParse.ts`. Read over the words a shell
+ * would run, so a path (`/usr/bin/gh`), quotes, `env` and `bash -c '...'` change nothing. A coder's own `git push` and `gh pr create` are not external.
  */
 export function isGhWrite(text: string): boolean {
   if (GH_COMMENT.test(text) || GH_ISSUE.test(text)) return true;
-  for (const match of text.matchAll(GH_API)) {
-    const args = match[1];
-    if (/\bgraphql\b/.test(args)) {
-      if (/\bmutation\b/i.test(text)) return true;
-      continue;
-    }
-    const method = lastMethod(args);
-    if (method && method !== 'GET') return true;
-    if (/(?:^|\s)(?:-f|-F|--field|--raw-field|--input)\b/.test(args) && method !== 'GET') return true;
-  }
-  return false;
+  const effects = ghEffects(text);
+  return effects.includes('write') || effects.includes('merge');
 }

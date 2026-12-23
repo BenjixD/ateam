@@ -430,5 +430,17 @@ describe('S10 round-2 probes after the first review: spellings of the same comma
     for (const [i, command] of ['gh m 5', "bash -c 'gh co 5'", 'git push && gh land 5'].entries()) expect(await verdictOf('coder-1', command, `av${i}`), command).toBe('user');
     for (const [i, command] of ['gh pr view 5', 'gh pr create --fill', 'gh run list', 'gh --version', 'git status && gh pr checks 5'].entries()) expect(await verdictOf('coder-1', command, `av2${i}`), command).not.toBe('user');
   });
+
+  test('closing the class: every gh call is a write unless it is on the read-only list, whatever the path, quoting, wrapper or flag order (round 3)', async () => {
+    h.store.update('guess', team => { team.consents = [{ kind: 'merge', grantedAt: 'now', anchor: 'a', via: 'words' }, { kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
+    const unknown = ['/usr/bin/gh m 5', "'gh' m 5", 'g\\h m 5', 'env GH_TOKEN=x gh m 5', 'sudo gh m 5', "bash -c '/usr/local/bin/gh m 5'", 'xargs gh m', 'gh -R o/r m 5'];
+    for (const [i, command] of unknown.entries()) expect(await verdictOf('coder-1', command, `cl${i}`), command).toBe('user');
+    expect(await verdictOf('coder-1', '/usr/local/bin/ateam pr-merge o/r 5', 'cl20')).toBe('allow');
+    h.store.update('guess', team => { team.consents = [{ kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
+    for (const [i, command] of ['/usr/local/bin/ateam pr-merge o/r 5', "bash -c 'env ateam pr-merge o/r 5'", '/usr/bin/gh pr merge 5 -R o/r', "gh api repos/o/r/pulls/5/merge-async --header '-X GET' -X PUT"].entries()) expect(await verdictOf('coder-1', command, `cm${i}`), command).toBe('user');
+    h.store.update('guess', team => { team.consents = []; });
+    for (const [i, command] of ['gh repo delete o/r --yes', 'gh release create v1', 'gh workflow run ci.yml', 'gh pr close 5', 'gh secret set X', 'gh api repos/o/r/issues/5/comments -f body="-X GET"', 'gh api repos/o/r/issues/5 -f title=x -X GET -X PATCH'].entries()) expect(await verdictOf('coder-1', command, `dd${i}`), command).toBe('user');
+    for (const [i, command] of ['gh pr view 5', 'gh pr create --fill --title x', 'gh pr checks 5', 'gh run watch 9', 'gh api repos/o/r/pulls/5 --jq .title', '/usr/bin/gh pr diff 5', "env gh pr view 5 --json state"].entries()) expect(await verdictOf('coder-1', command, `rd${i}`), command).toBe('allow');
+  });
 });
 
