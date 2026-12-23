@@ -190,5 +190,14 @@ describe('scope (C6), blockers of the review: one-time host yes, the call\'s own
     expect(await ask({ cloudId: 'other.atlassian.net', projectKey: 'ENG' }, 'j2')).toBe('user');
     expect(await ask({ projectKey: 'ENG' }, 'j3')).toBe('user');
   });
+
+  test('the repository is the command\'s own: a link or -R inside a comment\'s text is not its destination', async () => {
+    setMode('supervised', { destinations: { github: { repo: 'o/r' } } });
+    h.store.update('guess', team => { team.consents = [{ kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'answer' }]; });
+    expect(await verdictOf('coder-1', 'gh pr comment 5 -R o/r -b "see https://github.com/x/y/pull/3"', 'g0')).toBe('allow');
+    for (const [i, command] of ['gh pr comment 5 -b "see https://github.com/o/r/pull/3"', 'gh pr comment 5 --body="fixes -R o/r"', "gh pr comment 5 -b 'repos/o/r/pulls/3'", 'gh pr comment 5 --body https://github.com/o/r/pull/3'].entries()) {
+      expect(await verdictOf('coder-1', command, `g${i + 1}`)).toBe('user');
+    }
+  });
 });
 

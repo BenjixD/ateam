@@ -179,7 +179,9 @@ export function isGhMerge(text: string): boolean {
 }
 
 /** The repository (`owner/name`) a `gh` or `ateam pr-merge` command names (`-R`, `--repo`, a PR URL, a `repos/<o>/<r>/` API path), or undefined when it names none (the repository of the working directory). */
-export function ghRepoOf(text: string): string | undefined {
+export function ghRepoOf(command: string): string | undefined {
+  // What a comment, title or field says is not where the command goes: those values are dropped before the destination is read.
+  const text = command.replace(/(?:^|\s)(?:-b|--body|-t|--title|-m|--message|-F|--field|-f|--raw-field|--notes|--subject)(?:=|\s+)(?:"(?:[^"\\]|\\.)*"|'[^']*'|\S+)/g, ' ');
   const flag = /(?:^|\s)(?:-R|--repo)[=\s]+['"]?([\w.-]+\/[\w.-]+)/.exec(text);
   if (flag) return flag[1];
   const url = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\//.exec(text);
