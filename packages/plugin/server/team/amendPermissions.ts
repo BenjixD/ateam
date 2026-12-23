@@ -58,7 +58,7 @@ export function wideningOf(team: Team, change: PermissionChange): string[] {
   if (change.mode && RANK[change.mode] > RANK[from]) parts.push(`the mode goes from ${from} to ${change.mode}`);
   for (const [service, fields] of Object.entries(change.destinations ?? {})) {
     if (dropsRestriction(service, team.charter?.destinations?.[service as keyof Destinations] as Fields | undefined, fields ?? null)) parts.push(`outside posts and merges on ${service} are no longer limited to ${describeDestinations({ [service]: team.charter?.destinations?.[service as keyof Destinations] } as Destinations).join('; ')}`);
-    else if (fields && fieldsWiden(team.charter?.destinations?.[service as keyof Destinations] as Fields | undefined, fields)) parts.push(`outside posts may go to ${service}: ${describeDestinations({ [service]: fields } as Destinations).join('; ') || 'as set'}`);
+    if (fields && fieldsWiden(team.charter?.destinations?.[service as keyof Destinations] as Fields | undefined, fields)) parts.push(`outside posts may go to ${service}: ${describeDestinations({ [service]: fields } as Destinations).join('; ') || 'as set'}`);
   }
   const held = new Set((team.consents ?? []).map(c => c.kind));
   for (const kind of change.grant ?? []) if (!held.has(kind)) parts.push(`the team may ${kind === 'merge' ? 'merge pull requests' : kind === 'github-write' ? 'comment, review and write on GitHub' : `post to ${kind.replace(/^external:/, '')}`} without asking again`);
@@ -70,6 +70,7 @@ function describeChange(team: Team, change: PermissionChange): string {
   const parts = wideningOf(team, change);
   if (change.mode && !parts.some(p => p.startsWith('the mode'))) parts.push(`the mode goes to ${change.mode}`);
   for (const service of Object.keys(change.destinations ?? {})) if (change.destinations![service as keyof typeof change.destinations] === null) parts.push(`the places for ${service} are taken away`);
+  for (const [service, fields] of Object.entries(change.destinations ?? {})) if (fields && dropsRestriction(service, team.charter?.destinations?.[service as keyof Destinations] as Fields | undefined, fields)) parts.push(`${service} will then be: ${describeDestinations({ [service]: fields } as Destinations).join('; ') || 'with no place named'}`);
   if (change.revoke) parts.push(`${change.revoke === 'all' ? 'every standing consent is' : `the consent to ${change.revoke.join(', ')} is`} taken back`);
   return parts.join('; ');
 }

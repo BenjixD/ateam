@@ -164,5 +164,14 @@ describe('removing a restriction widens (review of #178)', () => {
     expect((await call({ destinations: { slack: null } })).isError).toBeUndefined();
     expect(h.team().charter!.destinations).toBeUndefined();
   });
+
+  test('a replacement that drops one restriction and names a new project: the question shows both', async () => {
+    setMode('supervised', { destinations: { jira: { project: 'ENG', epic: 'ENG-1' } } });
+    const change = { destinations: { jira: { project: 'NEW' } } };
+    const asked = await askedOf(change);
+    expect(asked.question).toContain('no longer limited');
+    expect(asked.question).toContain('outside posts may go to jira');
+    expect(asked.question).toContain('NEW');
+  });
 });
 
