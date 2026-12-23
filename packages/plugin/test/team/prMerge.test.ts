@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { prMerge, refusedForStack, type GhRun } from '../../server/team/prMerge';
-import { isGhMerge, isGhWrite } from '../../server/team/shellCommands';
+import { ghRepoOf, isApprovalChange, isGhMerge, isGhWrite } from '../../server/team/shellCommands';
 
 const stub = (...replies: Array<{ status: number; stdout?: string; stderr?: string }>) => {
   const calls: string[][] = [];
@@ -74,5 +74,25 @@ describe('what counts as a merge for the policy', () => {
 
   test('the helper and the endpoint are writes too', () => {
     expect(isGhWrite('gh api -X PUT repos/o/r/pulls/7/merge-async')).toBe(true);
+  });
+});
+
+describe('G24 verification: what a command names and does', () => {
+  test('a GraphQL mutation that merges, queues or turns on auto-merge is a merge; one that does not is only a write', () => {
+    for (const mutation of ['mergePullRequest', 'enablePullRequestAutoMerge', 'addPullRequestToMergeQueue']) expect(isGhMerge(`gh api graphql -f query='mutation { ${mutation}(input: {pullRequestId: "X"}) { clientMutationId } }'`), mutation).toBe(true);
+    expect(isGhMerge(`gh api graphql -f query='mutation { addComment(input: {subjectId: "X", body: "hi"}) { clientMutationId } }'`)).toBe(false);
+    expect(isGhMerge(`gh api graphql -f query='query { repository(owner: "o", name: "r") { mergeCommitAllowed } }'`)).toBe(false);
+  });
+
+  test('the repository is the one gh will use: one name, however often it is given; two different names read as none', () => {
+    expect(ghRepoOf('gh pr merge 5 -R o/r')).toBe('o/r');
+    expect(ghRepoOf('gh pr merge 5 -R o/r --repo O/R')).toBe('o/r');
+    expect(ghRepoOf('gh pr merge https://github.com/o/r/pull/5 -R o/r')).toBe('o/r');
+    for (const command of ['gh pr merge 5 -R o/r --repo evil/x', 'gh pr merge 5 --repo evil/x -R o/r', 'gh pr merge https://github.com/evil/x/pull/5 -R o/r', 'gh api -X PUT repos/evil/x/pulls/5/merge-async -R o/r']) expect(ghRepoOf(command), command).toBeUndefined();
+  });
+
+  test('`ateam team approval` is the mode change, in either name of the command, and nothing close to it', () => {
+    for (const command of ['ateam team approval Guess autopilot --yes', 'agent-teams team approval Guess manual', "bash -c 'ateam team approval Guess autopilot --yes'", 'cd x && ateam --json team approval G manual']) expect(isApprovalChange(command), command).toBe(true);
+    for (const command of ['ateam team approvals', 'ateam team start Guess', 'ateam templates show full-team', 'git log --oneline']) expect(isApprovalChange(command), command).toBe(false);
   });
 });

@@ -174,24 +174,38 @@ const MERGE_ENDPOINT = /\bpulls\/\d+\/merge(?:-async)?\b/;
 /** Whether a command merges a pull request (`gh pr merge`, `ateam pr-merge`, a PUT on the merge or merge-async endpoint, also inside `bash -c '...'`). */
 export function isGhMerge(text: string): boolean {
   if (GH_MERGE.test(text) || PR_MERGE_HELPER.test(text)) return true;
-  for (const match of text.matchAll(GH_API)) if (MERGE_ENDPOINT.test(match[1]) && /(?:-X|--method)[=\s]+['"]?(?:PUT|POST)\b/i.test(match[1])) return true;
+  for (const match of text.matchAll(GH_API)) {
+    if (MERGE_ENDPOINT.test(match[1]) && /(?:-X|--method)[=\s]+['"]?(?:PUT|POST)\b/i.test(match[1])) return true;
+    if (/\bgraphql\b/.test(match[1]) && /\bmutation\b/i.test(text) && MERGE_MUTATION.test(text)) return true;
+  }
   return false;
 }
 
-/** The repository (`owner/name`) a `gh` or `ateam pr-merge` command names (`-R`, `--repo`, a PR URL, a `repos/<o>/<r>/` API path), or undefined when it names none (the repository of the working directory). */
+/** The GraphQL mutations that merge a pull request, queue it or turn on auto-merge: a merge, whatever the command that runs them. */
+const MERGE_MUTATION = /\b(?:mergePullRequest|enablePullRequestAutoMerge|addPullRequestToMergeQueue)\b/;
+
+/** `ateam team approval <team> <mode>`: the command that sets a running team's mode (the sidebar's modal runs it). Only the user changes the mode; nothing a member runs may. */
+const APPROVAL_COMMAND = /(?:^|[\s;&|(`'"])(?:ateam|agent-teams)(?:\s+-\S+)*\s+team\s+approval\b/;
+export const isApprovalChange = (text: string): boolean => APPROVAL_COMMAND.test(text);
+
+/**
+ * The repository (`owner/name`) a `gh` or `ateam pr-merge` command names (`-R`, `--repo`, a PR URL, a `repos/<o>/<r>/` API path), or undefined when it names none
+ * (the repository of the working directory) or names more than one (`-R o/r --repo evil/x`, a PR URL of another repository than `-R`): gh uses only one of them,
+ * so the command is not read as going to the one that happens to come first.
+ */
 export function ghRepoOf(line: string): string | undefined {
   // Only the part of the line that merges or writes names its destination: an `echo -R o/r;` before it does not.
   const command = line.split(/[&|;\n`(){}]|\$\(/).find(part => isGhMerge(part) || isGhWrite(part));
   if (command === undefined) return undefined;
   // What a comment, title or field says is not where the command goes: those values are dropped before the destination is read.
   const text = command.replace(/(?:^|\s)(?:-b|--body|-t|--title|-m|--message|-F|--field|-f|--raw-field|--notes|--subject)(?:=|\s+)(?:"(?:[^"\\]|\\.)*"|'[^']*'|\S+)/g, ' ');
-  const flag = /(?:^|\s)(?:-R|--repo)[=\s]+['"]?([\w.-]+\/[\w.-]+)/.exec(text);
-  if (flag) return flag[1];
-  const url = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\//.exec(text);
-  if (url) return url[1];
-  const api = /\brepos\/([\w.-]+\/[\w.-]+)\//.exec(text);
-  if (api) return api[1];
-  return /\bpr-merge\s+(?:--[\w-]+\s+)*([\w.-]+\/[\w.-]+)\b/.exec(text)?.[1];
+  const named = [
+    ...[...text.matchAll(/(?:^|\s)(?:-R|--repo)[=\s]+['"]?([\w.-]+\/[\w.-]+)/g)].map(m => m[1]),
+    ...[...text.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\//g)].map(m => m[1]),
+    ...[...text.matchAll(/\brepos\/([\w.-]+\/[\w.-]+)\//g)].map(m => m[1]),
+    ...[...text.matchAll(/\bpr-merge\s+(?:--[\w-]+\s+)*([\w.-]+\/[\w.-]+)\b/g)].map(m => m[1]),
+  ];
+  return new Set(named.map(repo => repo.toLowerCase())).size === 1 ? named[0] : undefined;
 }
 
 /** Whether one shell line runs more than one merge or GitHub write (`gh pr merge 5 && gh pr comment 5`, two merges of different repositories): a consent or a repository covers one action, not a chain. */

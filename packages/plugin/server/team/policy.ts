@@ -10,7 +10,7 @@ import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
 import { AMEND_PERMISSIONS_TOOL, AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PR_REVIEW_TOOL, PR_VERDICT_TOOL, PROJECT_TOOL } from './prompt';
 import { TEAM_STATE_TOOL } from './teamState';
-import { ghRepoOf, isCompoundGh, isGhMerge, isGhWrite, isProcessListing, isReadOnlyShell } from './shellCommands';
+import { ghRepoOf, isApprovalChange, isCompoundGh, isGhMerge, isGhWrite, isProcessListing, isReadOnlyShell } from './shellCommands';
 
 export type PolicyProvider = 'opencode' | 'claude' | 'codex';
 
@@ -51,6 +51,8 @@ export type RequestClass =
   | { kind: 'gh-write'; merge: boolean; repo?: string; compound?: boolean }
   /** A reviewer's `pr_review` call: the user's to answer unless the mode is autopilot, and each call is its own question (never kept as a grant). */
   | { kind: 'review-post' }
+  /** A shell command that sets the team's approval mode (`ateam team approval`): the user's to run, never a member's. */
+  | { kind: 'mode-change' }
   /** A request the provider only raises because the plugin made it ask (opencode's reads): never the user's business. */
   | { kind: 'quiet' }
   /** A read-only shell command (`git log --oneline --no-show-signature`, `gh pr view`) or a read tool of iterm-mcp: the orchestrator's safe list. `process` (`ps`, `pgrep`) is every member's, in every mode. */
@@ -200,6 +202,7 @@ export function classify(request: PolicyRequest, provider: PolicyProvider, rules
   }
   // The destination is read from the command itself, never from a title or description. A request with no structured command (opencode's) only has a description Paseo fills in: a merge named there is still gated (and with no repository read from a command, a repository restriction asks).
   const structured = shellCommand(request);
+  if (isShellRequest(request.name, provider) && isApprovalChange(structured || commandText(request))) return { kind: 'mode-change' };
   const repo = ghRepoOf(structured);
   const compound = isCompoundGh(structured || commandText(request)) ? { compound: true } : {};
   if (isShellRequest(request.name, provider) && isGhMerge(structured || commandText(request))) return { kind: 'gh-write', merge: true, ...(repo ? { repo } : {}), ...compound };
@@ -311,6 +314,8 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
       return user('a plan, question or mode change is the user\'s to answer');
     case 'review-post':
       return rules.approval === 'autopilot' ? allow('autopilot: a reviewer\'s verdict on a watched pull request') : user(`${rules.approval}: a review is posted on GitHub only with the user\'s yes, shown the text`);
+    case 'mode-change':
+      return who.policyClass === 'orchestrator' ? user('changing the team\'s mode is the user\'s: it is never allowed without them') : deny('a member does not change the team\'s mode', 'Only the user changes the team\'s Permissions (from the sidebar, or by telling the orchestrator, which asks them). Do not run `ateam team approval`; say in your task_update what you need.');
     case 'quiet':
       return allow('read-only: the provider does not ask about it');
     case 'safe-read':
