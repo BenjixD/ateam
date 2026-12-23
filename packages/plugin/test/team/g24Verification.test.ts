@@ -453,4 +453,13 @@ describe('S10 round-2 probes after the first review: spellings of the same comma
     expect(await verdictOf('coder-1', 'gh pr merge 5 -R o/r', 'r4d0')).toBe('allow');
     for (const [i, command] of [`gh pr merge 5 -R o/r -"R"evil/x`, `gh pr comment 5 -R o/r -b hi --"repo"=evil/x`, `gh pr merge 5 -R o/r && gh pr merge 6 -'R' evil/x`, 'gh pr merge 5 -R "$REPO"', `gh pr merge 5 --re"po" evil/x`].entries()) expect(await verdictOf('coder-1', command, `r4e${i}`), command).toBe('user');
   });
+
+  test('round 5: a merge whose number or endpoint the text does not show asks with only a github-write consent; a link in a body is no destination', async () => {
+    h.store.update('guess', team => { team.consents = [{ kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
+    for (const [i, command] of ['for n in 1 2; do gh api -X PUT repos/o/r/pulls/$n/merge; done', 'gh api -X PUT "repos/o/r/pulls/$(cat n)/merge"', 'gh api -X PUT $EP', 'gh api -X $M repos/o/r/pulls/5/merge', 'while read n; do gh api -XPOST repos/o/r/pulls/${n}/merge-async; done < prs'].entries()) expect(await verdictOf('coder-1', command, `r5a${i}`), command).toBe('user');
+    setMode('supervised', { destinations: { github: { repo: 'o/r' } } });
+    h.store.update('guess', team => { team.consents = [{ kind: 'merge', grantedAt: 'now', anchor: 'a', via: 'words' }, { kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
+    for (const [i, command] of ['gh pr comment 5 -b"see https://github.com/o/r/pull/1"', 'gh pr comment 5 --body=https://github.com/o/r/pull/1', 'gh api /user/x -fbody=https://github.com/o/r/pull/1 -XPOST', 'gh pr close 5 -c https://github.com/o/r/pull/1'].entries()) expect(await verdictOf('coder-1', command, `r5b${i}`), command).toBe('user');
+    expect(await verdictOf('coder-1', 'gh pr comment https://github.com/o/r/pull/1 -b hi', 'r5c')).toBe('allow');
+  });
 });

@@ -121,7 +121,8 @@ const READ_VERBS: Record<string, readonly string[]> = {
   label: ['list'],
 };
 
-const MERGE_ENDPOINT = /^(?:\/?repos\/[\w.-]+\/[\w.-]+\/)?pulls\/\d+\/merge(?:-async)?$/;
+/** The merge endpoints; the owner, name and number may be a variable or a substitution (the text does not show them), which is still a merge. */
+const MERGE_ENDPOINT = /^(?:\/?repos\/[^/]+\/[^/]+\/)?pulls\/[^/]+\/merge(?:-async)?$/;
 const MERGE_MUTATION = /\b(?:mergePullRequest|enablePullRequestAutoMerge|addPullRequestToMergeQueue)\b/;
 
 /** The flags of `gh api` that take a value, by their short and long names (a short one may carry its value attached: `-XPUT`), and those that do not. */
@@ -164,6 +165,8 @@ function apiEffect(args: readonly string[]): GhEffect {
     return /\bmutation\b/i.test(text) ? 'write' : 'read';
   }
   if (MERGE_ENDPOINT.test(endpoint) && (method === 'PUT' || method === 'POST')) return 'merge';
+  if (method && /[$`]/.test(method)) return 'unknown';
+  if (/[$`]/.test(endpoint) && (body || (method && method !== 'GET'))) return 'unknown';
   if (method && method !== 'GET') return 'write';
   return body && method !== 'GET' ? 'write' : 'read';
 }
@@ -193,27 +196,36 @@ export function ghEffects(text: string): GhEffect[] {
 
 const REPO_SHAPE = /^[\w.-]+\/[\w.-]+$/;
 /** The flags whose value is a comment, title, field or header, never where the command goes. */
-const VALUE_FLAGS = new Set(['-b', '--body', '-t', '--title', '-m', '--message', '-F', '--field', '-f', '--raw-field', '--notes', '--subject', '-H', '--header', '-q', '--jq', '--template']);
+const VALUE_FLAGS = new Set(['-b', '--body', '-t', '--title', '-m', '--message', '-F', '--field', '-f', '--raw-field', '--notes', '--subject', '-H', '--header', '-q', '--jq', '--template', '-c', '--comment', '--body-file', '-a', '--assignee', '-l', '--label', '-r', '--reviewer', '--reason', '-M', '--milestone', '-B', '--base', '--head', '--input', '-X', '--method', '-p', '--preview']);
 
 /**
- * The repositories a `gh` call names, as gh reads them after unquoting: every `-R`/`--repo` (`-R x`, `-R=x`, `-Rx`, `--repo=x`, `-dR x`), a pull request URL, and a
- * `repos/<owner>/<name>/` API path. A repo flag whose value is not `owner/name` (a variable, a substitution, a host-qualified name) is an empty string: unreadable.
+ * The repositories a `gh` call names, as gh reads them after unquoting: every `-R`/`--repo` (`-R x`, `-R=x`, `-Rx`, `--repo=x`, `-dR x`), a pull request URL given as an
+ * operand, and the `repos/<owner>/<name>/` start of an API endpoint. Nothing else: the value of another flag (a body that links somewhere) names no destination, and a
+ * word that starts with `-` is a flag, whatever is attached to it. A repo flag whose value is not `owner/name` (a variable, a substitution) is an empty string: unreadable.
  */
 export function ghRepos(args: readonly string[]): string[] {
   const repos: string[] = [];
+  let endpointSeen = false;
   for (let i = 0; i < args.length; i++) {
     const word = args[i];
     if (VALUE_FLAGS.has(word)) { i++; continue; }
-    if (/^--(?:body|title|message|field|raw-field|notes|subject|header|jq|template)=/.test(word)) continue;
-    const long = /^--repo(?:=(.*))?$/.exec(word);
-    const short = long ? null : /^-[A-Za-z]*R(?:=?(.*))?$/.exec(word);
-    if (long || short) {
+    if (word.startsWith('-')) {
+      const long = /^--repo(?:=(.*))?$/.exec(word);
+      const short = long ? null : /^-[A-Za-z]*R(?:=?(.*))?$/.exec(word);
+      if (!long && !short) continue;
       const value = (long ? long[1] : short![1]) || args[++i] || '';
       repos.push(REPO_SHAPE.test(value) ? value : '');
       continue;
     }
+    if (args[0] === 'api') {
+      if (i === 0 || endpointSeen) continue;
+      endpointSeen = true;
+      const match = /^\/?repos\/([\w.-]+\/[\w.-]+)\//.exec(word);
+      if (match) repos.push(match[1]);
+      else if (/^\/?repos\//.test(word)) repos.push('');
+      continue;
+    }
     for (const match of word.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\//g)) repos.push(match[1]);
-    for (const match of word.matchAll(/(?:^|\/)repos\/([\w.-]+\/[\w.-]+)\//g)) repos.push(match[1]);
   }
   return repos;
 }

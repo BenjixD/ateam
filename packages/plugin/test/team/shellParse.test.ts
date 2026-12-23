@@ -83,6 +83,24 @@ describe('what a gh call does (default-deny)', () => {
     expect(writeCalls('ateam pr-merge o/r 5 --squash && gh pr view 3')).toEqual([{ repos: ['o/r'], merge: true }]);
   });
 
+  test('a merge endpoint with a number, owner or name the text does not show is still a merge; a write to an endpoint or method it does not show is unknown', () => {
+    for (const command of ['gh api -X PUT repos/o/r/pulls/$n/merge', 'gh api -X PUT "repos/o/r/pulls/$(cat n)/merge"', 'gh api -XPOST repos/$O/$R/pulls/5/merge-async', 'for n in 1 2; do gh api -X PUT repos/o/r/pulls/$n/merge; done', 'gh api --method=PUT /repos/$O/$R/pulls/${N}/merge']) expect(effects(command), command).toEqual(['merge']);
+    for (const command of ['gh api -X PUT $EP', 'gh api -X $M repos/o/r/pulls/5/merge', 'gh api "$EP" -f a=b', 'gh api -XPUT "repos/o/r/$(cat p)"']) expect(effects(command), command).toEqual(['unknown']);
+    expect(effects('gh api "repos/o/r/pulls/$n"')).toEqual(['read']);
+    for (const command of ['gh api repos/o/r/issues/5/comments -fbody=x', 'gh api repos/o/r/issues/5/comments --input=-', 'gh api repos/o/r/issues/5/comments -Fbody=@f', 'gh api repos/o/r/issues/5/comments --field=body=x']) expect(effects(command), command).toEqual(['write']);
+  });
+
+  test('a destination is read from the repo flags and the operand only, never from what another flag carries, attached or not', () => {
+    expect(ghRepos(['pr', 'comment', '5', '-bsee https://github.com/o/r/pull/1'])).toEqual([]);
+    expect(ghRepos(['pr', 'comment', '5', '--body=https://github.com/o/r/pull/1'])).toEqual([]);
+    expect(ghRepos(['pr', 'close', '5', '-c', 'https://github.com/o/r/pull/1'])).toEqual([]);
+    expect(ghRepos(['pr', 'comment', '5', '--body-file', 'https://github.com/o/r/pull/1'])).toEqual([]);
+    expect(ghRepos(['api', '/user/x', '-fbody=https://github.com/o/r/pull/1', '-XPOST'])).toEqual([]);
+    expect(ghRepos(['api', 'user/x', 'repos/o/r/issues/'])).toEqual([]);
+    expect(ghRepos(['api', 'repos/$R/issues/5/comments'])).toEqual(['']);
+    expect(ghRepos(['pr', 'comment', 'https://github.com/o/r/pull/1', '-bx'])).toEqual(['o/r']);
+  });
+
   test('every call in a line counts', () => {
     expect(effects('gh pr view 5 && /usr/bin/gh pr comment 5 -b x; gh m 1')).toEqual(['read', 'write', 'unknown']);
     expect(ghEffect([])).toBe('read');
