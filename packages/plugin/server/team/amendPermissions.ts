@@ -42,7 +42,7 @@ function fieldsWiden(now: Fields | undefined, next: Fields): boolean {
   });
 }
 
-const RESTRICTS = ['repo', 'channels', 'project', 'epic', 'backlog', 'space', 'parent'];
+const RESTRICTS = ['repo', 'site', 'channels', 'project', 'epic', 'backlog', 'space', 'parent'];
 
 /** Whether taking `next` (null: the service's places away) in place of `now` lifts a restriction the policy reads: a repository, channels, a project or a space. Without it a post or merge reaches more than it did (GitHub has no restriction left: any repository). */
 function dropsRestriction(service: string, now: Fields | undefined, next: Fields | null): boolean {

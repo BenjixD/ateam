@@ -173,5 +173,15 @@ describe('removing a restriction widens (review of #178)', () => {
     expect(asked.question).toContain('outside posts may go to jira');
     expect(asked.question).toContain('NEW');
   });
+
+  test('dropping only the Jira site widens: a standing Atlassian consent would reach other sites', async () => {
+    setMode('supervised', { destinations: { jira: { site: 'x.atlassian.net', project: 'ENG' } } });
+    h.store.update('guess', team => { team.consents = [{ kind: 'external:atlassian', grantedAt: 'now', anchor: 'a', via: 'words' }]; });
+    const destinations = { jira: { project: 'ENG' } };
+    const asked = await askedOf({ destinations });
+    expect(asked.question).toContain('no longer limited');
+    expect((await call({ destinations, ref: asked.ref })).isError).toBe(true);
+    expect(h.team().charter!.destinations).toEqual({ jira: { site: 'x.atlassian.net', project: 'ENG' } });
+  });
 });
 
