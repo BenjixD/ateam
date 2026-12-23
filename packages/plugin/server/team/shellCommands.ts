@@ -179,7 +179,10 @@ export function isGhMerge(text: string): boolean {
 }
 
 /** The repository (`owner/name`) a `gh` or `ateam pr-merge` command names (`-R`, `--repo`, a PR URL, a `repos/<o>/<r>/` API path), or undefined when it names none (the repository of the working directory). */
-export function ghRepoOf(command: string): string | undefined {
+export function ghRepoOf(line: string): string | undefined {
+  // Only the part of the line that merges or writes names its destination: an `echo -R o/r;` before it does not.
+  const command = line.split(/[&|;\n`(){}]|\$\(/).find(part => isGhMerge(part) || isGhWrite(part));
+  if (command === undefined) return undefined;
   // What a comment, title or field says is not where the command goes: those values are dropped before the destination is read.
   const text = command.replace(/(?:^|\s)(?:-b|--body|-t|--title|-m|--message|-F|--field|-f|--raw-field|--notes|--subject)(?:=|\s+)(?:"(?:[^"\\]|\\.)*"|'[^']*'|\S+)/g, ' ');
   const flag = /(?:^|\s)(?:-R|--repo)[=\s]+['"]?([\w.-]+\/[\w.-]+)/.exec(text);

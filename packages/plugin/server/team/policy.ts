@@ -198,9 +198,11 @@ export function classify(request: PolicyRequest, provider: PolicyProvider, rules
     const service = serviceOf(exactServer(request, provider, identity));
     return { kind: 'external', ...identity, read: isExternalRead(rules.externalRead, request, identity), looksRead: isKnownRead(service, identity.tool), service, services: serverServices(identity.server), targets: targetsOf(request) };
   }
-  const repo = ghRepoOf(commandText(request));
-  const compound = isCompoundGh(shellCommand(request) || commandText(request)) ? { compound: true } : {};
-  if (isShellRequest(request.name, provider) && isGhMerge(shellCommand(request))) return { kind: 'gh-write', merge: true, ...(repo ? { repo } : {}), ...compound };
+  // The destination is read from the command itself, never from a title or description. A request with no structured command (opencode's) only has a description Paseo fills in: a merge named there is still gated (and with no repository read from a command, a repository restriction asks).
+  const structured = shellCommand(request);
+  const repo = ghRepoOf(structured);
+  const compound = isCompoundGh(structured || commandText(request)) ? { compound: true } : {};
+  if (isShellRequest(request.name, provider) && isGhMerge(structured || commandText(request))) return { kind: 'gh-write', merge: true, ...(repo ? { repo } : {}), ...compound };
   if (isGhWrite(commandText(request))) return { kind: 'gh-write', merge: false, ...(repo ? { repo } : {}), ...compound };
   if (identity && /^iterm-mcp$/i.test(identity.server) && ITERM_READ_TOOLS.has(identity.tool)) return { kind: 'safe-read', what: 'iterm' };
   if (identity) return { kind: 'action', what: 'mcp' };

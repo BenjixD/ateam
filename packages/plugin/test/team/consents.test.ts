@@ -199,5 +199,25 @@ describe('scope (C6), blockers of the review: one-time host yes, the call\'s own
       expect(await verdictOf('coder-1', command, `g${i + 1}`)).toBe('user');
     }
   });
+
+  test('the repository comes from the gh part of the command only, never from an echo before it or from the title', async () => {
+    setMode('supervised', { destinations: { github: { repo: 'o/r' } } });
+    h.store.update('guess', team => { team.consents = [{ kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'answer' }, { kind: 'merge', grantedAt: 'now', anchor: 'a', via: 'answer' }]; });
+    expect(await verdictOf('coder-1', 'echo -R o/r; gh pr comment 5 -b hi', 'e1')).toBe('user');
+    expect(await verdictOf('coder-1', 'echo https://github.com/o/r/pull/1 && gh pr merge 5', 'e2')).toBe('user');
+    const titled = { id: 'e3', provider: 'opencode', name: 'shell', kind: 'tool', input: { command: 'gh pr comment 5 -b hi' }, title: 'Run gh pr comment 5 -R o/r' } as never;
+    expect((await policy.onPermission(h.paseo.api, hook('coder-1'), titled))?.action).toBe('user');
+  });
+
+  test('an opencode merge arrives with a description and no command: it is still a merge (gated, reviewer-denied), and a repository restriction asks', async () => {
+    const merge = (id: string) => ({ id, provider: 'opencode', name: 'shell', kind: 'tool', description: 'gh pr merge 7 -R o/r --squash' }) as never;
+    setMode('supervised');
+    expect((await policy.onPermission(h.paseo.api, hook('coder-1'), merge('o1')))?.action).toBe('user');
+    expect((await policy.onPermission(h.paseo.api, hook('rev'), merge('o2')))?.action).toBe('deny');
+    h.store.update('guess', team => { team.consents = [{ kind: 'merge', grantedAt: 'now', anchor: 'a', via: 'answer' }]; });
+    expect((await policy.onPermission(h.paseo.api, hook('coder-1'), merge('o3')))?.action).toBe('allow');
+    setMode('supervised', { destinations: { github: { repo: 'o/r' } } });
+    expect((await policy.onPermission(h.paseo.api, hook('coder-1'), merge('o4')))?.action).toBe('user');
+  });
 });
 
