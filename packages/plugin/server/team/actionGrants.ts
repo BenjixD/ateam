@@ -17,7 +17,7 @@ export function grantableAction(cls: RequestClass, request: AgentPermissionReque
 }
 
 /** Whether an allow of this class is kept (by the plugin and the provider): everything but a post, which asks every time, and a plan, question or mode change. */
-export const persistsAllow = (cls: RequestClass): boolean => (cls.kind === 'external' ? cls.read || cls.looksRead : cls.kind !== 'gh-write' && cls.kind !== 'review-post' && cls.kind !== 'interaction');
+export const persistsAllow = (cls: RequestClass): boolean => (cls.kind === 'external' ? cls.read || cls.looksRead : cls.kind !== 'gh-write' && cls.kind !== 'review-post' && cls.kind !== 'interaction' && cls.kind !== 'mode-change');
 
 /**
  * What makes two waiting requests of one member one decision: the same tool and the same normalised command, or the same real folders. A post, a

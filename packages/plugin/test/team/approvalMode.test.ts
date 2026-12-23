@@ -41,6 +41,19 @@ describe('changing the approval mode of a running team', () => {
     expect((await policy.onPermission(h.paseo.api, coder, shell()))?.reason).toMatch(/^supervised/);
   });
 
+  test('through the RPC only a change to a stricter mode goes through: every widening is refused, with nothing changed, and says where to go', () => {
+    const { notes } = setUp('supervised');
+    expect(() => setApprovalMode(h.store, notes, 'guess', 'autopilot', { viaRpc: true, confirmAutopilot: true })).toThrow(/tell the orchestrator "set permissions to autopilot"/);
+    expect(h.team().charter?.approval).toBe('supervised');
+    expect(setApprovalMode(h.store, notes, 'guess', 'manual', { viaRpc: true }).changed).toBe(true);
+    for (const wider of ['supervised', 'autopilot'] as const) expect(() => setApprovalMode(h.store, notes, 'guess', wider, { viaRpc: true, confirmAutopilot: true }), wider).toThrow(/needs the user's own words/);
+    expect(h.team().charter?.approval).toBe('manual');
+    expect(setApprovalMode(h.store, notes, 'guess', 'manual', { viaRpc: true }).changed).toBe(false);
+    expect(notes.read('guess').decisions).toHaveLength(1);
+    expect(setApprovalMode(h.store, notes, 'guess', 'supervised').changed).toBe(true);
+    expect(setApprovalRpc.input.parse({ project: 'p', mode: 'manual', confirmAutopilot: true }).project).toBe('p');
+  });
+
   test('switching to manual drops what the plugin kept on its own, never what the user allowed, and says so', async () => {
     const { notes, policy } = setUp('supervised');
     await policy.onPermission(h.paseo.api, coder, shell());

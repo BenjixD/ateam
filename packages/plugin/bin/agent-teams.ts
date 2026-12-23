@@ -41,7 +41,7 @@ Usage: ateam team adopt [<template>] [options]     (the session you are in becom
        ateam team start [<template>] [--spawn] [options]
        ateam team end [<team>] [--yes] [--url <ws-url>] [--json]
        ateam team pane <team> <member> [--url <ws-url>] [--json]
-       ateam team approval <team> <autopilot|supervised|manual> [--yes] [--url <ws-url>] [--json]
+       ateam team approval <team> <supervised|manual> [--url <ws-url>] [--json]     (only a stricter mode: widening goes through the orchestrator)
        ateam pr-merge <owner/repo> <n> [--squash|--merge|--rebase] [--delete-branch]     (merges a PR; if gh refuses because it is in a stack, merges through merge-async instead)
        ateam review-level [--team <team>] [--config <file>] [--json] | --print-default     (the fast lane: how many reviewers a PR needs, none / one / both; reads a diff on stdin: gh pr diff <n> | ateam review-level)
        ateam aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts all|autonomous] [--json]
@@ -72,7 +72,8 @@ start:  from an opencode session this is \`adopt\`. With --spawn (also implied b
 pane:  opens the member's iTerm pane (opencode attached to its session), or brings it to the front when one is open: what a click on the member in
         the sidebar runs. The plugin opens no pane on its own. A closed or retired member's last session is shown read only; nothing is restarted.
 approval: sets the running team's approval mode (what the sidebar's permission modal runs): the next request a member raises is decided under it,
-        and a team note records the change. autopilot needs --yes (the modal asks first). Needs an approved charter.
+        and a team note records the change. Only a change to a stricter mode is made here: widening needs the user's own words (ask the orchestrator,
+        which uses amend_permissions); --yes is ignored. Needs an approved charter.
 migrate: copies teams from ~/.local/state/agent-teams/teams (left untouched, read only) to ~/.agent-teams/teams.
 end:   (an always-on orchestrator asks first: type y at the prompt, or pass --yes; without a terminal it refuses without --yes)
        every member retires under the same checks as retire_member (its worktree clean and pushed), what could not be closed
@@ -152,7 +153,7 @@ Options:
   --unattended          Nobody will say yes to the team: approve_team does not check with the user (the eval; never for real work)
   --budget <dollars>    aoo enable: the daily budget (default 5)
   --budget-counts <what>  aoo enable: what the budget counts: all turns, the ones you type too (the default), or autonomous (schedule, event, restart) only
-  --yes                 team end: the user's yes to ending an always-on orchestrator; team approval: the yes to autopilot; aoo install|uninstall: the yes to the plan
+  --yes                 team end: the user's yes to ending an always-on orchestrator; aoo install|uninstall: the yes to the plan
   --team <team>         aoo install: the team a watcher is for; review-level (the fast lane): the team whose review-level.json to use (default: the team of this session or agent)
   --config <file>       review-level: a config file to use instead of the team's
   --print-default       review-level: print the built-in default config (a starting point for a team's review-level.json)

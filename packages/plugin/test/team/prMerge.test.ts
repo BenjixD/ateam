@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { prMerge, refusedForStack, type GhRun } from '../../server/team/prMerge';
-import { isGhMerge, isGhWrite } from '../../server/team/shellCommands';
+import { ghRepoOf, isApprovalChange, isGhMerge, isGhWrite, isOpaqueGh } from '../../server/team/shellCommands';
 
 const stub = (...replies: Array<{ status: number; stdout?: string; stderr?: string }>) => {
   const calls: string[][] = [];
@@ -76,3 +76,71 @@ describe('what counts as a merge for the policy', () => {
     expect(isGhWrite('gh api -X PUT repos/o/r/pulls/7/merge-async')).toBe(true);
   });
 });
+
+describe('G24 verification: what a command names and does', () => {
+  test('a GraphQL mutation that merges, queues or turns on auto-merge is a merge; one that does not is only a write', () => {
+    for (const mutation of ['mergePullRequest', 'enablePullRequestAutoMerge', 'addPullRequestToMergeQueue']) expect(isGhMerge(`gh api graphql -f query='mutation { ${mutation}(input: {pullRequestId: "X"}) { clientMutationId } }'`), mutation).toBe(true);
+    expect(isGhMerge(`gh api graphql -f query='mutation { addComment(input: {subjectId: "X", body: "hi"}) { clientMutationId } }'`)).toBe(false);
+    expect(isGhMerge(`gh api graphql -f query='query { repository(owner: "o", name: "r") { mergeCommitAllowed } }'`)).toBe(false);
+  });
+
+  test('the repository is the one gh will use: one name, however often it is given; two different names read as none', () => {
+    expect(ghRepoOf('gh pr merge 5 -R o/r')).toBe('o/r');
+    expect(ghRepoOf('gh pr merge 5 -R o/r --repo O/R')).toBe('o/r');
+    expect(ghRepoOf('gh pr merge https://github.com/o/r/pull/5 -R o/r')).toBe('o/r');
+    for (const command of ['gh pr merge 5 -R o/r --repo evil/x', 'gh pr merge 5 --repo evil/x -R o/r', 'gh pr merge https://github.com/evil/x/pull/5 -R o/r', 'gh api -X PUT repos/evil/x/pulls/5/merge-async -R o/r']) expect(ghRepoOf(command), command).toBeUndefined();
+  });
+
+  test('`ateam team approval` is the mode change, in either name of the command, and nothing close to it', () => {
+    for (const command of ['ateam team approval Guess autopilot --yes', 'agent-teams team approval Guess manual', "bash -c 'ateam team approval Guess autopilot --yes'", 'cd x && ateam --json team approval G manual']) expect(isApprovalChange(command), command).toBe(true);
+    for (const command of ['ateam team approvals', 'ateam team start Guess', 'ateam templates show full-team', 'git log --oneline']) expect(isApprovalChange(command), command).toBe(false);
+  });
+});
+
+describe('G24 verification, second review: spellings gh and the shell accept', () => {
+  test('the repository follows gh\'s flag parser: attached, `=`, clustered and repeated -R, and a value that cannot be read is no repository', () => {
+    expect(ghRepoOf('gh pr merge 5 -Ro/r')).toBe('o/r');
+    expect(ghRepoOf('gh pr merge 5 -R=o/r')).toBe('o/r');
+    expect(ghRepoOf('gh pr merge 5 -dR o/r')).toBe('o/r');
+    expect(ghRepoOf('gh pr merge 5 -R "o/r"')).toBe('o/r');
+    for (const command of ['gh pr merge 5 -R o/r -Revil/x', 'gh pr merge 5 -Ro/r --repo=evil/x', 'gh pr merge 5 -R "$REPO"', 'gh pr merge 5 -R']) expect(ghRepoOf(command), command).toBeUndefined();
+  });
+
+  test('a GraphQL call is undetermined when its query is read from a file, stdin, a variable or a substitution', () => {
+    for (const command of ['gh api graphql -F query=@q.graphql', 'gh api graphql --input q.json', 'cat q.json | gh api graphql --input -', 'gh api graphql -f query="$Q"', 'gh api graphql -f query=$(cat q)']) expect(isOpaqueGh(command), command).toBe(true);
+    for (const command of ["gh api graphql -f query='query { viewer { login } }'", 'gh api repos/o/r/pulls/5', 'gh pr merge 5 -R o/r']) expect(isOpaqueGh(command), command).toBe(false);
+  });
+
+  test('the mode change is caught path-qualified, run through node, and as a direct RPC call', () => {
+    for (const command of ['/opt/homebrew/bin/ateam team approval G manual', 'node dist/agent-teams.mjs team approval G autopilot --yes', "node -e \"c.invokePluginRpc('agent-teams','team.approval',{})\""]) expect(isApprovalChange(command), command).toBe(true);
+    for (const command of ['grep -rn team.approval server', 'cat team-approval.md', 'ateam team approvals']) expect(isApprovalChange(command), command).toBe(false);
+  });
+
+  test('the method can be attached (-XPUT, -X=PUT) and still merges or writes; gh alias set and import are told apart', () => {
+    expect(isGhMerge('gh api repos/o/r/pulls/5/merge-async -XPUT')).toBe(true);
+    expect(isGhMerge('gh api repos/o/r/pulls/5/merge -X=PUT -f merge_method=squash')).toBe(true);
+    expect(isGhMerge('gh api repos/o/r/pulls/5/merge -XGET')).toBe(false);
+    expect(isGhWrite('gh api repos/o/r/issues/5 -XPATCH')).toBe(true);
+    expect(isGhWrite('gh api repos/o/r/issues/5 -XGET')).toBe(false);
+    for (const command of ["gh alias set m 'pr merge'", 'gh alias import a.yml', 'gh -R o/r alias set x y']) expect(isOpaqueGh(command), command).toBe(true);
+    for (const command of ['gh alias list', 'gh pr view 5', 'echo alias set']) expect(isOpaqueGh(command), command).toBe(false);
+  });
+
+  test('the mode change is caught with a flag value before `team`, a bun or node script, and a quoted word', () => {
+    for (const command of ['ateam --url ws://127.0.0.1:6767 team approval G autopilot --yes', 'bun run packages/plugin/bin/agent-teams.ts team approval G manual', 'ateam team "approval" G manual', "~/.local/bin/ateam team 'approval' G manual"]) expect(isApprovalChange(command), command).toBe(true);
+    for (const command of ['grep -rn "team approval" ~/projects/agent-teams/docs', 'ateam team start G && echo approval', 'git log --grep="team approval"']) expect(isApprovalChange(command), command).toBe(false);
+  });
+
+  test('the last -X/--method is the one gh uses', () => {
+    expect(isGhMerge('gh api repos/o/r/pulls/5/merge-async -X GET -XPUT')).toBe(true);
+    expect(isGhMerge('gh api repos/o/r/pulls/5/merge-async -X PUT --method GET')).toBe(false);
+    expect(isGhWrite('gh api repos/o/r/issues/5/comments -X GET --method POST -f body=x')).toBe(true);
+    expect(isGhWrite('gh api repos/o/r/issues/5/comments --method POST -X GET -f body=x')).toBe(false);
+  });
+
+  test('a word after gh that is not a gh command is an alias: unknown', () => {
+    for (const command of ['gh m 5', "bash -c 'gh co 5'", 'cd x && gh land 5', 'gh -R o/r m 5']) expect(isOpaqueGh(command), command).toBe(true);
+    for (const command of ['gh pr merge 5', 'gh api graphql', 'gh --version', 'git log --grep gh', 'echo ghost story', 'ateam pr-merge o/r 5']) expect(isOpaqueGh(command), command).toBe(false);
+  });
+});
+

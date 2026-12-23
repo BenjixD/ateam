@@ -232,7 +232,6 @@ describe('gh writes', () => {
     'gh --repo org/repo pr review 3',
     'gh issue create --title t',
     'gh issue comment 4 --body hi',
-    'gh issue list',
     'gh api repos/o/r/issues/1/comments -f body=hi',
     'gh api repos/o/r/issues/1/comments -F body=@f',
     'gh api -X POST repos/o/r/issues',
@@ -258,6 +257,8 @@ describe('gh writes', () => {
     'gh api -X GET repos/o/r/pulls -f state=open',
     'gh api graphql -f query=\'query { viewer { login } }\'',
     'echo "gh issue is a word in a sentence"'.replace('gh issue', 'github'),
+    'gh issue list',
+    'gh issue view 4 --comments',
     'npm test',
   ])('%s is not', command => expect(isGhWrite(command)).toBe(false));
 });

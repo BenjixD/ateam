@@ -10,7 +10,7 @@ import { describeDestinations } from '../model/destinations';
 import { truncate } from '../shared';
 import { applyConsent, revokeConsents } from './consents';
 import { confirmedByUser, replyKind } from './confirm';
-import { setApprovalMode } from './approvalMode';
+import { APPROVAL_RANK, setApprovalMode } from './approvalMode';
 import { failed, Identity, orchestratorCaller } from './identity';
 import { readTeamMeta } from './meta';
 import { AMEND_PERMISSIONS_TOOL } from './prompt';
@@ -19,7 +19,7 @@ import type { TeamNotes } from './teamState';
 
 const SERVICES = ['slack', 'jira', 'confluence', 'github'] as const;
 const KIND = /^(?:merge|github-write|external:[a-z][\w-]*)$/;
-const RANK: Record<ApprovalMode, number> = { manual: 0, supervised: 1, autopilot: 2 };
+const RANK = APPROVAL_RANK;
 
 type Fields = Record<string, string | string[] | boolean>;
 export interface PermissionChange {
@@ -55,12 +55,13 @@ function dropsRestriction(service: string, now: Fields | undefined, next: Fields
 export function wideningOf(team: Team, change: PermissionChange): string[] {
   const parts: string[] = [];
   const from = readStoredApproval(team.charter?.approval ?? 'supervised') ?? 'supervised';
+  const held = new Set((team.consents ?? []).map(c => c.kind));
   if (change.mode && RANK[change.mode] > RANK[from]) parts.push(`the mode goes from ${from} to ${change.mode}`);
+  if (change.mode && from === 'manual' && RANK[change.mode] > RANK[from] && held.size) parts.push(`your standing consent to ${[...held].join(', ')} applies again (manual ignores it)`);
   for (const [service, fields] of Object.entries(change.destinations ?? {})) {
     if (dropsRestriction(service, team.charter?.destinations?.[service as keyof Destinations] as Fields | undefined, fields ?? null)) parts.push(`outside posts and merges on ${service} are no longer limited to ${describeDestinations({ [service]: team.charter?.destinations?.[service as keyof Destinations] } as Destinations).join('; ')}`);
     if (fields && fieldsWiden(team.charter?.destinations?.[service as keyof Destinations] as Fields | undefined, fields)) parts.push(`outside posts may go to ${service}: ${describeDestinations({ [service]: fields } as Destinations).join('; ') || 'as set'}`);
   }
-  const held = new Set((team.consents ?? []).map(c => c.kind));
   for (const kind of change.grant ?? []) if (!held.has(kind)) parts.push(`the team may ${kind === 'merge' ? 'merge pull requests' : kind === 'github-write' ? 'comment, review and write on GitHub' : `post to ${kind.replace(/^external:/, '')}`} without asking again`);
   return parts;
 }

@@ -17,12 +17,15 @@ export const setApprovalRpc = defineRpc({
   input: z.object({
     project: z.string().min(1),
     mode: spellingSchema,
-    /** The user's yes to autopilot, asked for in the modal before the call: autopilot is not set without it. */
+    /** Not read any more: the call cannot widen (see `setApprovalMode`); kept so an older client still parses. */
     confirmAutopilot: z.boolean().optional(),
   }),
   output: z.object({ team: z.string(), from: modeSchema, to: modeSchema, changed: z.boolean() }),
 });
 export type ApprovalChange = z.output<typeof setApprovalRpc.output>;
+
+/** The modes from the strictest up: a change to a higher one widens what members may do without asking. */
+export const APPROVAL_RANK: Record<ApprovalMode, number> = { manual: 0, supervised: 1, autopilot: 2 };
 
 /** What `PermissionPolicy.keepAuto` writes as the anchor of a grant the plugin gave on its own (the user did not say it); a test pins it. */
 export const PLUGIN_GRANT_ANCHOR = 'allowed by the plugin for the orchestrator';
@@ -31,11 +34,17 @@ export const PLUGIN_GRANT_ANCHOR = 'allowed by the plugin for the orchestrator';
 export const approvalNote = (from: ApprovalMode, to: ApprovalMode, dropped = 0): string =>
   `Approval mode changed from ${from} to ${to} by the user, from the sidebar; it governs every request raised from now on.${dropped ? ` ${dropped} allow${dropped === 1 ? '' : 's'} the plugin had kept on its own for members ${dropped === 1 ? 'was' : 'were'} dropped, so those requests ask the user again.` : ''}`;
 
+/** Why a widening through the RPC is refused, and where it goes instead. */
+export const widenRefusal = (mode: ApprovalMode): string =>
+  `Widening the permissions (to ${mode}) needs the user's own words, which a command cannot carry: tell the orchestrator "set permissions to ${mode}" in its session. It asks the user to confirm and applies it itself. Only a change to a stricter mode can be made from here.`;
+
 /**
- * Sets the team's approval mode and records it. Refuses (nothing changes) for an unknown or ended team, a team with no charter (the mode
+ * Sets the team's approval mode and records it. Through the RPC (`viaRpc`: the CLI and the sidebar's modal, whose caller the daemon cannot tell from a member's shell) a change
+ * that only tightens goes through and one that widens is refused: widening needs the user's own words, which `amend_permissions` reads from the orchestrator's conversation.
+ * Refuses (nothing changes) for an unknown or ended team, a team with no charter (the mode
  * is the charter's: approve a team first) and autopilot without the user's yes. The same mode again changes and records nothing.
  */
-export function setApprovalMode(store: TeamStore, notes: Pick<TeamNotes, 'apply'>, project: string, spelling: ApprovalSpelling, options: { confirmAutopilot?: boolean; log?: (message: string) => void } = {}): ApprovalChange {
+export function setApprovalMode(store: TeamStore, notes: Pick<TeamNotes, 'apply'>, project: string, spelling: ApprovalSpelling, options: { confirmAutopilot?: boolean; viaRpc?: boolean; log?: (message: string) => void } = {}): ApprovalChange {
   const mode = readApproval(spelling);
   if (!mode) throw new Error(`The mode is ${APPROVAL_MODES.join(', ')} (not "${spelling}").`);
   const id = store.idOf(project);
@@ -43,12 +52,14 @@ export function setApprovalMode(store: TeamStore, notes: Pick<TeamNotes, 'apply'
   if (!team) throw new Error(`No team ${project}: it has not been started on this machine.`);
   if (team.endedAt) throw new Error(`Team ${team.name} has ended: its approval mode cannot be changed.`);
   if (!team.charter) throw new Error(`Team ${team.name} has no approved charter yet, so no mode to change: approve a team first.`);
-  if (mode === 'autopilot' && !options.confirmAutopilot) throw new Error('autopilot lets every member request through without asking: it needs the user\'s yes (confirmAutopilot).');
   let from: ApprovalMode = readStoredApproval(team.charter.approval) ?? team.charter.approval;
+  if (options.viaRpc && APPROVAL_RANK[mode] > APPROVAL_RANK[from]) throw new Error(widenRefusal(mode));
+  if (mode === 'autopilot' && !options.confirmAutopilot) throw new Error('autopilot lets every member request through without asking: it needs the user\'s yes (confirmAutopilot).');
   let dropped = 0;
   store.update(id, current => {
     if (!current.charter) throw new Error(`Team ${current.name} has no approved charter yet, so no mode to change: approve a team first.`);
     from = readStoredApproval(current.charter.approval) ?? current.charter.approval;
+    if (options.viaRpc && APPROVAL_RANK[mode] > APPROVAL_RANK[from]) throw new Error(widenRefusal(mode));
     if (from === mode) return;
     current.charter.approval = mode;
     // Under `manual` the user decides every prompt: what the plugin kept on its own under a laxer mode (never what the user allowed) must not still answer for them.
