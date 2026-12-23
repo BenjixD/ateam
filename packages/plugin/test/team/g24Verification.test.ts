@@ -179,7 +179,7 @@ describe('S2 consent from the user\'s own message (amend_permissions)', () => {
 
 describe('S3 folder consent lasts the orchestrator\'s session; another team\'s folder asks', () => {
   test('a yes to a folder stands in the session, a new session asks again, and another team\'s folder asks in supervised', async () => {
-    const base = realpathSync(mkdtempSync(join(tmpdir(), 'g24-folders-')));
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'agent-teams-own-')));
     dirs.push(base);
     const theirs = join(base, 'team-b-wt');
     const mine = join(base, 'elsewhere');
