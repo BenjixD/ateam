@@ -8,7 +8,7 @@ import { readStoredApproval } from '../model/approvalNames';
 import { serviceOf } from './grants';
 import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
-import { AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PR_REVIEW_TOOL, PR_VERDICT_TOOL, PROJECT_TOOL } from './prompt';
+import { AMEND_PERMISSIONS_TOOL, AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PR_REVIEW_TOOL, PR_VERDICT_TOOL, PROJECT_TOOL } from './prompt';
 import { TEAM_STATE_TOOL } from './teamState';
 import { ghRepoOf, isCompoundGh, isGhMerge, isGhWrite, isProcessListing, isReadOnlyShell } from './shellCommands';
 
@@ -63,7 +63,7 @@ export type Verdict =
   | { action: 'deny'; class: RequestClass; reason: string; message: string }
   | { action: 'user'; class: RequestClass; reason: string };
 
-export const TEAM_TOOLS: ReadonlySet<string> = new Set([...TASK_TOOL_NAMES, AGENT_CARD_TOOL, LAUNCH_TOOL, APPROVE_TOOL, AMEND_TOOL, TEAM_STATE_TOOL, PROJECT_TOOL, PERMISSION_TOOL, MCP_AUTH_TOOL, PR_VERDICT_TOOL]);
+export const TEAM_TOOLS: ReadonlySet<string> = new Set([...TASK_TOOL_NAMES, AGENT_CARD_TOOL, LAUNCH_TOOL, APPROVE_TOOL, AMEND_TOOL, AMEND_PERMISSIONS_TOOL, TEAM_STATE_TOOL, PROJECT_TOOL, PERMISSION_TOOL, MCP_AUTH_TOOL, PR_VERDICT_TOOL]);
 
 /** opencode's own tools: any other action name is an MCP tool (`<server>_<tool>`). */
 const OPENCODE_BUILTINS: ReadonlySet<string> = new Set([
