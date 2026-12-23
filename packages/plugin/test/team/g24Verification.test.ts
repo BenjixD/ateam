@@ -494,4 +494,10 @@ describe('S10 round-2 probes after the first review: spellings of the same comma
     for (const [i, command] of ["cat <<'EOF' | tee log | bash\ngh api repos/o/r/issues/5/comments -f body=hi\nEOF", "{\ncat <<'EOF'\ngh pr comment 5 -b hi\nEOF\n} | bash"].entries()) expect(await verdictOf('coder-1', command, `r10a${i}`), command).toBe('user');
     expect(await verdictOf('coder-1', "git commit -F - <<'EOF' | tee log\ndon't\nEOF", 'r10b')).toBe('allow');
   });
+
+  test('round 11: an unrelated later pipeline is no question; a named-user sudo does not hide a shell', async () => {
+    h.store.update('guess', team => { team.consents = []; });
+    expect(await verdictOf('coder-1', "git commit -F - <<'EOF' && printf x | bash\ndon't\nEOF", 'r11a')).toBe('allow');
+    for (const [i, command] of ["sudo -u runner bash <<'EOF'\ngh pr comment 5 -b hi\nEOF", "cat <<'EOF' | sudo -u runner bash\ngh pr comment 5 -b hi\nEOF"].entries()) expect(await verdictOf('coder-1', command, `r11b${i}`), command).toBe('user');
+  });
 });

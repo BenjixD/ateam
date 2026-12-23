@@ -155,6 +155,14 @@ describe('what a gh call does (default-deny)', () => {
     for (const command of ["cat <<'EOF' | tee log\nit's\nEOF", "{\ncat <<'EOF'\nit's\nEOF\n} > out.txt", "git commit -F - <<'EOF' | tee log\ndon't\nEOF"]) expect(effects(command), command).not.toContain('unknown');
   });
 
+  test('only the heredoc\'s own pipeline counts, and sudo/env/xargs flags that take a value do not hide the program', () => {
+    for (const command of ["git commit -F - <<'EOF' && printf x | bash\ndon't\nEOF", "git commit -F - <<'EOF'; echo hi | sh\ndon't\nEOF", "git commit -F - <<'EOF' || echo | bash\ndon't\nEOF", "git commit -F - <<'EOF'\ndon't\nEOF\necho hi | bash", "git commit -F - <<'EOF' & echo | bash\ndon't\nEOF", "(git commit -F - <<'EOF'); echo | bash\ndon't\nEOF", "{ git commit -F - <<'EOF'; } && echo | bash\ndon't\nEOF"]) expect(effects(command), command).not.toContain('unknown');
+    for (const command of ["sudo -u runner bash <<'EOF'\ngh pr merge 5\nEOF", "sudo -u runner -g staff -H bash -s <<'EOF'\ngh pr merge 5\nEOF", "cat <<'EOF' | sudo --user=runner bash\ngh pr merge 5\nEOF", "cat <<'EOF' | sudo -p 'pw:' -u root sh\ngh pr merge 5\nEOF", "env -u FOO bash <<'EOF'\ngh pr merge 5\nEOF"]) expect(effects(command), command).toContain('merge');
+    expect(simpleCommands('sudo -u runner gh pr merge 5').map(c => c.program)).toEqual(['gh']);
+    expect(effects('sudo -u runner -g staff gh pr merge 5')).toEqual(['merge']);
+    expect(effects('xargs -n 1 -I{} sh -c "gh pr merge {}"')).toContain('merge');
+  });
+
   test('every call in a line counts', () => {
     expect(effects('gh pr view 5 && /usr/bin/gh pr comment 5 -b x; gh m 1')).toEqual(['read', 'write', 'unknown']);
     expect(ghEffect([])).toBe('read');

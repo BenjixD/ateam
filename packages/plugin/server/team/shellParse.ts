@@ -7,6 +7,16 @@ const MAX_DEPTH = 4;
 const WRAPPERS = new Set(['env', 'command', 'exec', 'sudo', 'time', 'nohup', 'builtin', 'nice', 'xargs', 'timeout', 'setsid', 'stdbuf', 'caffeinate', 'watch']);
 /** Programs that run a string as a shell command line. */
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'eval']);
+/** The flags of a wrapper that take the next word as their value (`sudo -u runner bash`): that word is not the program. */
+const WRAPPER_VALUE_FLAGS: Record<string, string[]> = {
+  sudo: ['-u', '-g', '-C', '-h', '-p', '-D', '-r', '-t', '-U', '-R', '-T', '--user', '--group', '--host', '--prompt', '--chdir', '--role', '--type', '--other-user', '--chroot', '--close-from'],
+  env: ['-u', '-C', '-S', '--unset', '--chdir', '--split-string'],
+  nice: ['-n', '--adjustment'],
+  xargs: ['-I', '-n', '-P', '-L', '-d', '-E', '-s', '-a', '--max-args', '--max-procs', '--delimiter', '--arg-file', '--max-lines', '--max-chars'],
+  timeout: ['-s', '-k', '--signal', '--kill-after'],
+  stdbuf: ['-i', '-o', '-e'],
+  watch: ['-n', '-d', '--interval'],
+};
 /** Words that only introduce a command (`{ gh m; }`, `if gh m; then`, `! gh m`). */
 const KEYWORDS = new Set(['{', '!', 'if', 'then', 'elif', 'else', 'do', 'while', 'until', 'coproc']);
 /** What stands in for a command the text does not show (a program named by a variable, a shell run on a variable, a substitution that never closes). */
@@ -29,7 +39,7 @@ const HEREDOC_MARK = '\u0001';
 
 /**
  * Whether a heredoc whose command line is `segment` feeds a program that runs it: the carrying command is a shell (by its program, not by a word of its
- * arguments), or any later stage of its pipeline is one (`| tee log | bash`, `|&`, `(cat <<EOF) | bash`). `segment` may end with the line that closes a group (`} | bash`).
+ * arguments), or a later stage of its own pipeline is one (`| tee log | bash`, `|&`, `(cat <<EOF) | bash`). `segment` may end with the line that closes a group (`} | bash`).
  */
 function feedsShell(segment: string): boolean {
   const { commands, piped } = lex(segment, true);
@@ -37,7 +47,11 @@ function feedsShell(segment: string): boolean {
   return commands.some((words, k) => {
     if (!words.includes(HEREDOC_MARK)) return false;
     if (isCode(k)) return true;
-    for (let at = k + 1; at < commands.length; at++) if (piped[at] && isCode(at)) return true;
+    // The heredoc's own pipeline: later stages joined by `|`, and the closing of a group it sits in (`}`); anything else (`;`, `&&`, a newline) starts another pipeline.
+    for (let at = k + 1; at < commands.length; at++) {
+      if (piped[at]) { if (isCode(at)) return true; }
+      else if (commands[at][0] !== '}') return false;
+    }
     return false;
   });
 }
@@ -177,6 +191,7 @@ function lex(source: string, keepMarks = false): { commands: string[][]; piped: 
     if (c === '\\') { word = (word ?? '') + (text[++i] ?? ''); continue; }
     if (c === "'" || c === '"') { word ??= ''; quote = c; continue; }
     if (c === ' ' || c === '\t') { endWord(); continue; }
+    if (c === '|' && text[i + 1] === '|') { endCommand(); i++; continue; }
     if (';&|()`\n'.includes(c)) { endCommand(c); continue; }
     word = (word ?? '') + c;
   }
@@ -195,7 +210,11 @@ function programOf(words: readonly string[]): { program: string; args: string[] 
     if (WRAPPERS.has(base)) {
       const gh = words.findIndex((w, at) => at > i && w.split('/').pop() === 'gh');
       if (gh >= 0) return { program: 'gh', args: words.slice(gh + 1) };
-      i++; while (i < words.length && (words[i].startsWith('-') || /^\d+(?:\.\d+)?[smhd]?$/.test(words[i]))) i++; continue; }
+      const valued = WRAPPER_VALUE_FLAGS[base] ?? [];
+      i++;
+      while (i < words.length && (words[i].startsWith('-') || /^\d+(?:\.\d+)?[smhd]?$/.test(words[i]))) i += valued.includes(words[i]) ? 2 : 1;
+      continue;
+    }
     return { program: base, args: words.slice(i + 1) };
   }
   return undefined;
