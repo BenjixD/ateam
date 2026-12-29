@@ -74,6 +74,7 @@ export default function contribute(server: PluginServerContext) {
   // What waits for an orchestrator that is the user's own session: nothing may start a turn in it while the user types.
   // For an always-on team the ones meant for the user also go to the inbox, with a notification, while no terminal is attached.
   const teller = new Teller({ log });
+  const offline = new OfflineNotice({ store, teller, log });
   const notices = new RoutedNoticeBox(id => store.folder(id), { teller, team: id => store.get(id), folder: id => store.folder(id), log });
   let retirer: Retirer;
   let health: Health;
@@ -211,7 +212,6 @@ export default function contribute(server: PluginServerContext) {
   const budget = new BudgetGuard({ teller, store, log, settle: teamId => metrics.settleLate(teamId) });
   const catchUp = new ScheduleCatchUp({ store, log });
   const always = { store };
-  const offline = new OfflineNotice({ store, teller, log });
   const aoo = new AooRuntime({
     active: () => aooActive(always),
     jobs: aooJobs({
