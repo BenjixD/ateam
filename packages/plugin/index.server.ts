@@ -208,7 +208,7 @@ export default function contribute(server: PluginServerContext) {
   // A compaction asked for before this process started and not recorded (the plugin stopped meanwhile) is charged once its session can be read.
   setTimeout(() => { for (const team of store.list()) void safely('late compaction charges', () => metrics.settleLate(team.id)); }, STARTUP_SETTLE_MS).unref();
   const budget = new BudgetGuard({ teller, store, log, settle: teamId => metrics.settleLate(teamId) });
-  const catchUp = new ScheduleCatchUp({ store, log });
+  const catchUp = new ScheduleCatchUp({ store, log, teller });
   const always = { store };
   const aoo = new AooRuntime({
     active: () => aooActive(always),

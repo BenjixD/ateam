@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { type AgentState, CATCH_UP_FILE, hasSlotBetween, isMissedRun, ScheduleCatchUp, type ScheduleApi, type ScheduleRecord, type ScheduleRun } from '../../server/inbox/scheduleCatchUp';
+import { type AgentState, CATCH_UP_FILE, failureStreak, hasSlotBetween, isMissedRun, ScheduleCatchUp, type ScheduleApi, type ScheduleRecord, type ScheduleRun } from '../../server/inbox/scheduleCatchUp';
 import { pauseAlwaysOn, resumeAlwaysOn } from '../../server/team/alwaysOn';
 import { makeTeam, NOW, teamStore, tmp } from './helpers';
 
@@ -566,5 +566,58 @@ describe('a schedule Paseo completed because its orchestrator was archived or re
     await again.catchUp.run();
     expect([paused, deleted, limited, expired, same, again].map(w => w.fake.created.length)).toEqual([0, 0, 0, 0, 0, 0]);
     expect(deleted.entries()).toEqual([]);
+  });
+});
+
+
+describe('a schedule whose runs keep failing is told to the inbox (G7)', () => {
+  const KEY = '[System Error] x-api-key header is required';
+  const failing = (n: number, error = KEY) => Array.from({ length: n }, (_, i) => run(NOW - (n - i) * 15 * 60_000, 'failed', error));
+  const tellerFor = () => {
+    const told: Array<{ team: string; kind: string; title: string; text?: string }> = [];
+    return { told, teller: { tell: async (input: (typeof told)[number]) => { told.push(input); return { written: true as const, entry: input as never }; } } };
+  };
+  const over = (runs: ScheduleRun[], teller: ReturnType<typeof tellerFor>['teller']) => {
+    const w = world([schedule({ runs })]);
+    return { w, catchUp: new ScheduleCatchUp({ store: w.store, api: w.fake.api, agentState: async () => 'down', now: () => w.clock.now, teller }) };
+  };
+
+  test('the streak counts failed runs up to the last success and skips slots lost to a busy agent', () => {
+    expect(failureStreak([run(NOW - 4 * HOUR, 'succeeded'), ...failing(2)].map(r => r)).length).toBe(2);
+    expect(failureStreak([...failing(2), run(NOW - 1000, 'succeeded')]).length).toBe(0);
+    expect(failureStreak([...failing(2), run(NOW - 1000, 'failed', BUSY), run(NOW - 500, 'running')]).length).toBe(2);
+  });
+
+  test('two failed runs tell nothing; the third tells once, with the error and no key, and a repeat of the same error is not told again', async () => {
+    const { told, teller } = tellerFor();
+    const two = over(failing(2), teller);
+    await two.catchUp.run();
+    expect(told).toEqual([]);
+    const three = over(failing(3), teller);
+    await three.catchUp.run();
+    await three.catchUp.run();
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ team: three.w.team.id, kind: 'schedule', title: 'Schedule "pr-review-hourly" failed its last 3 runs' });
+    expect(told[0]!.text).toContain('x-api-key header is required');
+  });
+
+  test('a success clears it, so a later streak with the same error is told again; a different error is told at once', async () => {
+    const { told, teller } = tellerFor();
+    const { w, catchUp } = over(failing(3), teller);
+    await catchUp.run();
+    w.fake.state.held = w.fake.state.held.map(s => ({ ...s, runs: [...s.runs, run(NOW - 60_000, 'succeeded')] }));
+    await catchUp.run();
+    w.fake.state.held = w.fake.state.held.map(s => ({ ...s, runs: [...s.runs, ...failing(3, 'Model unavailable').map((r, i) => ({ ...r, id: `again${i}`, startedAt: iso(NOW - 50_000 + i), scheduledFor: iso(NOW - 50_000 + i) }))] }));
+    await catchUp.run();
+    expect(told.map(t => t.text!.split('.')[0])).toEqual([KEY, 'Model unavailable']);
+  });
+
+  test('no teller, no notice (and nothing breaks)', async () => {
+    const w = world([schedule({ runs: failing(4) })]);
+    await expect(w.catchUp.run()).resolves.toBeDefined();
+  });
+
+  test('the plugin gives the catch-up the teller', () => {
+    expect(readFileSync(join(__dirname, '../../index.server.ts'), 'utf8')).toMatch(/new ScheduleCatchUp\(\{ store, log, teller \}\)/);
   });
 });

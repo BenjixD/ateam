@@ -19,8 +19,10 @@ import { callTimeoutMs, closeQuietly, connectDaemonClient, withDeadline } from '
 import { type Exec, runCommand } from '../autostart/exec';
 import type { Team } from '../model/types';
 import { writeFileAtomic } from '../shared';
+import { redactSecrets } from '../shared/redact';
 import { isPaused, listAlwaysOnTeams } from '../team/alwaysOn';
 import type { TeamStore } from '../team/store';
+import type { Teller } from './tell';
 import { findProgram } from './which';
 
 export const CATCH_UP_FILE = 'schedule-catchup.json';
@@ -119,6 +121,8 @@ interface Entry {
   okAt?: string;
   /** Everything before this has been dealt with (a failed run caught up on): only later failures count. */
   handledAt?: string;
+  /** The error text of the failed-runs streak the inbox was told about; cleared by a run that succeeds, so one streak with one error is told once. */
+  toldFailure?: string;
   /** A run owed that has not been taken yet (a schedule created again after a slot was missed). */
   owed?: boolean;
   pending?: Pending;
@@ -151,6 +155,8 @@ export interface CatchUpDeps {
   api?: ScheduleApi;
   /** What Paseo says about the agent (idle, in a turn, or not up), as the watchdog asks it. Default: `paseo agent inspect`. */
   agentState?: (agentId: string) => Promise<AgentState>;
+  /** Tells the inbox that a schedule's runs keep failing. Absent: nobody is told. */
+  teller?: Pick<Teller, 'tell'>;
   exec?: Exec;
   paseo?: string;
   now?: () => number;
@@ -214,6 +220,17 @@ const lastSuccess = (runs: ScheduleRun[]): number | undefined => {
   const times = runs.filter(run => run.status === 'succeeded').map(run => Date.parse(run.startedAt));
   return times.length ? Math.max(...times) : undefined;
 };
+
+/** Failed runs in a row that are the agent's or the model's (not a slot lost to a busy or restarted agent), newest first, up to the last success. */
+export const FAILED_RUNS_TOLD = 3;
+export function failureStreak(runs: ScheduleRun[]): ScheduleRun[] {
+  const streak: ScheduleRun[] = [];
+  for (const run of [...runs].filter(r => r.status !== 'running').sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))) {
+    if (run.status === 'succeeded') break;
+    if (!isMissedRun(run)) streak.push(run);
+  }
+  return streak;
+}
 
 const done = (runs: ScheduleRun[]): number => runs.filter(run => run.status !== 'running').length;
 
@@ -335,6 +352,18 @@ export class ScheduleCatchUp {
     return Math.max(Date.parse(schedule.createdAt) || 0, ...ends);
   }
 
+  /** Three failed runs in a row, as Paseo records them, are told to the inbox once per error text: a schedule that cannot run (a key, a model, a connection) is otherwise silent. */
+  private async tellFailures(team: Team, schedule: ScheduleRecord, entry: Entry): Promise<void> {
+    const streak = failureStreak(schedule.runs);
+    if (streak.length === 0) { delete entry.toldFailure; return; }
+    if (streak.length < FAILED_RUNS_TOLD || !this.deps.teller) return;
+    const error = redactSecrets((streak[0]!.error ?? 'no error recorded').split('\n')[0]!.trim()).slice(0, 200);
+    if (entry.toldFailure === error) return;
+    const label = schedule.name ?? schedule.id;
+    const result = await this.deps.teller.tell({ team: team.id, name: team.name, kind: 'schedule', title: `Schedule "${label}" failed its last ${streak.length} runs`, text: `${error}. Its runs fail before the orchestrator can take them, so nothing it should do on a timer is done. Run \`ateam aoo status ${team.name}\`; a model or key problem is the usual cause.` });
+    if (result.written || result.skipped === 'duplicate') entry.toldFailure = error;
+  }
+
   async check(team: Team): Promise<CatchUpOutcome[]> {
     const now = this.now();
     const agents = new Map<string, string>([[team.orchestrator!.agentId, 'orchestrator'], ...team.members.filter(m => m.agentId).map(m => [m.agentId, m.label] as [string, string])]);
@@ -364,6 +393,7 @@ export class ScheduleCatchUp {
         // Paseo's start rewrites `updatedAt` of a schedule it skips a slot of, so it is a resume time only when it is after the plugin came back: a schedule paused through the whole outage.
         if (known?.paused && schedule.status === 'active' && saved.down && Date.parse(schedule.updatedAt) > Date.parse(saved.down.to)) entry.floorAt = schedule.updatedAt;
         if (schedule.status !== 'active') continue;
+        await this.tellFailures(team, schedule, entry);
 
         if (entry.pending) {
           const settled = this.settle(entry, schedule);
