@@ -35,6 +35,7 @@ import { runGates } from './server/gate/prGate';
 import { repairAfterLoad, REPAIR_AFTER_LOAD_MS } from './server/reload/repair';
 import { aooActive, gateOn } from './server/aoo/legacy';
 import { aooJobs } from './server/aoo/jobs';
+import { isPaused } from './server/team/alwaysOn';
 import { AooRuntime } from './server/aoo/runtime';
 import { watchAoo } from './server/aoo/signal';
 import { BudgetGuard, RoutedNoticeBox, ScheduleCatchUp, Teller, tellUserTool } from './server/inbox';
@@ -214,7 +215,8 @@ export default function contribute(server: PluginServerContext) {
   let gateClient: Promise<{ paseo: ReturnType<typeof createPaseoApi>; close: () => Promise<void> }> | undefined;
   const wakeOrchestrator = async (teamId: string, text: string) => {
     const team = store.get(teamId);
-    if (!team) return;
+    // Read again here, not when the gate pass began: the budget guard or the user may have paused the team since.
+    if (!team || isPaused(team)) return;
     gateClient ??= connectDaemonClient(process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws').then(daemon => ({ paseo: createPaseoApi(daemon), close: () => daemon.close() }));
     try {
       await tasks.notifyOrchestrator((await gateClient).paseo, team, text);

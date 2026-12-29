@@ -60,6 +60,20 @@ describe('the wake', () => {
     expect(toOrchestrator()).toHaveLength(1);
   });
 
+  test('G7: a wake queued before the team was paused is held at delivery, and goes out once it is resumed', async () => {
+    const { timers } = adoptedHarness(['p1']);
+    h.store.update('guess', team => { (team as { alwaysOn?: unknown }).alwaysOn = { dailyBudget: 5, since: '2026-12-01T00:00:00.000Z' }; });
+    await sendTask('p1');
+    await finish('p1', 'T-1', 'PR 12 opened');
+    expect(timers).toHaveLength(1);
+    h.store.update('guess', team => { (team.alwaysOn as { pausedAt?: string; pausedBy?: string }).pausedAt = '2026-12-29T23:00:00.000Z'; (team.alwaysOn as { pausedBy?: string }).pausedBy = 'budget'; });
+    expect(await h.service.wakeNow('guess')).toBe('off');
+    expect(toOrchestrator()).toHaveLength(0);
+    h.store.update('guess', team => { delete (team.alwaysOn as { pausedAt?: string }).pausedAt; });
+    expect(await h.service.wakeNow('guess')).toBe('woken');
+    expect(toOrchestrator()).toHaveLength(1);
+  });
+
   test('two finishes in the debounce window make one prompt with both', async () => {
     const { timers } = adoptedHarness(['p1', 'p2']);
     await sendTask('p1');

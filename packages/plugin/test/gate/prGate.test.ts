@@ -212,5 +212,6 @@ describe('the gate wakes the orchestrator for a PR that needs a review, with no 
 
   test('the plugin gives the gate job the wake', () => {
     expect(readFileSync(join(__dirname, '../../index.server.ts'), 'utf8')).toMatch(/runGates\(\{ store, teller, log, wake: wakeOrchestrator \}\)/);
+    expect(readFileSync(join(__dirname, '../../index.server.ts'), 'utf8')).toMatch(/const team = store\.get\(teamId\);\s*(\/\/[^\n]*\n\s*)?if \(!team \|\| isPaused\(team\)\) return;/);
   });
 });

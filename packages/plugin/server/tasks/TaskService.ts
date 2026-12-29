@@ -875,6 +875,8 @@ export class TaskService {
       this.wakeState.setPending(teamId, []);
       return 'none';
     }
+    // A paused always-on team (by the user or by its daily budget) is not prompted: a wake queued before the pause is held, and the orchestrator reads what waits when it runs again.
+    if (team.alwaysOn?.pausedAt) return 'off';
     const seen = this.notified.get(team.id) ?? new Set<string>();
     const fresh = this.updates.unread(team.id, ORCHESTRATOR_LABEL).filter(item => mode === 'idle' || !seen.has(item.taskId));
     const notices = this.wakeNotices(team).filter(text => mode === 'idle' || !this.noticesToldToUser.has(`${team.id}:${text}`));
