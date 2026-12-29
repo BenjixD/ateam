@@ -210,8 +210,8 @@ export default function contribute(server: PluginServerContext) {
   setTimeout(() => { for (const team of store.list()) void safely('late compaction charges', () => metrics.settleLate(team.id)); }, STARTUP_SETTLE_MS).unref();
   const budget = new BudgetGuard({ teller, store, log, settle: teamId => metrics.settleLate(teamId) });
   const catchUp = new ScheduleCatchUp({ store, log });
-  const offline = new OfflineNotice({ store, teller, log });
   const always = { store };
+  const offline = new OfflineNotice({ store, teller, log });
   const aoo = new AooRuntime({
     active: () => aooActive(always),
     jobs: aooJobs({
