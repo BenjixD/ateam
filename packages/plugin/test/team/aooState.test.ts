@@ -353,11 +353,14 @@ describe('aoo list and status show the state (G7 C9), each one forced through th
 describe('permission asks that nobody can answer any more (G7)', () => {
   const team = { id: 't', name: 'T', orchestrator: { agentId: 'ag' }, members: [] } as unknown as Team;
   const entry = (kind: string, hoursAgo: number) => ({ at: new Date(NOW - hoursAgo * 3_600_000).toISOString(), team: 't', kind, title: `${kind} ${hoursAgo}h` });
-  const needs = (unread: ReturnType<typeof entry>[]) => readAooSignals({ team, now: NOW, agents: new Map([['ag', 'idle']]), unread, teamFolder: () => '/nonexistent', autostartLog: '', dailyBudget: 5 }).needsYou.map(n => n.title);
+  const needs = (unread: ReturnType<typeof entry>[], pendingAsks?: boolean) => readAooSignals({ team, now: NOW, agents: new Map([['ag', 'idle']]), unread, teamFolder: () => '/nonexistent', autostartLog: '', dailyBudget: 5, ...(pendingAsks === undefined ? {} : { pendingAsks }) }).needsYou.map(n => n.title);
 
-  test('a permission ask more than a day old no longer counts; a recent one and an old question do', () => {
-    expect(needs([entry('permission', 30), entry('permission', 2), entry('question', 100)])).toEqual(['permission 2h', 'question 100h']);
-    expect(aooState(base({ needsYou: needs([entry('permission', 6 * 24)]).map(title => ({ kind: 'permission', title })) })).state).toBe('idle');
+  test('a permission ask more than a day old no longer counts when no member has a request open; a recent one and an old question do', () => {
+    expect(needs([entry('permission', 30), entry('permission', 2), entry('question', 100)], false)).toEqual(['permission 2h', 'question 100h']);
+    // a request still open keeps the old ask, and so does not knowing
+    expect(needs([entry('permission', 30)], true)).toEqual(['permission 30h']);
+    expect(needs([entry('permission', 30)])).toEqual(['permission 30h']);
+    expect(aooState(base({ needsYou: needs([entry('permission', 6 * 24)], false).map(title => ({ kind: 'permission', title })) })).state).toBe('idle');
     expect(aooState(base({ needsYou: needs([entry('permission', 1)]).map(title => ({ kind: 'permission', title })) })).state).toBe('blocked');
   });
 });

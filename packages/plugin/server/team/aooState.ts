@@ -95,8 +95,8 @@ const STALLED_AFTER_MS = 3 * 3_600_000;
 /** Inbox kinds that ask the user for something (a member's `[permission]` request, or a notice the orchestrator tagged so). */
 const NEEDS_USER_KINDS: readonly string[] = ['permission', 'blocked', 'needs-you', 'question'];
 /**
- * A permission ask older than this no longer counts as waiting for the user. The inbox entry carries no request id, so an ask the user answered in
- * Paseo's own screen is never marked read; a request that is still open is told again whenever the plugin loads (Permissions.sweep).
+ * A permission ask older than this counts as waiting for the user only while a member still has a request open (`SignalSources.pendingAsks`). The inbox
+ * entry carries no request id, so an ask the user answered in Paseo's own screen is never marked read.
  */
 export const PERMISSION_ASK_FRESH_MS = 24 * 3_600_000;
 
@@ -206,6 +206,8 @@ interface SignalSources {
   hung?: HungRecord[];
   /** When each agent last changed (Paseo's `updatedAt`, ms), by id: what tells a new turn from the reported one. */
   agentMoved?: Map<string, number>;
+  /** Whether a member has a permission request open now; read only for a permission ask older than `PERMISSION_ASK_FRESH_MS`. Absent: not known, and the old ask counts. */
+  pendingAsks?: boolean;
 }
 
 const KNOWN_AGENT = new Set(['running', 'idle', 'closed', 'error', 'archived']);
@@ -223,7 +225,7 @@ export function readAooSignals(src: SignalSources): AooSignals {
   const failed: AooSignals['failed'] = [];
   const stalled: AooSignals['stalled'] = [];
   const waiting: AooSignals['waiting'] = [];
-  const needsYou: AooSignals['needsYou'] = src.unread.filter(entry => NEEDS_USER_KINDS.includes(entry.kind) && !(entry.kind === 'permission' && now - Date.parse(entry.at) > PERMISSION_ASK_FRESH_MS)).map(entry => ({ kind: entry.kind, title: entry.title }));
+  const needsYou: AooSignals['needsYou'] = src.unread.filter(entry => NEEDS_USER_KINDS.includes(entry.kind) && !(entry.kind === 'permission' && src.pendingAsks === false && now - Date.parse(entry.at) > PERMISSION_ASK_FRESH_MS)).map(entry => ({ kind: entry.kind, title: entry.title }));
   let active = 0;
   for (const task of tasks) {
     const state = task.status.state;
