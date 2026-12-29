@@ -35,6 +35,7 @@ import { runGates } from './server/gate/prGate';
 import { repairAfterLoad, REPAIR_AFTER_LOAD_MS } from './server/reload/repair';
 import { aooActive, gateOn } from './server/aoo/legacy';
 import { aooJobs } from './server/aoo/jobs';
+import { OfflineNotice } from './server/aoo/offline';
 import { AooRuntime } from './server/aoo/runtime';
 import { watchAoo } from './server/aoo/signal';
 import { BudgetGuard, RoutedNoticeBox, ScheduleCatchUp, Teller, tellUserTool } from './server/inbox';
@@ -209,11 +210,13 @@ export default function contribute(server: PluginServerContext) {
   setTimeout(() => { for (const team of store.list()) void safely('late compaction charges', () => metrics.settleLate(team.id)); }, STARTUP_SETTLE_MS).unref();
   const budget = new BudgetGuard({ teller, store, log, settle: teamId => metrics.settleLate(teamId) });
   const catchUp = new ScheduleCatchUp({ store, log });
+  const offline = new OfflineNotice({ store, teller, log });
   const always = { store };
   const aoo = new AooRuntime({
     active: () => aooActive(always),
     jobs: aooJobs({
       budget: () => budget.run(),
+      offline: () => offline.run(),
       catchUp: () => catchUp.run(),
       gate: async () => { if (gateOn(always)) await runGates({ store, teller, log }); },
     }),

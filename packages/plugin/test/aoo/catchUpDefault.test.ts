@@ -74,7 +74,7 @@ describe('every always-on orchestrator gets the missed-run catch-up (G7 C13)', (
   });
 
   test('the timer jobs of every always-on orchestrator are one shared list, and the plugin builds its runtime from it', () => {
-    const jobs = aooJobs({ budget: async () => 1, catchUp: async () => 2, gate: async () => 3 });
+    const jobs = aooJobs({ budget: async () => 1, offline: async () => 0, catchUp: async () => 2, gate: async () => 3 });
     expect(jobs.map(job => job.name)).toEqual([...AOO_JOB_NAMES]);
     expect(jobs.find(job => job.name === 'schedule catch-up')).toMatchObject({ firstMs: 120_000, everyMs: 300_000 });
     expect(readFileSync(join(__dirname, '../../index.server.ts'), 'utf8')).toMatch(/jobs: aooJobs\(\{[^}]*catchUp: \(\) => catchUp\.run\(\)/s);

@@ -43,6 +43,8 @@ export interface InstallContext {
   now?: () => Date;
   /** Shows the plan and asks the user. Absent: nobody can be asked, and `yes` is needed. */
   confirm?: (lines: string[]) => Promise<boolean>;
+  /** A line to add to a finished install when the Mac would sleep on it (aoo/sleep.ts). Absent: none. */
+  sleepWarning?: () => Promise<string | undefined>;
 }
 
 interface InstallArgs {
@@ -258,7 +260,8 @@ export async function installAoo(args: InstallArgs, ctx: InstallContext): Promis
   }
   const pending = planned.filter(p => p.action === 'pending');
   const target = chain.find(d => d.name === args.name)!;
-  const out = lines([...done, pending.length ? `${args.name} is installed except for ${pending.map(p => p.key).join(', ')}, which wait for a team.${target.next ? `\n${target.next}` : ' Run the install again with --team <name>.'}` : `${args.name} is installed.`]);
+  const sleeps = await ctx.sleepWarning?.().catch(() => undefined);
+  const out = lines([...done, pending.length ? `${args.name} is installed except for ${pending.map(p => p.key).join(', ')}, which wait for a team.${target.next ? `\n${target.next}` : ' Run the install again with --team <name>.'}` : `${args.name} is installed.`, ...(sleeps ? [sleeps] : [])]);
   return { code: 0, out, json: { installed: args.name, done, pending: pending.map(p => p.key) } };
 }
 
