@@ -2,6 +2,7 @@
 // reopened (`paseo agent reload`, then `team attach`) and the tools are checked afterwards. A healthy one costs one `paseo agent
 // inspect` and one file read: no turn, no reload. Normal teams never come through here.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { faultHolds, readFault } from '../team/faultFile';
 import { isBridgeError } from '../team/providerFault';
 import { join } from 'node:path';
 import { agentTeamsHome, legacyTeamsDir, teamsDir } from '../shared';
@@ -237,6 +238,15 @@ export async function watchAlwaysOn(deps: WatchDeps, teams: AlwaysOnTeam[], opti
           continue;
         }
         deps.log(`always-on ${team.team}: Paseo's answer about ${team.agentId} could not be read, but the bindings were lost: reopening it anyway`);
+      }
+      // An agent whose last turn failed sits in `error` until the next one. When the plugin saw that turn fail on the model provider (a key, a
+      // limit, an unavailable model, no connection), a reopen cannot help and `team attach` would only say so again: it is left alone, and the
+      // plugin has told the user (provider-fault.json, cleared by the next completed turn).
+      const fault = readFault(team.folder);
+      if (!force && state === 'error' && faultHolds(fault, team.agentId, deps.now())) {
+        deps.log(`always-on ${team.team}: its model provider refuses the turns (${fault.kind}: ${fault.message}); not reopened, a reopen cannot help`);
+        outcome.healthy.push(team.team);
+        continue;
       }
       const down = state === 'closed' || state === 'error' || state === 'archived' || state === 'missing';
       const toolless = !down && !hasTools(team);
