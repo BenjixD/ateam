@@ -250,6 +250,8 @@ export class Health {
     const soft = fault?.kind === 'network' || fault?.kind === 'unavailable';
     if (!soft) this.netStreak.delete(key);
     if (!fault) return;
+    // The fault is on record from the first failed turn (the state word and the watchdog read it); only the notice below waits for the third.
+    if (meta.label === ORCHESTRATOR_LABEL) setFault(this.deps.store.folder(teamId), { agentId: agent.id, kind: fault.kind, message: fault.message, at: this.now() });
     // A lost connection passes, and a model that is unavailable often is only so until the server was restarted: only the third failed turn in a row is an outage worth the notice.
     if (soft) {
       const streak = (this.netStreak.get(key) ?? 0) + 1;
@@ -257,7 +259,6 @@ export class Health {
       if (streak < SOFT_FAILS) return;
     }
     this.paseo = paseo;
-    if (meta.label === ORCHESTRATOR_LABEL) setFault(this.deps.store.folder(teamId), { agentId: agent.id, kind: fault.kind, message: fault.message, at: this.now() });
     await this.block({ agentId: agent.id, teamId, label: meta.label }, fault.message, fault.kind);
   }
 

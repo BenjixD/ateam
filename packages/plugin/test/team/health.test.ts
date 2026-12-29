@@ -906,8 +906,10 @@ describe('a provider that refuses the turns (G7 C4)', () => {
       await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: net });
       await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: 'Timed out waiting for response headers' });
       expect(told).toEqual([]);
-      expect(faultFile()).toBeUndefined();
+      // Told only at the third turn, but on record from the first: the state word and the watchdog read the record.
+      expect(faultFile()).toMatchObject({ kind: 'network' });
       await health.turnEnded(h.paseo.api, orchestrator, { kind: 'completed' });
+      expect(faultFile()).toBeUndefined();
       await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: net });
       await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: net });
       expect(told).toEqual([]);
@@ -918,8 +920,12 @@ describe('a provider that refuses the turns (G7 C4)', () => {
       expect(faultFile()).toMatchObject({ kind: 'network' });
     });
 
-    test('"Model unavailable" on three turns in a row raises it as an unavailable model', async () => {
+    test('"Model unavailable" on three turns in a row raises it as an unavailable model; one failed turn is already on record', async () => {
       await sendTask();
+      await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: 'Model unavailable: anthropic/claude-sonnet-5-5' });
+      expect(told).toEqual([]);
+      expect(faultFile()).toMatchObject({ kind: 'unavailable' });
+      await health.turnEnded(h.paseo.api, orchestrator, { kind: 'completed' });
       for (let i = 0; i < 3; i++) await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: 'Model unavailable: anthropic/claude-sonnet-5-5' });
       expect(told).toHaveLength(1);
       expect(told[0]).toMatchObject({ title: 'orchestrator cannot run: its model is unavailable' });
