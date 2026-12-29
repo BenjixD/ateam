@@ -13,7 +13,7 @@ const stamp = (folder: string, at: number | undefined) => {
 };
 const world = () => {
   const team = makeTeam('3110dd4c-0000-0000-0000-000000000000');
-  const store = teamStore(tmp('offline'), [team]);
+  const store = teamStore(tmp('catchup'), [team]);
   const told: Array<{ team: string; kind: string; title: string; text?: string }> = [];
   const clock = { now: NOW };
   const notice = new OfflineNotice({ store, teller: { tell: async input => { told.push(input as never); return { written: true as const, entry: input as never }; } }, now: () => clock.now });
