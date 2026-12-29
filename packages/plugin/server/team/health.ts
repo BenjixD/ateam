@@ -123,6 +123,8 @@ const RESTORE_AGAIN_MS = 10 * 60_000;
  * seen (Paseo's `updatedAt` does not move during one), so the communicator's rules have it report progress at least every 10 minutes during long work.
  */
 const HUNG_AFTER_MS = 20 * 60_000;
+/** An always-on orchestrator's turn with no plugin tool call for this long is told to the user (G7): its own turns are legitimately longer than a member's, never below the member limit. */
+const ORCHESTRATOR_QUIET_MS = 45 * 60_000;
 
 export class Health {
   private readonly now: () => number;
@@ -143,6 +145,8 @@ export class Health {
   private readonly bridgeSeen = new Map<string, number>();
   private readonly blocked = new Map<string, { until: number; failures: number; message: string; kind: ProviderFaultKind; told: Set<ProviderFaultKind> }>();
   private readonly hung: HungWatch;
+  /** The turn of an always-on orchestrator that is running, with the timer that looks at it again (by team and label). */
+  private readonly orchestratorTurns = new Map<string, { startedAt: number; agentId: string; cancel: () => void }>();
   private paseo: PaseoApi | undefined;
 
   constructor(private readonly deps: HealthDeps) {
@@ -222,6 +226,65 @@ export class Health {
     const meta = readTeamMeta(agent.metadata);
     if (!meta || meta.label === ORCHESTRATOR_LABEL) return;
     this.watch(paseo, this.deps.store.idOf(meta.teamId), 5_000);
+  }
+
+  /**
+   * `agent.turn.before` of an always-on orchestrator: its turn is looked at once it has gone `ORCHESTRATOR_QUIET_MS` without a plugin tool call. A turn that
+   * hangs in the model's own retries (1-2 hours were seen) keeps Paseo saying `running`, so every schedule run fails against it and nothing else shows it.
+   * Only the user is told, and the state shows it (`hung.json`); the orchestrator is not woken (it is the one stuck) and nothing is stopped.
+   */
+  turnBegan(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>): void {
+    const meta = readTeamMeta(agent.metadata);
+    if (!meta || meta.label !== ORCHESTRATOR_LABEL) return;
+    const teamId = this.deps.store.idOf(meta.teamId);
+    if (!this.deps.store.get(teamId)?.alwaysOn) return;
+    this.paseo = paseo;
+    const key = this.key(teamId, ORCHESTRATOR_LABEL);
+    this.orchestratorTurns.get(key)?.cancel();
+    const turn = { startedAt: this.now(), agentId: agent.id, cancel: () => {} };
+    this.orchestratorTurns.set(key, turn);
+    this.lookAtOrchestrator(teamId, turn, ORCHESTRATOR_QUIET_MS);
+  }
+
+  /** `agent.turn.after` of the orchestrator, however the turn ended: the look is not needed, and a report that it may be hung is withdrawn. */
+  turnOver(agent: Pick<PluginHookAgent, 'id' | 'metadata'>): void {
+    const meta = readTeamMeta(agent.metadata);
+    if (!meta || meta.label !== ORCHESTRATOR_LABEL) return;
+    const teamId = this.deps.store.idOf(meta.teamId);
+    const key = this.key(teamId, ORCHESTRATOR_LABEL);
+    const turn = this.orchestratorTurns.get(key);
+    if (!turn) return;
+    turn.cancel();
+    this.orchestratorTurns.delete(key);
+    this.clearHungRecord(teamId, ORCHESTRATOR_LABEL);
+  }
+
+  private lookAtOrchestrator(teamId: string, turn: { startedAt: number; agentId: string; cancel: () => void }, wait: number): void {
+    turn.cancel = this.schedule(() => void this.checkOrchestratorTurn(teamId, turn).catch(error => this.log(`orchestrator turn check of ${teamId} failed: ${(error as Error).message}`)), Math.max(wait, 1000));
+  }
+
+  private async checkOrchestratorTurn(teamId: string, turn: { startedAt: number; agentId: string; cancel: () => void }): Promise<void> {
+    const key = this.key(teamId, ORCHESTRATOR_LABEL);
+    if (this.orchestratorTurns.get(key) !== turn) return;
+    const paseo = this.paseo;
+    const team = this.deps.store.get(teamId);
+    if (!paseo || !team || team.endedAt || !team.alwaysOn || team.members.find(m => m.label === ORCHESTRATOR_LABEL)?.agentId !== turn.agentId) { this.orchestratorTurns.delete(key); return; }
+    const ref = paseo.agents.ref(turn.agentId);
+    await ref.refresh();
+    if (ref.status !== 'running') { this.orchestratorTurns.delete(key); return; }
+    const limit = Math.max((await this.deps.noSignOfLifeMs?.()) ?? HUNG_AFTER_MS, ORCHESTRATOR_QUIET_MS);
+    const moved = Math.max(turn.startedAt, this.deps.tasks.lastActivityAt(turn.agentId) ?? 0, this.deps.tasks.lastToolCallAt(turn.agentId) ?? 0);
+    const left = limit - (this.now() - moved);
+    // A turn that waits for the user's yes is not hung, and one that called a tool lately is not quiet: looked at again when the quiet would be over.
+    if (left > 0 || (ref.pendingPermissions ?? []).length > 0) { this.lookAtOrchestrator(teamId, turn, left > 0 ? left : limit); return; }
+    const minutes = Math.round((this.now() - moved) / 60_000);
+    const line = `The orchestrator of ${team.name} has been in one turn for ${minutes} minutes without a team tool call (since ${new Date(moved).toISOString().replace(/\.\d+Z$/, 'Z')}), and while it runs every scheduled run fails against it.`;
+    try { setHung(this.deps.store.folder(teamId), { label: ORCHESTRATOR_LABEL, agentId: turn.agentId, turnStartedAt: turn.startedAt, toldAt: this.now(), line }); } catch (error) { this.log(`orchestrator: could not record that it may be hung: ${(error as Error).message}`); }
+    try {
+      await this.deps.teller?.tell({ team: team.id, name: team.name, kind: 'notice', title: `${team.name}: the orchestrator may be hung`, text: `${line} Its model may be retrying (a lost connection, a provider that does not answer). Look at it with \`ateam aoo attach ${team.name}\`, or stop that turn with \`paseo agent stop ${turn.agentId.slice(0, 8)}\`; the plugin does neither on its own.` });
+    } catch (error) {
+      this.log(`orchestrator: could not tell the user it may be hung: ${(error as Error).message}`);
+    }
   }
 
   /**
