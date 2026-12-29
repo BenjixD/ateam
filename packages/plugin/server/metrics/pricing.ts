@@ -35,7 +35,16 @@ export type Rates = Record<string, Rate>;
  */
 const SOL_5_6: Rate = { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25, premium: { above: 272_000, input: 10, output: 45, cacheRead: 1, cacheWrite: 12.5 } };
 const SOL_6_2: Rate = { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, premium: { above: 272_000, input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5 } };
+/** Claude on OpenRouter (G7: the always-on team's models moved there from the direct provider, and OpenRouter reports no cost for them, so without a rate the budget counted $0). */
+const CLAUDE_SONNET: Rate = { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 };
+const CLAUDE_OPUS: Rate = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 };
+const CLAUDE_HAIKU: Rate = { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, premium: { above: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 } };
 export const DEFAULT_RATES: Rates = {
+  'openrouter/anthropic/claude-sonnet-5.5': CLAUDE_SONNET,
+  'openrouter/anthropic/claude-sonnet-5.6': CLAUDE_SONNET,
+  'openrouter/anthropic/claude-opus-5.5': CLAUDE_OPUS,
+  'openrouter/anthropic/claude-opus-5.6': CLAUDE_OPUS,
+  'openrouter/anthropic/claude-haiku-5.5': CLAUDE_HAIKU,
   'openrouter/openai/gpt-5.6-sol': SOL_5_6,
   'openrouter/openai/gpt-5.6-sol-pro': SOL_5_6,
   'openrouter/openai/gpt-6.2-sol': SOL_6_2,
