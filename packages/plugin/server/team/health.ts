@@ -271,15 +271,18 @@ export class Health {
     if (!paseo || !team || team.endedAt || !team.alwaysOn || team.members.find(m => m.label === ORCHESTRATOR_LABEL)?.agentId !== turn.agentId) { this.orchestratorTurns.delete(key); return; }
     const ref = paseo.agents.ref(turn.agentId);
     await ref.refresh();
+    if (this.orchestratorTurns.get(key) !== turn) return;
     if (ref.status !== 'running') { this.orchestratorTurns.delete(key); return; }
     const limit = Math.max((await this.deps.noSignOfLifeMs?.()) ?? HUNG_AFTER_MS, ORCHESTRATOR_QUIET_MS);
+    // The turn may have ended (turnOver) or another begun while the two reads above were awaited: then there is nothing to report.
+    if (this.orchestratorTurns.get(key) !== turn) return;
     const moved = Math.max(turn.startedAt, this.deps.tasks.lastActivityAt(turn.agentId) ?? 0, this.deps.tasks.lastToolCallAt(turn.agentId) ?? 0);
     const left = limit - (this.now() - moved);
     // A turn that waits for the user's yes is not hung, and one that called a tool lately is not quiet: looked at again when the quiet would be over.
     if (left > 0 || (ref.pendingPermissions ?? []).length > 0) { this.lookAtOrchestrator(teamId, turn, left > 0 ? left : limit); return; }
     const minutes = Math.round((this.now() - moved) / 60_000);
     const line = `The orchestrator of ${team.name} has been in one turn for ${minutes} minutes without a team tool call (since ${new Date(moved).toISOString().replace(/\.\d+Z$/, 'Z')}), and while it runs every scheduled run fails against it.`;
-    try { setHung(this.deps.store.folder(teamId), { label: ORCHESTRATOR_LABEL, agentId: turn.agentId, turnStartedAt: turn.startedAt, toldAt: this.now(), line }); } catch (error) { this.log(`orchestrator: could not record that it may be hung: ${(error as Error).message}`); }
+    try { setHung(this.deps.store.folder(teamId), { label: ORCHESTRATOR_LABEL, agentId: turn.agentId, turnStartedAt: Math.max(moved, Date.parse(ref.current()?.updatedAt ?? '') || 0), toldAt: this.now(), line }); } catch (error) { this.log(`orchestrator: could not record that it may be hung: ${(error as Error).message}`); }
     try {
       await this.deps.teller?.tell({ team: team.id, name: team.name, kind: 'notice', title: `${team.name}: the orchestrator may be hung`, text: `${line} Its model may be retrying (a lost connection, a provider that does not answer). Look at it with \`ateam aoo attach ${team.name}\`, or stop that turn with \`paseo agent stop ${turn.agentId.slice(0, 8)}\`; the plugin does neither on its own.` });
     } catch (error) {

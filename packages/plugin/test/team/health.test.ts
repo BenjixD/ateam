@@ -1608,6 +1608,18 @@ describe('an always-on orchestrator that sits in one turn for long is told to th
     expect(timers[timers.length - 1]!.canceled).toBe(true);
   });
 
+  test('a turn that ends while the look awaits its settings is not reported', async () => {
+    h.cleanup();
+    setup({ teller: { tell: async entry => { told.push(entry as never); return undefined as never; } }, noSignOfLifeMs: async () => { health.turnOver(orchestrator); return 30 * 60_000; } });
+    h.store.update('guess', team => { (team as { alwaysOn?: unknown }).alwaysOn = { dailyBudget: 5, since: '2026-12-01T00:00:00.000Z' }; });
+    h.paseo.agents.get('a-orchestrator')!.status = 'running';
+    health.turnBegan(h.paseo.api, orchestrator);
+    offset = 46 * 60_000;
+    await tick();
+    expect(told).toEqual([]);
+    expect(records()).toEqual([]);
+  });
+
   test('a normal team, a member and an idle orchestrator are not looked at', async () => {
     h.store.update('guess', team => { delete (team as { alwaysOn?: unknown }).alwaysOn; });
     health.turnBegan(h.paseo.api, orchestrator);

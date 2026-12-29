@@ -6,6 +6,7 @@ import type { Team } from '../model/types';
 import type { InboxEntry } from '../inbox/Inbox';
 import { type Task, teamMeta } from '../protocol';
 import { TaskStore } from '../tasks/TaskStore';
+import { ORCHESTRATOR_LABEL } from '../shared/ids';
 import { shellArg } from './alwaysOn';
 import { holds, type HungRecord } from './hungFile';
 
@@ -124,6 +125,9 @@ export function aooState(s: AooSignals): AooState {
     : undefined;
   const hung = s.hung ?? [];
   const hungNote = hung.length ? `; ${hung[0]!.line}${hung.length > 1 ? ` (and ${plural(hung.length - 1, 'other')})` : ''}` : '';
+  // The orchestrator's own turn, reported hung while Paseo still says `running`: that is not work. (A member reported hung does not make the team stuck while others work.)
+  const orchestratorHung = hung.find(record => record.label === ORCHESTRATOR_LABEL);
+  if (orchestratorHung && s.agent === 'running') return done('stuck', `${orchestratorHung.line}${asks ? `; ${asks}` : ''}`);
   // `active` leaves out the tasks of a member reported hung (its turn has run long with no change); the work of the others still counts.
   const ongoing = s.agent === 'running' || (s.agent !== 'unknown' && s.active > 0);
   if (ongoing) {
