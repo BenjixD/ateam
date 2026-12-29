@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -128,6 +129,56 @@ describe('install', () => {
     expect(gateOn({ env, store, home })).toBe(true);
     expect((await run('install', watcherArgs)).out).toContain('already installed');
     expect(launchdCalls).toEqual(['install']);
+  });
+
+  describe('G7: an installed template that still runs on a direct provider', () => {
+    const installed = () => join(root, 'cfg', 'agent-teams', 'templates', 'pr-review-team.md');
+    const definition = () => readFileSync(join(builtinDefinitionsDir(env)!, 'pr-review', 'pr-review-team.md'), 'utf8');
+    const direct = () => definition().replace(/openrouter\/anthropic\//g, 'anthropic/').replace(/openrouter\/openai\//g, 'openai/');
+    const withInstalled = async (text: string, record: boolean | 'edited') => {
+      await run('install', watcherArgs);
+      writeFileSync(installed(), text);
+      const registry = JSON.parse(readFileSync(registryFile(env), 'utf8'));
+      const item = registry['pr-review'].added.find((i: { key: string }) => i.key.startsWith('template:'));
+      if (record === true) item.sha = createHash('sha256').update(text).digest('hex');
+      else if (record === 'edited') writeFileSync(installed(), text + '\n# my change\n');
+      writeFileSync(registryFile(env), JSON.stringify(registry));
+    };
+
+    test('one this install wrote and nobody edited is replaced by the definition\'s, after a yes, and uninstall still removes it', async () => {
+      await withInstalled(direct(), true);
+      const plan = await run('install', { ...watcherArgs, yes: false, dryRun: true });
+      expect(plan.out).toMatch(/replace .*pr-review-team\.md.*wrote and nobody edited/);
+      expect(readFileSync(installed(), 'utf8')).toBe(direct());
+      const result = await run('install', watcherArgs);
+      expect(result.code).toBe(0);
+      expect(readFileSync(installed(), 'utf8')).toBe(definition());
+      const items = readRegistry(env)!['pr-review']!.added.filter(i => i.key.startsWith('template:'));
+      expect(items).toHaveLength(1);
+      await run('uninstall', { name: 'pr-review', yes: true });
+      expect(existsSync(installed())).toBe(false);
+    });
+
+    test('one that was edited, or that nobody installed, is left alone and the install says so', async () => {
+      await withInstalled(direct(), 'edited');
+      const edited = readFileSync(installed(), 'utf8');
+      const result = await run('install', watcherArgs);
+      expect(result.out).toMatch(/Note: pr-review: template: .* on a direct provider and is left as it is \(it was edited\)/);
+      expect(readFileSync(installed(), 'utf8')).toBe(edited);
+      await run('uninstall', { name: 'pr-review', yes: true });
+      rmSync(installed(), { force: true });
+      mkdirSync(join(root, 'cfg', 'agent-teams', 'templates'), { recursive: true });
+      writeFileSync(installed(), direct());
+      const again = await run('install', watcherArgs);
+      expect(again.out).toMatch(/this install did not write it/);
+      expect(readFileSync(installed(), 'utf8')).toBe(direct());
+    });
+
+    test('an openrouter copy that differs, and a current one, say nothing', async () => {
+      await run('install', watcherArgs);
+      writeFileSync(installed(), definition() + '\nMy note.\n');
+      expect((await run('install', watcherArgs)).out).not.toContain('Note:');
+    });
   });
 
   test('the pr-review reviewers pull the PR and review the code: no test suites, builds or installs; and what is installed is that definition', async () => {
