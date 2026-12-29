@@ -612,6 +612,28 @@ describe('a schedule whose runs keep failing is told to the inbox (G7)', () => {
     expect(told.map(t => t.text!.split('.')[0])).toEqual([KEY, 'Model unavailable']);
   });
 
+  test('a success and three new failures between two passes are another streak, told again with the same error', async () => {
+    const { told, teller } = tellerFor();
+    const { w, catchUp } = over(failing(3), teller);
+    await catchUp.run();
+    const later = (n: number) => NOW - 40_000 + n;
+    w.fake.state.held = w.fake.state.held.map(s => ({ ...s, runs: [...s.runs, run(later(0), 'succeeded'), ...failing(3).map((r, i) => ({ ...r, id: `next${i}`, startedAt: iso(later(10 + i)), scheduledFor: iso(later(10 + i)) }))] }));
+    await catchUp.run();
+    expect(told).toHaveLength(2);
+  });
+
+  test('a notice that cannot be written does not stop the pass, and is tried again at the next one', async () => {
+    let fail = true;
+    const told: string[] = [];
+    const teller = { tell: async (input: { title: string }) => { if (fail) throw new Error('inbox full'); told.push(input.title); return { written: true as const, entry: input as never }; } };
+    const { catchUp } = over(failing(3), teller as never);
+    await expect(catchUp.run()).resolves.toBeDefined();
+    expect(told).toEqual([]);
+    fail = false;
+    await catchUp.run();
+    expect(told).toHaveLength(1);
+  });
+
   test('no teller, no notice (and nothing breaks)', async () => {
     const w = world([schedule({ runs: failing(4) })]);
     await expect(w.catchUp.run()).resolves.toBeDefined();

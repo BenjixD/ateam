@@ -121,8 +121,8 @@ interface Entry {
   okAt?: string;
   /** Everything before this has been dealt with (a failed run caught up on): only later failures count. */
   handledAt?: string;
-  /** The error text of the failed-runs streak the inbox was told about; cleared by a run that succeeds, so one streak with one error is told once. */
-  toldFailure?: string;
+  /** The streak of failed runs the inbox was told about, by its first run, and its error text: one streak with one error is told once, and a streak that begins after a success is another. */
+  toldFailure?: { from: string; error: string };
   /** A run owed that has not been taken yet (a schedule created again after a slot was missed). */
   owed?: boolean;
   pending?: Pending;
@@ -355,13 +355,18 @@ export class ScheduleCatchUp {
   /** Three failed runs in a row, as Paseo records them, are told to the inbox once per error text: a schedule that cannot run (a key, a model, a connection) is otherwise silent. */
   private async tellFailures(team: Team, schedule: ScheduleRecord, entry: Entry): Promise<void> {
     const streak = failureStreak(schedule.runs);
-    if (streak.length === 0) { delete entry.toldFailure; return; }
     if (streak.length < FAILED_RUNS_TOLD || !this.deps.teller) return;
     const error = redactSecrets((streak[0]!.error ?? 'no error recorded').split('\n')[0]!.trim()).slice(0, 200);
-    if (entry.toldFailure === error) return;
+    const from = streak[streak.length - 1]!.id;
+    if (entry.toldFailure?.from === from && entry.toldFailure.error === error) return;
     const label = schedule.name ?? schedule.id;
-    const result = await this.deps.teller.tell({ team: team.id, name: team.name, kind: 'schedule', title: `Schedule "${label}" failed its last ${streak.length} runs`, text: `${error}. Its runs fail before the orchestrator can take them, so nothing it should do on a timer is done. Run \`ateam aoo status ${team.name}\`; a model or key problem is the usual cause.` });
-    if (result.written || result.skipped === 'duplicate') entry.toldFailure = error;
+    try {
+      const result = await this.deps.teller.tell({ team: team.id, name: team.name, kind: 'schedule', title: `Schedule "${label}" failed its last ${streak.length} runs`, text: `${error}. Its runs fail before the orchestrator can take them, so nothing it should do on a timer is done. Run \`ateam aoo status ${team.name}\`; a model or key problem is the usual cause.` });
+      if (result.written || result.skipped === 'duplicate') entry.toldFailure = { from, error };
+    } catch (e) {
+      // A notice that cannot be written must not stop the catch-up of the runs that were missed.
+      this.deps.log?.(`schedule failure notice for ${label}: ${(e as Error).message}`);
+    }
   }
 
   async check(team: Team): Promise<CatchUpOutcome[]> {
