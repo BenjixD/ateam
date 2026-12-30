@@ -209,7 +209,7 @@ export default function contribute(server: PluginServerContext) {
   // A compaction asked for before this process started and not recorded (the plugin stopped meanwhile) is charged once its session can be read.
   setTimeout(() => { for (const team of store.list()) void safely('late compaction charges', () => metrics.settleLate(team.id)); }, STARTUP_SETTLE_MS).unref();
   const budget = new BudgetGuard({ teller, store, log, settle: teamId => metrics.settleLate(teamId) });
-  const catchUp = new ScheduleCatchUp({ store, log });
+  const catchUp = new ScheduleCatchUp({ store, log, teller });
   const always = { store };
   // The gate wakes the orchestrator for a PR event: it needs a client of its own (no hook is running then), kept open because the wake is a timer that uses it later.
   let gateClient: Promise<{ paseo: ReturnType<typeof createPaseoApi>; close: () => Promise<void> }> | undefined;
