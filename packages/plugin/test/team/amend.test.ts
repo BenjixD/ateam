@@ -382,48 +382,21 @@ describe('amend_team', () => {
     expect(charter().changes!.at(-1)).toContain('with the user\'s yes (message m-3)');
   });
 
-  test('G7: a question-tool answer of yes approves where a typed yes does; another option, a dismissed or pending question do not', async () => {
+  test('G7: a click on the question tool is no yes to amend_team (what a Yes was to cannot be told from the question text): a typed yes after it is', async () => {
     const change: Change[] = [{ op: 'add', id: 'communicator', role: 'Posts', kind: 'communicator' }];
-    const question = (answers: unknown, extra: Record<string, unknown> = {}) => ({
-      type: 'tool_call', callId: 'q1', name: 'question', status: 'completed', error: null, metadata: { answers }, ...extra,
-      detail: { type: 'unknown', input: { questions: [{ question: 'Add a communicator that posts the comment?', options: [{ label: 'Yes, add communicator', description: 'Adds communicator, which posts it' }, { label: 'No', description: 'Keep the team as it is' }] }] } },
+    const click = (asked: string, label = 'Yes') => ({
+      type: 'tool_call', callId: 'q1', name: 'question', status: 'completed', error: null, metadata: { answers: [[label]] },
+      detail: { type: 'unknown', input: { questions: [{ question: asked, options: [{ label }, { label: 'No' }] }] } },
     });
     const talk = (item: unknown) => [...approved, { type: 'user_message', text: 'we need to post a comment somewhere', messageId: 'm-2' }, item] as never;
-    for (const item of [question([['No']]), question([['Not sure']]), question([['Show approval details']]), question([['Yes', 'No']]), question([['Yes, but later']]), question([['Yes, add communicator']], { status: 'running' }), question([['Yes, add communicator']], { error: 'dismissed' }), question(undefined, { status: 'running' })]) {
-      expect((await call(change, talk(item))).isError, JSON.stringify(item).slice(0, 60)).toBe(true);
+    for (const asked of ['Add a communicator that posts the comment?', 'Should we draft a proposal to add a communicator?', 'Should we skip adding a communicator?', 'Should we add a communicator after the release?']) {
+      expect((await call(change, talk(click(asked)))).isError, asked).toBe(true);
     }
+    const replace: Change[] = [{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }];
+    expect((await call(replace, talk(click('Replace reviewer with Qwen3 to cut costs compared to openai/gpt-5.6?')), { why: 'reviewer stopped responding' })).isError).toBe(true);
     expect(ids(charter())).not.toContain('communicator');
-    // a Yes to preparing, showing or skipping the same change is not a yes to the change
-    for (const asked of ['Should we draft a proposal to add a communicator?', 'Do you want to see how to add a communicator?', 'Should we skip adding a communicator?', 'Should we add a communicator after the release?', 'Add a communicator once the reviewer is done?', 'Add a communicator, but only for reads?']) {
-      const prepared = question([['Yes, add communicator']]);
-      (prepared as { detail: { input: { questions: Array<{ question: string }> } } }).detail.input.questions[0]!.question = asked;
-      expect((await call(change, talk(prepared))).isError, asked).toBe(true);
-    }
-    expect(ids(charter())).not.toContain('communicator');
-    expect((await call(change, talk(question([['Yes, add communicator']])))).isError).toBeUndefined();
-    expect(charter().changes!.at(-1)).toContain('with the user\'s yes (message question:q1:0)');
-  });
-
-  test('G7: a click on a replacement question counts only when the question shows the model the change moves the member to', async () => {
-    const change: Change[] = [{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }];
-    const click = (asked: string) => ({
-      type: 'tool_call', callId: 'q9', name: 'question', status: 'completed', error: null, metadata: { answers: [['Yes']] },
-      detail: { type: 'unknown', input: { questions: [{ question: asked, options: [{ label: 'Yes' }, { label: 'No' }] }] } },
-    });
-    const talk = (item: unknown) => [...approved, { type: 'user_message', text: 'the reviewer is dead', messageId: 'm-2' }, item] as never;
-    const wrong = await call(change, talk(click('Replace reviewer with Sonnet?')), { why: 'reviewer stopped responding' });
-    expect(wrong.isError).toBe(true);
-    expect(charter().members.find(m => m.label === 'reviewer')!.model).not.toBe('openai/gpt-5.6');
-    // two members, two models: the question must tie each member to its own model
-    const two: Change[] = [{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }, { op: 'replace', id: 'coder', model: 'claude-opus-5-5' }];
-    const swapped = await call(two, talk(click('Replace coder with openai/gpt-5.6 and reviewer with claude-opus-5-5?')), { why: 'both stopped responding' });
-    expect(swapped.isError).toBe(true);
-    const either = await call(change, talk(click('Replace reviewer with openai/gpt-5.6 or claude-opus-5-5?')), { why: 'reviewer stopped responding' });
-    expect(either.isError).toBe(true);
-    const bare = await call(change, talk(click('Replace reviewer with gpt-5.6?')), { why: 'reviewer stopped responding' });
-    expect(bare.isError).toBe(true);
-    const right = await call(change, talk(click('Replace reviewer with openai/gpt-5.6?')), { why: 'reviewer stopped responding' });
-    expect(right.isError).toBeUndefined();
+    const typed = [...talk(click('Add a communicator that posts the comment?')), { type: 'assistant_message', text: 'I would add a communicator that posts it. OK?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }] as never;
+    expect((await call(change, typed)).isError).toBeUndefined();
   });
 
   test('a message approves once: the same request or yes cannot approve a second change', async () => {

@@ -18,23 +18,23 @@ const entry = (item: Line, seqStart: number) => ({ item, seqStart }) as never;
 
 describe('answeredQuestions', () => {
   test('a completed call with answers becomes the question and the user\'s reply, anchored by the call id', () => {
-    const out = answeredQuestions([entry(call('c1', [['Yes']]), 3)], false);
+    const out = answeredQuestions([entry(call('c1', [['Yes']]), 3)]);
     expect(out.map(e => [e.item.type, e.item.text, e.item.messageId, e.seqStart])).toEqual([
       ['tool_call', undefined, undefined, 3],
-      ['assistant_message', 'Q?\nYes: do it', 'question:c1:0:asked', 3],
+      ['assistant_message', 'Q?', 'question:c1:0:asked', 3],
       ['user_message', 'Yes', 'question:c1:0', 3],
     ]);
   });
 
   test('the plugin\'s exact question is kept alone, the click is read by its label, and options that were not chosen are never read', () => {
-    const out = answeredQuestions([entry(call('c1', [['No']]), 1)], true);
+    const out = answeredQuestions([entry(call('c1', [['No']]), 1)]);
     expect(out.map(e => e.item.text).filter(Boolean)).toEqual(['Q?', 'No']);
-    expect(answeredQuestions([entry(call('c1', [['Other']]), 1)], true).at(-1)!.item.text).toBe('Unclear choice');
-    expect(JSON.stringify(answeredQuestions([entry(call('c1', [['No']]), 1)], false).slice(1))).not.toContain('do it');
+    expect(answeredQuestions([entry(call('c1', [['Other']]), 1)]).at(-1)!.item.text).toBe('Unclear choice');
+    expect(JSON.stringify(answeredQuestions([entry(call('c1', [['No']]), 1)]).slice(1))).not.toContain('do it');
   });
 
   test('a call that is pending, failed, dismissed, unanswered, unanchored, or not the question tool adds nothing', () => {
-    const none = (item: Line) => expect(answeredQuestions([entry(item, 1)], false)).toHaveLength(1);
+    const none = (item: Line) => expect(answeredQuestions([entry(item, 1)])).toHaveLength(1);
     none(call('c1', [['Yes']], { status: 'running' }));
     none(call('c1', [['Yes']], { status: 'failed' }));
     none(call('c1', [['Yes']], { error: 'dismissed' }));
@@ -53,9 +53,9 @@ describe('answeredQuestions', () => {
 
   test('several questions, several chosen labels: each answered question is a pair; extra answers beyond the questions are dropped', () => {
     const questions = [{ question: 'A?', options: [] }, { question: 'B?', options: [] }];
-    const out = answeredQuestions([entry(call('c2', [['coder-1', 'coder-2'], [], ['z'], ['w']], {}, questions), 1)], false);
+    const out = answeredQuestions([entry(call('c2', [['coder-1', 'coder-2'], [], ['z'], ['w']], {}, questions), 1)]);
     expect(out.filter(e => e.item.type === 'user_message').map(e => [e.item.text, e.item.messageId])).toEqual([['Unclear choice', 'question:c2:0']]);
-    expect(answeredQuestions([entry(call('c2', [['x'], ['z'], ['w']], {}, questions), 1)], false).filter(e => e.item.type === 'user_message')).toHaveLength(2);
+    expect(answeredQuestions([entry(call('c2', [['x'], ['z'], ['w']], {}, questions), 1)]).filter(e => e.item.type === 'user_message')).toHaveLength(2);
   });
 });
 
@@ -158,7 +158,7 @@ describe('a question-tool answer in amend_permissions (the exact question flow)'
   });
 
   test('C5: a click that is no one clear answer carries no label, so not even the wide typed-yes reader (approve_team) finds a yes in it; a scoped description is never read as a plain yes', () => {
-    const reply = (chosen: string[], options: Array<{ label: string; description?: string }>) => answeredQuestions([entry(call('c9', [chosen], {}, [{ header: 'h', question: 'Q?', multiple: true, options }]), 1)], true).at(-1)!.item.text!;
+    const reply = (chosen: string[], options: Array<{ label: string; description?: string }>) => answeredQuestions([entry(call('c9', [chosen], {}, [{ header: 'h', question: 'Q?', multiple: true, options }]), 1)]).at(-1)!.item.text!;
     for (const [chosen, options] of [
       [['Yes', 'No'], [{ label: 'Yes' }, { label: 'No' }]],
       [['Yes', 'Later'], [{ label: 'Yes' }, { label: 'Later' }]],
@@ -176,24 +176,6 @@ describe('a question-tool answer in amend_permissions (the exact question flow)'
     expect(isYes(reply(['Yes'], [{ label: 'Yes' }]))).toBe(true);
     expect(isYes(reply(['Approve the team'], [{ label: 'Approve the team' }]))).toBe(false);
     expect(reply(['No, keep it'], [{ label: 'No, keep it' }])).toBe('No');
-    // the ordinary (not exact) question: the description is part of what was asked, so it only has to not refuse or limit
-    const plain = (description: string) => answeredQuestions([entry(call('c8', [['Yes, add it']], {}, [{ header: 'h', question: 'Q?', options: [{ label: 'Yes, add it', description }] }]), 1)], false).at(-1)!.item.text!;
-    expect(isYes(plain('Adds the communicator, which posts it'))).toBe(true);
-    expect(isYes(plain('Decline this request'))).toBe(false);
-  });
-
-  test('C5: a click on a question about models counts only when one clause ties each member to its own whole model id', () => {
-    const bound = [{ id: 'reviewer', model: 'openai/gpt-5.6' }, { id: 'coder', model: 'claude-opus-5-5' }];
-    const reply = (asked: string) => answeredQuestions([entry(call('b1', [['Yes']], {}, [{ header: 'h', question: asked, options: [{ label: 'Yes' }] }]), 1)], false, bound).at(-1)!.item.text!;
-    expect(reply('Replace reviewer with openai/gpt-5.6 and coder with claude-opus-5-5?')).toBe('Yes');
-    expect(reply('Replace coder with openai/gpt-5.6 and reviewer with claude-opus-5-5?')).toBe('Unclear choice');
-    expect(reply('Replace reviewer with gpt-5.6 and coder with claude-opus-5-5?')).toBe('Unclear choice');
-    expect(reply('Replace reviewer with openrouter/openai/gpt-5.6 and coder with claude-opus-5-5?')).toBe('Unclear choice');
-    expect(reply('Replace reviewer and coder with openai/gpt-5.6 or claude-opus-5-5?')).toBe('Unclear choice');
-    // one change, a question that offers two destinations
-    const one = (asked: string) => answeredQuestions([entry(call('b2', [['Yes']], {}, [{ header: 'h', question: asked, options: [{ label: 'Yes' }] }]), 1)], false, [bound[0]!]).at(-1)!.item.text!;
-    expect(one('Replace reviewer with openai/gpt-5.6?')).toBe('Yes');
-    for (const asked of ['Replace reviewer with openai/gpt-5.6 or claude-opus-5-5?', 'Replace reviewer with either openai/gpt-5.6 or opus?', 'Replace reviewer with openai/gpt-5.6/claude-opus-5-5?', 'Replace reviewer with openai/gpt-5.6 (not sonnet, gpt-6)?']) expect(one(asked), asked).toBe('Unclear choice');
   });
 
   test('C5: the click is spent once: a later identical question needs a new answer', async () => {

@@ -53,8 +53,6 @@ const PLAIN_YES = /^(?:(?:yes|ok|okay|sure|approve|approved|approves|allow|allow
 const UNCLEAR = 'Unclear choice';
 // A label that is no yes still must not carry doubt or a deferral for the wide reader of a typed "yes" (`isYes`) to find a yes in it ("Not sure", "Maybe later").
 const DOUBT = /\b(?:not|never|no|unsure|defer(?:red)?|postpone[ds]?|delay(?:ed)?|later|pause[ds]?|hold|wait|maybe|perhaps|undecided)\b|n't/;
-// A question about getting ready for a change, reading about it, or leaving it out: a yes to it is not the yes to the change.
-const PREPARES = /\b(?:draft|drafting|propos(?:e|al|als)|prepare|preparing|plan|planning|outline|sketch|show|see|view|read|explain|describe|details?|discuss|consider|review|compare|list|summar(?:y|ise|ize)|preview|what|why|how|which|whether|skip|skipping|instead|rather|not|without|cancel|undo|revert|remove the|drop the)\b|n't/;
 const REPLY_MAX = 160;
 const squash = (text: string) => text.toLowerCase().trim().replace(/[\s]+/g, ' ');
 
@@ -86,52 +84,32 @@ interface Entry {
   timestamp?: string;
 }
 
-/** A member and the model a change gives it. */
-export interface Binding { id: string; model: string }
-
-const mentions = (clause: string, name: string): boolean => new RegExp(`(?<![\\w./-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w/-]|\\.\\w)`).test(clause);
-
-/** Whether the question, clause by clause, ties each member to the model it is given and to no other model of the change. */
-function bindsAll(question: string, bound: readonly Binding[]): boolean {
-  if (bound.length === 0) return true;
-  // A question that offers a choice ("X or Y", "either"), or names a model the change does not give anyone, is no yes to this change's model.
-  if (/\b(?:or|either|neither|whichever)\b/.test(question)) return false;
-  const models = bound.map(item => item.model);
-  if ((question.match(/[\w.-]+(?:\/[\w.-]+)+|\b(?:claude|gpt|gemini|opus|sonnet|haiku)[\w.-]*/g) ?? []).some(token => !models.some(model => model.includes(token.replace(/\.+$/, ''))))) return false;
-  const clauses = question.split(/[;,?]|\.(?=\s|$)|\band\b|\bwhile\b/);
-  return bound.every(({ id, model }) => clauses.some(clause => mentions(clause, id) && mentions(clause, model) && bound.every(other => other.model === model || mentions(clause, other.model) === false)));
-}
-
 /**
  * What a click says to every reader of consent, from the whole chosen option: `yes` (the label, which the typed-reply readers read as the yes it is), `no` (the word
  * No), or nothing clear (`UNCLEAR`, which carries no word of the label). One selection only. A refusal is clear. A yes must carry nothing that limits, refuses or defers
  * it, in its label or its description; for the plugin's exact question it is also nothing but a bare yes with a plain description, so that no scope the user cannot be
  * shown in the question's own words rides on a click. Any other label ("Show approval details", "Not sure", a name) is no answer.
  */
-function clickOf(labels: string[], descriptions: string[], exact: boolean, question: string, bound: readonly Binding[] = []): string {
+function clickOf(labels: string[], descriptions: string[]): string {
   if (labels.length !== 1) return UNCLEAR;
-  // A yes to a question about preparing, showing, weighing or skipping the change, or one that puts a condition or a time on it ("after the release"), is no yes to doing it now.
-  const asked = squash(question).replace(/\?/g, ' ');
-  if (!exact && (PREPARES.test(asked) || QUALIFIER.test(asked) || !bindsAll(asked, bound))) return UNCLEAR;
   const label = labels[0]!;
   const kind = replyKind(label);
   if (kind === 'no') return 'No';
   if (kind !== 'yes') return UNCLEAR;
   const body = squash(label.replace(LEADING_YES, ''));
   if (REFUSES.test(body) || QUALIFIER.test(body) || DOUBT.test(body)) return UNCLEAR;
-  if (exact) return isClearYes(label) && descriptions.every(text => PLAIN_YES.test(squash(text))) ? label : UNCLEAR;
-  return descriptions.every(text => !REFUSES.test(squash(text)) && !QUALIFIER.test(squash(text))) ? label : UNCLEAR;
+  return isClearYes(label) && descriptions.every(text => PLAIN_YES.test(squash(text))) ? label : UNCLEAR;
 }
 
 /**
  * The user's answers to the `question` tool, read as the messages they stand for. The tool puts a question with options to the user and
  * the host returns what the user chose in `metadata.answers`, one list of chosen labels per question: a model cannot write that, so a
  * completed call with answers is the user's own word, as a typed reply is. Each answered question becomes the orchestrator's question
- * (for the plugin's `exact` question its text alone, else with the chosen option's description) followed by the user's reply (`clickOf` the chosen option: its label when that is a clear yes, `No` for a refusal, else `UNCLEAR`),
+ * (its text alone: the plugin's exact question) followed by the user's reply (`clickOf` the chosen option: its label when that is a clear yes, `No` for a refusal, else `UNCLEAR`),
  * and goes through the same checks as typed text. A call that is pending, failed, dismissed or has no recorded answers adds nothing.
  * Options that were not chosen are never read.
  */
-export function answeredQuestions(entries: Entry[], exact: boolean, bound: readonly Binding[] = []): Entry[] {
+export function answeredQuestions(entries: Entry[]): Entry[] {
   const out: Entry[] = [];
   for (const entry of entries) {
     out.push(entry);
@@ -147,8 +125,8 @@ export function answeredQuestions(entries: Entry[], exact: boolean, bound: reado
       const described = (label: string) => options.filter(option => option?.label === label && typeof option.description === 'string').map(option => option.description as string);
       const at = { seqStart: entry.seqStart, timestamp: entry.timestamp };
       // A click is one clear choice, or it is no answer: several labels chosen where one of them is a yes or a no, or a yes whose own words (label or description) refuse, limit or put it off, read as neither.
-      out.push({ ...at, item: { type: 'assistant_message', text: [q.question, ...(exact ? [] : labels.flatMap(label => described(label).filter(text => text !== '').map(text => `${label}: ${text}`)))].join('\n'), messageId: `question:${item.callId}:${index}:asked` } });
-      out.push({ ...at, item: { type: 'user_message', text: clickOf(labels, labels.flatMap(described), exact, q.question, bound), messageId: `question:${item.callId}:${index}` } });
+      out.push({ ...at, item: { type: 'assistant_message', text: q.question, messageId: `question:${item.callId}:${index}:asked` } });
+      out.push({ ...at, item: { type: 'user_message', text: clickOf(labels, labels.flatMap(described)), messageId: `question:${item.callId}:${index}` } });
     });
   }
   return out;
@@ -262,8 +240,6 @@ interface ConfirmWording {
   covers?: (said: string[], reply: string) => boolean;
   /** The reply holds the whole proposal in itself (it names a follow-up the orchestrator recorded), so `covers` runs even when the orchestrator said nothing before it. */
   alone?: (reply: string) => boolean;
-  /** Each member a change gives a model, and that model (the whole id): a click counts as a yes to the change only when one clause of its question names both, and no other change's model. */
-  bound?: Binding[];
   /**
    * The user's yes may be an earlier message, not only the latest: one the plugin finds in the timeline (never one the orchestrator reports), that no
    * later message of the user's has taken back. `withdrawn` gets what the user wrote after it; a "no" at the start of a later message always withdraws.
@@ -286,10 +262,10 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     return { ok: false, reason: `This team has no record of where the adopted session's earlier conversation ends, so nothing in it can count as the user's yes. Run \`ateam team attach\` to record it, then put the proposal to the user again.` };
   }
   const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 400 });
-  // A click counts only where the caller checks what the question asked for: the plugin's exact question, or a reply read against the changes it covers. A default reader (a name in an earlier message) cannot tell what a Yes was to, so it keeps to typed replies.
-  const clicks = wording.question !== undefined || wording.covers !== undefined;
+  // A click counts only where the plugin asked the exact question itself (a permission): any other reader (a name in an earlier message, a reply read against the changes it covers) cannot tell what a Yes was to, so it keeps to typed replies.
+  const clicks = wording.question !== undefined;
   const sorted = [...(page.entries as unknown as Entry[])].sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
-  const all = (clicks ? answeredQuestions(sorted, wording.question !== undefined, (wording.bound ?? []).map(({ id, model }) => ({ id: squash(id), model: squash(model) }))) : sorted).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
+  const all = (clicks ? answeredQuestions(sorted) : sorted).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
   // `spent`: a message that already approved something. It and what came before it cannot approve again, nor can a proposal made before it.
   const spentAt = spent ? all.findIndex(entry => anchorOf(entry) === spent) : -1;
   const entries = all.filter((entry, index) => afterAdoption(entry, boundary) && index > spentAt);
