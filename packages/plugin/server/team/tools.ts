@@ -118,7 +118,7 @@ const namesOp = (said: string, change: { op: string; id: string }): boolean => {
 };
 
 /** The plugin's own question for a call's changes (it ends with its ref): a reply to it is read against that exact text only, never by the free-text matcher. */
-const ASKED = /Team question for [^]*\(ref [0-9a-f]{8}\)/;
+const ASKED = /team question for [^]*\(ref [0-9a-f]{8}\)/;
 
 /** A message that stops what was agreed to: said after a yes, it takes the yes back. */
 const WITHDRAWS = /\b(?:cancel(?:l?ed|l?ing)?|stop|don'?t|do not|never ?mind|forget it|wait|hold (?:on|off)|undo|revert|scrap|abort)\b|\bno\b/i;
@@ -271,7 +271,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             const implied = (deps.impliedApproval ? await deps.impliedApproval() : true) ? { check: (text: string): Explicit => (namesFollowUp(text) ? { ok: false, reason: 'the message names a follow-up, and a follow-up is answered only by its own text' } : explicitAmendment(text, changes as Change[], known, context)), lastOnly: true } : undefined;
             // A yes to an offer covers each change on its own: members added by role, but a removal or a replacement only when it was named or the user asked for it.
             // A reply that names a follow-up the orchestrator recorded ("F560 is done") is a yes to what that follow-up says and nothing else; one that names a follow-up and answers none is no yes.
-            const covers = (said: string[], reply: string) => { if (said.some(text => ASKED.test(text))) return false; const mine = answered(reply); return mine.length ? offerCovers(changes as Change[], mine.map(record => record.text), '', known, { ...context, recorded: true }) : offerCovers(changes as Change[], said, reply, known, context); };
+            const covers = (said: string[], reply: string) => { if (said.some(text => ASKED.test(text.toLowerCase().replace(/[*_`"'\u2018\u2019\u201c\u201d>]/g, '')))) return false; const mine = answered(reply); return mine.length ? offerCovers(changes as Change[], mine.map(record => record.text), '', known, { ...context, recorded: true }) : offerCovers(changes as Change[], said, reply, known, context); };
             // An earlier yes of the user's stands until a later message of theirs takes the member out ("keep coder-2") or names the follow-up that records the change without answering it ("F560 isn't done").
             // Only the first attempt looks back: the one-yes reuse across the cap is for the user's latest message.
             const namedCovering = (text: string) => [...text.matchAll(/(?<![\w-])f(\d+)(?![\w-])/gi)].some(match => { const record = recorded.find(item => item.id.toUpperCase() === `F${match[1]}`); return record !== undefined && (changes as Change[]).some(change => offerCovers([change], [record.text], '', known, { ...context, recorded: true })); });
@@ -287,7 +287,6 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             tool: AMEND_TOOL,
             question: asked.question,
             clicks: true,
-            yes: text => replyKind(text) === 'yes',
             reads: replyKind,
             // Anything the user writes after the yes that says no, stop or cancel, or takes a member of the change out, takes it back (the call is refused, not read around it).
             withdrawn: later => later.some(text => replyKind(text) === 'no' || WITHDRAWS.test(text) || (changes as Change[]).some(change => takenOut(text, change.id, known.get(change.id)))),

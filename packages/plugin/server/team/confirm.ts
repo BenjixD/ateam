@@ -272,7 +272,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   const all = (clicks ? answeredQuestions(sorted) : sorted).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
   // `spent`: a message that already approved something. It and what came before it cannot approve again, nor can a proposal made before it.
   const spentAt = spent ? all.findIndex(entry => anchorOf(entry) === spent) : -1;
-  const entries = all.filter((entry, index) => afterAdoption(entry, boundary) && index > spentAt);
+  let entries = all.filter((entry, index) => afterAdoption(entry, boundary) && index > spentAt);
   // What the user typed: a message that is a harness or plugin block is no one's reply, and a block inside one is cut out.
   const spoken = (entry: Entry, type: string) => (entry.item.type === type && typeof entry.item.text === 'string' ? (type === 'user_message' ? userText(entry.item.text) : entry.item.text) : undefined);
 
@@ -283,6 +283,15 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   });
   const wanted = names.map(name => name.toLowerCase()).filter(Boolean);
   const asked = wording.question !== undefined ? plain(wording.question) : undefined;
+  // A yes the user took back and the question put again: the answer to the new question stands apart from what came before it (the old yes stays withdrawn).
+  if (asked !== undefined && wording.withdrawn) {
+    let cut = -1;
+    entries.forEach((entry, index) => {
+      const text = spoken(entry, 'user_message');
+      if (text !== undefined && wording.withdrawn!([text]) && entries.slice(index + 1).some(later => { const said = spoken(later, 'assistant_message'); return said !== undefined && plain(said) === asked; })) cut = index;
+    });
+    if (cut >= 0) entries = entries.slice(cut + 1);
+  }
   if (asked !== undefined) {
     // The structured question: the latest message that holds it in full, and the first real reply after that message is the answer.
     let at = -1;

@@ -478,6 +478,26 @@ describe('amend_team', () => {
       expect((await call(replace, talk(click(exactOf(replace)), say('thanks, how long will it take?')), { why: 'reviewer stopped responding' })).isError).toBeUndefined();
     });
 
+    test('a reply to the question is read by the exact path whatever the chat does to its markup, and only a bare yes counts for it', async () => {
+      const marked = (changes: Change[]) => exactOf(changes).replace('Team question for', '**Team question for**').replace(/\(ref (\w+)\)/, '_(ref $1)_');
+      const typed = (asked: string, reply: string) => talk({ type: 'assistant_message', text: asked }, { type: 'user_message', text: reply, messageId: 'm-3' });
+      const opus: Change[] = [{ op: 'replace', id: 'reviewer', model: 'anthropic/claude-opus-5-5' }];
+      expect((await call(opus, typed(marked(replace), 'yes'), { why: 'reviewer stopped responding' })).isError).toBe(true);
+      for (const reply of ['Yes. Leave the reviewer unchanged.', 'yes but only the coder', 'yes, and drop the coder']) {
+        expect((await call(replace, typed(exactOf(replace), reply), { why: 'reviewer stopped responding' })).isError, reply).toBe(true);
+      }
+      expect(replaced).toEqual([]);
+      expect((await call(replace, typed(marked(replace), 'yes'), { why: 'reviewer stopped responding' })).isError).toBeUndefined();
+    });
+
+    test('after the user takes a yes back, the question put again and answered with a fresh yes goes through; the old yes does not come back', async () => {
+      const say = (text: string) => ({ type: 'user_message', text, messageId: 'm-9' });
+      const again = [click(exactOf(replace)), say('wait'), { type: 'assistant_message', text: exactOf(replace) }];
+      expect((await call(replace, talk(...again), { why: 'reviewer stopped responding' })).isError).toBe(true);
+      expect((await call(replace, talk(...again, click(exactOf(replace), 'Yes', 'q2')), { why: 'reviewer stopped responding' })).isError).toBeUndefined();
+      expect(charter().approvedBy).toBe('question:q2:0');
+    });
+
     test('only a clear yes counts: another option, a no, a qualified yes, a question that is pending, failed or dismissed, or one the orchestrator only wrote', async () => {
       const exact = exactOf(add);
       const refused = async (...items: unknown[]) => expect((await call(add, talk(...items))).isError, JSON.stringify(items).slice(0, 120)).toBe(true);
