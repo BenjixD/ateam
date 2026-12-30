@@ -26,9 +26,9 @@ describe('answeredQuestions', () => {
     ]);
   });
 
-  test('the plugin\'s exact question is kept alone, the reply carries the chosen option\'s meaning, and options that were not chosen are never read', () => {
+  test('the plugin\'s exact question is kept alone, the click is read by its label, and options that were not chosen are never read', () => {
     const out = answeredQuestions([entry(call('c1', [['No']]), 1)], true);
-    expect(out.map(e => e.item.text).filter(Boolean)).toEqual(['Q?', 'No: leave it']);
+    expect(out.map(e => e.item.text).filter(Boolean)).toEqual(['Q?', 'No']);
     expect(answeredQuestions([entry(call('c1', [['Other']]), 1)], true).at(-1)!.item.text).toBe('Other');
     expect(JSON.stringify(answeredQuestions([entry(call('c1', [['No']]), 1)], false).slice(1))).not.toContain('do it');
   });
@@ -53,8 +53,8 @@ describe('answeredQuestions', () => {
 
   test('several questions, several chosen labels: each answered question is a pair; extra answers beyond the questions are dropped', () => {
     const questions = [{ question: 'A?', options: [] }, { question: 'B?', options: [] }];
-    const out = answeredQuestions([entry(call('c2', [['x', 'y'], [], ['z'], ['w']], {}, questions), 1)], false);
-    expect(out.filter(e => e.item.type === 'user_message').map(e => [e.item.text, e.item.messageId])).toEqual([['x, y', 'question:c2:0']]);
+    const out = answeredQuestions([entry(call('c2', [['coder-1', 'coder-2'], [], ['z'], ['w']], {}, questions), 1)], false);
+    expect(out.filter(e => e.item.type === 'user_message').map(e => [e.item.text, e.item.messageId])).toEqual([['coder-1, coder-2', 'question:c2:0']]);
     expect(answeredQuestions([entry(call('c2', [['x'], ['z'], ['w']], {}, questions), 1)], false).filter(e => e.item.type === 'user_message')).toHaveLength(2);
   });
 });
@@ -129,13 +129,28 @@ describe('a question-tool answer in amend_permissions (the exact question flow)'
   test('C5: a "Yes" whose description limits or declines it is no clear yes; one whose description agrees is', async () => {
     const q = await asked();
     const answer = (description: string) => call('qd', [['Yes']], {}, [{ header: 'h', question: q.question, options: [{ label: 'Yes', description }, { label: 'No', description: 'deny' }] }]);
-    for (const description of ['only for reads, not merges', 'but not now', 'No, do not change anything']) {
+    for (const description of ['only for reads, not merges', 'but not now', 'No, do not change anything', 'Decline this request', 'leave things as they are', 'cancel']) {
       conversation({ type: 'user_message', text: 'let coders merge' }, answer(description));
       expect((await amend({ ...GRANT, ref: q.ref })).isError, description).toBe(true);
       expect(h.team().consents).toBeUndefined();
     }
     conversation({ type: 'user_message', text: 'let coders merge' }, answer('allow it'));
     expect((await amend({ ...GRANT, ref: q.ref })).isError).toBeUndefined();
+  });
+
+  test('C5: a label that itself refuses, or several chosen labels where one is a yes or a no, is no clear yes', async () => {
+    const q = await asked();
+    const click = (chosen: string[], options: Array<{ label: string; description?: string }>) => call('qm', [chosen], {}, [{ header: 'h', question: q.question, multiple: true, options }]);
+    for (const [chosen, options] of [
+      [['Yes - Decline this request'], [{ label: 'Yes - Decline this request' }]],
+      [['Yes, but only reads'], [{ label: 'Yes, but only reads' }]],
+      [['Yes', 'No'], [{ label: 'Yes' }, { label: 'No' }]],
+      [['Yes', 'Later'], [{ label: 'Yes' }, { label: 'Later' }]],
+    ] as Array<[string[], Array<{ label: string }>]>) {
+      conversation({ type: 'user_message', text: 'let coders merge' }, click(chosen, options));
+      expect((await amend({ ...GRANT, ref: q.ref })).isError, chosen.join('+')).toBe(true);
+      expect(h.team().consents).toBeUndefined();
+    }
   });
 
   test('C5: the click is spent once: a later identical question needs a new answer', async () => {

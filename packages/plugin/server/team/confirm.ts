@@ -46,6 +46,7 @@ const QUALIFIER = /\b(?:but|only|except|unless|instead|however|without|not|never
 const ASKS_AFTER = /^(?:yes|y|yep|yea|yeah|yup|ok|okay|sure|absolutely|definitely|certainly|of course)[\s,.!;:-]+(?:what|why|how|who|which|where|when|can|could|would|should|is|are|does|did|will|tell|explain|show)\b/;
 const WEAK_YES = /^(?:ok|okay|sure)\b[\s,.!]*(.*)$/;
 const APPROVAL_AFTER = /^(?:yes|yep|yea|yeah|go ahead|do it|go for it|approve|approved|allow|allowed|proceed|please|all\b|that works|with that)\b/;
+const REFUSES = /\b(?:no|nope|nah|decline[ds]?|deny|denied|refuse[ds]?|reject(?:ed)?|cancel(?:led)?|stop|abort|skip|ignore|leave|keep|neither|none|nothing|instead|rather)\b|n't/;
 const REPLY_MAX = 160;
 const squash = (text: string) => text.toLowerCase().trim().replace(/[\s]+/g, ' ');
 
@@ -81,7 +82,7 @@ interface Entry {
  * The user's answers to the `question` tool, read as the messages they stand for. The tool puts a question with options to the user and
  * the host returns what the user chose in `metadata.answers`, one list of chosen labels per question: a model cannot write that, so a
  * completed call with answers is the user's own word, as a typed reply is. Each answered question becomes the orchestrator's question
- * (for the plugin's `exact` question its text alone, else with the chosen option's description) followed by the user's reply (the chosen labels, with each one's description for an exact question),
+ * (for the plugin's `exact` question its text alone, else with the chosen option's description) followed by the user's reply (the chosen labels; "Unclear choice" when the click is no one clear answer: see `unclear`),
  * and goes through the same checks as typed text. A call that is pending, failed, dismissed or has no recorded answers adds nothing.
  * Options that were not chosen are never read.
  */
@@ -98,11 +99,12 @@ export function answeredQuestions(entries: Entry[], exact: boolean): Entry[] {
       const labels = Array.isArray(chosen) ? chosen.filter((label): label is string => typeof label === 'string' && label.trim() !== '') : [];
       if (typeof q?.question !== 'string' || q.question.trim() === '' || labels.length === 0) return;
       const options = Array.isArray(q.options) ? (q.options as Array<{ label?: unknown; description?: unknown }>) : [];
-      const describe = (label: string) => options.filter(option => option?.label === label && typeof option.description === 'string' && option.description !== '').map(option => `${label}: ${option.description}`);
+      const described = (label: string) => options.filter(option => option?.label === label && typeof option.description === 'string').map(option => option.description as string);
       const at = { seqStart: entry.seqStart, timestamp: entry.timestamp };
-      // An exact question keeps its own text, and the reply carries what the chosen option says it means: a label that reads as yes with a description that limits it is no clear yes.
-      out.push({ ...at, item: { type: 'assistant_message', text: [q.question, ...(exact ? [] : labels.flatMap(describe))].join('\n'), messageId: `question:${item.callId}:${index}:asked` } });
-      out.push({ ...at, item: { type: 'user_message', text: exact ? labels.map(label => describe(label)[0] ?? label).join(', ') : labels.join(', '), messageId: `question:${item.callId}:${index}` } });
+      // A click is one clear choice, or it is no answer: several labels chosen where one of them is a yes or a no, or a yes whose own words (label or description) refuse, limit or put it off, read as neither.
+      const unclear = labels.length > 1 ? labels.some(label => replyKind(label) !== 'other') : replyKind(labels[0]!) === 'yes' && [labels[0]!.replace(LEADING_YES, ''), ...described(labels[0]!)].some(text => REFUSES.test(squash(text)) || QUALIFIER.test(squash(text)));
+      out.push({ ...at, item: { type: 'assistant_message', text: [q.question, ...(exact ? [] : labels.flatMap(label => described(label).filter(text => text !== '').map(text => `${label}: ${text}`)))].join('\n'), messageId: `question:${item.callId}:${index}:asked` } });
+      out.push({ ...at, item: { type: 'user_message', text: unclear ? `Unclear choice: ${labels.join(', ')}` : labels.join(', '), messageId: `question:${item.callId}:${index}` } });
     });
   }
   return out;
