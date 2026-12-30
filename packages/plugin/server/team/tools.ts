@@ -10,7 +10,8 @@ import { basename } from 'node:path';
 import { loadTemplate, templateNames } from '../teams/templates';
 import { fallbacksOf, listId, membersRefusal, NO_LIST, type AllowedModels } from '../models';
 import { baseProvider } from './providers';
-import { confirmedByUser, isYes } from './confirm';
+import { confirmedByUser, isYes, replyKind } from './confirm';
+import { amendQuestion } from './amendQuestion';
 import { type Explicit, explicitAmendment, explicitRequest, followUpsAnswered, type FollowUpRecord, namesFollowUp, offerCovers, roleWord, takenOut } from './explicit';
 import { readTeamMeta } from './meta';
 import { failed, Identity, orchestratorCaller } from './identity';
@@ -273,7 +274,23 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             const wording = { tool: APPROVE_TOOL, covers, alone: (reply: string) => answered(reply).length > 0, ...(reuse ? {} : { earlier: { withdrawn, reasked } }), yes: (text: string) => (namesFollowUp(text) ? answered(text).length > 0 : isYes(text)) };
             return confirmedByUser(paseo, agent.id, changes.map(change => change.id), boundary, implied, reuse ? undefined : team.charter!.approvedBy, wording);
           };
+          const asked = amendQuestion(team, changes as Change[]);
+          // The user's reply to the plugin's own question for exactly these changes (a click on it, or a typed yes) is a yes to them and nothing else. The tool's
+          // definition is frozen for a running opencode server, so there is no input for it: the question is a function of the changes, and a refusal returns it.
+          const exact = () => confirmedByUser(paseo, agent.id, [asked.ref], boundary, undefined, team.charter!.approvedBy, {
+            tool: AMEND_TOOL,
+            question: asked.question,
+            clicks: true,
+            yes: text => replyKind(text) === 'yes',
+            reads: replyKind,
+            ask: `Put the question from ${AMEND_TOOL} to the user word for word, the ref included, as a message of its own with nothing added before or after it; then end your turn.`,
+          });
           let confirmation = await attempt(false);
+          if (!confirmation.ok) {
+            const reason = confirmation.reason;
+            const clicked = await exact();
+            confirmation = clicked.ok ? clicked : { ok: false, reason: `${reason} To ask the user: put this question to them word for word, as a message of its own (or with the \`question\` tool, options Yes and No), end your turn, and when they say yes call amend_team again with exactly these changes: ${asked.question}` };
+          }
           // The yes that approved the last amendment (not the one that approved the team) may carry the rest of the same proposal (the cap on one amendment splits a big change in two calls): it is still the user's latest message, and what it covers is checked again.
           if (!confirmation.ok && team.charter.approvedBy && team.charter.approvedOps) {
             const again = await attempt(true);

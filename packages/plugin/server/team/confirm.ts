@@ -264,7 +264,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     return { ok: false, reason: `This team has no record of where the adopted session's earlier conversation ends, so nothing in it can count as the user's yes. Run \`ateam team attach\` to record it, then put the proposal to the user again.` };
   }
   const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 400 });
-  // A click counts only where the plugin asked the exact question itself (a permission): any other reader (a name in an earlier message, a reply read against the changes it covers) cannot tell what a Yes was to, so it keeps to typed replies.
+  // A click counts only where the plugin asked the exact question itself (a permission, or the question for exactly an amend_team call's changes): any other reader (a name in an earlier message, a reply read against the changes it covers) cannot tell what a Yes was to, so it keeps to typed replies.
   const clicks = wording.clicks === true && wording.question !== undefined;
   const sorted = [...(page.entries as unknown as Entry[])].sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
   const all = (clicks ? answeredQuestions(sorted) : sorted).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
