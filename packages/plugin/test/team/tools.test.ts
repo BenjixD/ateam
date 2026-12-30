@@ -124,6 +124,7 @@ describe('approve_team', () => {
       const click = (callId: string, question: string, label = 'Yes') => ({ type: 'tool_call', callId, name: 'question', status: 'completed', error: null, metadata: { answers: [[label]] }, detail: { type: 'unknown', input: { questions: [{ header: 'h', question, options: [{ label }] }] } } }) as never;
       await refused([...proposal.slice(0, 2), click('q1', 'Should the button be blue?')], /has not been asked yet|not a yes/);
       await refused([...proposal.slice(0, 2), click('q2', 'Show approval details for solo-review?', 'Show approval details')], /has not been asked yet|not a yes/);
+      await refused([...proposal.slice(0, 2), click('q4', 'Would you like to see the approval details for solo-review?')], /has not been asked yet|not a yes/);
       const result = await call({ template: 'solo-review' }, 'orchestrator', { conversation: [...proposal.slice(0, 2), click('q3', 'Start the solo-review team now?')] as never });
       expect(result.isError).toBeUndefined();
     });

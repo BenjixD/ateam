@@ -53,6 +53,9 @@ const PLAIN_YES = /^(?:(?:yes|ok|okay|sure|approve|approved|approves|allow|allow
 const UNCLEAR = 'Unclear choice';
 // A label that is no yes still must not carry doubt or a deferral for the wide reader of a typed "yes" (`isYes`) to find a yes in it ("Not sure", "Maybe later").
 const DOUBT = /\b(?:not|never|no|unsure|defer(?:red)?|postpone[ds]?|delay(?:ed)?|later|pause[ds]?|hold|wait|maybe|perhaps|undecided)\b|n't/;
+// What a question must ask for a click on it to approve a team or an unrelated brief by the default reader, and what makes it a question about reading, not doing.
+const GO_AHEAD = /\b(?:approve|approving|start|starting|launch|launching|go ahead|proceed|create|creating|set up|spin up|begin|kick off|run|go with|use|using|continue|build)\b/;
+const INFORMS = /\b(?:show|see|view|read|explain|describe|details?|tell me|learn|preview|summar(?:y|ise|ize)|list|compare|what|why|how|which)\b/;
 const REPLY_MAX = 160;
 const squash = (text: string) => text.toLowerCase().trim().replace(/[\s]+/g, ' ');
 
@@ -323,6 +326,8 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     // A click answers the one question it was made on (`question:<call>:<n>:asked`), never an earlier message of the orchestrator's that happens to name the team.
     : (clicked(entries[reply]) ? said.filter(entry => entry.item.messageId === `${entries[reply]!.item.messageId}:asked`) : said).some(entry => {
       const text = spoken(entry, 'assistant_message')?.toLowerCase();
+      // A click is a yes to what its question asks: that question must ask to go ahead, not to show, explain or read.
+      if (text !== undefined && clicked(entries[reply]) && !(GO_AHEAD.test(text) && !INFORMS.test(text))) return false;
       return text !== undefined && wanted.some(name => text.includes(name));
     });
 
