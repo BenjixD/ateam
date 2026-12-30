@@ -524,6 +524,7 @@ describe('amend_team', () => {
       const offer = [{ type: 'assistant_message', text: 'I would add a communicator (role Posts) to post the comments. Go ahead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }];
       expect((await call(add, talk(...offer, click(exactOf(add), 'No', 'q9')), {})).isError).toBe(true);
       expect(ids(charter())).toEqual(['coder', 'reviewer']);
+      expect((await call(add, talk(...offer, click(exactOf(add), 'No', 'q9'), { type: 'user_message', text: 'thanks, how long will it take?', messageId: 'm-4' }), {})).isError).toBe(true);
       expect((await call(add, talk(...offer, click('Merge the PR?', 'No', 'q8')), {})).isError).toBeUndefined();
     });
 

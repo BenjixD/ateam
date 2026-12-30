@@ -256,7 +256,7 @@ interface ConfirmWording {
 export const plain = (text: string) =>
   text.split(/("(?:[^"\\]|\\.)*")/).map((part, index) => (index % 2 === 1 ? part : part.toLowerCase().replace(/[*_`"'\u2018\u2019\u201c\u201d>]/g, '').replace(/\s+/g, ' '))).join('').trim();
 
-/** Whether the user's latest word on this exact question is a No click: no typed message of theirs and no other answer to it came after. A typed yes read some other way does not stand against it. */
+/** Whether the user's latest word on this exact question is a No click: no typed yes of theirs and no other answer to it came after (a remark does not undo a No). A typed yes read some other way does not stand against it. */
 export async function refusedByClick(paseo: PaseoApi, agentId: string, question: string): Promise<boolean> {
   const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 400 });
   const entries = answeredQuestions([...(page.entries as unknown as Entry[])].sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0))).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
@@ -264,7 +264,7 @@ export async function refusedByClick(paseo: PaseoApi, agentId: string, question:
   const clicks = entries.map((entry, index) => ({ entry, index })).filter(({ entry }) => /^question:.+:\d+$/.test(entry.item.messageId ?? '') && entries.some(other => other.item.messageId === `${entry.item.messageId}:asked` && plain(other.item.text ?? '') === asked));
   const last = clicks[clicks.length - 1];
   if (!last || replyKind(last.entry.item.text ?? '') !== 'no') return false;
-  return !entries.slice(last.index + 1).some(entry => entry.item.type === 'user_message' && typeof entry.item.text === 'string' && !/^question:/.test(entry.item.messageId ?? ''));
+  return !entries.slice(last.index + 1).some(entry => entry.item.type === 'user_message' && typeof entry.item.text === 'string' && !/^question:/.test(entry.item.messageId ?? '') && isYes(entry.item.text));
 }
 
 /**
