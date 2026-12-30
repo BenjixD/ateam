@@ -382,6 +382,23 @@ describe('amend_team', () => {
     expect(charter().changes!.at(-1)).toContain('with the user\'s yes (message m-3)');
   });
 
+  test('G7: a click on the question tool is no yes to amend_team (what a Yes was to cannot be told from the question text): a typed yes after it is', async () => {
+    const change: Change[] = [{ op: 'add', id: 'communicator', role: 'Posts', kind: 'communicator' }];
+    const click = (asked: string, label = 'Yes') => ({
+      type: 'tool_call', callId: 'q1', name: 'question', status: 'completed', error: null, metadata: { answers: [[label]] },
+      detail: { type: 'unknown', input: { questions: [{ question: asked, options: [{ label }, { label: 'No' }] }] } },
+    });
+    const talk = (item: unknown) => [...approved, { type: 'user_message', text: 'we need to post a comment somewhere', messageId: 'm-2' }, item] as never;
+    for (const asked of ['Add a communicator that posts the comment?', 'Should we draft a proposal to add a communicator?', 'Should we skip adding a communicator?', 'Should we add a communicator after the release?']) {
+      expect((await call(change, talk(click(asked)))).isError, asked).toBe(true);
+    }
+    const replace: Change[] = [{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }];
+    expect((await call(replace, talk(click('Replace reviewer with Qwen3 to cut costs compared to openai/gpt-5.6?')), { why: 'reviewer stopped responding' })).isError).toBe(true);
+    expect(ids(charter())).not.toContain('communicator');
+    const typed = [...talk(click('Add a communicator that posts the comment?')), { type: 'assistant_message', text: 'I would add a communicator that posts it. OK?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }] as never;
+    expect((await call(change, typed)).isError).toBeUndefined();
+  });
+
   test('a message approves once: the same request or yes cannot approve a second change', async () => {
     const conversation = [...approved, { type: 'user_message', text: 'Add a communicator please', messageId: 'm-2' }];
     expect((await call([{ op: 'add', id: 'communicator', role: 'Posts', kind: 'communicator' }], conversation)).isError).toBeUndefined();

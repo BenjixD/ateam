@@ -351,6 +351,7 @@ export class Approvals {
         const confirmation = await confirmedByUser(paseo, orchestratorAgentId, [ask.ref], boundary, undefined, team.permissionConfirmedBy, {
           tool: PERMISSION_TOOL,
           question: ask.question,
+          clicks: true,
           yes: text => replyKind(text) === 'yes',
           reads: replyKind,
           ask: `Put the question from ${PERMISSION_TOOL} (member "${ALL_MEMBERS}", no answer) to the user word for word, the ref included, as a message of its own with nothing added before or after it; then end your turn. Any later reply of the user's that is a yes counts ("yes", "approve all", "yes approve coder-1"), while the requests still wait.`,
@@ -511,6 +512,7 @@ export class Approvals {
       const confirmation = await confirmedByUser(paseo, orchestratorAgentId, [ask.ref], boundary, undefined, team.permissionConfirmedBy, {
         tool: PERMISSION_TOOL,
         question: ask.question,
+        clicks: true,
         yes: text => replyKind(text) === 'yes',
         reads: replyKind,
         ask: `Put the question from ${PERMISSION_TOOL} (member "${input.member}", no answer) to the user word for word, the ref and request id included, as a message of its own with nothing added before or after it; then end your turn. Any later reply of the user's that is a yes counts ("yes", "approve", "yes approve ${input.member}"), while the request still waits.`,
