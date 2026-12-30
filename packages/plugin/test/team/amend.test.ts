@@ -525,7 +525,15 @@ describe('amend_team', () => {
       expect((await call(add, talk(...offer, click(exactOf(add), 'No', 'q9')), {})).isError).toBe(true);
       expect(ids(charter())).toEqual(['coder', 'reviewer']);
       expect((await call(add, talk(...offer, click(exactOf(add), 'No', 'q9'), { type: 'user_message', text: 'thanks, how long will it take?', messageId: 'm-4' }), {})).isError).toBe(true);
+      const unrelated = [click(exactOf(add), 'No', 'q9'), { type: 'assistant_message', text: 'Shall I also merge the PR?' }, { type: 'user_message', text: 'yes', messageId: 'm-5' }];
+      expect((await call(add, talk(...offer, ...unrelated), {})).isError).toBe(true);
       expect((await call(add, talk(...offer, click('Merge the PR?', 'No', 'q8')), {})).isError).toBeUndefined();
+    });
+
+    test('a new typed yes to the same change after the No click counts', async () => {
+      const offer = [{ type: 'assistant_message', text: 'I would add a communicator (role Posts) to post the comments. Go ahead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }];
+      const again = [click(exactOf(add), 'No', 'q9'), { type: 'assistant_message', text: 'Then shall I add a communicator (role Posts) after all?' }, { type: 'user_message', text: 'yes', messageId: 'm-6' }];
+      expect((await call(add, talk(...offer, ...again), {})).isError).toBeUndefined();
     });
 
     test('a No clicked on some other question after the yes does not take it back; one clicked on this question does', async () => {
