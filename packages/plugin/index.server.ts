@@ -25,6 +25,8 @@ import type { TaskOrigin } from './server/protocol';
 import { IdleCompactor, opencodeAbort, opencodeCompact, opencodeContext, NoteLedger, opencodeInstruction, opencodeRemoveInstruction, resumeNote } from './server/compaction';
 import { Metrics, opencodeCompactionUsage, opencodeTokens, ratesFromFile } from './server/metrics';
 import { PrStates } from './server/team/prStates';
+import { ModelCatalog } from './server/team/modelCatalog';
+import { ModelWatch } from './server/team/modelWatch';
 import { TeamNotes, TeamState } from './server/team/teamState';
 import { prReviewTool, prVerdictTool } from './server/team/prReview';
 import { teamStateTool } from './server/team/teamStateTool';
@@ -52,6 +54,9 @@ import { setUpTemplates, templatesDir } from './server/teams/templates';
 
 const NOTE_SWEEP_FIRST_MS = 60_000;
 const NOTE_SWEEP_EVERY_MS = 10 * 60_000;
+/** The first looks at the models' catalog (the daemon's list is short for a few seconds after a start, and two looks 30 s apart confirm a miss), then every few minutes. */
+const MODEL_SCAN_AT_MS = [30_000, 65_000];
+const MODEL_SCAN_EVERY_MS = 5 * 60_000;
 const LATE_CHARGE_CHECKS_MS = [2 * 60_000, 10 * 60_000];
 const STARTUP_SETTLE_MS = 30_000;
 
@@ -79,6 +84,7 @@ export default function contribute(server: PluginServerContext) {
   const notices = new RoutedNoticeBox(id => store.folder(id), { teller, team: id => store.get(id), folder: id => store.folder(id), log });
   let retirer: Retirer;
   let health: Health;
+  const modelWatch = new ModelWatch({ store, tasks: { notifyOrchestrator: (paseo, team, text) => tasks.notifyOrchestrator(paseo, team, text) }, catalog: new ModelCatalog(), teller, lift: (teamId, label) => health.liftModel(teamId, label), log });
   let aooEnsure: () => void = () => {};
   let state: TeamState;
   const notes = new TeamNotes(id => store.folder(id));
@@ -106,7 +112,7 @@ export default function contribute(server: PluginServerContext) {
   const remote = { hosts, watch: (...args: Parameters<RemoteWatcher['watch']>) => watcher.watch(...args), stop: (agentId: string) => watcher.stop(agentId) };
   const launchDeps: LaunchDeps = { store, tasks, remote, templatesDir: folder, allowedModels, identity, health: { revive: (paseo, team, label) => health.revive(paseo, team, label) } };
   const panes = new Panes({ store, windows, remoteText: async (paseo, _team, member, host) => remoteTranscript(await hosts.apiFor(paseo, member.serverId), member, host), log });
-  health = new Health({ noSignOfLifeMs: async () => (await read()).hungAfterMinutes * 60_000, allowedModels, teller, store, tasks, windows, panes, remote, launch: (paseo, team, input, options) => launchMember(paseo, launchDeps, team, input, options), busy: (teamId, label) => retirer.isBusy(teamId, label), restore: (paseo, team, entry, why) => retirer.restore(paseo, team, entry, why), log });
+  health = new Health({ modelWatch, noSignOfLifeMs: async () => (await read()).hungAfterMinutes * 60_000, allowedModels, teller, store, tasks, windows, panes, remote, launch: (paseo, team, input, options) => launchMember(paseo, launchDeps, team, input, options), busy: (teamId, label) => retirer.isBusy(teamId, label), restore: (paseo, team, entry, why) => retirer.restore(paseo, team, entry, why), log });
   retirer = new Retirer({ store, tasks, windows, panes, remote, namer, health, notes, resumeNotes, log });
   const dryRun = async () => (await read()).dryRun;
   const plugin = new TeamPlugin({
@@ -242,6 +248,17 @@ export default function contribute(server: PluginServerContext) {
   });
   aooEnsure = () => aoo.ensure();
   aoo.ensure(true);
+  // A model that leaves the catalog is found by looking, not by a failed turn: a pass soon after the load, a second one 30 s later that confirms a miss, then every few minutes.
+  const scanModels = () => void safely('model catalog scan', async () => {
+    if (store.list().every(team => team.endedAt)) return;
+    const daemon = await connectDaemonClient(process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws');
+    try { await modelWatch.scan(createPaseoApi(daemon)); } finally { await daemon.close().catch(() => undefined); }
+  });
+  const modelScans = MODEL_SCAN_AT_MS.map(ms => setTimeout(scanModels, ms));
+  const modelScanEvery = setInterval(scanModels, MODEL_SCAN_EVERY_MS);
+  for (const timer of modelScans) timer.unref();
+  modelScanEvery.unref();
+
   // `ateam aoo install|uninstall|enable|disable` run in a terminal, not in this plugin: they leave a signal the plugin is woken by.
   const unwatchAoo = watchAoo(() => aoo.ensure(true));
 
@@ -260,6 +277,8 @@ export default function contribute(server: PluginServerContext) {
   return () => {
     clearTimeout(sweepFirst);
     clearInterval(sweepEvery);
+    for (const timer of modelScans) clearTimeout(timer);
+    clearInterval(modelScanEvery);
     if (repair) clearTimeout(repair);
     unwatchAoo();
     aoo.stop();

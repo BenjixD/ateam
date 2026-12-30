@@ -879,6 +879,8 @@ describe('a provider that refuses the turns (G7 C4)', () => {
     expect(told[0].text).not.toMatch(/budget|quota/i);
     expect(told[0].text).toContain('switch the member');
     expect(notes()).toContain('coder cannot run');
+    expect(history()).toContain('its model was unavailable: it is not known to work yet');
+    expect(history()).not.toContain('Model unavailable: anthropic/claude-sonnet-5-5); its agent was reloaded and is working again');
     expect(timers.filter(t => !t.canceled).pop()!.ms).toBeGreaterThan(29 * 60_000);
   });
 
