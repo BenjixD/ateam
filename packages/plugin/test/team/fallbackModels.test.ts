@@ -203,6 +203,15 @@ describe('amend_team: a member whose model is gone moves to its declared fallbac
     }
   });
 
+  test('C5: a member on another host is not moved on this daemon\'s catalog', async () => {
+    store.update('big-change', t => { t.members.find(m => m.label === 'reviewer')!.host = 'laptop'; });
+    refused(await call([move]));
+    store.save(team());
+    store.update('big-change', t => { t.members.find(m => m.label === 'reviewer')!.serverId = 'srv_2'; });
+    refused(await call([move]));
+    untouched();
+  });
+
   test('C5: a member that is not on the roster (planned, retired) is not moved by the fallback', async () => {
     store.update('big-change', t => { t.members = t.members.filter(m => m.label !== 'reviewer'); t.charter!.members.find(m => m.label === 'reviewer')!.state = 'retired'; });
     refused(await call([move]));

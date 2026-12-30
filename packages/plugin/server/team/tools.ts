@@ -159,6 +159,9 @@ const hasRun = (team: Team, label: string): boolean => {
  */
 async function fallbackProof(paseo: PaseoApi, team: Team, change: Change, deps: AmendDeps): Promise<string | undefined> {
   if (change.op !== 'replace' || change.provider !== undefined || !change.model?.trim() || !deps.modelGone || !deps.offered) return undefined;
+  // Only a member on this machine: another host has its own catalog, which this daemon does not read.
+  const entry = team.members.find(m => m.label === change.id);
+  if (!entry || entry.host || entry.serverId !== team.serverId) return undefined;
   const running = await deps.modelGone(paseo, team, change.id);
   if (!running || baseProvider(running) !== 'opencode' || !running.includes('/')) return undefined;
   const old = running.slice(running.indexOf('/') + 1);
