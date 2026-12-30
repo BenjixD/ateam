@@ -253,7 +253,7 @@ interface ConfirmWording {
 }
 
 /** A question compared apart from the markup and spacing the orchestrator's chat adds (bold, quotes, line breaks). */
-const plain = (text: string) => text.toLowerCase().replace(/[*_`"'\u2018\u2019\u201c\u201d>]/g, '').replace(/\s+/g, ' ').trim();
+export const plain = (text: string) => text.toLowerCase().replace(/[*_`"'\u2018\u2019\u201c\u201d>]/g, '').replace(/\s+/g, ' ').trim();
 
 /**
  * Whether the user said yes to this team: the last thing the user wrote to the orchestrator is a yes, and before it the
@@ -283,11 +283,18 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   });
   const wanted = names.map(name => name.toLowerCase()).filter(Boolean);
   const asked = wording.question !== undefined ? plain(wording.question) : undefined;
+  // What the user wrote that can take the yes back: their typed messages and their answers to this same question, not their clicks on other questions.
+  const withdrawing = (entry: Entry): string | undefined => {
+    const text = spoken(entry, 'user_message');
+    const click = /^(question:.+):\d+$/.exec(entry.item.messageId ?? '');
+    if (text === undefined || (click && !entries.some(other => other.item.messageId === `${entry.item.messageId}:asked` && plain(other.item.text ?? '') === asked))) return undefined;
+    return text;
+  };
   // A yes the user took back and the question put again: the answer to the new question stands apart from what came before it (the old yes stays withdrawn).
   if (asked !== undefined && wording.withdrawn) {
     let cut = -1;
     entries.forEach((entry, index) => {
-      const text = spoken(entry, 'user_message');
+      const text = withdrawing(entry);
       if (text !== undefined && wording.withdrawn!([text]) && entries.slice(index + 1).some(later => { const said = spoken(later, 'assistant_message'); return said !== undefined && plain(said) === asked; })) cut = index;
     });
     if (cut >= 0) entries = entries.slice(cut + 1);
@@ -362,7 +369,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     return { ok: false, reason: `The user's last message is not a yes: "${truncate(text, 160)}". Answer what they said, change the proposal if they asked, and ask again; call ${wording.tool} only after a clear yes.${why}` };
   }
   if (asked !== undefined && wording.withdrawn) {
-    const later = entries.slice(reply + 1).map(entry => spoken(entry, 'user_message')).filter((value): value is string => value !== undefined);
+    const later = entries.slice(reply + 1).map(withdrawing).filter((value): value is string => value !== undefined);
     if (wording.withdrawn(later)) return { ok: false, reason: `The user wrote after their yes: "${truncate(later.join(' / '), 160)}", which takes it back. Ask again, with the question, and call ${wording.tool} only after a new clear yes.` };
   }
   return { ok: true, reply: text, anchor: anchorOf(entries[reply]) };

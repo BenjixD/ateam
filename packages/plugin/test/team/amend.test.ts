@@ -483,11 +483,28 @@ describe('amend_team', () => {
       const typed = (asked: string, reply: string) => talk({ type: 'assistant_message', text: asked }, { type: 'user_message', text: reply, messageId: 'm-3' });
       const opus: Change[] = [{ op: 'replace', id: 'reviewer', model: 'anthropic/claude-opus-5-5' }];
       expect((await call(opus, typed(marked(replace), 'yes'), { why: 'reviewer stopped responding' })).isError).toBe(true);
+      const wrapped = exactOf(replace).replace('Team question for ', 'Team question\n  for ');
+      expect((await call(opus, typed(wrapped, 'yes'), { why: 'reviewer stopped responding' })).isError).toBe(true);
       for (const reply of ['Yes. Leave the reviewer unchanged.', 'yes but only the coder', 'yes, and drop the coder']) {
         expect((await call(replace, typed(exactOf(replace), reply), { why: 'reviewer stopped responding' })).isError, reply).toBe(true);
       }
       expect(replaced).toEqual([]);
       expect((await call(replace, typed(marked(replace), 'yes'), { why: 'reviewer stopped responding' })).isError).toBeUndefined();
+    });
+
+    test('a typed yes to the question the chat wrapped over two lines is a yes to it', async () => {
+      const wrapped = exactOf(replace).replace('Team question for ', 'Team question\n  for ');
+      const typed = talk({ type: 'assistant_message', text: wrapped }, { type: 'user_message', text: 'yes', messageId: 'm-3' });
+      expect((await call(replace, typed, { why: 'reviewer stopped responding' })).isError).toBeUndefined();
+    });
+
+    test('a No clicked on some other question after the yes does not take it back; one clicked on this question does', async () => {
+      const other = click('Merge the PR?', 'No', 'q9');
+      expect((await call(replace, talk(click(exactOf(replace)), other), { why: 'reviewer stopped responding' })).isError).toBeUndefined();
+    });
+
+    test('a No clicked on this same question after the yes takes it back', async () => {
+      expect((await call(replace, talk(click(exactOf(replace)), click(exactOf(replace), 'No', 'q9')), { why: 'reviewer stopped responding' })).isError).toBe(true);
     });
 
     test('after the user takes a yes back, the question put again and answered with a fresh yes goes through; the old yes does not come back', async () => {
