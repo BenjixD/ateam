@@ -397,8 +397,8 @@ describe('amend_team', () => {
       const refused = await call(add, talk());
       expect(refused.isError).toBe(true);
       expect(refused.text).toContain(exactOf(add));
-      expect(exactOf(add)).toContain('add communicator (role "Posts", kind "communicator")');
-      expect(exactOf(replace)).toContain('replace reviewer (model "openai/gpt-5.6")');
+      expect(exactOf(add)).toContain('add "communicator" (role "Posts", kind "communicator")');
+      expect(exactOf(replace)).toContain('replace "reviewer" (model "openai/gpt-5.6")');
     });
 
     test('a click on that exact question approves exactly those changes, once, and is recorded as the user\'s yes', async () => {
@@ -496,6 +496,17 @@ describe('amend_team', () => {
       const wrapped = exactOf(replace).replace('Team question for ', 'Team question\n  for ');
       const typed = talk({ type: 'assistant_message', text: wrapped }, { type: 'user_message', text: 'yes', messageId: 'm-3' });
       expect((await call(replace, typed, { why: 'reviewer stopped responding' })).isError).toBeUndefined();
+    });
+
+    test('what the user is shown in a setting is read to the letter: a path or id whose underscore, case or spacing was changed in the question is another call', async () => {
+      const path: Change[] = [{ op: 'add', id: 'helper-one', role: 'Posts', kind: 'communicator', worktree: true, repo: '/work/Alpha_beta' }];
+      const shown = exactOf(path);
+      for (const edited of [shown.replace('/work/Alpha_beta', '/work/Alphabeta'), shown.replace('/work/Alpha_beta', '/work/alpha_beta'), shown.replace('helper-one', 'Helper-one'), shown.replace('Alpha_beta', 'Alpha  beta')]) {
+        expect(edited).not.toBe(shown);
+        expect((await call(path, talk(click(edited)), {})).isError, edited).toBe(true);
+      }
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+      expect((await call(path, talk(click(shown.replace('Team question for', '**Team question for**'))), {})).isError).toBeUndefined();
     });
 
     test('a No clicked on some other question after the yes does not take it back; one clicked on this question does', async () => {

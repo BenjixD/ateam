@@ -252,8 +252,9 @@ interface ConfirmWording {
   earlier?: { withdrawn: (later: string[]) => boolean; reasked: (said: string) => boolean };
 }
 
-/** A question compared apart from the markup and spacing the orchestrator's chat adds (bold, quotes, line breaks). */
-export const plain = (text: string) => text.toLowerCase().replace(/[*_`"'\u2018\u2019\u201c\u201d>]/g, '').replace(/\s+/g, ' ').trim();
+/** A question compared apart from the markup and spacing the orchestrator's chat adds (bold, quotes, line breaks); what sits in a double-quoted value (a model, a path, an id) is kept to the letter. */
+export const plain = (text: string) =>
+  text.split(/("(?:[^"\\]|\\.)*")/).map((part, index) => (index % 2 === 1 ? part : part.toLowerCase().replace(/[*_`"'\u2018\u2019\u201c\u201d>]/g, '').replace(/\s+/g, ' '))).join('').replace(/\s+/g, ' ').trim();
 
 /**
  * Whether the user said yes to this team: the last thing the user wrote to the orchestrator is a yes, and before it the

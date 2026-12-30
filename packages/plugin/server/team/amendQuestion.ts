@@ -8,7 +8,7 @@ const FIELDS = ['role', 'kind', 'model', 'provider', 'worktree', 'repo', 'checks
 
 const describe = (change: Change): string => {
   const settings = FIELDS.filter(key => change[key] !== undefined).map(key => `${key} ${JSON.stringify(change[key])}`);
-  return `${change.op} ${change.id}${settings.length ? ` (${settings.join(', ')})` : ''}`;
+  return `${change.op} ${JSON.stringify(change.id)}${settings.length ? ` (${settings.join(', ')})` : ''}`;
 };
 
 /** The ref is a hash of the team and the whole of the changes in order: another member, model, setting or order is another ref. */
