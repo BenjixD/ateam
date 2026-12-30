@@ -11,6 +11,7 @@ import { readRegistry, registryFile } from '../../server/aoo/registry';
 import { AooRuntime } from '../../server/aoo/runtime';
 import { signalAoo, watchAoo } from '../../server/aoo/signal';
 import type { Launchd } from '../../server/aoo/install';
+import { allowedModelsFile } from '../../server/models';
 import { parseTemplate } from '../../server/teams/format';
 import type { Team } from '../../server/model/types';
 import { startTeam } from '../../server/team/start';
@@ -172,6 +173,25 @@ describe('install', () => {
       const again = await run('install', watcherArgs);
       expect(again.out).toMatch(/this install did not write it/);
       expect(readFileSync(installed(), 'utf8')).toBe(direct());
+    });
+
+    test('one the allowed-models list would refuse once replaced is left as it is, and the install says why', async () => {
+      await withInstalled(direct(), true);
+      mkdirSync(join(root, 'cfg', 'agent-teams'), { recursive: true });
+      writeFileSync(allowedModelsFile(env), JSON.stringify({ models: ['openrouter/anthropic/claude-sonnet-5.5'] }));
+      const result = await run('install', watcherArgs);
+      expect(result.code).toBe(0);
+      expect(result.out).toMatch(/Note: pr-review: template: .* left as it is: the definition's template, which would replace it, uses a model the allowed-models list refuses/);
+      expect(readFileSync(installed(), 'utf8')).toBe(direct());
+    });
+
+    test('one edited while the install waited for the yes is not overwritten', async () => {
+      await withInstalled(direct(), true);
+      const edit = direct() + '\n# mine\n';
+      const result = await run('install', { ...watcherArgs, yes: false }, { confirm: async () => { writeFileSync(installed(), edit); return true; } });
+      expect(result.code).toBe(1);
+      expect(result.err).toMatch(/edited while the install waited for the yes/);
+      expect(readFileSync(installed(), 'utf8')).toBe(edit);
     });
 
     test('an openrouter copy that differs, and a current one, say nothing', async () => {

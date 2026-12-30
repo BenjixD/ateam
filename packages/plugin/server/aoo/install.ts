@@ -94,9 +94,21 @@ function templateDrift(def: Definition, step: Extract<Step, { type: 'template' }
   const base = { def, step, key };
   const item = [...(entry?.added ?? []), ...(entry?.adopted ?? [])].find(i => i.key === key);
   if (item?.sha && item.sha === sha(installed)) {
+    // The same allowed-models list as a first install: a template the user's list refuses to start is not put in place of one that starts.
+    const parsed = parseTemplate(fresh).template;
+    const allowed = readAllowedModels(ctx.env);
+    const refused = parsed ? membersRefusal(parsed.members, allowed) ?? modelRefusal(parsed.orchestratorModel, allowed, 'the orchestrator') : undefined;
+    if (refused) {
+      return { ...base, action: 'done', text: `${key}: already done`, warn: `template: ${tilde(to)} uses ${direct} on a direct provider and is left as it is: the definition's template, which would replace it, uses a model the allowed-models list refuses. ${refused}` };
+    }
     return {
       ...base, action: 'add', text: `template: replace ${tilde(to)}, which this install wrote and nobody edited, by the definition's (its models ${direct} are on a direct provider; the definition's go through OpenRouter)`,
-      run: async () => { writeFileSync(to, fresh); return { key, path: to, sha: sha(fresh) }; },
+      run: async () => {
+        // Read again here: the plan was made before the user was asked, and an edit in between is the user's.
+        if (!existsSync(to) || sha(readFileSync(to, 'utf8')) !== item.sha) throw new Error(`${tilde(to)} was edited while the install waited for the yes; it is left as it is`);
+        writeFileSync(to, fresh);
+        return { key, path: to, sha: sha(fresh) };
+      },
     };
   }
   const warn = `template: ${tilde(to)} uses ${direct} on a direct provider and is left as it is (${item ? 'it was edited' : 'this install did not write it'}); \`team start ${step.file.replace(/\.md$/, '')} --spawn\` fails where that provider's key is missing. Move its models to openrouter/... or remove the file and install again.`;
