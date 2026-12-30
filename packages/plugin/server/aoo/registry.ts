@@ -6,12 +6,14 @@ import { join } from 'node:path';
 import { agentTeamsHome, writeFileAtomic } from '../shared';
 
 export interface Item {
-  /** `launchd`, `gate:pr`, `always-on`, `team-file:<file>` or `template:<file>` (the step's key). */
+  /** `launchd`, `gate:pr`, `always-on`, `team-file:<file>`, `template:<file>` or `schedule:<name>` (the step's key). */
   key: string;
   /** launchd: the plist. team-file, template: the file written. */
   path?: string;
   /** team-file, template: the sha256 of what was written, so a file the user edited since is left alone. */
   sha?: string;
+  /** schedule: the Paseo schedule install made, and what it was declared as (status shows it; a second install compares with it). */
+  schedule?: { id: string; name: string; cron: string; timezone?: string; promptSha: string };
 }
 
 export interface Installed {

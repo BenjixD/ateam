@@ -61,7 +61,7 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
       expect.objectContaining({ id: 'slack', state: 'down', dailyBudget: 2 }),
     ]);
     const text = (await runAoo('list', {}, ctx())).out!;
-    expect(text).toBe('NAME         STATE     BUDGET   TEAM ID\nPR watcher   working   $5/day   pr\nSlack        down      $2/day   slack\n');
+    expect(text).toBe('NAME         STATE     BUDGET   SCHEDULES   TEAM ID\nPR watcher   working   $5/day   none        pr\nSlack        down      $2/day   none        slack\n');
     expect(text).not.toContain('Normal');
   });
 
@@ -69,7 +69,7 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
     store.save(team('only', 'Only'));
     const empty = new TeamStore(join(root, 'empty-teams'), undefined);
     const result = await runAoo('list', {}, ctx({ store: empty }));
-    expect(result.out).toBe('NAME   STATE   BUDGET   TEAM ID\nNo always-on orchestrators. Mark a team with `ateam aoo enable <team>`.\n');
+    expect(result.out).toBe('NAME   STATE   BUDGET   SCHEDULES   TEAM ID\nNo always-on orchestrators. Mark a team with `ateam aoo enable <team>`.\n');
     expect((await runAoo('list', { json: true }, ctx({ store: empty }))).json).toEqual([]);
   });
 
@@ -80,7 +80,7 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
 
   test('state is unknown when paseo cannot be read, and the list still works', async () => {
     const result = await runAoo('list', {}, ctx({ exec: async () => ({ code: 1, stdout: '', stderr: 'down', timedOut: false }) }));
-    expect(result.out).toMatch(/^NAME +STATE +BUDGET +TEAM ID\nPR watcher +unknown +\$5\/day +pr\n/);
+    expect(result.out).toMatch(/^NAME +STATE +BUDGET +SCHEDULES +TEAM ID\nPR watcher +unknown +\$5\/day +none +pr\n/);
   });
 
   test('pause and resume by name, id prefix or case; nothing else changes', async () => {

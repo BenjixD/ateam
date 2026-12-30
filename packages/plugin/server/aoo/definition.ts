@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agentTeamsHome } from '../shared';
+import { cronProblem } from './schedules';
 
 const DEFINITION_FILE = 'aoo.json';
 
@@ -18,7 +19,13 @@ export type Step =
   /** Writes `file` in the team's folder from `json` (a setting is `"{{name}}"`); a file that is already there is left as it is. */
   | { type: 'team-file'; file: string; json: unknown }
   /** Copies `file` of the definition into the user's templates folder, so `team start <name>` finds it. */
-  | { type: 'template'; file: string };
+  | { type: 'template'; file: string }
+  /**
+   * A schedule that wakes the team's orchestrator (G19), declared here and created in Paseo by install, brought up to date by a second install and deleted by
+   * uninstall. `cron` is a cron expression, or `"{{setting}}"`; with `optIn` the schedule exists only when that setting is given (`--set sweep="0 * * * *"`):
+   * a model turn on a clock costs money, so a definition that wants one offers it and does not turn it on. The PR gate is the free way to wake a watcher.
+   */
+  | { type: 'schedule'; name: string; cron: string; timezone?: string; prompt: string; optIn?: boolean };
 
 export interface Setting {
   description: string;
@@ -45,7 +52,10 @@ const FILE = /^[A-Za-z0-9][\w.-]*$/;
 const RESERVED = new Set(['team.json', 'TEAM.md', 'PROJECT.md', 'STATE.md', 'HISTORY.md', 'state.json', 'metrics.jsonl', 'events.jsonl', 'orchestrator-tools.json', 'budget.json', 'pr-gate.json', 'repair.lock', 'helper.lock']);
 
 export const stepKey = (step: Step): string =>
-  step.type === 'gate' ? `gate:${step.gate}` : step.type === 'team-file' || step.type === 'template' ? `${step.type}:${step.file}` : step.type;
+  step.type === 'gate' ? `gate:${step.gate}` : step.type === 'team-file' || step.type === 'template' ? `${step.type}:${step.file}` : step.type === 'schedule' ? `schedule:${step.name}` : step.type;
+
+/** The setting a schedule's cron names (`"{{sweep}}"`), if it names one. */
+export const cronSetting = (cron: string): string | undefined => /^\{\{(\w+)\}\}$/.exec(cron)?.[1];
 
 /** The problem with a parsed `aoo.json`, or undefined when it is a valid definition. */
 export function parseDefinition(raw: unknown, dir: string, source: Definition['source']): Definition | string {
@@ -93,8 +103,22 @@ export function parseDefinition(raw: unknown, dir: string, source: Definition['s
         if (!existsSync(join(dir, s.file))) return `${at}: ${s.file} is not in the definition's folder`;
         steps.push({ type: 'template', file: s.file });
         break;
+      case 'schedule': {
+        if (typeof s.name !== 'string' || !/^[a-z][a-z0-9-]{0,30}$/.test(s.name)) return `${at}: "name" must be lowercase letters, digits and dashes, starting with a letter`;
+        if (typeof s.cron !== 'string' || !s.cron.trim()) return `${at}: "cron" is missing (a cron expression, or "{{setting}}")`;
+        if (typeof s.prompt !== 'string' || !s.prompt.trim()) return `${at}: "prompt" is missing: what the wake-up tells the orchestrator`;
+        if (s.timezone !== undefined && typeof s.timezone !== 'string') return `${at}: "timezone" must be an IANA time zone`;
+        if (s.optIn !== undefined && typeof s.optIn !== 'boolean') return `${at}: "optIn" is true or false`;
+        const setting = cronSetting(s.cron.trim());
+        if (setting && !settings[setting]) return `${at}: {{${setting}}} is not a setting`;
+        if (s.optIn && !setting) return `${at}: an opt-in schedule takes its cron from a setting ("cron": "{{name}}"), which the user gives to turn it on`;
+        const problem = setting ? (s.timezone ? cronProblem('* * * * *', s.timezone) : undefined) : cronProblem(s.cron.trim(), s.timezone as string | undefined);
+        if (problem) return `${at}: ${problem}`;
+        steps.push({ type: 'schedule', name: s.name, cron: s.cron.trim(), ...(s.timezone ? { timezone: s.timezone } : {}), prompt: s.prompt.trim(), ...(s.optIn ? { optIn: true } : {}) });
+        break;
+      }
       default:
-        return `${at}: unknown step type "${String(s.type)}" (launchd, gate, always-on, team-file, template)`;
+        return `${at}: unknown step type "${String(s.type)}" (launchd, gate, always-on, team-file, template, schedule)`;
     }
   }
   const keys = steps.map(stepKey);

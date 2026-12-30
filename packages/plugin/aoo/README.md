@@ -30,9 +30,26 @@ these is installed or you mark a team with `ateam aoo enable`.
     ateam aoo install my-watcher --dry-run
 
 A definition is a folder with an `aoo.json` (and the files it copies, such as a team template). Yours win over a built-in of the same name.
-The steps it may use are a fixed list (`launchd`, `gate`, `always-on`, `team-file`, `template`), so a definition cannot run a command; see
+The steps it may use are a fixed list (`launchd`, `gate`, `always-on`, `team-file`, `template`, `schedule`), so a definition cannot run a command; see
 `_template/README.md` for the fields. To watch something new (Slack, a release board) a definition can reuse `watchdog`, mark a team
 always-on and bring its own team template and config file; a new kind of check (like the PR gate) is code in the plugin's `server/`.
+
+### Schedules: declared as cron, shown with their cost
+
+A schedule that wakes an always-on orchestrator belongs in its definition, not in something the orchestrator made up at run time. A `schedule` step has a `name`, a
+`cron` (a standard five-field expression), an optional `timezone` (IANA, UTC when absent) and the `prompt` that wakes the orchestrator:
+
+    { "type": "schedule", "name": "morning", "cron": "0 9 * * 1-5", "timezone": "America/New_York", "prompt": "Look at the board and tell me what moved." }
+
+`ateam aoo install` creates it in Paseo, aimed at the team's orchestrator, as `<definition>-<name>` (`--dry-run` shows the cron and what it costs a day);
+installing again brings it up to date (a changed cron, time zone or prompt is an update in place; one deleted in Paseo is made again); `aoo uninstall` deletes it.
+`aoo status` and `aoo list` show every schedule that wakes the orchestrator with its cron, next run and an estimate of what it costs a day (runs a day times what a
+quiet turn of this team cost, or $0.20 until it has three), and mark those no definition declared (a poll the orchestrator made itself, for instance).
+
+A model turn on a clock costs money, and a watcher does not need one: the PR gate (a model-free check every 5 minutes) wakes `pr-review` when a pull request changed.
+So `pr-review` declares **no** schedule by default. Its one is opt-in: `"cron": "{{sweep}}", "optIn": true` makes a schedule only when the user gives the
+setting, `ateam aoo install pr-review --team <name> --set sweep="0 * * * *"` (24 turns a day, about $5/day at the pilot's quiet-turn cost). Use `optIn` for any schedule that a definition offers but does not need.
+The plugin's own catch-up (below) treats a declared schedule like any other: slots missed while the machine was off become one run.
 
 ### Compaction at idle
 

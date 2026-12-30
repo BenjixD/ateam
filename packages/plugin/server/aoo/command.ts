@@ -23,6 +23,8 @@ import { scaffoldAoo } from './scaffold';
 import { signalAoo } from './signal';
 import { aooState, PERMISSION_ASK_FRESH_MS, readAooSignals, readAutostartLog } from '../team/aooState';
 import { logFile } from '../autostart/log';
+import { describeSchedules, liveSchedules, scheduleUsdPerDay, schedulesOf } from './scheduleStatus';
+import { daemonScheduleApi, type ScheduleAdmin } from '../inbox/scheduleCatchUp';
 
 export const AOO_ACTIONS = ['list', 'status', 'pause', 'resume', 'enable', 'disable', 'attach', 'available', 'install', 'uninstall', 'new'] as const;
 export type AooAction = (typeof AOO_ACTIONS)[number];
@@ -50,6 +52,8 @@ export interface AooContext {
   launchd?: Launchd;
   home?: string;
   confirm?: (lines: string[]) => Promise<boolean>;
+  /** install, uninstall: Paseo's schedules (a definition's `schedule` step). Default: the daemon at `$PASEO_URL`. */
+  schedules?: ScheduleAdmin;
 }
 
 interface AooArgs {
@@ -163,9 +167,10 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
   if (action === 'list') {
     const teams = listAlwaysOnTeams(store);
     const states = teams.length ? await agentStates(exec) : new Map<string, string>();
-    const rows = await Promise.all(teams.map(async team => ({ id: team.id, name: team.name, state: healthOf(team, states, store, inbox, ctx.env, now(), await pendingAsksOf(team, inbox, exec, now())).state, dailyBudget: dailyBudgetOf(team), since: team.alwaysOn!.since, sessionId: team.orchestrator?.sessionId })));
-    if (args.json) return { code: 0, json: rows };
-    const table = listTable([['NAME', 'STATE', 'BUDGET', 'TEAM ID'], ...rows.map(r => [r.name, r.state, `$${r.dailyBudget}/day`, r.id])]);
+    const live = teams.length ? await liveSchedules(exec) : undefined;
+    const rows = await Promise.all(teams.map(async team => ({ schedules: schedulesOf(team, store, ctx.env, live, now().getTime()), id: team.id, name: team.name, state: healthOf(team, states, store, inbox, ctx.env, now(), await pendingAsksOf(team, inbox, exec, now())).state, dailyBudget: dailyBudgetOf(team), since: team.alwaysOn!.since, sessionId: team.orchestrator?.sessionId })));
+    if (args.json) return { code: 0, json: rows.map(r => ({ ...r, schedulesUsdPerDay: scheduleUsdPerDay(r.schedules) })) };
+    const table = listTable([['NAME', 'STATE', 'BUDGET', 'SCHEDULES', 'TEAM ID'], ...rows.map(r => [r.name, r.state, `$${r.dailyBudget}/day`, r.schedules.length ? `${r.schedules.length}, ~$${scheduleUsdPerDay(r.schedules).toFixed(2)}/day` : 'none', r.id])]);
     if (!rows.length) return { code: 0, out: `${table}No always-on orchestrators. Mark a team with \`ateam aoo enable <team>\`.\n` };
     return { code: 0, out: table };
   }
@@ -181,7 +186,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
         return { ok: r.code === 0, text: (r.err || r.out || '').trim() };
       },
     };
-    const install: InstallContext = { env: ctx.env, store, launchd, findTeam: name => findAooTeam(store, name, false), home, now, sleepWarning: () => sleepWarning(exec), ...(ctx.confirm ? { confirm: ctx.confirm } : {}) };
+    const install: InstallContext = { env: ctx.env, store, launchd, findTeam: name => findAooTeam(store, name, false), home, now, sleepWarning: () => sleepWarning(exec), schedules: ctx.schedules ?? daemonScheduleApi(), ...(ctx.confirm ? { confirm: ctx.confirm } : {}) };
     if (action === 'available') return availableAoo(install);
     if (!args.name) return { code: 2, err: `aoo ${action} <name>: see \`ateam aoo available\` for the names.\n` };
     const done = (result: Result): Result => {
@@ -230,6 +235,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
     const states = await agentStates(exec);
     const unread = inbox.list({ team: team.id, unread: true });
     const health = healthOf(team, states, store, inbox, ctx.env, now(), await pendingAsksOf(team, inbox, exec, now()));
+    const schedules = schedulesOf(team, store, ctx.env, await liveSchedules(exec), now().getTime());
     const info = {
       id: team.id, name: team.name, state: health.state, reason: health.reason, todo: health.todo, dailyBudget: dailyBudgetOf(team), since: team.alwaysOn!.since,
       ...(team.alwaysOn!.pausedAt ? { pausedAt: team.alwaysOn!.pausedAt, pausedBy: team.alwaysOn!.pausedBy, ...(team.alwaysOn!.pauseReason ? { pauseReason: team.alwaysOn!.pauseReason } : {}) } : {}),
@@ -237,6 +243,8 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
       compaction: compactionOf(team),
       today: spendOf(readMetrics(store, team), { day: localDay(now().getTime()), since: team.alwaysOn!.since }),
       sessionId: team.orchestrator?.sessionId, agentId: team.orchestrator?.agentId, inboxUnread: unread.length,
+      schedules,
+      schedulesUsdPerDay: scheduleUsdPerDay(schedules),
     };
     if (args.json) return { code: 0, json: info };
     const lines = [
@@ -245,6 +253,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
       `  to do: ${info.todo}`,
       `  daily budget: $${info.dailyBudget} for ${info.budgetCounts === 'all' ? 'every turn' : 'autonomous turns (schedule, event, restart); what you ask for is not counted'}; always-on since ${day(info.since)}`,
       `  compaction: ${info.compaction.enabled ? `at idle, above ${info.compaction.at} tokens of context` : 'off (the definition opts out)'}`,
+      ...describeSchedules(schedules, existsSync(join(store.folder(team.id), 'gate.json')) ? 'it is woken by the PR gate, which costs nothing, and nothing wakes it on a clock' : 'nothing wakes it on a clock'),
       `  today: ${describeSpend(info.today, { compactionsApart: true })}`,
       ...(describeCompactions(info.today) ? [`  compactions today: ${describeCompactions(info.today)}`] : []),
       ...(info.pausedAt ? [`  paused since ${day(info.pausedAt)}${info.pausedBy ? ` by ${info.pausedBy}` : ''}${info.pauseReason ? `: ${info.pauseReason}` : ''}`] : []),

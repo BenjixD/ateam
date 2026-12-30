@@ -3,11 +3,13 @@
   "description": "A PR-review watcher: an always-on team that keeps track of the pull requests you review. The gate watches GitHub for free and tells the inbox; the orchestrator is only woken for the reviews themselves.",
   "requires": ["watchdog", "pr-gate"],
   "settings": {
-    "repos": { "type": "list", "required": true, "description": "the repositories to watch, as owner/name (comma separated)" }
+    "repos": { "type": "list", "required": true, "description": "the repositories to watch, as owner/name (comma separated)" },
+    "sweep": { "type": "string", "description": "optional: a cron expression (UTC) for a model sweep of the pull requests, e.g. \"0 * * * *\"; off by default, because the PR gate already wakes the orchestrator for free and a sweep is a model turn (about $0.20) every time it runs; `ateam aoo status` shows what it costs a day" }
   },
   "steps": [
     { "type": "template", "file": "pr-review-team.md" },
     { "type": "always-on", "budget": 5, "budgetCounts": "all" },
+    { "type": "schedule", "name": "sweep", "cron": "{{sweep}}", "optIn": true, "prompt": "Scheduled sweep: have the communicator list the pull requests you watch and what changed since the last reviewed head SHA. Review only those that changed. If nothing changed and nobody needs telling, end the turn with no text at all." },
     { "type": "team-file", "file": "gate.json", "json": { "repos": "{{repos}}" } }
   ],
   "next": "Next: the watcher is a team. The template sets the models: the orchestrator on openrouter/anthropic/claude-sonnet-5.5 (its `orchestrator-model`, used by `--spawn`; a bare `team start` adopts the session you run it from, with that session's model), the communicator on openrouter/anthropic/claude-haiku-5.5 and reviewer-gpt on openrouter/openai/gpt-6.2-sol. Run `ateam team start pr-review-team --spawn`, approve the team, then `ateam aoo install pr-review --team <the team's name> --set repos=owner/name,owner/other`."
