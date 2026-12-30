@@ -13,6 +13,9 @@ const CLOSED_RECHECK_MS = 5 * 60_000;
 /** An open answer older than this is not trusted any more: the PR may have merged since, and nothing could ask again. */
 const OPEN_TRUST_MS = 10 * 60_000;
 const UNKNOWN_RECHECK_MS = 60_000;
+/** A repository gh says does not exist for this user (a made-up one in a review text, a private one without access): asked again only now and then, and told once. */
+const GONE_RECHECK_MS = 6 * 60 * 60_000;
+const GONE = /Could not resolve to a Repository/i;
 const REFRESH_WAIT_MS = 5_000;
 const EXEC_MS = 20_000;
 const PER_CALL = 40;
@@ -27,7 +30,7 @@ export interface PrStatesDeps {
 }
 
 export class PrStates {
-  private readonly cache = new Map<string, { state?: PrState; at: number }>();
+  private readonly cache = new Map<string, { state?: PrState; at: number; gone?: boolean }>();
   private readonly asking = new Set<string>();
 
   constructor(private readonly deps: PrStatesDeps = {}) {}
@@ -54,6 +57,7 @@ export class PrStates {
     const entry = this.cache.get(url);
     if (!entry) return true;
     if (entry.state === 'merged') return false;
+    if (entry.gone) return this.now() - entry.at >= GONE_RECHECK_MS;
     return this.now() - entry.at >= (entry.state === 'open' ? OPEN_RECHECK_MS : entry.state === 'closed' ? CLOSED_RECHECK_MS : UNKNOWN_RECHECK_MS);
   }
 
@@ -89,6 +93,7 @@ export class PrStates {
     const fields = prs.map(pr => `p${pr.number}: pullRequest(number: ${pr.number}) { state }`).join(' ');
     const query = `query { repository(owner: "${owner}", name: "${name}") { ${fields} } }`;
     const states = new Map<number, PrState>();
+    let gone = false;
     try {
       const program = this.deps.gh ?? findProgram('gh') ?? 'gh';
       const result = await (this.deps.exec ?? runCommand)(program, ['api', 'graphql', '-f', `query=${query}`], { timeoutMs: EXEC_MS });
@@ -101,12 +106,14 @@ export class PrStates {
         else if (state === 'CLOSED') states.set(pr.number, 'closed');
       }
     } catch (error) {
-      this.deps.log?.(`could not tell the state of ${prs.length} PR(s) of ${repo}: ${(error as Error).message}`);
+      gone = GONE.test((error as Error).message);
+      const before = this.cache.get(prs[0]!.url);
+      if (!(gone && before?.gone)) this.deps.log?.(`could not tell the state of ${prs.length} PR(s) of ${repo}: ${(error as Error).message}`);
     }
     const at = this.now();
     for (const pr of prs) {
       const state = states.get(pr.number);
-      this.cache.set(pr.url, { ...(state ? { state } : {}), at });
+      this.cache.set(pr.url, { ...(state ? { state } : {}), at, ...(gone ? { gone: true } : {}) });
     }
   }
 }
