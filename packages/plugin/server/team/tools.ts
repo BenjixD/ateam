@@ -10,7 +10,7 @@ import { basename } from 'node:path';
 import { loadTemplate, templateNames } from '../teams/templates';
 import { fallbacksOf, listId, membersRefusal, NO_LIST, type AllowedModels } from '../models';
 import { baseProvider } from './providers';
-import { confirmedByUser, isYes, mentioned, plain, refusedByClick, replyKind } from './confirm';
+import { confirmedByUser, isYes, mentioned, plain, answeredExactAfter, replyKind } from './confirm';
 import { amendQuestion } from './amendQuestion';
 import { type Explicit, explicitAmendment, explicitRequest, followUpsAnswered, type FollowUpRecord, namesFollowUp, offerCovers, roleWord, takenOut } from './explicit';
 import { readTeamMeta } from './meta';
@@ -306,8 +306,11 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             const again = await attempt(true);
             if (again.ok && again.anchor === team.charter.approvedBy) { confirmation = again; reused = true; }
           }
-          // A No clicked on the plugin's own question for exactly these changes is the user's latest word on them: no earlier yes read another way carries them past it.
-          if (confirmation.ok && !clickedExact && await refusedByClick(paseo, agent.id, asked.question, confirmation.anchor)) confirmation = { ok: false, reason: 'The user answered No to the question for exactly these changes. Ask again, with the question, and call amend_team only after a new clear yes.' };
+          // The user's click on the plugin's own question for exactly these changes, later than the yes the other reading stood on, is their latest word on them: the exact reading decides (a No, a later cancel or a fresh yes), not the earlier yes.
+          if (confirmation.ok && !clickedExact && await answeredExactAfter(paseo, agent.id, asked.question, confirmation.anchor)) {
+            const decided = await exact();
+            confirmation = decided.ok ? decided : { ok: false, reason: decided.reason };
+          }
           if (!confirmation.ok) return { isError: true, text: `Not amended: ${confirmation.reason}` };
           anchor = confirmation.anchor;
           if (confirmation.byRequest) byRequest = { reply: confirmation.reply };

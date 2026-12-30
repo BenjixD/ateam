@@ -258,14 +258,14 @@ interface ConfirmWording {
 export const plain = (text: string) =>
   text.split(/("(?:[^"\\]|\\.)*")/).map((part, index) => (index % 2 === 1 ? part : part.toLowerCase().replace(/[*_`"'\u2018\u2019\u201c\u201d>]/g, '').replace(/\s+/g, ' '))).join('').trim();
 
-/** Whether the user's latest word on this exact question is a No click and the yes a call stands on (`anchor`) is not a later one: a yes given before the No, or a remark or an answer to another question after it, does not undo the No. */
-export async function refusedByClick(paseo: PaseoApi, agentId: string, question: string, anchor: string | undefined): Promise<boolean> {
+/** Whether the user answered the plugin's exact question with a clear click (Yes or No) after the yes a call stands on (`anchor`), or that yes cannot be placed: then only the exact reading may decide, not an earlier yes read another way. An unclear click, a remark or an answer to another question change nothing. */
+export async function answeredExactAfter(paseo: PaseoApi, agentId: string, question: string, anchor: string | undefined): Promise<boolean> {
   const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 400 });
   const entries = answeredQuestions([...(page.entries as unknown as Entry[])].sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0))).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
   const asked = plain(question);
   const clicks = entries.map((entry, index) => ({ entry, index })).filter(({ entry }) => replyKind(entry.item.text ?? '') !== 'other' && /^question:.+:\d+$/.test(entry.item.messageId ?? '') && entries.some(other => other.item.messageId === `${entry.item.messageId}:asked` && plain(other.item.text ?? '') === asked));
   const last = clicks[clicks.length - 1];
-  if (!last || replyKind(last.entry.item.text ?? '') !== 'no') return false;
+  if (!last) return false;
   const at = anchor === undefined ? -1 : entries.findIndex(entry => anchorOf(entry) === anchor);
   return at <= last.index;
 }

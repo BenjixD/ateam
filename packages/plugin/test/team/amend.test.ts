@@ -538,6 +538,14 @@ describe('amend_team', () => {
       expect(ids(charter())).toEqual(['coder', 'reviewer']);
     });
 
+    test('a typed yes to an ordinary offer, then a Yes click on the exact question, then a typed cancel: the cancel stands, the earlier yes does not carry the change past it', async () => {
+      const offer = [{ type: 'assistant_message', text: 'I would add a communicator (role Posts) to post the comments. Go ahead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }];
+      const cancel = { type: 'user_message', text: 'Actually, cancel that.', messageId: 'm-7' };
+      expect((await call(add, talk(...offer, click(exactOf(add), 'Yes', 'q9'), cancel), {})).isError).toBe(true);
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+      expect((await call(add, talk(...offer, click(exactOf(add), 'Yes', 'q9')), {})).isError).toBeUndefined();
+    });
+
     test('a new typed yes to the same change after the No click counts', async () => {
       const offer = [{ type: 'assistant_message', text: 'I would add a communicator (role Posts) to post the comments. Go ahead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }];
       const again = [click(exactOf(add), 'No', 'q9'), { type: 'assistant_message', text: 'Then shall I add a communicator (role Posts) after all?' }, { type: 'user_message', text: 'yes', messageId: 'm-6' }];
