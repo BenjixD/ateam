@@ -20,7 +20,7 @@ import { runAutostartCommand } from '../autostart/command';
 import { availableAoo, installAoo, type InstallContext, type Launchd, type Result, uninstallAoo } from './install';
 import { scaffoldAoo } from './scaffold';
 import { signalAoo } from './signal';
-import { aooState, readAooSignals, readAutostartLog } from '../team/aooState';
+import { aooState, PERMISSION_ASK_FRESH_MS, readAooSignals, readAutostartLog } from '../team/aooState';
 import { logFile } from '../autostart/log';
 
 export const AOO_ACTIONS = ['list', 'status', 'pause', 'resume', 'enable', 'disable', 'attach', 'available', 'install', 'uninstall', 'new'] as const;
@@ -112,6 +112,29 @@ async function agentStates(exec: Exec): Promise<(Map<string, string> & { moved: 
   return states;
 }
 
+/**
+ * Whether a member of the team has a permission request open right now (`paseo agent inspect`), asked only when the inbox holds a permission ask old
+ * enough to be in doubt (aooState.ts): undefined when that is not in doubt, or when a member could not be asked (Paseo failed, or it is on another host) and nobody is seen waiting.
+ */
+async function pendingAsksOf(team: Team, inbox: Inbox, exec: Exec, now: Date): Promise<boolean | undefined> {
+  const old = inbox.list({ team: team.id, unread: true }).some(entry => entry.kind === 'permission' && now.getTime() - Date.parse(entry.at) > PERMISSION_ASK_FRESH_MS);
+  if (!old) return undefined;
+  let unknown = false;
+  for (const member of team.members) {
+    // A member on another host has its requests there, and its asks are routed here: nobody looks at that host from this one, so its ask is kept.
+    if (member.host) { unknown = true; continue; }
+    try {
+      const result = await exec('paseo', ['agent', 'inspect', member.agentId, '--json'], { timeoutMs: 8000 });
+      if (result.code !== 0) { unknown = true; continue; }
+      const waiting = (JSON.parse(result.stdout) as { PendingPermissions?: unknown[] }).PendingPermissions;
+      if (Array.isArray(waiting) && waiting.length > 0) return true;
+    } catch {
+      unknown = true;
+    }
+  }
+  return unknown ? undefined : false;
+}
+
 /** Rows as columns padded to align, three spaces apart, no borders (like `kubectl get`); the last column is not padded. */
 const listTable = (lines: string[][]): string => {
   const widths = lines[0]!.map((_, i) => Math.max(...lines.map(line => line[i]!.length)));
@@ -121,8 +144,8 @@ const listTable = (lines: string[][]): string => {
 const day = (iso: string): string => iso.replace('T', ' ').replace(/:\d\d(\.\d+)?Z$/, 'Z');
 
 /** The one-word health of the team (server/team/aooState.ts), from the records on disk, the inbox, the watchdog's log and Paseo's list. */
-const healthOf = (team: Team, agents: (Map<string, string> & { moved?: Map<string, number> }) | undefined, store: TeamStore, inbox: Inbox, env: NodeJS.ProcessEnv, now: Date) =>
-  aooState(readAooSignals({ team, now: now.getTime(), agents, unread: inbox.list({ team: team.id, unread: true }), teamFolder: id => store.folder(id), autostartLog: readAutostartLog(logFile(env)), dailyBudget: dailyBudgetOf(team), hung: readHung(store.folder(team.id)), fault: readFault(store.folder(team.id)), ...(agents?.moved ? { agentMoved: agents.moved } : {}) }));
+const healthOf = (team: Team, agents: (Map<string, string> & { moved?: Map<string, number> }) | undefined, store: TeamStore, inbox: Inbox, env: NodeJS.ProcessEnv, now: Date, pendingAsks?: boolean) =>
+  aooState(readAooSignals({ team, now: now.getTime(), agents, unread: inbox.list({ team: team.id, unread: true }), teamFolder: id => store.folder(id), autostartLog: readAutostartLog(logFile(env)), dailyBudget: dailyBudgetOf(team), hung: readHung(store.folder(team.id)), fault: readFault(store.folder(team.id)), ...(pendingAsks === undefined ? {} : { pendingAsks }), ...(agents?.moved ? { agentMoved: agents.moved } : {}) }));
 
 const entryLine = (entry: InboxEntry): string => `  ${day(entry.at)}${entry.kind ? ` [${entry.kind}]` : ''} ${entry.title}${entry.text ? `: ${entry.text}` : ''}${entry.url ? ` ${entry.url}` : ''}`;
 
@@ -139,7 +162,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
   if (action === 'list') {
     const teams = listAlwaysOnTeams(store);
     const states = teams.length ? await agentStates(exec) : new Map<string, string>();
-    const rows = teams.map(team => ({ id: team.id, name: team.name, state: healthOf(team, states, store, inbox, ctx.env, now()).state, dailyBudget: dailyBudgetOf(team), since: team.alwaysOn!.since, sessionId: team.orchestrator?.sessionId }));
+    const rows = await Promise.all(teams.map(async team => ({ id: team.id, name: team.name, state: healthOf(team, states, store, inbox, ctx.env, now(), await pendingAsksOf(team, inbox, exec, now())).state, dailyBudget: dailyBudgetOf(team), since: team.alwaysOn!.since, sessionId: team.orchestrator?.sessionId })));
     if (args.json) return { code: 0, json: rows };
     const table = listTable([['NAME', 'STATE', 'BUDGET', 'TEAM ID'], ...rows.map(r => [r.name, r.state, `$${r.dailyBudget}/day`, r.id])]);
     if (!rows.length) return { code: 0, out: `${table}No always-on orchestrators. Mark a team with \`ateam aoo enable <team>\`.\n` };
@@ -205,7 +228,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
   if (action === 'status') {
     const states = await agentStates(exec);
     const unread = inbox.list({ team: team.id, unread: true });
-    const health = healthOf(team, states, store, inbox, ctx.env, now());
+    const health = healthOf(team, states, store, inbox, ctx.env, now(), await pendingAsksOf(team, inbox, exec, now()));
     const info = {
       id: team.id, name: team.name, state: health.state, reason: health.reason, todo: health.todo, dailyBudget: dailyBudgetOf(team), since: team.alwaysOn!.since,
       ...(team.alwaysOn!.pausedAt ? { pausedAt: team.alwaysOn!.pausedAt, pausedBy: team.alwaysOn!.pausedBy, ...(team.alwaysOn!.pauseReason ? { pauseReason: team.alwaysOn!.pauseReason } : {}) } : {}),

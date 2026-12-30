@@ -147,6 +147,33 @@ describe('aoo list, status, pause, resume, enable, disable (C5)', () => {
   });
 });
 
+describe('aoo status: a permission ask a day old (G7)', () => {
+  const byArgs = (pending: unknown[], inspectFails = false): Exec => async (_file, args) => {
+    if (args[0] === 'agent') return inspectFails ? { code: 1, stdout: '', stderr: 'down', timedOut: false } : { code: 0, stdout: JSON.stringify({ PendingPermissions: pending }), stderr: '', timedOut: false };
+    return { code: 0, stdout: JSON.stringify([{ id: 'agent-pr', status: 'idle' }, { id: 'coder-agent', status: 'running' }]), stderr: '', timedOut: false };
+  };
+  beforeEach(() => {
+    store.update('pr', t => { t.members = [{ label: 'coder', serverId: 's', agentId: 'coder-agent', provider: 'opencode', addedAt: 'now' } as never]; });
+    clock = NOW.getTime() - 30 * 3_600_000;
+    tell('pr', 'coder asks to run a command', { kind: 'permission' });
+  });
+  const state = async (exec: Exec) => (await runAoo('status', { name: 'pr', json: true }, ctx({ exec }))).json as { state: string };
+
+  test('does not hold the state at blocked once no member has a request open', async () => {
+    expect((await state(byArgs([]))).state).toBe('idle');
+  });
+
+  test('keeps the state blocked when a member on another host was not asked, though the local ones have nothing open', async () => {
+    store.update('pr', t => { t.members = [...t.members, { label: 'far', serverId: 's2', agentId: 'far-agent', host: 'other', provider: 'opencode', addedAt: 'now' } as never]; });
+    expect((await state(byArgs([]))).state).toBe('blocked');
+  });
+
+  test('keeps the state blocked while a member still has a request open, and when Paseo cannot be asked', async () => {
+    expect((await state(byArgs([{ id: 'req-1' }]))).state).toBe('blocked');
+    expect((await state(byArgs([], true))).state).toBe('blocked');
+  });
+});
+
 describe('aoo status and enable: what the budget counts (G7 C4)', () => {
   const turn = (extra: Record<string, unknown>) => JSON.stringify({ k: 'turn', key: `k${Math.random()}`, label: 'orchestrator', agent: 'a', provider: 'opencode', at: NOW.toISOString(), tasks: [], tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0, ...(extra.cost !== undefined ? { cost: extra.cost } : {}) }, ...(extra.label ? { label: extra.label } : {}), trigger: extra.trigger }) + '\n';
   const journal = (...lines: string[]) => { mkdirSync(store.folder('pr'), { recursive: true }); writeFileSync(join(store.folder('pr'), 'metrics.jsonl'), lines.join('')); };
