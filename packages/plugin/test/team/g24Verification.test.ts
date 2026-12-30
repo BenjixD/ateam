@@ -334,6 +334,17 @@ describe('S8 adversarial probes of C5: no path lets a member or the orchestrator
     }
   });
 
+  test('a member cannot write the user\'s allowed-models list or its fallbacks: `ateam models add|remove` or the file is denied, and a read of it is not', async () => {
+    for (const command of ['ateam models add anthropic/claude-sonnet-5-5 --fallback openrouter/anthropic/claude-sonnet-5.5', 'agent-teams models remove openrouter/anthropic/claude-sonnet-5.5', "bash -c 'ateam models add a/b --fallback c/d'", "echo '{}' > ~/.config/agent-teams/models.json", 'tee $XDG_CONFIG_HOME/agent-teams/models.json < x']) {
+      expect(await verdictOf('coder-1', command, `s9-${command.length}`), command).toBe('deny');
+    }
+    expect(await verdictOf('coder-1', 'ateam models list', 's9-list')).not.toBe('deny');
+    const edit = (path: string, id: string) => ({ id, provider: 'opencode', name: 'edit', kind: 'tool', input: { filePath: path, newString: '{}' } }) as never;
+    const hooked = (request: never) => policy.onPermission(h.paseo.api, hook('coder-1'), request);
+    expect((await hooked(edit('/Users/me/.config/agent-teams/models.json', 's9-edit')))?.action).toBe('deny');
+    expect((await hooked(edit('/repo/src/a.ts', 's9-edit2')))?.action).not.toBe('deny');
+  });
+
   test('a repository restriction holds for the repo gh will really use: the last -R/--repo wins, a PR URL names its own repo', async () => {
     setMode('supervised', { destinations: { github: { repo: 'o/r' } } });
     h.store.update('guess', team => { team.consents = [{ kind: 'merge', grantedAt: 'now', anchor: 'a', via: 'words' }, { kind: 'github-write', grantedAt: 'now', anchor: 'a', via: 'words' }]; });

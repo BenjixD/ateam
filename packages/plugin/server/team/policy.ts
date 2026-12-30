@@ -10,7 +10,7 @@ import type { ApprovalMode, Charter, DestinationService } from '../model/types';
 import { AGENT_CARD_TOOL, TASK_TOOL_NAMES } from './taskTools';
 import { AMEND_PERMISSIONS_TOOL, AMEND_TOOL, APPROVE_TOOL, LAUNCH_TOOL, MCP_AUTH_TOOL, PERMISSION_TOOL, PR_REVIEW_TOOL, PR_VERDICT_TOOL, PROJECT_TOOL } from './prompt';
 import { TEAM_STATE_TOOL } from './teamState';
-import { ghRepoOf, isApprovalChange, isCompoundGh, isGhMerge, isGhWrite, isOpaqueGh, isProcessListing, isReadOnlyShell } from './shellCommands';
+import { ghRepoOf, isApprovalChange, isCompoundGh, isModelsListChange, isGhMerge, isGhWrite, isOpaqueGh, isProcessListing, isReadOnlyShell } from './shellCommands';
 
 export type PolicyProvider = 'opencode' | 'claude' | 'codex';
 
@@ -51,7 +51,7 @@ export type RequestClass =
   | { kind: 'gh-write'; merge: boolean; repo?: string; compound?: boolean }
   /** A reviewer's `pr_review` call: the user's to answer unless the mode is autopilot, and each call is its own question (never kept as a grant). */
   | { kind: 'review-post' }
-  /** A shell command that sets the team's approval mode (`ateam team approval`): the user's to run, never a member's. */
+  /** A shell command that sets the team's approval mode (`ateam team approval`), or changes the user's allowed-models list and its fallbacks (`ateam models add|remove`, the file): the user's to run, never a member's. */
   | { kind: 'mode-change' }
   /** A request the provider only raises because the plugin made it ask (opencode's reads): never the user's business. */
   | { kind: 'quiet' }
@@ -178,6 +178,9 @@ export function commandText(request: Pick<PolicyRequest, 'input' | 'detail' | 'd
   return parts.join('\n');
 }
 
+const isEditRequest = (name: string, provider: PolicyProvider) =>
+  (provider === 'opencode' && name === 'edit') || (provider === 'claude' && CLAUDE_EDITS.has(name)) || (provider === 'codex' && name === 'CodexFileChange');
+
 const isShellRequest = (name: string, provider: PolicyProvider) =>
   (provider === 'opencode' && (name === 'shell' || name === 'bash')) || (provider === 'claude' && name === 'Bash') || (provider === 'codex' && name === 'CodexBash');
 
@@ -203,6 +206,8 @@ export function classify(request: PolicyRequest, provider: PolicyProvider, rules
   // The destination is read from the command itself, never from a title or description. A request with no structured command (opencode's) only has a description Paseo fills in: a merge named there is still gated (and with no repository read from a command, a repository restriction asks).
   const structured = shellCommand(request);
   if (isShellRequest(request.name, provider) && isApprovalChange(structured || commandText(request))) return { kind: 'mode-change' };
+  // The allowed-models list (and the fallbacks in it) is the user's: a shell command or an edit that writes it is asked of the user, never allowed to a member.
+  if (isShellRequest(request.name, provider) ? isModelsListChange(structured || commandText(request)) : isEditRequest(request.name, provider) && /\bmodels\.json\b/.test(JSON.stringify([request.input, request.detail, request.title, request.description]))) return { kind: 'mode-change' };
   if (isShellRequest(request.name, provider) && isOpaqueGh(structured || commandText(request))) return { kind: 'gh-write', merge: true, compound: true };
   const repo = ghRepoOf(structured);
   const compound = isCompoundGh(structured || commandText(request)) ? { compound: true } : {};
@@ -316,7 +321,7 @@ export function decide(request: PolicyRequest, who: { provider: PolicyProvider; 
     case 'review-post':
       return rules.approval === 'autopilot' ? allow('autopilot: a reviewer\'s verdict on a watched pull request') : user(`${rules.approval}: a review is posted on GitHub only with the user\'s yes, shown the text`);
     case 'mode-change':
-      return who.policyClass === 'orchestrator' ? user('changing the team\'s mode is the user\'s: it is never allowed without them') : deny('a member does not change the team\'s mode', 'Only the user changes the team\'s Permissions (from the sidebar, or by telling the orchestrator, which asks them). Do not run `ateam team approval`; say in your task_update what you need.');
+      return who.policyClass === 'orchestrator' ? user('changing the team\'s mode is the user\'s: it is never allowed without them') : deny('a member does not change the team\'s mode or the allowed-models list', 'Only the user changes the team\'s Permissions (from the sidebar, or by telling the orchestrator, which asks them) and the allowed-models list with its fallbacks. Do not run `ateam team approval` or `ateam models add|remove`, or write models.json; say in your task_update what you need.');
     case 'quiet':
       return allow('read-only: the provider does not ask about it');
     case 'safe-read':

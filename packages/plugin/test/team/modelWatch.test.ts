@@ -54,6 +54,31 @@ describe('providersOf', () => {
   });
 });
 
+describe('ModelWatch.gone (the proof a move without the user\'s yes rests on)', () => {
+  test('it names a member\'s model gone only for the model its agent really started on, confirmed by two lists and a list read just now', async () => {
+    const w = watch();
+    await w.scan(api());
+    clock += 70_000;
+    await w.scan(api());
+    const team = () => h.store.get('guess')!;
+    expect(await w.gone(api(), team(), 'coder-1')).toBeUndefined();
+    h.store.update('guess', t => { t.members.find(m => m.label === 'coder-1')!.launchedAs = `opencode-team/${DEAD}`; });
+    expect(await w.gone(api(), team(), 'coder-1')).toBe(`opencode/${DEAD}`);
+    expect(await w.gone(api(), team(), 'later')).toBeUndefined();
+    // the model it would move to is judged on the same list as the one that is gone
+    offered = [FALLBACK];
+    clock += 5_000;
+    expect(await w.gone(api(), team(), 'coder-1', `opencode/${FALLBACK}`)).toBe(`opencode/${DEAD}`);
+    expect(await w.gone(api(), team(), 'coder-1', 'opencode/openrouter/not/there')).toBeUndefined();
+    offered = [];
+    clock += 5_000;
+    expect(await w.gone(api(), team(), 'coder-1', `opencode/${FALLBACK}`)).toBeUndefined();
+    offered = [FALLBACK, DEAD];
+    clock += 5_000;
+    expect(await w.gone(api(), team(), 'coder-1')).toBeUndefined();
+  });
+});
+
 describe('ModelWatch.scan', () => {
   test('C3: a model missing from the catalog is announced after the second look 30 s later, not at the first, and before any member fails on it', async () => {
     const w = watch();

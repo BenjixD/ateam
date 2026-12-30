@@ -10,8 +10,8 @@ interface ModelsResult {
   err: string;
 }
 
-/** `list`, `add <id> [--hint <text>]`, `remove <id>`. The file is `~/.config/agent-teams/models.json`; without it (or with no entries) every model is allowed. */
-export function runModels(action: ModelsAction, id: string | undefined, options: { hint?: string; json?: boolean }, env: NodeJS.ProcessEnv = process.env): ModelsResult {
+/** `list`, `add <id> [--hint <text>] [--fallback <id,id>]`, `remove <id>`. The file is `~/.config/agent-teams/models.json`; without it (or with no entries) every model is allowed. */
+export function runModels(action: ModelsAction, id: string | undefined, options: { hint?: string; fallback?: string; json?: boolean }, env: NodeJS.ProcessEnv = process.env): ModelsResult {
   const fail = (err: string, code = 1): ModelsResult => ({ code, out: '', err: err.endsWith('\n') ? err : `${err}\n` });
   try {
     const allowed = readAllowedModels(env);
@@ -24,14 +24,23 @@ export function runModels(action: ModelsAction, id: string | undefined, options:
     if (!model) return fail(`models ${action} needs a model id (the ones \`opencode models\` prints, such as anthropic/claude-sonnet-5-5)`, 2);
     if (action === 'add') {
       const hint = options.hint?.trim();
+      const fallback = options.fallback?.split(',').map(f => f.trim()).filter(Boolean);
       const found = allowed.models.find(m => m.id === model);
-      if (found) found.hint = hint || found.hint;
-      else allowed.models.push({ id: model, ...(hint ? { hint } : {}) });
+      if (fallback?.length) {
+        const unlisted = fallback.find(f => f === model || !allowed.models.some(m => m.id === f));
+        if (unlisted) return fail(`the fallback ${unlisted} must be another model on the list (add it first with \`ateam models add ${unlisted}\`). Allowed: ${allowed.models.map(m => m.id).join(', ') || 'none'}`);
+      }
+      if (found) {
+        found.hint = hint || found.hint;
+        if (fallback?.length) found.fallback = [...new Set(fallback)];
+      } else allowed.models.push({ id: model, ...(hint ? { hint } : {}), ...(fallback?.length ? { fallback: [...new Set(fallback)] } : {}) });
       writeAllowedModels(allowed, env);
-      return { code: 0, out: `${found ? 'Updated' : 'Added'} ${model}${hint ? ` (${hint})` : ''}. ${allowed.models.length} allowed in ${allowedModelsFile(env)}.\n`, err: '' };
+      return { code: 0, out: `${found ? 'Updated' : 'Added'} ${model}${hint ? ` (${hint})` : ''}${fallback?.length ? `, fallback ${fallback.join(', ')}` : ''}. ${allowed.models.length} allowed in ${allowedModelsFile(env)}.\n`, err: '' };
     }
     const left = allowed.models.filter(m => m.id !== model);
     if (left.length === allowed.models.length) return fail(`${model} is not on the list. Allowed: ${allowed.models.map(m => m.id).join(', ') || 'none (every model is allowed)'}`);
+    // A model that left the list is no fallback of another: the file would be refused as a list.
+    for (const m of left) if (m.fallback?.includes(model)) { m.fallback = m.fallback.filter(f => f !== model); if (!m.fallback.length) delete m.fallback; }
     writeAllowedModels({ models: left }, env);
     return { code: 0, out: `Removed ${model}. ${left.length ? `${left.length} allowed.` : 'The list is empty: every model is allowed.'}\n`, err: '' };
   } catch (error) {

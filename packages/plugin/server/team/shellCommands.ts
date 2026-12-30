@@ -186,6 +186,13 @@ const APPROVAL_COMMAND = /\b(?:ateam|agent-teams)(?:\.[cm]?[jt]s)?\b[^;&|\n]*?\b
 export const isApprovalChange = (text: string): boolean => APPROVAL_COMMAND.test(text) || cliCalls(text).some(words => words.some((word, i) => word === 'team' && words[i + 1] === 'approval')) || (/\binvokePluginRpc\b/.test(text) && /\bteam\.approval\b/.test(text));
 
 /**
+ * A change to the user's allowed-models list (`ateam models add|remove`, or the file `~/.config/agent-teams/models.json` written any other way). The list holds the
+ * user's standing yes to a model, and to the move to its fallback: only the user changes it, never a member.
+ */
+export const isModelsListChange = (text: string): boolean =>
+  cliCalls(text).some(words => words.some((word, i) => word === 'models' && (words[i + 1] === 'add' || words[i + 1] === 'remove'))) || (/\bmodels\.json\b/.test(text) && /agent-teams|XDG_CONFIG_HOME|\.config\b/.test(text));
+
+/**
  * Whether a `gh` call in the command does something the text does not show (an alias, a query read from a file or a variable, a flag nobody listed): it is an
  * unknown write that no consent covers.
  */

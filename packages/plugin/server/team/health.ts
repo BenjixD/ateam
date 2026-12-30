@@ -677,7 +677,7 @@ export class Health {
       const brief = `You take over as ${label} from an earlier ${label} ${reset ? RESET_BRIEF : byUser ? 'that the user had replaced' : 'that had stopped'}.${worktree ? ' Its worktree and branch are yours now: run git log and git status first, and carry on from what is there.' : ''} ${reset ? RESET_TAIL : OPEN_TAIL}`;
       let launched: LaunchResult;
       try {
-        launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label, worktree) }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: true });
+        launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label, worktree) }, { ...(worktree ? { reuseWorktree: worktree } : {}), defaultModel: false, existing: !options.strictModel });
       } catch (error) {
         this.deps.store.update(team.id, current => { if (current.charter) { markCharterMember(current.charter, label, 'retired', resume); delete charterMemberOf(current.charter, label)!.kept; } });
         throw error;
@@ -897,7 +897,7 @@ export class Health {
     const failures: string[] = [];
     // One attempt, on the model the member has: no automatic path falls back to the provider's default model (D250).
     try {
-      launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label, worktree) }, { ...(worktree ? { reuseWorktree: worktree } : {}), ...(sourceRepo ? { worktreeRepo: sourceRepo } : {}), defaultModel: false, existing: true });
+      launched = await this.deps.launch(paseo, this.deps.store.get(team.id)!, { member: label, brief: this.withResumeNote(brief, team, label, worktree) }, { ...(worktree ? { reuseWorktree: worktree } : {}), ...(sourceRepo ? { worktreeRepo: sourceRepo } : {}), defaultModel: false, existing: !options.strictModel });
     } catch (error) {
       failures.push((error as Error).message);
     }

@@ -239,6 +239,12 @@ describe('replacing a retired member', () => {
     }
   });
 
+  test('G7: a replacement that moves the member to a new model is started with the allowed-models check on (the list is read when it starts); one that keeps its model is not', async () => {
+    await retire(h.root);
+    await health.replaceNow(h.paseo.api, h.team(), 'coder', 'new model', { strictModel: true });
+    expect(launches.at(-1)!.options).toMatchObject({ existing: false });
+  });
+
   test('a start that fails leaves the member retired as it was, so resume_member still works', async () => {
     await retire(h.root);
     launchFails = () => 'no such model';
@@ -1470,6 +1476,23 @@ describe('G9: a member that already exists keeps an off-list model (replace, sel
     expect(charterOf().kept).toBeUndefined();
     await launchMember(h.paseo.api, deps, h.team(), { member: 'coder' });
     expect(created()).toEqual(['opencode/anthropic/claude-haiku-5-5']);
+  });
+
+  test('G7: the allowed list is read again after the worktree is made: a model taken off meanwhile is not started, and the worktree is archived', async () => {
+    const r = makeRepo(h.root);
+    h.paseo.worktreeRoot = r.worktrees;
+    const team = h.team();
+    team.members = team.members.filter(m => m.label !== 'coder');
+    team.charter!.members[0].state = 'planned';
+    team.charter!.members[0].model = 'anthropic/claude-haiku-5-5';
+    team.charter!.members[0].worktree = true;
+    team.charter!.repo = r.repo;
+    h.store.save(team);
+    let current = list;
+    const slow = { ...deps, allowedModels: () => current, git: async (cwd: string, args: string[]) => { const out = await runGit(cwd, args); if (args[0] === 'worktree') current = { models: [{ id: 'openrouter/openai/gpt-6.2-sol' }] }; return out; } };
+    await expect(launchMember(h.paseo.api, slow, h.team(), { member: 'coder' })).rejects.toThrow(/Not launched: coder: the model "anthropic\/claude-haiku-5-5" is not on the user's allowed-models list/);
+    expect(created()).toEqual([]);
+    expect(current).not.toBe(list);
   });
 
   test('a new member (never started) on the same model is refused, and nothing is created', async () => {

@@ -95,4 +95,37 @@ describe('ModelCatalog (G7 C3): a model that is gone from the catalog is found b
     for (const provider of ['claude/claude-sonnet-5-5', 'codex/gpt-5.5', 'opencode', 'opencode/just-a-name', '']) expect(await c.check(d.api, provider), provider).toBe('unknown');
     expect(d.asked).toEqual([]);
   });
+
+  test('a look that gates a decision reads a list from just now, not a cached one: a model that came back is offered, one that left is missing', async () => {
+    clock = 0;
+    const d = daemon({ opencode: ['openrouter/x/y'] });
+    const c = catalog();
+    for (const at of [30_000, 65_000]) { clock = at; await c.check(d.api, SONNET); }
+    expect(await c.check(d.api, SONNET)).toBe('missing');
+    const asked = d.asked.length;
+    d.lists.opencode = ['anthropic/claude-sonnet-5-5'];
+    expect(await c.check(d.api, SONNET)).toBe('missing');
+    expect(d.asked).toHaveLength(asked);
+    clock += 5_000;
+    expect(await c.check(d.api, SONNET, true)).toBe('offered');
+    expect(c.gone(SONNET)).toBe(false);
+    d.lists.opencode = ['openrouter/x/y'];
+    expect(await c.check(d.api, SONNET, true)).toBe('offered');
+    clock += 5_000;
+    expect(await c.check(d.api, SONNET, true)).toBe('unknown');
+  });
+
+  test('pair: two models are judged against one list read just now, so a model that came back cannot be called gone beside one offered by the same list', async () => {
+    clock = 0;
+    const FALLBACK = 'opencode/openrouter/anthropic/claude-sonnet-5.5';
+    const d = daemon({ opencode: ['openrouter/anthropic/claude-sonnet-5.5'] });
+    const c = catalog();
+    for (const at of [30_000, 65_000]) { clock = at; await c.check(d.api, SONNET); }
+    clock += 5_000;
+    expect(await c.pair(d.api, SONNET, FALLBACK)).toEqual(['missing', 'offered']);
+    d.lists.opencode = ['openrouter/anthropic/claude-sonnet-5.5', 'anthropic/claude-sonnet-5-5'];
+    clock += 5_000;
+    expect(await c.pair(d.api, SONNET, FALLBACK)).toEqual(['offered', 'offered']);
+    expect(await c.pair(d.api, SONNET, 'claude/sonnet')).toEqual(['unknown', 'unknown']);
+  });
 });
