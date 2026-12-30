@@ -94,8 +94,9 @@ interface Entry {
  */
 function clickOf(labels: string[], descriptions: string[], exact: boolean, question: string): string {
   if (labels.length !== 1) return UNCLEAR;
-  // A yes to a question about preparing, showing, weighing or skipping the change is no yes to the change.
-  if (!exact && PREPARES.test(squash(question))) return UNCLEAR;
+  // A yes to a question about preparing, showing, weighing or skipping the change, or one that puts a condition or a time on it ("after the release"), is no yes to doing it now.
+  const asked = squash(question).replace(/\?/g, ' ');
+  if (!exact && (PREPARES.test(asked) || QUALIFIER.test(asked))) return UNCLEAR;
   const label = labels[0]!;
   const kind = replyKind(label);
   if (kind === 'no') return 'No';

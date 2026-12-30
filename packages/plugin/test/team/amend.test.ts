@@ -394,7 +394,7 @@ describe('amend_team', () => {
     }
     expect(ids(charter())).not.toContain('communicator');
     // a Yes to preparing, showing or skipping the same change is not a yes to the change
-    for (const asked of ['Should we draft a proposal to add a communicator?', 'Do you want to see how to add a communicator?', 'Should we skip adding a communicator?']) {
+    for (const asked of ['Should we draft a proposal to add a communicator?', 'Do you want to see how to add a communicator?', 'Should we skip adding a communicator?', 'Should we add a communicator after the release?', 'Add a communicator once the reviewer is done?', 'Add a communicator, but only for reads?']) {
       const prepared = question([['Yes, add communicator']]);
       (prepared as { detail: { input: { questions: Array<{ question: string }> } } }).detail.input.questions[0]!.question = asked;
       expect((await call(change, talk(prepared))).isError, asked).toBe(true);
