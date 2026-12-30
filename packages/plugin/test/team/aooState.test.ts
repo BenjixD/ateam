@@ -38,6 +38,17 @@ describe('a member reported as hung (G11 N1b)', () => {
     expect(running.reason).toContain('its agent is running a turn; communicator has been in one turn');
   });
 
+  test('G7: the orchestrator\'s own turn reported hung is stuck, not working, though Paseo says running; a hung member still is not', () => {
+    const own = [{ label: 'orchestrator', line: 'The orchestrator of PR watcher has been in one turn for 61 minutes without a team tool call.' }];
+    const result = aooState(base({ agent: 'running', hung: own }));
+    expect(result.state).toBe('stuck');
+    expect(result.reason).toContain('has been in one turn for 61 minutes');
+    expect(word({ agent: 'running', hung: [...hung, ...own], active: 2 })).toBe('stuck');
+    expect(word({ agent: 'running', hung })).toBe('working');
+    expect(word({ agent: 'idle', hung: own })).toBe('stuck');
+    expect(word({ agent: 'running', hung: own, paused: { by: 'user', at: '2026-12-17T09:00:00.000Z' } })).toBe('paused');
+  });
+
   test('a request for the user still comes before it; the paused and down words are untouched', () => {
     expect(word({ hung, needsYou: [{ kind: 'permission', title: 'x' }] })).toBe('blocked');
     expect(word({ hung, paused: { by: 'user', at: '2026-12-17T09:00:00.000Z' } })).toBe('paused');
@@ -65,6 +76,15 @@ describe('a member reported as hung (G11 N1b)', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  test('G7: the orchestrator\'s record, written with its turn\'s time, is kept while its agent runs and no later turn began', () => {
+    const team = { id: 't', name: 'T', orchestrator: { agentId: 'ag' }, members: [{ label: 'orchestrator', agentId: 'ag' }] } as unknown as Team;
+    const records = [{ label: 'orchestrator', agentId: 'ag', turnStartedAt: 5000, toldAt: 6000, line: 'The orchestrator has been in one turn.' }];
+    const read = (status: string, moved: number) => readAooSignals({ team, now: NOW, agents: new Map([['ag', status]]), unread: [], teamFolder: () => '/nonexistent', autostartLog: '', dailyBudget: 5, hung: records, agentMoved: new Map([['ag', moved]]) });
+    expect(aooState(read('running', 5000)).state).toBe('stuck');
+    expect(aooState(read('running', 5001)).state).toBe('working');
+    expect(aooState(read('idle', 5000)).state).not.toBe('stuck');
   });
 
   test('one hung member does not hide the work of the others, and each is reported by name', () => {

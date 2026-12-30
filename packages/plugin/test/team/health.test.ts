@@ -1626,3 +1626,71 @@ describe('T-1362: a reset of a worktree member that has no worktree on record pl
     expect(launches).toHaveLength(1);
   });
 });
+
+describe('an always-on orchestrator that sits in one turn for long is told to the user, never touched (G7)', () => {
+  let told: Array<{ title: string; text?: string; kind?: string }>;
+  const orchestrator = { id: 'a-orchestrator', metadata: { team: { id: 'Guess', label: 'orchestrator' } } } as never;
+  const tick = async () => { const timer = timers.filter(t => !t.canceled).pop()!; timer.fn(); await new Promise(resolve => setTimeout(resolve, 20)); return timer.ms; };
+  const records = () => readHung(h.store.folder('guess'));
+  beforeEach(() => {
+    told = [];
+    setup({ teller: { tell: async entry => { told.push(entry as never); return undefined as never; } } });
+    h.store.update('guess', team => { (team as { alwaysOn?: unknown }).alwaysOn = { dailyBudget: 5, since: '2026-12-01T00:00:00.000Z' }; });
+    h.paseo.agents.get('a-orchestrator')!.status = 'running';
+  });
+
+  test('45 minutes in one turn with no team tool call: one notice to the user and a record for the state word, nothing reloaded or stopped', async () => {
+    health.turnBegan(h.paseo.api, orchestrator);
+    expect(timers.filter(t => !t.canceled).pop()!.ms).toBe(45 * 60_000);
+    offset = 46 * 60_000;
+    await tick();
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ kind: 'notice', title: expect.stringContaining('the orchestrator may be hung') });
+    expect(told[0]!.text).toMatch(/one turn for 46 minutes.*paseo agent stop a-orches/s);
+    expect(records()).toEqual([expect.objectContaining({ label: 'orchestrator', agentId: 'a-orchestrator' })]);
+    expect(h.paseo.calls.reload).toEqual([]);
+    expect(launches).toEqual([]);
+    expect(h.paseo.sends.filter(x => x.agentId === 'a-orchestrator')).toEqual([]);
+  });
+
+  test('a team tool call moves the quiet on; the end of the turn cancels the look and withdraws the record', async () => {
+    health.turnBegan(h.paseo.api, orchestrator);
+    offset = 40 * 60_000;
+    h.service.presence.toolCalled('a-orchestrator', Date.now() + offset);
+    offset = 46 * 60_000;
+    expect(await tick()).toBeGreaterThan(30 * 60_000);
+    expect(told).toEqual([]);
+    offset = 100 * 60_000;
+    await tick();
+    expect(records()).toHaveLength(1);
+    health.turnOver(orchestrator);
+    expect(records()).toEqual([]);
+    expect(timers[timers.length - 1]!.canceled).toBe(true);
+  });
+
+  test('a turn that ends while the look awaits its settings is not reported', async () => {
+    h.cleanup();
+    setup({ teller: { tell: async entry => { told.push(entry as never); return undefined as never; } }, noSignOfLifeMs: async () => { health.turnOver(orchestrator); return 30 * 60_000; } });
+    h.store.update('guess', team => { (team as { alwaysOn?: unknown }).alwaysOn = { dailyBudget: 5, since: '2026-12-01T00:00:00.000Z' }; });
+    h.paseo.agents.get('a-orchestrator')!.status = 'running';
+    health.turnBegan(h.paseo.api, orchestrator);
+    offset = 46 * 60_000;
+    await tick();
+    expect(told).toEqual([]);
+    expect(records()).toEqual([]);
+  });
+
+  test('a normal team, a member and an idle orchestrator are not looked at', async () => {
+    h.store.update('guess', team => { delete (team as { alwaysOn?: unknown }).alwaysOn; });
+    health.turnBegan(h.paseo.api, orchestrator);
+    expect(timers).toEqual([]);
+    h.store.update('guess', team => { (team as { alwaysOn?: unknown }).alwaysOn = { dailyBudget: 5, since: '2026-12-01T00:00:00.000Z' }; });
+    health.turnBegan(h.paseo.api, { id: 'a-coder', metadata: { team: { id: 'Guess', label: 'coder' } } } as never);
+    expect(timers).toEqual([]);
+    health.turnBegan(h.paseo.api, orchestrator);
+    h.paseo.agents.get('a-orchestrator')!.status = 'idle';
+    offset = 60 * 60_000;
+    await tick();
+    expect(told).toEqual([]);
+  });
+});

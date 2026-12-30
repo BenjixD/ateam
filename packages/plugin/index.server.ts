@@ -179,6 +179,7 @@ export default function contribute(server: PluginServerContext) {
     // First, and waited for (the baseline of the agent's tokens is read once): tokens a fast turn makes are not taken for the baseline.
     plugin.onTeamHook(agent);
     compactor.turnBegan(agent);
+    health.turnBegan(paseo, agent);
     await safely('metrics', () => metrics.turnStarted(paseo, agent));
     await safely('agent.turn.before', async () => tasks.turnBefore(agent));
     // After a restart of this daemon, an orchestrator with unread task updates is woken again, once any hook gives the plugin a client.
