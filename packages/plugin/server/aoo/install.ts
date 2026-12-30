@@ -289,10 +289,15 @@ function planSchedule(def: Definition, step: Extract<Step, { type: 'schedule' }>
   const estimate = describeEstimate(estimateSchedule(given, step.timezone, ctx.store.folder(team.id), (ctx.now ?? (() => new Date()))().getTime()));
   const where = `"${given}"${step.timezone ? ` (${step.timezone})` : ' (UTC)'} on ${team.name}'s orchestrator: ${estimate}`;
   const rows = live && 'schedules' in live ? live.schedules : undefined;
-  const mine = rows?.find(r => r.id === item?.schedule?.id) ?? rows?.find(r => r.name === name && r.target?.agentId === agentId);
-  const same = item?.schedule && item.schedule.cron === declared.cron && item.schedule.timezone === declared.timezone && item.schedule.promptSha === declared.promptSha;
-  // Paseo could not be asked: what is recorded is taken as there (a dry run does not need the daemon), and a missing schedule is found by the next install that can ask.
-  if (same && (rows === undefined || mine)) return { ...base, action: 'done', text: `${key}: already declared (${where})` };
+  // The schedule on this orchestrator: found by its name, because the catch-up creates it again under a new id when the orchestrator was replaced (the recorded id is then
+  // a completed schedule of the old one); a recorded id counts only while it still targets this orchestrator.
+  const mine = rows?.find(r => r.name === name && r.target?.agentId === agentId && r.status !== 'completed') ?? rows?.find(r => r.id === item?.schedule?.id && r.target?.agentId === agentId && r.status !== 'completed');
+  const recorded = item?.schedule && item.schedule.cron === declared.cron && item.schedule.timezone === declared.timezone && item.schedule.promptSha === declared.promptSha;
+  // What Paseo holds is what runs: a cron, time zone, prompt or name edited there is drift, and the install puts it back; the registry is compared only when Paseo could not be asked
+  // (a dry run does not need the daemon), and a missing schedule is found by the next install that can ask.
+  const atPaseo = mine && mine.name === name && mine.cadence.type === 'cron' && mine.cadence.expression === given && (mine.cadence.timezone ?? 'UTC') === (step.timezone ?? 'UTC') && mine.prompt === step.prompt && mine.id === item?.schedule?.id;
+  const same = rows === undefined ? recorded : atPaseo && recorded;
+  if (same) return { ...base, action: 'done', text: `${key}: already declared (${where})` };
   const remember = (id: string): Item => ({ key, schedule: { id, name, ...declared } });
   const cadence = { type: 'cron' as const, expression: given, ...(step.timezone ? { timezone: step.timezone } : {}) };
   const unreachable = live && 'why' in live ? ` (Paseo could not be asked: ${live.why})` : '';
@@ -307,9 +312,17 @@ function planSchedule(def: Definition, step: Extract<Step, { type: 'schedule' }>
     };
   }
   return {
-    ...base, action: 'add', text: `${key}: create "${name}" at ${where}${item ? ' (the one made earlier is gone from Paseo)' : ''}${unreachable}`,
+    ...base, action: 'add', text: item?.schedule && rows === undefined ? `${key}: update "${name}" (${item.schedule.id}) to ${where}${unreachable}` : `${key}: create "${name}" at ${where}${item ? ' (the one made earlier is gone from Paseo)' : ''}${unreachable}`,
     run: async () => {
       if (!ctx.schedules) throw new Error('Paseo\'s schedules cannot be reached from here');
+      // Paseo's list could not be read: the one made earlier is changed by its id (a second one would run beside it); only when that id is not there is a new one made.
+      if (item?.schedule && rows === undefined) {
+        try {
+          return remember((await ctx.schedules.update({ id: item.schedule.id, name, prompt: step.prompt, cadence })).id);
+        } catch {
+          // not there: made again below
+        }
+      }
       const created = await ctx.schedules.create({ name, prompt: step.prompt, cadence, agentId });
       return remember(created.id);
     },
@@ -422,7 +435,11 @@ export async function uninstallAoo(args: UninstallArgs, ctx: InstallContext): Pr
       const scheduled = item.schedule;
       undo.push({ text: `${key}: delete the Paseo schedule "${scheduled.name}" (${scheduled.id})`, run: async () => {
         if (!ctx.schedules) throw new Error('Paseo\'s schedules cannot be reached from here');
-        await ctx.schedules.delete(scheduled.id);
+        // The recorded id, and the schedule of that name on the team's orchestrator, which is another id once the catch-up made it again for a replaced orchestrator.
+        const ids = new Set([scheduled.id]);
+        const agentId = entry.team ? ctx.store.get(entry.team)?.orchestrator?.agentId : undefined;
+        if (agentId) for (const row of await ctx.schedules.list()) if (row.name === scheduled.name && row.target.agentId === agentId) ids.add(row.id);
+        for (const id of ids) await ctx.schedules.delete(id);
       } });
     } else if (key === 'gate:pr') undo.push({ text: 'gate:pr: turn the PR gate off (the team\'s gate.json and pr-gate.json stay)', confirm: false, run: async () => {} });
   }

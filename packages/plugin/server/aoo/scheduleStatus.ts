@@ -31,6 +31,8 @@ export interface ScheduleView {
   nextRunAt?: string;
   runsPerDay?: number;
   usdPerDay?: number;
+  /** Set when Paseo's cron differs from the one the install made: what it was declared as. */
+  drift?: string;
   /** Said under the row in `status`: how much it costs, or why it is not known. */
   cost: string;
 }
@@ -68,12 +70,21 @@ export function schedulesOf(team: Team, store: TeamStore, env: NodeJS.ProcessEnv
     for (const item of entry.added) {
       const declared = item.schedule;
       if (!declared) continue;
+      // Found by id, or by name on this orchestrator: the catch-up makes it again under a new id when the orchestrator was replaced.
+      const onThis = (r: LiveRow): boolean => agentId !== undefined && r.target !== undefined && r.target.length > 'agent:'.length && r.target.startsWith('agent:') && agentId.startsWith(r.target.slice('agent:'.length));
+      const row = live?.find(r => r.name === declared.name && onThis(r) && r.status !== 'completed') ?? live?.find(r => r.id === declared.id && r.status !== 'completed');
+      if (row) known.add(row.id);
       known.add(declared.id);
-      const row = live?.find(r => r.id === declared.id);
+      // What Paseo holds is what runs: its cron and time zone are shown (the registry's only when Paseo has no such schedule or could not be asked), and a difference is said.
+      const liveCron = row ? CRON.exec(row.cadence ?? '') : null;
+      const cron = liveCron ? liveCron[1]! : declared.cron;
+      const timezone = liveCron ? liveCron[2] : declared.timezone;
+      const drift = liveCron && (cron !== declared.cron || (timezone ?? 'UTC') !== (declared.timezone ?? 'UTC'));
       out.push({
-        kind: 'declared', by: entry.name, id: declared.id, name: declared.name, cron: declared.cron, ...(declared.timezone ? { timezone: declared.timezone } : {}),
+        kind: 'declared', by: entry.name, id: row?.id ?? declared.id, name: declared.name, cron, ...(timezone ? { timezone } : {}),
         status: live === undefined ? 'unknown' : row ? row.status ?? 'unknown' : 'missing',
-        ...(row?.nextRunAt ? { nextRunAt: row.nextRunAt } : {}), ...estimate(declared.cron, declared.timezone),
+        ...(row?.nextRunAt ? { nextRunAt: row.nextRunAt } : {}), ...(row?.status === 'paused' ? { cost: 'paused: costs nothing' } : estimate(cron, timezone)),
+        ...(drift ? { drift: `declared as "${declared.cron}"${declared.timezone ? ` (${declared.timezone})` : ''}` } : {}),
       });
     }
   }
@@ -91,14 +102,18 @@ export function schedulesOf(team: Team, store: TeamStore, env: NodeJS.ProcessEnv
 
 export const scheduleUsdPerDay = (views: ScheduleView[]): number => views.filter(v => v.status === 'active').reduce((sum, v) => sum + (v.usdPerDay ?? 0), 0);
 
+/** One schedule as one line: name, cron, state, next run, cost. */
+export const describeSchedule = (v: ScheduleView): string =>
+  `${v.name}  cron "${v.cron}"${v.timezone ? ` (${v.timezone})` : ' (UTC)'}  ${v.status}${v.status === 'active' ? `, next ${when(v.nextRunAt)}` : ''}  ${v.cost}${v.kind === 'undeclared' ? '  [declared by no definition]' : v.status === 'missing' ? '  [declared, but Paseo does not have it: run the install again]' : v.drift ? `  [edited in Paseo, ${v.drift}: run the install again]` : ''}`;
+
 const when = (iso: string | undefined): string => (iso ? iso.replace('T', ' ').replace(/:\d\d(\.\d+)?Z$/, 'Z') : 'none');
 
 /** The lines `aoo status` prints for them. */
-export function describeSchedules(views: ScheduleView[], woken: string): string[] {
-  if (!views.length) return [`  schedules: none (${woken})`];
+export function describeSchedules(views: ScheduleView[], woken: string, asked = true): string[] {
+  if (!views.length) return [asked ? `  schedules: none (${woken})` : '  schedules: unknown (Paseo could not be asked what wakes it)'];
   const total = scheduleUsdPerDay(views);
   return [
     `  schedules: ${views.length}, about $${total.toFixed(2)}/day with the model turns they wake`,
-    ...views.map(v => `    ${v.name}  cron "${v.cron}"${v.timezone ? ` (${v.timezone})` : ' (UTC)'}  ${v.status}${v.status === 'active' ? `, next ${when(v.nextRunAt)}` : ''}  ${v.cost}${v.kind === 'undeclared' ? '  [declared by no definition]' : v.status === 'missing' ? '  [declared, but Paseo does not have it: run the install again]' : ''}`),
+    ...views.map(v => `    ${describeSchedule(v)}`),
   ];
 }

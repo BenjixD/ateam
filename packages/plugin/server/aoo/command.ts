@@ -23,7 +23,7 @@ import { scaffoldAoo } from './scaffold';
 import { signalAoo } from './signal';
 import { aooState, PERMISSION_ASK_FRESH_MS, readAooSignals, readAutostartLog } from '../team/aooState';
 import { logFile } from '../autostart/log';
-import { describeSchedules, liveSchedules, scheduleUsdPerDay, schedulesOf } from './scheduleStatus';
+import { describeSchedule, describeSchedules, liveSchedules, scheduleUsdPerDay, schedulesOf } from './scheduleStatus';
 import { daemonScheduleApi, type ScheduleAdmin } from '../inbox/scheduleCatchUp';
 
 export const AOO_ACTIONS = ['list', 'status', 'pause', 'resume', 'enable', 'disable', 'attach', 'available', 'install', 'uninstall', 'new'] as const;
@@ -172,7 +172,8 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
     if (args.json) return { code: 0, json: rows.map(r => ({ ...r, schedulesUsdPerDay: scheduleUsdPerDay(r.schedules) })) };
     const table = listTable([['NAME', 'STATE', 'BUDGET', 'SCHEDULES', 'TEAM ID'], ...rows.map(r => [r.name, r.state, `$${r.dailyBudget}/day`, r.schedules.length ? `${r.schedules.length}, ~$${scheduleUsdPerDay(r.schedules).toFixed(2)}/day` : 'none', r.id])]);
     if (!rows.length) return { code: 0, out: `${table}No always-on orchestrators. Mark a team with \`ateam aoo enable <team>\`.\n` };
-    return { code: 0, out: table };
+    const detail = rows.flatMap(r => r.schedules.map(v => `  ${r.name}: ${describeSchedule(v)}`));
+    return { code: 0, out: detail.length ? `${table}\nSchedules (cron, next run, estimated cost a day):\n${detail.join('\n')}\n` : table };
   }
 
   if (action === 'available' || action === 'install' || action === 'uninstall' || action === 'new') {
@@ -235,7 +236,8 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
     const states = await agentStates(exec);
     const unread = inbox.list({ team: team.id, unread: true });
     const health = healthOf(team, states, store, inbox, ctx.env, now(), await pendingAsksOf(team, inbox, exec, now()));
-    const schedules = schedulesOf(team, store, ctx.env, await liveSchedules(exec), now().getTime());
+    const liveRows = await liveSchedules(exec);
+    const schedules = schedulesOf(team, store, ctx.env, liveRows, now().getTime());
     const info = {
       id: team.id, name: team.name, state: health.state, reason: health.reason, todo: health.todo, dailyBudget: dailyBudgetOf(team), since: team.alwaysOn!.since,
       ...(team.alwaysOn!.pausedAt ? { pausedAt: team.alwaysOn!.pausedAt, pausedBy: team.alwaysOn!.pausedBy, ...(team.alwaysOn!.pauseReason ? { pauseReason: team.alwaysOn!.pauseReason } : {}) } : {}),
@@ -253,7 +255,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
       `  to do: ${info.todo}`,
       `  daily budget: $${info.dailyBudget} for ${info.budgetCounts === 'all' ? 'every turn' : 'autonomous turns (schedule, event, restart); what you ask for is not counted'}; always-on since ${day(info.since)}`,
       `  compaction: ${info.compaction.enabled ? `at idle, above ${info.compaction.at} tokens of context` : 'off (the definition opts out)'}`,
-      ...describeSchedules(schedules, existsSync(join(store.folder(team.id), 'gate.json')) ? 'it is woken by the PR gate, which costs nothing, and nothing wakes it on a clock' : 'nothing wakes it on a clock'),
+      ...describeSchedules(schedules, existsSync(join(store.folder(team.id), 'gate.json')) ? 'it is woken by the PR gate, which costs nothing, and nothing wakes it on a clock' : 'nothing wakes it on a clock', liveRows !== undefined),
       `  today: ${describeSpend(info.today, { compactionsApart: true })}`,
       ...(describeCompactions(info.today) ? [`  compactions today: ${describeCompactions(info.today)}`] : []),
       ...(info.pausedAt ? [`  paused since ${day(info.pausedAt)}${info.pausedBy ? ` by ${info.pausedBy}` : ''}${info.pauseReason ? `: ${info.pauseReason}` : ''}`] : []),

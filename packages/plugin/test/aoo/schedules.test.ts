@@ -33,7 +33,7 @@ const record = (id: string, name: string | null, agentId: string, expression: st
 });
 const api = (): ScheduleAdmin => ({
   list: async () => paseo,
-  create: async input => { calls.push(`create ${input.name} ${input.cadence.expression}${input.cadence.timezone ? ` ${input.cadence.timezone}` : ''}`); const r = record(`s${paseo.length + 1}`, input.name, input.agentId, input.cadence.expression, { prompt: input.prompt }); paseo.push(r); return r; },
+  create: async input => { calls.push(`create ${input.name} ${input.cadence.expression}${input.cadence.timezone ? ` ${input.cadence.timezone}` : ''}`); const r = record(`s${paseo.length + 1}`, input.name, input.agentId, input.cadence.expression, { prompt: input.prompt, cadence: input.cadence }); paseo.push(r); return r; },
   update: async input => { calls.push(`update ${input.id} ${input.cadence?.expression}`); const r = paseo.find(x => x.id === input.id)!; if (input.cadence) r.cadence = input.cadence; if (input.prompt) r.prompt = input.prompt; return r; },
   delete: async id => { calls.push(`delete ${id}`); paseo = paseo.filter(r => r.id !== id); },
   runOnce: async () => undefined,
@@ -161,6 +161,57 @@ describe('a definition declares schedules (C1)', () => {
       expect(readRegistry(env)!['daily-look']).toBeUndefined();
     });
 
+    test('a live edit (cron, time zone, prompt) is drift: the install says so and puts the declared one back', async () => {
+      await dailyInstall();
+      for (const edit of [(r: ScheduleRecord) => { r.cadence = { type: 'cron', expression: '0 * * * *', timezone: 'America/New_York' }; }, (r: ScheduleRecord) => { r.cadence = { type: 'cron', expression: '0 9 * * 1-5' }; }, (r: ScheduleRecord) => { r.prompt = 'something else'; }]) {
+        edit(paseo[0]!);
+        calls.length = 0;
+        expect((await run('install', { name: 'daily-look', team: 'PR watcher', dryRun: true })).out).toMatch(/schedule:morning: update/);
+        await dailyInstall();
+        expect(calls).toEqual(['update s1 0 9 * * 1-5']);
+        expect(paseo[0]).toMatchObject({ prompt: 'Look at the board.', cadence: { expression: '0 9 * * 1-5', timezone: 'America/New_York' } });
+      }
+      calls.length = 0;
+      expect((await dailyInstall()).out).toContain('already installed');
+    });
+
+    test('the catch-up made it again under a new id for a replaced orchestrator: status shows that one as declared, a reinstall keeps its id, uninstall deletes it', async () => {
+      await dailyInstall();
+      paseo[0]!.status = 'completed';
+      paseo[0]!.target = { type: 'agent', agentId: 'agent-old-0000' };
+      paseo.push(record('s9', 'daily-look-morning', 'agent-pr-0000', '0 9 * * 1-5', { prompt: 'Look at the board.', cadence: { type: 'cron', expression: '0 9 * * 1-5', timezone: 'America/New_York' } }));
+      live = [{ id: 's1', name: 'daily-look-morning', cadence: 'cron:0 9 * * 1-5 (America/New_York)', target: 'agent:agent-ol', status: 'completed' }, { id: 's9', name: 'daily-look-morning', cadence: 'cron:0 9 * * 1-5 (America/New_York)', target: 'agent:agent-p', status: 'active', nextRunAt: '2026-12-31T14:00:00.000Z' }];
+      const status = (await run('status', { name: 'PR watcher', json: true })).json as { schedules: Array<Record<string, unknown>> };
+      expect(status.schedules).toEqual([expect.objectContaining({ kind: 'declared', id: 's9', status: 'active' })]);
+      calls.length = 0;
+      await dailyInstall();
+      expect(calls).toEqual(['update s9 0 9 * * 1-5']);
+      expect(readRegistry(env)!['daily-look']!.added.find(i => i.key === 'schedule:morning')!.schedule!.id).toBe('s9');
+      calls.length = 0;
+      expect((await dailyInstall()).out).toContain('already installed');
+      await run('uninstall', { name: 'daily-look', yes: true });
+      expect(paseo.filter(r => r.status !== 'completed')).toEqual([]);
+    });
+
+    test('uninstall after the catch-up recreated it, before any reinstall, still deletes the live schedule', async () => {
+      await dailyInstall();
+      paseo[0]!.status = 'completed';
+      paseo.push(record('s9', 'daily-look-morning', 'agent-pr-0000', '0 9 * * 1-5'));
+      await run('uninstall', { name: 'daily-look', yes: true });
+      expect(paseo.find(r => r.id === 's9')).toBeUndefined();
+    });
+
+    test('Paseo\'s list cannot be read and the declared cron changed: the one made earlier is changed by its id, not made twice', async () => {
+      await dailyInstall();
+      const file = join(env.AGENT_TEAMS_HOME!, 'aoo', 'daily-look', 'aoo.json');
+      writeFileSync(file, readFileSync(file, 'utf8').replace('0 9 * * 1-5', '30 8 * * 1-5'));
+      calls.length = 0;
+      const blind = { ...api(), list: async () => { throw new Error('daemon down'); } };
+      await run('install', { name: 'daily-look', team: 'PR watcher', yes: true }, { schedules: blind });
+      expect(calls).toEqual(['update s1 30 8 * * 1-5']);
+      expect(paseo).toHaveLength(1);
+    });
+
     test('without a team it waits for one, and says so; no schedule is made', async () => {
       const result = await run('install', { name: 'daily-look', yes: true });
       expect(result.out).toMatch(/schedule:morning, which wait for a team/);
@@ -204,7 +255,7 @@ describe('pr-review declares no model poll by default; the PR gate wakes it (C3)
   test('its team template tells the orchestrator to make no schedule or poll of its own', () => {
     const text = readFileSync(join(builtinDefinitionsDir(env)!, 'pr-review', 'pr-review-team.md'), 'utf8');
     expect(text).toMatch(/woken by the PR gate, which costs nothing/);
-    expect(text).toMatch(/Create no schedule, heartbeat or poll of your own/);
+    expect(text).toMatch(/Create no schedule, heartbeat or poll on your own initiative/);
   });
 });
 
@@ -243,6 +294,12 @@ describe('status and list show each schedule with its cron, next run and cost a 
     expect((await run('status', { name: 'PR watcher' })).out).toMatch(/pr-review-sweep .* missing .*run the install again/);
     const down = (await run('status', { name: 'PR watcher', json: true }, { exec: async () => ({ code: 1, stdout: '', stderr: 'down', timedOut: false }) })).json as { schedules: Array<{ status: string }> };
     expect(down.schedules[0]!.status).toBe('unknown');
+    expect((await run('status', { name: 'PR watcher' }, { exec: async () => ({ code: 1, stdout: '', stderr: 'down', timedOut: false }) })).out).toMatch(/schedules: 1, about/);
+  });
+
+  test('with no declared schedule and Paseo not answering, status says unknown, not none', async () => {
+    await install();
+    expect((await run('status', { name: 'PR watcher' }, { exec: async () => ({ code: 1, stdout: '', stderr: 'down', timedOut: false }) })).out).toMatch(/schedules: unknown \(Paseo could not be asked/);
   });
 
   test('a paused one costs nothing; list has a column with the count and the cost a day', async () => {
@@ -253,5 +310,7 @@ describe('status and list show each schedule with its cron, next run and cost a 
     expect(list).toMatch(/PR watcher .* 2, ~\$19\.20\/day /);
     const rows = (await run('list', { json: true })).json as Array<{ schedulesUsdPerDay: number }>;
     expect(rows[0]!.schedulesUsdPerDay).toBeCloseTo(19.2, 5);
+    expect(list).toMatch(/PR watcher: pr-review-sweep {2}cron "0 \* \* \* \*" \(UTC\) {2}paused {2}paused: costs nothing/);
+    expect(list).toMatch(/PR watcher: pr-watch-inbox-15m {2}cron "\*\/15 \* \* \* \*" \(America\/New_York\) {2}active, next 2026-12-30 10:15Z {2}96 runs\/day, about \$19\/day/);
   });
 });
