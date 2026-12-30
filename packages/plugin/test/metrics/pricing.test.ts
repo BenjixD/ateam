@@ -10,6 +10,15 @@ afterEach(() => rmSync(join(home, 'rates.json'), { force: true }));
 afterAll(() => rmSync(home, { recursive: true, force: true }));
 
 describe('built-in rates', () => {
+  test('G7: Claude on OpenRouter is priced, so the budget does not count its turns as $0', () => {
+    expect(rateFor(DEFAULT_RATES, 'openrouter/anthropic/claude-sonnet-5.5')).toMatchObject({ input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 });
+    expect(rateFor(DEFAULT_RATES, 'openrouter/anthropic/claude-opus-5.5')).toMatchObject({ input: 4, output: 20 });
+    expect(rateFor(DEFAULT_RATES, 'openrouter/anthropic/claude-haiku-5.5')!.premium).toMatchObject({ above: 100_000, input: 0.5 });
+    // the turn of the pilot's orchestrator at 23:35Z on 12-29 (308 in, 2455 out, 236 reasoning, 1166821 cache read, 101600 cache write)
+    const turn = { input: 308, output: 2455, reasoning: 236, cacheRead: 1_166_821, cacheWrite: 101_600, cost: 0 };
+    expect(priceTokens(turn, rateFor(DEFAULT_RATES, 'openrouter/anthropic/claude-sonnet-5.5')!)).toBeCloseTo(0.4, 1);
+  });
+
   test('OpenRouter list prices for gpt-5.6-sol and gpt-6.2-sol (dollars per million tokens)', () => {
     expect(DEFAULT_RATES['openrouter/openai/gpt-5.6-sol']).toMatchObject({ input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 });
     expect(DEFAULT_RATES['openrouter/openai/gpt-6.2-sol']).toMatchObject({ input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 });
