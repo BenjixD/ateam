@@ -163,6 +163,11 @@ describe('aoo status: a permission ask a day old (G7)', () => {
     expect((await state(byArgs([]))).state).toBe('idle');
   });
 
+  test('keeps the state blocked when a member on another host was not asked, though the local ones have nothing open', async () => {
+    store.update('pr', t => { t.members = [...t.members, { label: 'far', serverId: 's2', agentId: 'far-agent', host: 'other', provider: 'opencode', addedAt: 'now' } as never]; });
+    expect((await state(byArgs([]))).state).toBe('blocked');
+  });
+
   test('keeps the state blocked while a member still has a request open, and when Paseo cannot be asked', async () => {
     expect((await state(byArgs([{ id: 'req-1' }]))).state).toBe('blocked');
     expect((await state(byArgs([], true))).state).toBe('blocked');

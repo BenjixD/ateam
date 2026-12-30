@@ -113,14 +113,15 @@ async function agentStates(exec: Exec): Promise<(Map<string, string> & { moved: 
 
 /**
  * Whether a member of the team has a permission request open right now (`paseo agent inspect`), asked only when the inbox holds a permission ask old
- * enough to be in doubt (aooState.ts): undefined when that is not in doubt, or when Paseo cannot be asked and nobody is seen waiting.
+ * enough to be in doubt (aooState.ts): undefined when that is not in doubt, or when a member could not be asked (Paseo failed, or it is on another host) and nobody is seen waiting.
  */
 async function pendingAsksOf(team: Team, inbox: Inbox, exec: Exec, now: Date): Promise<boolean | undefined> {
   const old = inbox.list({ team: team.id, unread: true }).some(entry => entry.kind === 'permission' && now.getTime() - Date.parse(entry.at) > PERMISSION_ASK_FRESH_MS);
   if (!old) return undefined;
   let unknown = false;
   for (const member of team.members) {
-    if (member.host) continue;
+    // A member on another host has its requests there, and its asks are routed here: nobody looks at that host from this one, so its ask is kept.
+    if (member.host) { unknown = true; continue; }
     try {
       const result = await exec('paseo', ['agent', 'inspect', member.agentId, '--json'], { timeoutMs: 8000 });
       if (result.code !== 0) { unknown = true; continue; }
