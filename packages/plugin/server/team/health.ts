@@ -84,6 +84,8 @@ export interface HealthDeps {
   git?: Git;
   /** Where an agent that cannot run (its provider's budget or quota is used up) is told to the user, once. */
   teller?: Pick<Teller, 'tell'>;
+  /** Tells a model that is gone from its provider's catalog once for all the members on it (modelWatch.ts); without it each member's own outage is told. */
+  modelWatch?: { memberFailed: (paseo: PaseoApi, team: Team, label: string) => Promise<boolean> };
   /** The member is being retired or resumed right now: leave it alone. */
   busy?: (teamId: string, label: string) => boolean;
   now?: () => number;
@@ -328,6 +330,17 @@ export class Health {
     await this.block({ agentId: agent.id, teamId, label: meta.label }, fault.message, fault.kind);
   }
 
+  /** The model this member is held back for is offered again: the hold is lifted, so the next look restarts it (the 30 minutes stay for a limit and a refused sign-in). */
+  liftModel(teamId: string, label: string): void {
+    const key = this.blockKey(teamId, label);
+    if (this.blocked.get(key)?.kind !== 'unavailable') return;
+    this.blocked.delete(key);
+    this.modelFaults.delete(key);
+    this.netStreak.delete(key);
+    const team = this.deps.store.get(teamId);
+    if (team) this.history(team, `${label}: its model is offered again; the hold on it is lifted.`);
+  }
+
   private blockKey(teamId: string, label: string): string {
     return `${teamId}/${label}`;
   }
@@ -350,6 +363,17 @@ export class Health {
     const team = this.deps.store.get(who.teamId);
     if (!team) return;
     told.add(kind);
+    // A model that is gone is one outage for every member on it: told once by the model watch, not once per member.
+    if (kind === 'unavailable' && this.paseo && this.deps.modelWatch) {
+      try {
+        if (await this.deps.modelWatch.memberFailed(this.paseo, team, who.label)) {
+          this.log(`${who.label}: its model is unavailable; told with the other members on it`);
+          return;
+        }
+      } catch (error) {
+        this.log(`${who.label}: could not ask whether its model is offered: ${(error as Error).message}`);
+      }
+    }
     const meta = { label: who.label };
     const minutes = Math.round((until - this.now()) / 60_000);
     this.log(`${meta.label}: its provider refused the turn (${message}); not restarting it for ${minutes} min`);
@@ -567,7 +591,7 @@ export class Health {
       if (await this.reload(paseo, team, entry, open.length > 0)) {
         const handed = open.map(task => task.id);
         await this.panes.tag(paseo, team, entry).catch(error => this.log(`${label}: could not tag its agent: ${(error as Error).message}`));
-        this.history(team, `${label}: ${problem.reason}; its agent was reloaded and is working again.`);
+        this.history(team, modelUnavailable(problem.reason) ? `${label}: ${problem.reason}; its agent was reloaded, but its model was unavailable: it is not known to work yet.` : `${label}: ${problem.reason}; its agent was reloaded and is working again.`);
         return { agentId: entry.agentId, message: `${label}'s agent was reloaded and is back${handed.length ? `; its open tasks were sent to it again: ${handed.join(', ')}` : ''}.`, openTasks: handed, replaced: false };
       }
       const restored = await this.restoreSession(paseo, team, entry, problem);
