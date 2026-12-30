@@ -11,7 +11,8 @@ export interface ExecResult {
 
 export type Exec = (file: string, args: string[], options: { timeoutMs: number; env?: NodeJS.ProcessEnv }) => Promise<ExecResult>;
 
-const OUTPUT_MAX = 64 * 1024;
+// `paseo ls -a --json` is more than 140 KB on a machine with a few hundred agents: a cap that cuts it makes the JSON unreadable (`aoo list` said `unknown`).
+const OUTPUT_MAX = 8 * 1024 * 1024;
 
 /** The real `Exec`: output is capped, and a program that runs past `timeoutMs` is killed (SIGTERM, then SIGKILL). */
 export const runCommand: Exec = (file, args, { timeoutMs, env }) => new Promise(resolve => {
