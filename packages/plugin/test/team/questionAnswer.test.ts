@@ -165,6 +165,10 @@ describe('a question-tool answer in amend_permissions (the exact question flow)'
     }
     expect(isYes(reply(['Yes'], [{ label: 'Yes', description: 'Allow it' }]))).toBe(true);
     expect(isYes(reply(['Yes'], [{ label: 'Yes' }]))).toBe(true);
+    // the ordinary (not exact) question: the description is part of what was asked, so it only has to not refuse or limit
+    const plain = (description: string) => answeredQuestions([entry(call('c8', [['Yes, add it']], {}, [{ header: 'h', question: 'Q?', options: [{ label: 'Yes, add it', description }] }]), 1)], false).at(-1)!.item.text!;
+    expect(isYes(plain('Adds the communicator, which posts it'))).toBe(true);
+    expect(isYes(plain('Decline this request'))).toBe(false);
   });
 
   test('C5: the click is spent once: a later identical question needs a new answer', async () => {

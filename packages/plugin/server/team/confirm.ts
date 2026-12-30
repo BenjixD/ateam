@@ -106,7 +106,7 @@ export function answeredQuestions(entries: Entry[], exact: boolean): Entry[] {
       const described = (label: string) => options.filter(option => option?.label === label && typeof option.description === 'string').map(option => option.description as string);
       const at = { seqStart: entry.seqStart, timestamp: entry.timestamp };
       // A click is one clear choice, or it is no answer: several labels chosen where one of them is a yes or a no, or a yes whose own words (label or description) refuse, limit or put it off, read as neither.
-      const unclear = labels.length > 1 ? labels.some(label => replyKind(label) !== 'other') : replyKind(labels[0]!) === 'yes' && (REFUSES.test(squash(labels[0]!.replace(LEADING_YES, ''))) || QUALIFIER.test(squash(labels[0]!.replace(LEADING_YES, ''))) || described(labels[0]!).some(text => !PLAIN_YES.test(squash(text))));
+      const unclear = labels.length > 1 ? labels.some(label => replyKind(label) !== 'other') : replyKind(labels[0]!) === 'yes' && (REFUSES.test(squash(labels[0]!.replace(LEADING_YES, ''))) || QUALIFIER.test(squash(labels[0]!.replace(LEADING_YES, ''))) || (exact ? described(labels[0]!).some(text => !PLAIN_YES.test(squash(text))) : described(labels[0]!).some(text => REFUSES.test(squash(text)) || QUALIFIER.test(squash(text)))));
       out.push({ ...at, item: { type: 'assistant_message', text: [q.question, ...(exact ? [] : labels.flatMap(label => described(label).filter(text => text !== '').map(text => `${label}: ${text}`)))].join('\n'), messageId: `question:${item.callId}:${index}:asked` } });
       out.push({ ...at, item: { type: 'user_message', text: unclear ? UNCLEAR : labels.join(', '), messageId: `question:${item.callId}:${index}` } });
     });
