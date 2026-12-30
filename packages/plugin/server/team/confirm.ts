@@ -102,6 +102,9 @@ function clickOf(labels: string[], descriptions: string[], exact: boolean): stri
   return descriptions.every(text => !REFUSES.test(squash(text)) && !QUALIFIER.test(squash(text))) ? label : UNCLEAR;
 }
 
+/** Whether an entry is the user's click on a `question` tool option, as `answeredQuestions` projects it. */
+const clicked = (entry: Entry | undefined): boolean => /^question:.+:\d+$/.test(entry?.item.messageId ?? '');
+
 /**
  * The user's answers to the `question` tool, read as the messages they stand for. The tool puts a question with options to the user and
  * the host returns what the user chose in `metadata.answers`, one list of chosen labels per question: a model cannot write that, so a
@@ -317,7 +320,8 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   const proposed = asked !== undefined ? reply >= 0 : wording.covers
     // A short yes answers the message the orchestrator wrote last before it, not an earlier one.
     ? reply >= 0 && (said.length > 0 || wording.alone?.(spoken(entries[reply], 'user_message')!) === true) && wording.covers(said.length > 0 ? [spoken(said[said.length - 1]!, 'assistant_message')!] : [], spoken(entries[reply], 'user_message')!)
-    : said.some(entry => {
+    // A click answers the one question it was made on (`question:<call>:<n>:asked`), never an earlier message of the orchestrator's that happens to name the team.
+    : (clicked(entries[reply]) ? said.filter(entry => entry.item.messageId === `${entries[reply]!.item.messageId}:asked`) : said).some(entry => {
       const text = spoken(entry, 'assistant_message')?.toLowerCase();
       return text !== undefined && wanted.some(name => text.includes(name));
     });
