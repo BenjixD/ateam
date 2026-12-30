@@ -22,6 +22,8 @@ const USER_LIST = [
   { id: 'anthropic/claude-sonnet-5-5', hint: 'general work' },
   { id: 'anthropic/claude-haiku-5-5', hint: 'light work' },
   { id: 'openrouter/openai/gpt-6.2-sol' },
+  { id: 'openrouter/anthropic/claude-sonnet-5.5' },
+  { id: 'openrouter/anthropic/claude-haiku-5.5' },
 ];
 const OFF = 'anthropic/claude-sonnet-4-6';
 

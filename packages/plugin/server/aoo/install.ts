@@ -66,7 +66,53 @@ interface Planned {
   key: string;
   action: Action;
   text: string;
+  /** Said under the plan and again after the install, whatever the action. */
+  warn?: string;
   run?: () => Promise<Item>;
+}
+
+/** The models of a template's text that do not go through OpenRouter (the orchestrator's and every member's). */
+function directModels(source: string): string[] {
+  const parsed = parseTemplate(source).template;
+  if (!parsed) return [];
+  return [...new Set([parsed.orchestratorModel, ...parsed.members.map(m => m.model)].filter((m): m is string => Boolean(m) && !m!.startsWith('openrouter/')))];
+}
+
+/**
+ * The template that is installed already, when it still runs on a direct provider but the definition's runs on OpenRouter (G7: the direct provider's key
+ * was missing on the machine, and every run failed). One this installer wrote and nobody edited is replaced by the definition's, once the user says yes;
+ * one that was edited, or that the installer did not write, is left as it is and said so.
+ */
+function templateDrift(def: Definition, step: Extract<Step, { type: 'template' }>, entry: Installed | undefined, key: string, ctx: InstallContext): Planned | undefined {
+  const from = join(def.dir, step.file);
+  const to = join(templatesDir(ctx.env), step.file);
+  if (!existsSync(to)) return undefined;
+  const fresh = readFileSync(from, 'utf8');
+  const installed = readFileSync(to, 'utf8');
+  if (sha(fresh) === sha(installed) || directModels(fresh).length || !directModels(installed).length) return undefined;
+  const direct = directModels(installed).join(', ');
+  const base = { def, step, key };
+  const item = [...(entry?.added ?? []), ...(entry?.adopted ?? [])].find(i => i.key === key);
+  if (item?.sha && item.sha === sha(installed)) {
+    // The same allowed-models list as a first install: a template the user's list refuses to start is not put in place of one that starts.
+    const parsed = parseTemplate(fresh).template;
+    const allowed = readAllowedModels(ctx.env);
+    const refused = parsed ? membersRefusal(parsed.members, allowed) ?? modelRefusal(parsed.orchestratorModel, allowed, 'the orchestrator') : undefined;
+    if (refused) {
+      return { ...base, action: 'done', text: `${key}: already done`, warn: `template: ${tilde(to)} uses ${direct} on a direct provider and is left as it is: the definition's template, which would replace it, uses a model the allowed-models list refuses. ${refused}` };
+    }
+    return {
+      ...base, action: 'add', text: `template: replace ${tilde(to)}, which this install wrote and nobody edited, by the definition's (its models ${direct} are on a direct provider; the definition's go through OpenRouter)`,
+      run: async () => {
+        // Read again here: the plan was made before the user was asked, and an edit in between is the user's.
+        if (!existsSync(to) || sha(readFileSync(to, 'utf8')) !== item.sha) throw new Error(`${tilde(to)} was edited while the install waited for the yes; it is left as it is`);
+        writeFileSync(to, fresh);
+        return { key, path: to, sha: sha(fresh) };
+      },
+    };
+  }
+  const warn = `template: ${tilde(to)} uses ${direct} on a direct provider and is left as it is (${item ? 'it was edited' : 'this install did not write it'}); \`team start ${step.file.replace(/\.md$/, '')} --spawn\` fails where that provider's key is missing. Move its models to openrouter/... or remove the file and install again.`;
+  return { ...base, action: item ? 'done' : 'adopt', text: item ? `${key}: already done` : `template: ${tilde(to)} is already there (and differs from the definition's); left as it is`, warn, ...(item ? {} : { run: async () => ({ key, path: to }) }) };
 }
 
 function parseSettings(pairs: string[] | undefined, chain: Definition[]): Record<string, string | string[]> | string {
@@ -103,6 +149,10 @@ function plan(def: Definition, entry: Installed | undefined, args: InstallArgs, 
   for (const step of def.steps) {
     const key = stepKey(step);
     const base = { def, step, key };
+    if (step.type === 'template') {
+      const drift = templateDrift(def, step, entry, key, ctx);
+      if (drift) { out.push(drift); continue; }
+    }
     if (hasItem(entry, key)) {
       out.push({ ...base, action: 'done', text: `${key}: already done` });
       continue;
@@ -224,8 +274,9 @@ export async function installAoo(args: InstallArgs, ctx: InstallContext): Promis
 
   const todo = planned.filter(p => p.action !== 'done');
   const header = `Installing ${args.name}${chain.length > 1 ? ` (with ${chain.filter(d => d.name !== args.name).map(d => d.name).join(', ')})` : ''}:`;
+  const warnings = planned.filter(p => p.warn).map(p => `Note: ${p.def.name}: ${p.warn}`);
   const rows = [header, ...planned.map(p => `  ${p.def.name}: ${p.text}`)];
-  if (!todo.length) return { code: 0, out: lines([...rows, `${args.name} is already installed; nothing to do.`]), json: { installed: args.name, changed: [] } };
+  if (!todo.length) return { code: 0, out: lines([...rows, `${args.name} is already installed; nothing to do.`, ...warnings]), json: { installed: args.name, changed: [], ...(warnings.length ? { warnings } : {}) } };
   if (args.dryRun) return { code: 0, out: lines([...rows, '(dry run: nothing changed)']), json: { dryRun: true, plan: planned.map(p => ({ definition: p.def.name, key: p.key, action: p.action })) } };
   if (planned.some(p => p.action === 'add') && !args.yes) {
     if (!ctx.confirm) return { code: 2, err: lines([...rows, `Nothing was changed. Run it again with --yes to install, or with --dry-run to only see the plan.`]) };
@@ -245,7 +296,9 @@ export async function installAoo(args: InstallArgs, ctx: InstallContext): Promis
       if (p.action === 'done' || p.action === 'pending' || !p.run) continue;
       try {
         const item = await p.run();
-        (p.action === 'add' ? entry.added : entry.adopted).push(item);
+        const list = p.action === 'add' ? entry.added : entry.adopted;
+        const at = list.findIndex(x => x.key === item.key);
+        if (at >= 0) list[at] = item; else list.push(item);
         writeRegistry(registry, ctx.env);
         done.push(`${def.name}: ${p.key} ${p.action === 'add' ? 'added' : 'was already there'}`);
       } catch (error) {
@@ -256,6 +309,7 @@ export async function installAoo(args: InstallArgs, ctx: InstallContext): Promis
     entry.pending = mine.filter(p => p.action === 'pending').map(p => p.key);
     writeRegistry(registry, ctx.env);
   }
+  done.push(...warnings);
   const pending = planned.filter(p => p.action === 'pending');
   const target = chain.find(d => d.name === args.name)!;
   const out = lines([...done, pending.length ? `${args.name} is installed except for ${pending.map(p => p.key).join(', ')}, which wait for a team.${target.next ? `\n${target.next}` : ' Run the install again with --team <name>.'}` : `${args.name} is installed.`]);
