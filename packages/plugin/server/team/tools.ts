@@ -287,6 +287,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             tool: AMEND_TOOL,
             question: asked.question,
             clicks: true,
+            closed: true,
             reads: replyKind,
             // Anything the user writes after the yes that says no, stop or cancel, or takes a member of the change out, takes it back (the call is refused, not read around it).
             withdrawn: later => later.some(text => replyKind(text) === 'no' || WITHDRAWS.test(text) || mentioned(text, (changes as Change[]).map(change => change.id)).length > 0 || (changes as Change[]).some(change => takenOut(text, change.id, known.get(change.id)))),

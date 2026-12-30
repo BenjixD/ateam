@@ -228,6 +228,8 @@ interface ConfirmWording {
   question?: string;
   /** The question is the plugin's own exact permission question, and its tool reads a click on it as the user's reply. Without it a click on the question tool is never read. */
   clicks?: boolean;
+  /** With `reads`: anything else the orchestrator says after the question, before it is put again, takes the user's replies from it (the question is answered right after it, or not at all). */
+  closed?: boolean;
   /** For a structured `question`: what the user wrote after the reply (texts, oldest first) takes the yes back, so it no longer counts. */
   withdrawn?: (later: string[]) => boolean;
   /** Replaces the closed list of plain yeses that answers a structured `question`. */
@@ -261,7 +263,7 @@ export async function refusedByClick(paseo: PaseoApi, agentId: string, question:
   const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 400 });
   const entries = answeredQuestions([...(page.entries as unknown as Entry[])].sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0))).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
   const asked = plain(question);
-  const clicks = entries.map((entry, index) => ({ entry, index })).filter(({ entry }) => /^question:.+:\d+$/.test(entry.item.messageId ?? '') && entries.some(other => other.item.messageId === `${entry.item.messageId}:asked` && plain(other.item.text ?? '') === asked));
+  const clicks = entries.map((entry, index) => ({ entry, index })).filter(({ entry }) => replyKind(entry.item.text ?? '') !== 'other' && /^question:.+:\d+$/.test(entry.item.messageId ?? '') && entries.some(other => other.item.messageId === `${entry.item.messageId}:asked` && plain(other.item.text ?? '') === asked));
   const last = clicks[clicks.length - 1];
   if (!last || replyKind(last.entry.item.text ?? '') !== 'no') return false;
   const at = anchor === undefined ? -1 : entries.findIndex(entry => anchorOf(entry) === anchor);
@@ -332,7 +334,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
           if (orchestratorSaid !== undefined) {
             if (plain(orchestratorSaid) === asked) away = false;
             // Another question put to the user through the question tool (its click is read as a reply): its answer is not this one's.
-            else if (/^question:.+:asked$/.test(entries[index]!.item.messageId ?? '') || [...orchestratorSaid.matchAll(/\(ref ([0-9a-f]+)\)/g)].some(m => !wanted.includes(m[1]!.toLowerCase()))) away = true;
+            else if (wording.closed || /^question:.+:asked$/.test(entries[index]!.item.messageId ?? '') || [...orchestratorSaid.matchAll(/\(ref ([0-9a-f]+)\)/g)].some(m => !wanted.includes(m[1]!.toLowerCase()))) away = true;
             continue;
           }
           const text = spoken(entries[index]!, 'user_message');

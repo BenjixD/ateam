@@ -530,6 +530,14 @@ describe('amend_team', () => {
       expect((await call(add, talk(...offer, click('Merge the PR?', 'No', 'q8')), {})).isError).toBeUndefined();
     });
 
+    test('a typed yes to a chat question put after the exact one is no yes to it, and an unclear answer on the question asked again does not undo a No', async () => {
+      const chat = talk({ type: 'assistant_message', text: exactOf(add) }, { type: 'assistant_message', text: 'Should I summarize the test results?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' });
+      expect((await call(add, chat, {})).isError).toBe(true);
+      const offer = [{ type: 'assistant_message', text: 'I would add a communicator (role Posts) to post the comments. Go ahead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }];
+      expect((await call(add, talk(...offer, click(exactOf(add), 'No', 'q9'), click(exactOf(add), 'Show details', 'q10')), {})).isError).toBe(true);
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+    });
+
     test('a new typed yes to the same change after the No click counts', async () => {
       const offer = [{ type: 'assistant_message', text: 'I would add a communicator (role Posts) to post the comments. Go ahead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }];
       const again = [click(exactOf(add), 'No', 'q9'), { type: 'assistant_message', text: 'Then shall I add a communicator (role Posts) after all?' }, { type: 'user_message', text: 'yes', messageId: 'm-6' }];
