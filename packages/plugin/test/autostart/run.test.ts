@@ -275,6 +275,11 @@ describe('runCommand', () => {
     expect(await runCommand('/nonexistent/agent-teams-test', [], { timeoutMs: 1000 })).toMatchObject({ code: 127, timedOut: false });
   });
 
+  test('keeps the whole of an answer a few hundred KB long (paseo ls -a --json with a few hundred agents)', async () => {
+    const result = await runCommand('sh', ['-c', 'head -c 400000 /dev/zero | tr "\\0" x'], { timeoutMs: 10_000 });
+    expect(result.stdout.length).toBe(400_000);
+  });
+
   test('returns output and the exit code', async () => {
     expect(await runCommand('sh', ['-c', 'echo hi; echo oops >&2; exit 3'], { timeoutMs: 5000 })).toEqual({ code: 3, stdout: 'hi\n', stderr: 'oops\n', timedOut: false });
   });
