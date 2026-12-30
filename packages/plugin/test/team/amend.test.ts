@@ -543,6 +543,11 @@ describe('amend_team', () => {
       const cancel = { type: 'user_message', text: 'Actually, cancel that.', messageId: 'm-7' };
       expect((await call(add, talk(...offer, click(exactOf(add), 'Yes', 'q9'), cancel), {})).isError).toBe(true);
       expect(ids(charter())).toEqual(['coder', 'reviewer']);
+      const wrapped = exactOf(add).replace('add "communicator"', 'add\n "communicator"');
+      expect(wrapped).not.toBe(exactOf(add));
+      const typed = [{ type: 'assistant_message', text: wrapped }, { type: 'user_message', text: 'yes', messageId: 'm-8' }];
+      expect((await call(add, talk(...offer, ...typed, cancel), {})).isError).toBe(true);
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
       expect((await call(add, talk(...offer, click(exactOf(add), 'Yes', 'q9')), {})).isError).toBeUndefined();
     });
 
