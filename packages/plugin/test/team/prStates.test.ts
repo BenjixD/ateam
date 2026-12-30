@@ -96,6 +96,23 @@ describe('PrStates', () => {
     }
   });
 
+  test('a repository gh cannot resolve is asked again after six hours, not every minute, and told once (G19: the o/r of a review text logged every minute)', async () => {
+    const logs: string[] = [];
+    let clock = 1_000_000;
+    let calls = 0;
+    const exec: Exec = async () => { calls++; return { code: 1, stdout: '', stderr: "gh: Could not resolve to a Repository with the name 'o/r'.", timedOut: false }; };
+    const states = new PrStates({ exec, gh: 'gh', now: () => clock, log: m => logs.push(m) });
+    await states.refresh([A]);
+    clock += 61_000;
+    await states.refresh([A]);
+    expect(calls).toBe(1);
+    clock += 6 * 3_600_000;
+    await states.refresh([A]);
+    expect(calls).toBe(2);
+    expect(logs).toHaveLength(1);
+    expect(states.known(A)).toBeUndefined();
+  });
+
   test('a PR url that is not a github.com pull request is unknown without a call; a slow gh does not hold refresh past its limit', async () => {
     const { states, calls } = setUp(() => ({}));
     await states.refresh(['https://ghe.example.com/o/r/pull/1', 'not a url', 'https://github.com/o/r/pull/1; rm -rf']);
