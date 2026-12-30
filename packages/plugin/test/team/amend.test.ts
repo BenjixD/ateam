@@ -404,6 +404,20 @@ describe('amend_team', () => {
     expect(charter().changes!.at(-1)).toContain('with the user\'s yes (message question:q1:0)');
   });
 
+  test('G7: a click on a replacement question counts only when the question shows the model the change moves the member to', async () => {
+    const change: Change[] = [{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }];
+    const click = (asked: string) => ({
+      type: 'tool_call', callId: 'q9', name: 'question', status: 'completed', error: null, metadata: { answers: [['Yes']] },
+      detail: { type: 'unknown', input: { questions: [{ question: asked, options: [{ label: 'Yes' }, { label: 'No' }] }] } },
+    });
+    const talk = (item: unknown) => [...approved, { type: 'user_message', text: 'the reviewer is dead', messageId: 'm-2' }, item] as never;
+    const wrong = await call(change, talk(click('Replace reviewer with Sonnet?')), { why: 'reviewer stopped responding' });
+    expect(wrong.isError).toBe(true);
+    expect(charter().members.find(m => m.label === 'reviewer')!.model).not.toBe('openai/gpt-5.6');
+    const right = await call(change, talk(click('Replace reviewer with gpt-5.6?')), { why: 'reviewer stopped responding' });
+    expect(right.isError).toBeUndefined();
+  });
+
   test('a message approves once: the same request or yes cannot approve a second change', async () => {
     const conversation = [...approved, { type: 'user_message', text: 'Add a communicator please', messageId: 'm-2' }];
     expect((await call([{ op: 'add', id: 'communicator', role: 'Posts', kind: 'communicator' }], conversation)).isError).toBeUndefined();
