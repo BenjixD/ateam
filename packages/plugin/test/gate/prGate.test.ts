@@ -33,9 +33,11 @@ function world(initial: Fake = {}) {
   const inbox = new Inbox({ file: join(root, 'inbox.jsonl'), now: () => NOW });
   const notifications = fakeExec();
   const teller = new Teller({ inbox, now: () => NOW, notify: { exec: notifications.exec, platform: 'darwin', env: { PATH: '/nowhere' }, extraDirs: [] } });
-  const run = () => runGates({ store, teller, exec: exec as Exec, gh: 'gh', now: () => NOW });
+  const wakes: Array<{ teamId: string; text: string }> = [];
+  const wakeFails = { on: false };
+  const run = () => runGates({ store, teller, exec: exec as Exec, gh: 'gh', now: () => NOW, wake: async (teamId, text) => { if (wakeFails.on) throw new Error('daemon down'); wakes.push({ teamId, text }); } });
   const optIn = (config: object = {}) => writeFileSync(join(folder, 'gate.json'), JSON.stringify(config));
-  return { team, store, folder, pr, calls, inbox, notifications, run, optIn };
+  return { team, store, folder, pr, calls, inbox, notifications, run, optIn, wakes, wakeFails };
 }
 
 describe('PR gate', () => {
@@ -155,5 +157,61 @@ describe('diff', () => {
   test('nothing changed: no events; an approval is one event', () => {
     expect(diff(base, base)).toEqual([]);
     expect(diff(base, { ...base, reviews: { bob: 'APPROVED' } }).map(e => e.text)).toEqual(['bob approved.']);
+  });
+});
+
+describe('the gate wakes the orchestrator for a PR that needs a review, with no model poll (G7)', () => {
+  test('the baseline and a quiet run wake nobody; a new PR, new commits, a failed check and a review each wake it with the PR in the note', async () => {
+    const w = world({ reviewRequested: false });
+    w.optIn();
+    await w.run();
+    await w.run();
+    expect(w.wakes).toEqual([]);
+    w.pr.reviewRequested = true;
+    await w.run();
+    expect(w.wakes).toHaveLength(1);
+    expect(w.wakes[0]!.teamId).toBe(w.team.id);
+    expect(w.wakes[0]!.text).toMatch(/^\[team\] PR gate: r#7 \(https:\/\/github.com\/o\/r\/pull\/7\): new on your review list/);
+    w.pr.head = 'bbbbbbb2';
+    await w.run();
+    w.pr.checks = [{ name: 'lint', conclusion: 'FAILURE', status: 'COMPLETED' }];
+    await w.run();
+    w.pr.reviews = [{ author: { login: 'alice' }, state: 'APPROVED' }];
+    await w.run();
+    expect(w.wakes.map(x => x.text.match(/: (new commits|a check failed|alice approved|new on)/)?.[1])).toEqual(['new on', 'new commits', 'a check failed', 'alice approved']);
+  });
+
+  test('a comment and a merge only go to the inbox', async () => {
+    const w = world();
+    w.optIn();
+    await w.run();
+    w.pr.comments = ['alice'];
+    await w.run();
+    w.pr.state = 'MERGED';
+    await w.run();
+    expect(w.inbox.list({})).toHaveLength(2);
+    expect(w.wakes).toEqual([]);
+  });
+
+  test('a team the budget paused is told but not woken; a wake that fails does not stop the gate or the inbox entry', async () => {
+    const w = world();
+    w.optIn();
+    await w.run();
+    pauseAlwaysOn(w.store, w.team.id, { by: 'budget', reason: 'daily budget' });
+    w.pr.head = 'bbbbbbb2';
+    expect((await w.run())[w.team.id]).toMatchObject({ action: 'told', told: 1 });
+    expect(w.wakes).toEqual([]);
+    const f = world();
+    f.optIn();
+    await f.run();
+    f.wakeFails.on = true;
+    f.pr.head = 'bbbbbbb2';
+    expect((await f.run())[f.team.id]).toMatchObject({ action: 'told', told: 1 });
+    expect(f.inbox.list({})).toHaveLength(1);
+  });
+
+  test('the plugin gives the gate job the wake', () => {
+    expect(readFileSync(join(__dirname, '../../index.server.ts'), 'utf8')).toMatch(/runGates\(\{ store, teller, log, wake: wakeOrchestrator \}\)/);
+    expect(readFileSync(join(__dirname, '../../index.server.ts'), 'utf8')).toMatch(/const team = store\.get\(teamId\);\s*(\/\/[^\n]*\n\s*)?if \(!team \|\| isPaused\(team\)\) return;/);
   });
 });

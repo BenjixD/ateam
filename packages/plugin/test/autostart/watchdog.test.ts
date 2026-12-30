@@ -70,6 +70,23 @@ describe('the watchdog: always-on teams', () => {
     expect(lines.join('\n')).toMatch(/always-on watch: back, team tools verified/);
   });
 
+  test('G7: an orchestrator in error because its model provider refuses the turns is not reloaded, and no attach runs (the plugin told the user); with no such record it is reopened as before', async () => {
+    const m = machine({ opencode: true, agents: { ag_w: 'error' } });
+    const team = teamAt(root, 'watch', 'ag_w');
+    giveTools(team);
+    writeFileSync(join(team.folder, 'provider-fault.json'), JSON.stringify({ agentId: 'ag_w', kind: 'auth', message: '[System Error] x-api-key header is required', at: T0 - 60_000 }));
+    for (let i = 0; i < 3; i++) {
+      const outcome = await runAutostart(base(m, [team]));
+      expect(outcome.alwaysOn).toMatchObject({ healthy: ['watch'], repaired: [], failed: [] });
+    }
+    expect(m.calls.filter(c => /agent reload|team attach/.test(c))).toEqual([]);
+    expect(lines.join('\n')).toMatch(/always-on watch: its model provider refuses the turns \(auth: \[System Error\] x-api-key header is required\); not reopened/);
+    // another agent's record, or an old one, is no reason to leave it
+    writeFileSync(join(team.folder, 'provider-fault.json'), JSON.stringify({ agentId: 'ag_other', kind: 'auth', message: 'x', at: T0 - 60_000 }));
+    await runAutostart(base(m, [team], { attach: async t => { m.calls.push(`team attach ${t}`); giveTools(team, m.tick.now + 1); return { ok: true, detail: 'ok' }; } }));
+    expect(m.calls).toContain('paseo agent reload ag_w');
+  });
+
   test('a server that is listed but never answers is restarted, only when an always-on team needs it', async () => {
     const hung = machine({ opencode: true, agents: { ag_w: 'idle' }, hung: true });
     const team = teamAt(root, 'watch', 'ag_w');

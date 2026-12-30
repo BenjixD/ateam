@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +11,7 @@ import { readRegistry, registryFile } from '../../server/aoo/registry';
 import { AooRuntime } from '../../server/aoo/runtime';
 import { signalAoo, watchAoo } from '../../server/aoo/signal';
 import type { Launchd } from '../../server/aoo/install';
+import { allowedModelsFile } from '../../server/models';
 import { parseTemplate } from '../../server/teams/format';
 import type { Team } from '../../server/model/types';
 import { startTeam } from '../../server/team/start';
@@ -144,6 +146,75 @@ describe('install', () => {
     expect(launchdCalls).toEqual(['install']);
   });
 
+  describe('G7: an installed template that still runs on a direct provider', () => {
+    const installed = () => join(root, 'cfg', 'agent-teams', 'templates', 'pr-review-team.md');
+    const definition = () => readFileSync(join(builtinDefinitionsDir(env)!, 'pr-review', 'pr-review-team.md'), 'utf8');
+    const direct = () => definition().replace(/openrouter\/anthropic\//g, 'anthropic/').replace(/openrouter\/openai\//g, 'openai/');
+    const withInstalled = async (text: string, record: boolean | 'edited') => {
+      await run('install', watcherArgs);
+      writeFileSync(installed(), text);
+      const registry = JSON.parse(readFileSync(registryFile(env), 'utf8'));
+      const item = registry['pr-review'].added.find((i: { key: string }) => i.key.startsWith('template:'));
+      if (record === true) item.sha = createHash('sha256').update(text).digest('hex');
+      else if (record === 'edited') writeFileSync(installed(), text + '\n# my change\n');
+      writeFileSync(registryFile(env), JSON.stringify(registry));
+    };
+
+    test('one this install wrote and nobody edited is replaced by the definition\'s, after a yes, and uninstall still removes it', async () => {
+      await withInstalled(direct(), true);
+      const plan = await run('install', { ...watcherArgs, yes: false, dryRun: true });
+      expect(plan.out).toMatch(/replace .*pr-review-team\.md.*wrote and nobody edited/);
+      expect(readFileSync(installed(), 'utf8')).toBe(direct());
+      const result = await run('install', watcherArgs);
+      expect(result.code).toBe(0);
+      expect(readFileSync(installed(), 'utf8')).toBe(definition());
+      const items = readRegistry(env)!['pr-review']!.added.filter(i => i.key.startsWith('template:'));
+      expect(items).toHaveLength(1);
+      await run('uninstall', { name: 'pr-review', yes: true });
+      expect(existsSync(installed())).toBe(false);
+    });
+
+    test('one that was edited, or that nobody installed, is left alone and the install says so', async () => {
+      await withInstalled(direct(), 'edited');
+      const edited = readFileSync(installed(), 'utf8');
+      const result = await run('install', watcherArgs);
+      expect(result.out).toMatch(/Note: pr-review: template: .* on a direct provider and is left as it is \(it was edited\)/);
+      expect(readFileSync(installed(), 'utf8')).toBe(edited);
+      await run('uninstall', { name: 'pr-review', yes: true });
+      rmSync(installed(), { force: true });
+      mkdirSync(join(root, 'cfg', 'agent-teams', 'templates'), { recursive: true });
+      writeFileSync(installed(), direct());
+      const again = await run('install', watcherArgs);
+      expect(again.out).toMatch(/this install did not write it/);
+      expect(readFileSync(installed(), 'utf8')).toBe(direct());
+    });
+
+    test('one the allowed-models list would refuse once replaced is left as it is, and the install says why', async () => {
+      await withInstalled(direct(), true);
+      mkdirSync(join(root, 'cfg', 'agent-teams'), { recursive: true });
+      writeFileSync(allowedModelsFile(env), JSON.stringify({ models: ['openrouter/anthropic/claude-sonnet-5.5'] }));
+      const result = await run('install', watcherArgs);
+      expect(result.code).toBe(0);
+      expect(result.out).toMatch(/Note: pr-review: template: .* left as it is: the definition's template, which would replace it, uses a model the allowed-models list refuses/);
+      expect(readFileSync(installed(), 'utf8')).toBe(direct());
+    });
+
+    test('one edited while the install waited for the yes is not overwritten', async () => {
+      await withInstalled(direct(), true);
+      const edit = direct() + '\n# mine\n';
+      const result = await run('install', { ...watcherArgs, yes: false }, { confirm: async () => { writeFileSync(installed(), edit); return true; } });
+      expect(result.code).toBe(1);
+      expect(result.err).toMatch(/edited while the install waited for the yes/);
+      expect(readFileSync(installed(), 'utf8')).toBe(edit);
+    });
+
+    test('an openrouter copy that differs, and a current one, say nothing', async () => {
+      await run('install', watcherArgs);
+      writeFileSync(installed(), definition() + '\nMy note.\n');
+      expect((await run('install', watcherArgs)).out).not.toContain('Note:');
+    });
+  });
+
   test('the pr-review reviewers pull the PR and review the code: no test suites, builds or installs; and what is installed is that definition', async () => {
     const source = readFileSync(join(builtinDefinitionsDir(env)!, 'pr-review', 'pr-review-team.md'), 'utf8');
     const parsed = parseTemplate(source);
@@ -164,27 +235,28 @@ describe('install', () => {
     expect(rules).not.toMatch(/ends with exactly NO_REPLY|answered NO_REPLY/);
   });
 
-  test('the pr-review definition is light: a Haiku 5.5 communicator, the orchestrator told to run on Sonnet 5.5, the GPT reviewer on openrouter gpt-6.2-sol (no direct openai/ model)', async () => {
+  test('the pr-review definition is light: every model through openrouter (Haiku 5.5 communicator, Sonnet 5.5 orchestrator and reviewer, GPT reviewer on gpt-6.2-sol): no direct anthropic/ or openai/ model', async () => {
     const dir = join(builtinDefinitionsDir(env)!, 'pr-review');
     const parsed = parseTemplate(readFileSync(join(dir, 'pr-review-team.md'), 'utf8'));
     expect(parsed.errors).toEqual([]);
     const members = parsed.template!.members;
-    expect(members.find(member => member.label === 'communicator')).toMatchObject({ kind: 'communicator', model: 'anthropic/claude-haiku-5-5' });
-    expect(members.find(member => member.label === 'reviewer')!.model).toBeUndefined();
+    expect(members.find(member => member.label === 'communicator')).toMatchObject({ kind: 'communicator', model: 'openrouter/anthropic/claude-haiku-5.5' });
+    expect(members.find(member => member.label === 'reviewer')!.model).toBe('openrouter/anthropic/claude-sonnet-5.5');
     expect(members.find(member => member.label === 'communicator')!.context).toMatch(/never post/);
     const gpt = members.find(member => member.label === 'reviewer-gpt')!;
     expect(gpt).toMatchObject({ kind: 'reviewer', model: 'openrouter/openai/gpt-6.2-sol', provider: 'opencode' });
     expect(gpt.context).toBe(members.find(member => member.label === 'reviewer')!.context);
-    expect(members.filter(member => member.model).map(member => member.model).filter(model => !/^(anthropic|openrouter)\//.test(model!))).toEqual([]);
+    expect(members.map(member => member.model).filter(model => !/^openrouter\//.test(model ?? ''))).toEqual([]);
+    expect(parsed.template!.orchestratorModel).toMatch(/^openrouter\//);
     expect(members.some(member => /^openai\//.test(member.model ?? ''))).toBe(false);
-    expect(parsed.template!.rules).toContain('anthropic/claude-sonnet-5-5');
+    expect(parsed.template!.rules).toContain('openrouter/anthropic/claude-sonnet-5.5');
     expect(JSON.parse(readFileSync(join(dir, 'aoo.json'), 'utf8')).next).toMatch(/`ateam team start pr-review-team --spawn`/);
-    expect(readFileSync(join(dir, '..', 'README.md'), 'utf8')).toMatch(/team start pr-review-team --spawn.*orchestrator-model.*anthropic\/claude-sonnet-5-5.*anthropic\/claude-haiku-5-5/);
+    expect(readFileSync(join(dir, '..', 'README.md'), 'utf8')).toMatch(/team start pr-review-team --spawn.*orchestrator-model.*openrouter\/anthropic\/claude-sonnet-5\.5.*openrouter\/anthropic\/claude-haiku-5\.5/);
   });
 
-  test('team start --spawn pr-review-team, with no --model, starts the orchestrator on Sonnet 5.5 (the template\'s orchestrator-model); an explicit model, another template and other providers keep their own default', async () => {
+  test('team start --spawn pr-review-team, with no --model, starts the orchestrator on Sonnet 5.5 (openrouter) (the template\'s orchestrator-model); an explicit model, another template and other providers keep their own default', async () => {
     const source = readFileSync(join(builtinDefinitionsDir(env)!, 'pr-review', 'pr-review-team.md'), 'utf8');
-    expect(parseTemplate(source).template!.orchestratorModel).toBe('anthropic/claude-sonnet-5-5');
+    expect(parseTemplate(source).template!.orchestratorModel).toBe('openrouter/anthropic/claude-sonnet-5.5');
     const dir = join(root, 'spawn-templates');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'pr-review-team.md'), source);
@@ -194,7 +266,7 @@ describe('install', () => {
       await startTeam(paseo.api, { directory: '/repo', name: 'watch', templatesDir: dir, ...extra });
       return (paseo.calls.agentCreate[0] as { config: { provider: string } }).config.provider;
     };
-    expect(await start({ template: 'pr-review-team' })).toBe('opencode/anthropic/claude-sonnet-5-5');
+    expect(await start({ template: 'pr-review-team' })).toBe('opencode/openrouter/anthropic/claude-sonnet-5.5');
     expect(await start({ template: 'pr-review-team', model: 'anthropic/claude-opus-5-5' })).toBe('opencode/anthropic/claude-opus-5-5');
     expect(await start({ template: 'plain-team' })).toBe('opencode/anthropic/claude-opus-5-5');
     expect(await start({ template: 'no-such-team' })).toBe('opencode/anthropic/claude-opus-5-5');
