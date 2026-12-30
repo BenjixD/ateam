@@ -53,6 +53,8 @@ const PLAIN_YES = /^(?:(?:yes|ok|okay|sure|approve|approved|approves|allow|allow
 const UNCLEAR = 'Unclear choice';
 // A label that is no yes still must not carry doubt or a deferral for the wide reader of a typed "yes" (`isYes`) to find a yes in it ("Not sure", "Maybe later").
 const DOUBT = /\b(?:not|never|no|unsure|defer(?:red)?|postpone[ds]?|delay(?:ed)?|later|pause[ds]?|hold|wait|maybe|perhaps|undecided)\b|n't/;
+// A question about getting ready for a change, reading about it, or leaving it out: a yes to it is not the yes to the change.
+const PREPARES = /\b(?:draft|drafting|propos(?:e|al|als)|prepare|preparing|plan|planning|outline|sketch|show|see|view|read|explain|describe|details?|discuss|consider|review|compare|list|summar(?:y|ise|ize)|preview|what|why|how|which|whether|skip|skipping|instead|rather|not|without|cancel|undo|revert|remove the|drop the)\b|n't/;
 const REPLY_MAX = 160;
 const squash = (text: string) => text.toLowerCase().trim().replace(/[\s]+/g, ' ');
 
@@ -90,8 +92,10 @@ interface Entry {
  * it, in its label or its description; for the plugin's exact question it is also nothing but a bare yes with a plain description, so that no scope the user cannot be
  * shown in the question's own words rides on a click. Any other label ("Show approval details", "Not sure", a name) is no answer.
  */
-function clickOf(labels: string[], descriptions: string[], exact: boolean): string {
+function clickOf(labels: string[], descriptions: string[], exact: boolean, question: string): string {
   if (labels.length !== 1) return UNCLEAR;
+  // A yes to a question about preparing, showing, weighing or skipping the change is no yes to the change.
+  if (!exact && PREPARES.test(squash(question))) return UNCLEAR;
   const label = labels[0]!;
   const kind = replyKind(label);
   if (kind === 'no') return 'No';
@@ -127,7 +131,7 @@ export function answeredQuestions(entries: Entry[], exact: boolean): Entry[] {
       const at = { seqStart: entry.seqStart, timestamp: entry.timestamp };
       // A click is one clear choice, or it is no answer: several labels chosen where one of them is a yes or a no, or a yes whose own words (label or description) refuse, limit or put it off, read as neither.
       out.push({ ...at, item: { type: 'assistant_message', text: [q.question, ...(exact ? [] : labels.flatMap(label => described(label).filter(text => text !== '').map(text => `${label}: ${text}`)))].join('\n'), messageId: `question:${item.callId}:${index}:asked` } });
-      out.push({ ...at, item: { type: 'user_message', text: clickOf(labels, labels.flatMap(described), exact), messageId: `question:${item.callId}:${index}` } });
+      out.push({ ...at, item: { type: 'user_message', text: clickOf(labels, labels.flatMap(described), exact, q.question), messageId: `question:${item.callId}:${index}` } });
     });
   }
   return out;

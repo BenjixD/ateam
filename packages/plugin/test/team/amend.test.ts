@@ -393,6 +393,13 @@ describe('amend_team', () => {
       expect((await call(change, talk(item))).isError, JSON.stringify(item).slice(0, 60)).toBe(true);
     }
     expect(ids(charter())).not.toContain('communicator');
+    // a Yes to preparing, showing or skipping the same change is not a yes to the change
+    for (const asked of ['Should we draft a proposal to add a communicator?', 'Do you want to see how to add a communicator?', 'Should we skip adding a communicator?']) {
+      const prepared = question([['Yes, add communicator']]);
+      (prepared as { detail: { input: { questions: Array<{ question: string }> } } }).detail.input.questions[0]!.question = asked;
+      expect((await call(change, talk(prepared))).isError, asked).toBe(true);
+    }
+    expect(ids(charter())).not.toContain('communicator');
     expect((await call(change, talk(question([['Yes, add communicator']])))).isError).toBeUndefined();
     expect(charter().changes!.at(-1)).toContain('with the user\'s yes (message question:q1:0)');
   });
