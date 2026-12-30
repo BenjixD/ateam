@@ -149,6 +149,17 @@ describe('providerAuth and providerFault', () => {
     expect(providerFault('User not found')).toEqual({ kind: 'auth', message: 'User not found' });
     expect(providerFault('socket closed')).toBeUndefined();
   });
+  test('the three outage texts of the AOO pilot (G7) are provider faults, with their kinds', () => {
+    expect(providerFault('[System Error] x-api-key header is required')).toMatchObject({ kind: 'auth' });
+    expect(providerFault('{"type":"authentication_error","message":"x-api-key header is required"}')?.kind).toBe('auth');
+    expect(providerFault('Model unavailable: anthropic/claude-sonnet-5-5')?.kind).toBe('unavailable');
+    expect(providerFault("Can't reach api.anthropic.com (ENOTFOUND)")?.kind).toBe('network');
+    expect(providerFault('getaddrinfo ENOTFOUND api.anthropic.com')?.kind).toBe('network');
+    expect(providerFault('Timed out waiting for response headers')?.kind).toBe('network');
+  });
+  test('a local server that is down is no network fault: a reload helps there', () => {
+    for (const text of ['Cannot reach OpenCode v2 server', 'connect ECONNREFUSED 127.0.0.1:4096', 'ECONNRESET', 'socket closed']) expect(providerFault(text)).toBeUndefined();
+  });
   test('masks a key the error echoes, and the 401 in a stack line is no sign-in error', () => {
     const fault = providerFault('401 Unauthorized: Incorrect API key provided: sk-or-v1-0123456789abcdef0123456789abcdef');
     expect(fault?.kind).toBe('auth');

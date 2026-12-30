@@ -8,10 +8,17 @@ const oneLine = (message: string): string => redactSecrets(message).replace(/\s+
 
 const LIMIT = /\b(budget|quota|credits?|billing|payment required|insufficient funds|usage limit|spend(?:ing)? limit|rate.?limit(?:ed)?|too many requests)\b|\b(?:402|429)\b/i;
 
-const AUTH = /(?<!:\d{1,6}:)\b(?:401|403)\b(?!:\d)|\buser not found\b|\bunauthori[sz]ed\b|\bunauthenticated\b|\bforbidden\b|\bauthentication (?:failed|failure|error|required)\b|\binvalid[\s_-]*(?:x-)?api[\s_-]*key\b|\bincorrect api key\b|\bapi[\s_-]*key\b[^.\n]{0,40}\b(?:missing|not found|expired|revoked|invalid|disabled)\b|\bno auth(?:entication)? credentials\b|\b(?:access |auth )?token\b[^.\n]{0,30}\b(?:expired|invalid|revoked)\b|\baccount\b[^.\n]{0,30}\b(?:disabled|suspended|deactivated|not found)\b|\bnot (?:logged|signed) in\b/i;
+const AUTH = /(?<!:\d{1,6}:)\b(?:401|403)\b(?!:\d)|\buser not found\b|\bunauthori[sz]ed\b|\bunauthenticated\b|\bforbidden\b|\bauthentication (?:failed|failure|error|required)\b|\binvalid[\s_-]*(?:x-)?api[\s_-]*key\b|\bincorrect api key\b|\bapi[\s_-]*key\b[^.\n]{0,40}\b(?:missing|not found|expired|revoked|invalid|disabled)\b|\bno auth(?:entication)? credentials\b|\b(?:access |auth )?token\b[^.\n]{0,30}\b(?:expired|invalid|revoked)\b|\baccount\b[^.\n]{0,30}\b(?:disabled|suspended|deactivated|not found)\b|\bnot (?:logged|signed) in\b|\bx-api-key header (?:is |was )?(?:required|missing)\b|\bapi[\s_-]*key\b[^.\n]{0,40}\brequired\b|\bauthentication_error\b/i;
 
-/** What a refused turn needs from the user: money or time (a limit), a sign-in, key or account that the provider does not accept (auth), or a model that is not offered (unavailable). */
-export type ProviderFaultKind = 'limit' | 'auth' | 'unavailable';
+// The provider cannot be reached at all (no DNS, no route, no answer): only text that names a remote host or the wait for its answer counts, never
+// ECONNREFUSED or ECONNRESET, which a local opencode server that is down also gives (a reload does help there).
+const NETWORK = /\bENOTFOUND\b|\bEAI_AGAIN\b|\bCan't reach \S+|\bTimed out waiting for response headers\b/i;
+
+/**
+ * What a refused turn needs from the user: money or time (a limit), a sign-in, key or account that the provider does not accept (auth), a model
+ * that is not offered (unavailable), or a provider that cannot be reached at all (network: the machine's connection, not the agent).
+ */
+export type ProviderFaultKind = 'limit' | 'auth' | 'unavailable' | 'network';
 
 /**
  * The opencode server holds another definition of a Paseo tool than the one the plugin binds now ("Conflicting Paseo tool definition"),
@@ -36,12 +43,24 @@ export function providerAuth(message: string | undefined | null): string | undef
   return oneLine(message);
 }
 
-/** The provider fault an error text names, by kind (a limit wins over a sign-in problem when both are named), else undefined. */
+/** The error text says the provider's host cannot be reached (no DNS, or no answer to the request); the text with secrets masked, trimmed to one line, else undefined. */
+export function providerNetwork(message: string | undefined | null): string | undefined {
+  if (!message || !NETWORK.test(message)) return undefined;
+  return oneLine(message);
+}
+
+/**
+ * The provider fault an error text names, by kind, else undefined. A limit wins over a sign-in problem, a sign-in problem over an unavailable
+ * model, and all of them over a network fault (a 401 is an answer, so the network works).
+ */
 export function providerFault(message: string | undefined | null): { kind: ProviderFaultKind; message: string } | undefined {
   const limit = providerLimit(message);
   if (limit) return { kind: 'limit', message: limit };
   const auth = providerAuth(message);
-  return auth ? { kind: 'auth', message: auth } : undefined;
+  if (auth) return { kind: 'auth', message: auth };
+  if (modelUnavailable(message)) return { kind: 'unavailable', message: oneLine(message!) };
+  const network = providerNetwork(message);
+  return network ? { kind: 'network', message: network } : undefined;
 }
 
 /** A failed turn's error text as it may be shown or logged: secrets masked, one line, at most 200 characters. */

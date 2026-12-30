@@ -1,4 +1,6 @@
+import { readFault } from '../../server/team/faultFile';
 import { readHung } from '../../server/team/hungFile';
+import { providerFault } from '../../server/team/providerFault';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -878,6 +880,64 @@ describe('a provider that refuses the turns (G7 C4)', () => {
     expect(told[0].text).toContain('switch the member');
     expect(notes()).toContain('coder cannot run');
     expect(timers.filter(t => !t.canceled).pop()!.ms).toBeGreaterThan(29 * 60_000);
+  });
+
+  describe('the always-on orchestrator whose model cannot answer (G7: x-api-key header is required, ENOTFOUND, Model unavailable)', () => {
+    const orchestrator = { id: 'a-orchestrator', metadata: { team: { id: 'Guess', label: 'orchestrator' } } } as never;
+    const faultFile = () => readFault(h.store.folder('guess'));
+
+    test('a stubbed "x-api-key header is required" turn tells the user once, records the fault for the terminal, and a completed turn clears it', async () => {
+      await sendTask();
+      const stub = '[System Error] x-api-key header is required';
+      expect(providerFault(stub)).toMatchObject({ kind: 'auth' });
+      await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: stub });
+      await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: stub });
+      expect(told).toHaveLength(1);
+      expect(told[0]).toMatchObject({ kind: 'notice', title: 'orchestrator cannot run: provider sign-in or account error' });
+      expect(told[0].text).toContain('x-api-key header is required');
+      expect(faultFile()).toMatchObject({ agentId: 'a-orchestrator', kind: 'auth', message: stub });
+      await health.turnEnded(h.paseo.api, orchestrator, { kind: 'completed' });
+      expect(faultFile()).toBeUndefined();
+    });
+
+    test('a lost connection is told at the third failed turn in a row, never at the first; a completed turn resets the count', async () => {
+      await sendTask();
+      const net = "Can't reach api.anthropic.com: getaddrinfo ENOTFOUND api.anthropic.com";
+      await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: net });
+      await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: 'Timed out waiting for response headers' });
+      expect(told).toEqual([]);
+      // Told only at the third turn, but on record from the first: the state word and the watchdog read the record.
+      expect(faultFile()).toMatchObject({ kind: 'network' });
+      await health.turnEnded(h.paseo.api, orchestrator, { kind: 'completed' });
+      expect(faultFile()).toBeUndefined();
+      await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: net });
+      await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: net });
+      expect(told).toEqual([]);
+      await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: net });
+      expect(told).toHaveLength(1);
+      expect(told[0]).toMatchObject({ title: 'orchestrator cannot run: its model provider cannot be reached' });
+      expect(told[0].text).toMatch(/Check the connection/);
+      expect(faultFile()).toMatchObject({ kind: 'network' });
+    });
+
+    test('"Model unavailable" on three turns in a row raises it as an unavailable model; one failed turn is already on record', async () => {
+      await sendTask();
+      await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: 'Model unavailable: anthropic/claude-sonnet-5-5' });
+      expect(told).toEqual([]);
+      expect(faultFile()).toMatchObject({ kind: 'unavailable' });
+      await health.turnEnded(h.paseo.api, orchestrator, { kind: 'completed' });
+      for (let i = 0; i < 3; i++) await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: 'Model unavailable: anthropic/claude-sonnet-5-5' });
+      expect(told).toHaveLength(1);
+      expect(told[0]).toMatchObject({ title: 'orchestrator cannot run: its model is unavailable' });
+      expect(faultFile()).toMatchObject({ kind: 'unavailable' });
+    });
+
+    test('an error that is no provider fault records nothing', async () => {
+      await sendTask();
+      await health.turnEnded(h.paseo.api, orchestrator, { kind: 'failed', message: 'tool call failed: file not found' });
+      expect(told).toEqual([]);
+      expect(faultFile()).toBeUndefined();
+    });
   });
 
   describe('a provider that does not accept the account or key (OpenRouter "User not found")', () => {

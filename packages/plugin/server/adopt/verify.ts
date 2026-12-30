@@ -1,6 +1,7 @@
 // The checks that say an orchestrator is really adopted: the Paseo agent, the session, the folder, the host and team.json agree.
 import { ORCHESTRATOR_LABEL } from '../shared';
 import { readTeamMeta } from '../team/meta';
+import { providerFault } from '../team/providerFault';
 import { realish } from './dirs';
 import { ADOPT_PROVIDER, type AgentInfo } from './paseo';
 import type { AdoptedTeam } from './state';
@@ -38,7 +39,8 @@ export function verifyOrchestrator(args: { team: AdoptedTeam; agent: AgentInfo |
     { name: 'the agent is the session\'s', ok: agent.sessionId === sessionId && (agent.runtimeSessionId === undefined || agent.runtimeSessionId === sessionId), detail: `persisted ${agent.sessionId ?? 'none'}, running ${agent.runtimeSessionId ?? 'unknown'}` },
     { name: 'the agent works in the session\'s folder', ok: realish(agent.cwd) === realish(sessionDirectory), detail: `agent ${agent.cwd}, session ${sessionDirectory}` },
     { name: 'the agent carries the team metadata', ok: meta?.label === ORCHESTRATOR_LABEL && meta.teamId === team.id, detail: meta ? `${meta.label} of ${meta.teamId}` : 'none' },
-    { name: 'the agent is healthy', ok: agent.status !== 'error' && agent.status !== 'closed' && !agent.lastError, detail: agent.lastError ?? agent.status },
+    // A model provider that refuses the turns (a key, a limit, an unavailable model, no connection) is no fault of the agent: a reopen cannot change it, so it does not fail the attach.
+    { name: 'the agent is healthy', ok: agent.status !== 'closed' && (agent.lastError ? Boolean(providerFault(agent.lastError)) : agent.status !== 'error'), detail: agent.lastError ? `${agent.lastError}${providerFault(agent.lastError) ? ' (its model provider refuses the turns; the agent itself is fine)' : ''}` : agent.status },
     BRIDGE_NOT_CHECKED,
   );
   return checks;
