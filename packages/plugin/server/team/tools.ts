@@ -118,7 +118,7 @@ const namesOp = (said: string, change: { op: string; id: string }): boolean => {
 };
 
 /** The plugin's own question for a call's changes (it ends with its ref): a reply to it is read against that exact text only, never by the free-text matcher. */
-const ASKED = /team question for [^]*\(ref [0-9a-f]{8}\)/;
+const ASKED = /team question for [^]*\(ref [0-9a-f]{8}\)/i;
 
 /** A message that stops what was agreed to: said after a yes, it takes the yes back. */
 const WITHDRAWS = /\b(?:cancel(?:l?ed|l?ing)?|stop|don'?t|do not|never ?mind|forget it|wait|hold (?:on|off)|undo|revert|scrap|abort)\b|\bno\b/i;

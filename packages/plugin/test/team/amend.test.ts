@@ -492,6 +492,15 @@ describe('amend_team', () => {
       expect((await call(replace, typed(marked(replace), 'yes'), { why: 'reviewer stopped responding' })).isError).toBeUndefined();
     });
 
+    test('a question the chat quoted in straight quotes or introduced is still the plugin\'s own: a typed yes to it never reaches the free-text matcher', async () => {
+      const opus: Change[] = [{ op: 'replace', id: 'reviewer', model: 'anthropic/claude-opus-5-5' }];
+      for (const text of [`"${exactOf(replace)}"`, `I ask: "${exactOf(replace)}"`]) {
+        const typed = talk({ type: 'assistant_message', text }, { type: 'user_message', text: 'yes', messageId: 'm-3' });
+        expect((await call(opus, typed, { why: 'reviewer stopped responding' })).isError, text).toBe(true);
+      }
+      expect(replaced).toEqual([]);
+    });
+
     test('a typed yes to the question the chat wrapped over two lines is a yes to it', async () => {
       const wrapped = exactOf(replace).replace('Team question for ', 'Team question\n  for ');
       const typed = talk({ type: 'assistant_message', text: wrapped }, { type: 'user_message', text: 'yes', messageId: 'm-3' });
@@ -500,11 +509,13 @@ describe('amend_team', () => {
 
     test('what the user is shown in a setting is read to the letter: a path or id whose underscore, case or spacing was changed in the question is another call', async () => {
       const path: Change[] = [{ op: 'add', id: 'helper-one', role: 'Posts', kind: 'communicator', worktree: true, repo: '/work/Alpha_beta' }];
+      const spaced: Change[] = [{ ...path[0]!, repo: '/work/Alpha  beta' }];
       const shown = exactOf(path);
-      for (const edited of [shown.replace('/work/Alpha_beta', '/work/Alphabeta'), shown.replace('/work/Alpha_beta', '/work/alpha_beta'), shown.replace('helper-one', 'Helper-one'), shown.replace('Alpha_beta', 'Alpha  beta')]) {
+      for (const edited of [shown.replace('/work/Alpha_beta', '/work/Alphabeta'), shown.replace('/work/Alpha_beta', '/work/alpha_beta'), shown.replace('helper-one', 'Helper-one'), shown.replace('Alpha_beta', 'Alpha_ beta')]) {
         expect(edited).not.toBe(shown);
         expect((await call(path, talk(click(edited)), {})).isError, edited).toBe(true);
       }
+      expect((await call(spaced, talk(click(exactOf(spaced).replace('Alpha  beta', 'Alpha beta'))), {})).isError).toBe(true);
       expect(ids(charter())).toEqual(['coder', 'reviewer']);
       expect((await call(path, talk(click(shown.replace('Team question for', '**Team question for**'))), {})).isError).toBeUndefined();
     });
