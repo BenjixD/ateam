@@ -10,7 +10,7 @@ import { basename } from 'node:path';
 import { loadTemplate, templateNames } from '../teams/templates';
 import { fallbacksOf, listId, membersRefusal, NO_LIST, type AllowedModels } from '../models';
 import { baseProvider } from './providers';
-import { confirmedByUser, isYes, mentioned, plain, replyKind } from './confirm';
+import { confirmedByUser, isYes, mentioned, plain, refusedByClick, replyKind } from './confirm';
 import { amendQuestion } from './amendQuestion';
 import { type Explicit, explicitAmendment, explicitRequest, followUpsAnswered, type FollowUpRecord, namesFollowUp, offerCovers, roleWord, takenOut } from './explicit';
 import { readTeamMeta } from './meta';
@@ -293,9 +293,11 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             ask: `Put the question from ${AMEND_TOOL} to the user word for word, the ref included, as a message of its own with nothing added before or after it; then end your turn.`,
           });
           let confirmation = await attempt(false);
+          let clickedExact = false;
           if (!confirmation.ok) {
             const reason = confirmation.reason;
             const clicked = await exact();
+            clickedExact = clicked.ok;
             confirmation = clicked.ok ? clicked : { ok: false, reason: `${reason} To ask the user: put this question to them word for word, as a message of its own (or with the \`question\` tool, options Yes and No), end your turn, and when they say yes call amend_team again with exactly these changes: ${asked.question}` };
           }
           // The yes that approved the last amendment (not the one that approved the team) may carry the rest of the same proposal (the cap on one amendment splits a big change in two calls): it is still the user's latest message, and what it covers is checked again.
@@ -303,6 +305,8 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             const again = await attempt(true);
             if (again.ok && again.anchor === team.charter.approvedBy) { confirmation = again; reused = true; }
           }
+          // A No clicked on the plugin's own question for exactly these changes is the user's latest word on them: no earlier yes read another way carries them past it.
+          if (confirmation.ok && !clickedExact && await refusedByClick(paseo, agent.id, asked.question)) confirmation = { ok: false, reason: 'The user answered No to the question for exactly these changes. Ask again, with the question, and call amend_team only after a new clear yes.' };
           if (!confirmation.ok) return { isError: true, text: `Not amended: ${confirmation.reason}` };
           anchor = confirmation.anchor;
           if (confirmation.byRequest) byRequest = { reply: confirmation.reply };

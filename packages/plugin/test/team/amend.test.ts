@@ -520,6 +520,13 @@ describe('amend_team', () => {
       expect((await call(path, talk(click(shown.replace('Team question for', '**Team question for**'))), {})).isError).toBeUndefined();
     });
 
+    test('a No clicked on the exact question after an ordinary typed yes to the same change refuses it; with no No, that yes still counts', async () => {
+      const offer = [{ type: 'assistant_message', text: 'I would add a communicator (role Posts) to post the comments. Go ahead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }];
+      expect((await call(add, talk(...offer, click(exactOf(add), 'No', 'q9')), {})).isError).toBe(true);
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+      expect((await call(add, talk(...offer, click('Merge the PR?', 'No', 'q8')), {})).isError).toBeUndefined();
+    });
+
     test('a No clicked on some other question after the yes does not take it back; one clicked on this question does', async () => {
       const other = click('Merge the PR?', 'No', 'q9');
       expect((await call(replace, talk(click(exactOf(replace)), other), { why: 'reviewer stopped responding' })).isError).toBeUndefined();
