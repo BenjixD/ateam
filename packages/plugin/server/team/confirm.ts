@@ -228,6 +228,10 @@ interface ConfirmWording {
   question?: string;
   /** The question is the plugin's own exact permission question, and its tool reads a click on it as the user's reply. Without it a click on the question tool is never read. */
   clicks?: boolean;
+  /** With `reads`: anything else the orchestrator says after the question, before it is put again, takes the user's replies from it (the question is answered right after it, or not at all). */
+  closed?: boolean;
+  /** For a structured `question`: what the user wrote after the reply (texts, oldest first) takes the yes back, so it no longer counts. */
+  withdrawn?: (later: string[]) => boolean;
   /** Replaces the closed list of plain yeses that answers a structured `question`. */
   yes?: (text: string) => boolean;
   /**
@@ -250,8 +254,20 @@ interface ConfirmWording {
   earlier?: { withdrawn: (later: string[]) => boolean; reasked: (said: string) => boolean };
 }
 
-/** A question compared apart from the markup and spacing the orchestrator's chat adds (bold, quotes, line breaks). */
-const plain = (text: string) => text.toLowerCase().replace(/[*_`"'\u2018\u2019\u201c\u201d>]/g, '').replace(/\s+/g, ' ').trim();
+/** A question compared apart from the markup and spacing the orchestrator's chat adds (bold, quotes, line breaks); what sits in a double-quoted value (a model, a path, an id) is kept to the letter. */
+export const plain = (text: string) =>
+  text.split(/("(?:[^"\\]|\\.)*")/).map((part, index) => (index % 2 === 1 ? part : part.toLowerCase().replace(/[*_`"'\u2018\u2019\u201c\u201d>]/g, '').replace(/\s+/g, ' '))).join('').trim();
+
+/** Whether the plugin's exact question was put to the user (as a message or with the question tool) after the yes a call stands on (`anchor`), or that yes cannot be placed: then only the exact reading may decide what the user answered, not an earlier yes read another way. */
+export async function answeredExactAfter(paseo: PaseoApi, agentId: string, question: string, anchor: string | undefined): Promise<boolean> {
+  const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 400 });
+  const entries = answeredQuestions([...(page.entries as unknown as Entry[])].sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0))).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
+  const asked = plain(question);
+  const puts = entries.map((entry, index) => ({ entry, index })).filter(({ entry }) => entry.item.type === 'assistant_message' && plain(entry.item.text ?? '') === asked);
+  if (puts.length === 0) return false;
+  const at = anchor === undefined ? -1 : entries.findIndex(entry => anchorOf(entry) === anchor);
+  return puts.some(({ index }) => index > at) || at < 0;
+}
 
 /**
  * Whether the user said yes to this team: the last thing the user wrote to the orchestrator is a yes, and before it the
@@ -264,13 +280,18 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     return { ok: false, reason: `This team has no record of where the adopted session's earlier conversation ends, so nothing in it can count as the user's yes. Run \`ateam team attach\` to record it, then put the proposal to the user again.` };
   }
   const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 400 });
-  // A click counts only where the plugin asked the exact question itself (a permission): any other reader (a name in an earlier message, a reply read against the changes it covers) cannot tell what a Yes was to, so it keeps to typed replies.
+  // A click counts only where the plugin asked the exact question itself (a permission, or the question for exactly an amend_team call's changes): any other reader (a name in an earlier message, a reply read against the changes it covers) cannot tell what a Yes was to, so it keeps to typed replies.
   const clicks = wording.clicks === true && wording.question !== undefined;
   const sorted = [...(page.entries as unknown as Entry[])].sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
   const all = (clicks ? answeredQuestions(sorted) : sorted).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
   // `spent`: a message that already approved something. It and what came before it cannot approve again, nor can a proposal made before it.
-  const spentAt = spent ? all.findIndex(entry => anchorOf(entry) === spent) : -1;
-  const entries = all.filter((entry, index) => afterAdoption(entry, boundary) && index > spentAt);
+  let spentAt = spent ? all.findIndex(entry => anchorOf(entry) === spent) : -1;
+  // A yes that was a click is not an entry of a typed-only reader, but it still marks where earlier yeses were spent: whatever came before it stays behind.
+  if (spent && spentAt < 0 && /^question:.+:\d+$/.test(spent)) {
+    const click = answeredQuestions(sorted).find(entry => anchorOf(entry) === spent);
+    if (click) spentAt = all.reduce((last, entry, index) => ((entry.seqStart ?? 0) <= (click.seqStart ?? 0) ? index : last), -1);
+  }
+  let entries = all.filter((entry, index) => afterAdoption(entry, boundary) && index > spentAt);
   // What the user typed: a message that is a harness or plugin block is no one's reply, and a block inside one is cut out.
   const spoken = (entry: Entry, type: string) => (entry.item.type === type && typeof entry.item.text === 'string' ? (type === 'user_message' ? userText(entry.item.text) : entry.item.text) : undefined);
 
@@ -281,6 +302,22 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   });
   const wanted = names.map(name => name.toLowerCase()).filter(Boolean);
   const asked = wording.question !== undefined ? plain(wording.question) : undefined;
+  // What the user wrote that can take the yes back: their typed messages and their answers to this same question, not their clicks on other questions.
+  const withdrawing = (entry: Entry): string | undefined => {
+    const text = spoken(entry, 'user_message');
+    const click = /^(question:.+):\d+$/.exec(entry.item.messageId ?? '');
+    if (text === undefined || (click && !entries.some(other => other.item.messageId === `${entry.item.messageId}:asked` && plain(other.item.text ?? '') === asked))) return undefined;
+    return text;
+  };
+  // A yes the user took back and the question put again: the answer to the new question stands apart from what came before it (the old yes stays withdrawn).
+  if (asked !== undefined && wording.withdrawn) {
+    let cut = -1;
+    entries.forEach((entry, index) => {
+      const text = withdrawing(entry);
+      if (text !== undefined && wording.withdrawn!([text]) && entries.slice(index + 1).some(later => { const said = spoken(later, 'assistant_message'); return said !== undefined && plain(said) === asked; })) cut = index;
+    });
+    if (cut >= 0) entries = entries.slice(cut + 1);
+  }
   if (asked !== undefined) {
     // The structured question: the latest message that holds it in full, and the first real reply after that message is the answer.
     let at = -1;
@@ -301,7 +338,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
           if (orchestratorSaid !== undefined) {
             if (plain(orchestratorSaid) === asked) away = false;
             // Another question put to the user through the question tool (its click is read as a reply): its answer is not this one's.
-            else if (/^question:.+:asked$/.test(entries[index]!.item.messageId ?? '') || [...orchestratorSaid.matchAll(/\(ref ([0-9a-f]+)\)/g)].some(m => !wanted.includes(m[1]!.toLowerCase()))) away = true;
+            else if (wording.closed || /^question:.+:asked$/.test(entries[index]!.item.messageId ?? '') || [...orchestratorSaid.matchAll(/\(ref ([0-9a-f]+)\)/g)].some(m => !wanted.includes(m[1]!.toLowerCase()))) away = true;
             continue;
           }
           const text = spoken(entries[index]!, 'user_message');
@@ -349,6 +386,10 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   const text = spoken(entries[reply], 'user_message')!;
   if (!yes(text)) {
     return { ok: false, reason: `The user's last message is not a yes: "${truncate(text, 160)}". Answer what they said, change the proposal if they asked, and ask again; call ${wording.tool} only after a clear yes.${why}` };
+  }
+  if (asked !== undefined && wording.withdrawn) {
+    const later = entries.slice(reply + 1).map(withdrawing).filter((value): value is string => value !== undefined);
+    if (wording.withdrawn(later)) return { ok: false, reason: `The user wrote after their yes: "${truncate(later.join(' / '), 160)}", which takes it back. Ask again, with the question, and call ${wording.tool} only after a new clear yes.` };
   }
   return { ok: true, reply: text, anchor: anchorOf(entries[reply]) };
 }

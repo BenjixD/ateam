@@ -10,7 +10,8 @@ import { basename } from 'node:path';
 import { loadTemplate, templateNames } from '../teams/templates';
 import { fallbacksOf, listId, membersRefusal, NO_LIST, type AllowedModels } from '../models';
 import { baseProvider } from './providers';
-import { confirmedByUser, isYes } from './confirm';
+import { confirmedByUser, isYes, mentioned, plain, answeredExactAfter, replyKind } from './confirm';
+import { amendQuestion } from './amendQuestion';
 import { type Explicit, explicitAmendment, explicitRequest, followUpsAnswered, type FollowUpRecord, namesFollowUp, offerCovers, roleWord, takenOut } from './explicit';
 import { readTeamMeta } from './meta';
 import { failed, Identity, orchestratorCaller } from './identity';
@@ -115,6 +116,12 @@ const namesOp = (said: string, change: { op: string; id: string }): boolean => {
   const target = `${member}(?!['\u2019]s?\\b)(?![ ]+(?!(?:member|agent|now|from|too|and|or|please|today|then|as|before|after|for|so|if|when|because|since|to|with|on|in|at|but|while|until)\\b)\\w)`;
   return new RegExp(`${op}${between}${target}|${member}${between}${op}`, 'i').test(said.replace(/[`*"\u201c\u201d]/g, ''));
 };
+
+/** The plugin's own question for a call's changes (it ends with its ref): a reply to it is read against that exact text only, never by the free-text matcher. */
+const ASKED = /team question for [^]*\(ref [0-9a-f]{8}\)/i;
+
+/** A message that stops or revises what was agreed to: said after a yes, it takes the yes back (so does any later message that names a member of the change). */
+const WITHDRAWS = /\b(?:instead|rather|actually|change|switch|replace|swap|use|cancel(?:l?ed|l?ing)?|stop|don'?t|do not|never ?mind|forget it|wait|hold (?:on|off)|undo|revert|scrap|abort)\b|\bno\b/i;
 
 /** A change with `provider`, taken from `agent` (its old name) when only that is given. */
 const withProvider = ({ agent, ...change }: z.infer<typeof changeSchema>): Omit<z.infer<typeof changeSchema>, 'agent'> =>
@@ -264,7 +271,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             const implied = (deps.impliedApproval ? await deps.impliedApproval() : true) ? { check: (text: string): Explicit => (namesFollowUp(text) ? { ok: false, reason: 'the message names a follow-up, and a follow-up is answered only by its own text' } : explicitAmendment(text, changes as Change[], known, context)), lastOnly: true } : undefined;
             // A yes to an offer covers each change on its own: members added by role, but a removal or a replacement only when it was named or the user asked for it.
             // A reply that names a follow-up the orchestrator recorded ("F560 is done") is a yes to what that follow-up says and nothing else; one that names a follow-up and answers none is no yes.
-            const covers = (said: string[], reply: string) => { const mine = answered(reply); return mine.length ? offerCovers(changes as Change[], mine.map(record => record.text), '', known, { ...context, recorded: true }) : offerCovers(changes as Change[], said, reply, known, context); };
+            const covers = (said: string[], reply: string) => { if (said.some(text => ASKED.test(plain(text)))) return false; const mine = answered(reply); return mine.length ? offerCovers(changes as Change[], mine.map(record => record.text), '', known, { ...context, recorded: true }) : offerCovers(changes as Change[], said, reply, known, context); };
             // An earlier yes of the user's stands until a later message of theirs takes the member out ("keep coder-2") or names the follow-up that records the change without answering it ("F560 isn't done").
             // Only the first attempt looks back: the one-yes reuse across the cap is for the user's latest message.
             const namedCovering = (text: string) => [...text.matchAll(/(?<![\w-])f(\d+)(?![\w-])/gi)].some(match => { const record = recorded.find(item => item.id.toUpperCase() === `F${match[1]}`); return record !== undefined && (changes as Change[]).some(change => offerCovers([change], [record.text], '', known, { ...context, recorded: true })); });
@@ -273,11 +280,36 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             const wording = { tool: APPROVE_TOOL, covers, alone: (reply: string) => answered(reply).length > 0, ...(reuse ? {} : { earlier: { withdrawn, reasked } }), yes: (text: string) => (namesFollowUp(text) ? answered(text).length > 0 : isYes(text)) };
             return confirmedByUser(paseo, agent.id, changes.map(change => change.id), boundary, implied, reuse ? undefined : team.charter!.approvedBy, wording);
           };
+          const asked = amendQuestion(team, changes as Change[]);
+          // The user's reply to the plugin's own question for exactly these changes (a click on it, or a typed yes) is a yes to them and nothing else. The tool's
+          // definition is frozen for a running opencode server, so there is no input for it: the question is a function of the changes, and a refusal returns it.
+          const exact = () => confirmedByUser(paseo, agent.id, [asked.ref], boundary, undefined, team.charter!.approvedBy, {
+            tool: AMEND_TOOL,
+            question: asked.question,
+            clicks: true,
+            closed: true,
+            reads: replyKind,
+            // Anything the user writes after the yes that says no, stop or cancel, or takes a member of the change out, takes it back (the call is refused, not read around it).
+            withdrawn: later => later.some(text => replyKind(text) === 'no' || WITHDRAWS.test(text) || mentioned(text, (changes as Change[]).map(change => change.id)).length > 0 || (changes as Change[]).some(change => takenOut(text, change.id, known.get(change.id)))),
+            ask: `Put the question from ${AMEND_TOOL} to the user word for word, the ref included, as a message of its own with nothing added before or after it; then end your turn.`,
+          });
           let confirmation = await attempt(false);
+          let clickedExact = false;
+          if (!confirmation.ok) {
+            const reason = confirmation.reason;
+            const clicked = await exact();
+            clickedExact = clicked.ok;
+            confirmation = clicked.ok ? clicked : { ok: false, reason: `${reason} To ask the user: put this question to them word for word, as a message of its own (or with the \`question\` tool, options Yes and No), end your turn, and when they say yes call amend_team again with exactly these changes: ${asked.question}` };
+          }
           // The yes that approved the last amendment (not the one that approved the team) may carry the rest of the same proposal (the cap on one amendment splits a big change in two calls): it is still the user's latest message, and what it covers is checked again.
           if (!confirmation.ok && team.charter.approvedBy && team.charter.approvedOps) {
             const again = await attempt(true);
             if (again.ok && again.anchor === team.charter.approvedBy) { confirmation = again; reused = true; }
+          }
+          // The user's click on the plugin's own question for exactly these changes, later than the yes the other reading stood on, is their latest word on them: the exact reading decides (a No, a later cancel or a fresh yes), not the earlier yes.
+          if (confirmation.ok && !clickedExact && await answeredExactAfter(paseo, agent.id, asked.question, confirmation.anchor)) {
+            const decided = await exact();
+            confirmation = decided.ok ? decided : { ok: false, reason: decided.reason };
           }
           if (!confirmation.ok) return { isError: true, text: `Not amended: ${confirmation.reason}` };
           anchor = confirmation.anchor;

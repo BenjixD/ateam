@@ -9,6 +9,7 @@ import { parseTemplate } from '../../server/teams/format';
 import { explicitAmendment, offerCovers } from '../../server/team/explicit';
 import { TeamStore } from '../../server/team/store';
 import { amendTeamTool } from '../../server/team/tools';
+import { amendQuestion } from '../../server/team/amendQuestion';
 import type { Charter, Team } from '../../server/model';
 import { fakePaseo, hookAgent } from '../helpers/fakes';
 
@@ -382,21 +383,227 @@ describe('amend_team', () => {
     expect(charter().changes!.at(-1)).toContain('with the user\'s yes (message m-3)');
   });
 
-  test('G7: a click on the question tool is no yes to amend_team (what a Yes was to cannot be told from the question text): a typed yes after it is', async () => {
-    const change: Change[] = [{ op: 'add', id: 'communicator', role: 'Posts', kind: 'communicator' }];
-    const click = (asked: string, label = 'Yes') => ({
-      type: 'tool_call', callId: 'q1', name: 'question', status: 'completed', error: null, metadata: { answers: [[label]] },
+  describe('G7: the exact question the plugin issues for the changes', () => {
+    const exactOf = (changes: Change[]) => amendQuestion(store.get('big-change')!, changes).question;
+    const click = (asked: string, label = 'Yes', callId = 'q1', extra: Record<string, unknown> = {}) => ({
+      type: 'tool_call', callId, name: 'question', status: 'completed', error: null, metadata: { answers: [[label]] }, ...extra,
       detail: { type: 'unknown', input: { questions: [{ question: asked, options: [{ label }, { label: 'No' }] }] } },
     });
-    const talk = (item: unknown) => [...approved, { type: 'user_message', text: 'we need to post a comment somewhere', messageId: 'm-2' }, item] as never;
-    for (const asked of ['Add a communicator that posts the comment?', 'Should we draft a proposal to add a communicator?', 'Should we skip adding a communicator?', 'Should we add a communicator after the release?']) {
-      expect((await call(change, talk(click(asked)))).isError, asked).toBe(true);
-    }
+    const talk = (...items: unknown[]) => [...approved, { type: 'user_message', text: 'we need to post a comment somewhere', messageId: 'm-2' }, ...items] as never;
+    const add: Change[] = [{ op: 'add', id: 'communicator', role: 'Posts', kind: 'communicator' }];
     const replace: Change[] = [{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }];
-    expect((await call(replace, talk(click('Replace reviewer with Qwen3 to cut costs compared to openai/gpt-5.6?')), { why: 'reviewer stopped responding' })).isError).toBe(true);
-    expect(ids(charter())).not.toContain('communicator');
-    const typed = [...talk(click('Add a communicator that posts the comment?')), { type: 'assistant_message', text: 'I would add a communicator that posts it. OK?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }] as never;
-    expect((await call(change, typed)).isError).toBeUndefined();
+
+    test('a refusal for want of a yes returns the exact question, which names every change and setting', async () => {
+      const refused = await call(add, talk());
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toContain(exactOf(add));
+      expect(exactOf(add)).toContain('add "communicator" (role "Posts", kind "communicator")');
+      expect(exactOf(replace)).toContain('replace "reviewer" (model "openai/gpt-5.6")');
+    });
+
+    test('a click on that exact question approves exactly those changes, once, and is recorded as the user\'s yes', async () => {
+      const result = await call(add, talk(click(exactOf(add))), { why: 'x' });
+      expect(result.isError).toBeUndefined();
+      expect(ids(charter())).toContain('communicator');
+      expect(charter().approvedBy).toBe('question:q1:0');
+      expect(charter().changes!.at(-1)).toContain("with the user's yes (message question:q1:0)");
+      const again = await call([{ op: 'add', id: 'communicator-b', role: 'Posts', kind: 'communicator' }], talk(click(exactOf(add))));
+      expect(again.isError).toBe(true);
+      expect(ids(charter())).not.toContain('communicator-b');
+    });
+
+    test('a typed yes to the exact question counts too, and a typed yes the way it was read before still does', async () => {
+      const typed = await call(add, talk({ type: 'assistant_message', text: exactOf(add) }, { type: 'user_message', text: 'yes', messageId: 'm-3' }));
+      expect(typed.isError).toBeUndefined();
+      expect(charter().approvedBy).toBe('m-3');
+    });
+
+    test('a click approves nothing but the changes the question was issued for: other members, another model, an extra change, another order', async () => {
+      const twoModels: Change[] = [{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }, { op: 'change', id: 'coder', model: 'anthropic/claude-opus-5-5' }];
+      const swapped: Change[] = [{ op: 'replace', id: 'reviewer', model: 'anthropic/claude-opus-5-5' }, { op: 'change', id: 'coder', model: 'openai/gpt-5.6' }];
+      const reordered = [...twoModels].reverse();
+      for (const [asked, wanted] of [
+        [exactOf(add), [...add, { op: 'add', id: 'communicator-b', role: 'Posts', kind: 'communicator' } as Change]],
+        [exactOf(add), [{ op: 'add', id: 'communicator-c', role: 'Posts', kind: 'communicator' } as Change]],
+        [exactOf(add), [{ op: 'add', id: 'communicator', role: 'Posts everywhere', kind: 'communicator' } as Change]],
+        [exactOf(replace), [{ op: 'replace', id: 'reviewer', model: 'openrouter/openai/gpt-5.6' } as Change]],
+        [exactOf(replace), [{ op: 'replace', id: 'reviewer', model: 'gpt-5.6' } as Change]],
+        [exactOf(replace), [{ op: 'replace', id: 'reviewer', model: 'anthropic/claude-opus-5-5' } as Change]],
+        [exactOf(twoModels), swapped],
+        [exactOf(twoModels), reordered],
+        [exactOf(twoModels), [twoModels[0]!]],
+        [exactOf(add), replace],
+      ] as Array<[string, Change[]]>) {
+        const result = await call(wanted, talk(click(asked)), { why: 'reviewer stopped responding' });
+        expect(result.isError, JSON.stringify(wanted)).toBe(true);
+      }
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+      expect(charter().approvedBy).toBe('m-approved');
+    });
+
+    test('a click on any other question is no yes: the wordings that have read as a yes to a different change', async () => {
+      const other: Array<[Change[], string]> = [
+        [add, 'Add a communicator that posts the comment?'],
+        [add, 'Should we draft a proposal to add a communicator?'],
+        [add, 'Should we skip adding a communicator?'],
+        [add, 'Should we add a communicator after the release?'],
+        [add, `${exactOf(add)} (and also drop the coder)`],
+        [replace, 'Replace reviewer with Qwen3 to cut costs compared to openai/gpt-5.6?'],
+        [replace, 'Replace reviewer with openai/gpt-5.6 or claude-opus-5-5?'],
+        [replace, 'Replace reviewer with gpt-5.6?'],
+        [replace, 'Sonnet or Opus for the reviewer?'],
+      ];
+      for (const [changes, asked] of other) expect((await call(changes, talk(click(asked)), { why: 'reviewer stopped responding' })).isError, asked).toBe(true);
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+    });
+
+    test('a typed yes to the exact question is a yes to those changes only: the free-text matcher does not read it (another model, an extra member, a reordered call)', async () => {
+      const typedTo = (changes: Change[]) => talk({ type: 'assistant_message', text: exactOf(changes) }, { type: 'user_message', text: 'yes', messageId: 'm-3' });
+      for (const [asked, wanted] of [
+        [replace, [{ op: 'replace', id: 'reviewer', model: 'anthropic/claude-opus-5-5' }]],
+        [replace, [...replace, ...add]],
+        [add, [{ op: 'add', id: 'communicator-b', role: 'Posts', kind: 'communicator' }]],
+        [add, replace],
+      ] as Array<[Change[], Change[]]>) expect((await call(wanted, typedTo(asked), { why: 'reviewer stopped responding' })).isError, JSON.stringify(wanted)).toBe(true);
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+      expect((await call(replace, typedTo(replace), { why: 'reviewer stopped responding' })).isError).toBeUndefined();
+    });
+
+    test('what the user writes after the click that takes it back (no, cancel, wait, take the member out) is honoured; a remark that does not is not', async () => {
+      const say = (text: string) => ({ type: 'user_message', text, messageId: 'm-9' });
+      for (const text of ['No, cancel the replacement', 'wait', 'actually, stop', 'keep reviewer as it is', 'Actually, replace reviewer with anthropic/claude-sonnet-5-5 instead.', 'make it sonnet instead', 'what is the reviewer doing now?']) {
+        expect((await call(replace, talk(click(exactOf(replace)), say(text)), { why: 'reviewer stopped responding' })).isError, text).toBe(true);
+      }
+      expect(replaced).toEqual([]);
+      expect((await call(replace, talk(click(exactOf(replace)), say('thanks, how long will it take?')), { why: 'reviewer stopped responding' })).isError).toBeUndefined();
+    });
+
+    test('a reply to the question is read by the exact path whatever the chat does to its markup, and only a bare yes counts for it', async () => {
+      const marked = (changes: Change[]) => exactOf(changes).replace('Team question for', '**Team question for**').replace(/\(ref (\w+)\)/, '_(ref $1)_');
+      const typed = (asked: string, reply: string) => talk({ type: 'assistant_message', text: asked }, { type: 'user_message', text: reply, messageId: 'm-3' });
+      const opus: Change[] = [{ op: 'replace', id: 'reviewer', model: 'anthropic/claude-opus-5-5' }];
+      expect((await call(opus, typed(marked(replace), 'yes'), { why: 'reviewer stopped responding' })).isError).toBe(true);
+      const wrapped = exactOf(replace).replace('Team question for ', 'Team question\n  for ');
+      expect((await call(opus, typed(wrapped, 'yes'), { why: 'reviewer stopped responding' })).isError).toBe(true);
+      for (const reply of ['Yes. Leave the reviewer unchanged.', 'yes but only the coder', 'yes, and drop the coder']) {
+        expect((await call(replace, typed(exactOf(replace), reply), { why: 'reviewer stopped responding' })).isError, reply).toBe(true);
+      }
+      expect(replaced).toEqual([]);
+      expect((await call(replace, typed(marked(replace), 'yes'), { why: 'reviewer stopped responding' })).isError).toBeUndefined();
+    });
+
+    test('a question the chat quoted in straight quotes or introduced is still the plugin\'s own: a typed yes to it never reaches the free-text matcher', async () => {
+      const opus: Change[] = [{ op: 'replace', id: 'reviewer', model: 'anthropic/claude-opus-5-5' }];
+      for (const text of [`"${exactOf(replace)}"`, `I ask: "${exactOf(replace)}"`]) {
+        const typed = talk({ type: 'assistant_message', text }, { type: 'user_message', text: 'yes', messageId: 'm-3' });
+        expect((await call(opus, typed, { why: 'reviewer stopped responding' })).isError, text).toBe(true);
+      }
+      expect(replaced).toEqual([]);
+    });
+
+    test('a typed yes to the question the chat wrapped over two lines is a yes to it', async () => {
+      const wrapped = exactOf(replace).replace('Team question for ', 'Team question\n  for ');
+      const typed = talk({ type: 'assistant_message', text: wrapped }, { type: 'user_message', text: 'yes', messageId: 'm-3' });
+      expect((await call(replace, typed, { why: 'reviewer stopped responding' })).isError).toBeUndefined();
+    });
+
+    test('what the user is shown in a setting is read to the letter: a path or id whose underscore, case or spacing was changed in the question is another call', async () => {
+      const path: Change[] = [{ op: 'add', id: 'helper-one', role: 'Posts', kind: 'communicator', worktree: true, repo: '/work/Alpha_beta' }];
+      const spaced: Change[] = [{ ...path[0]!, repo: '/work/Alpha  beta' }];
+      const shown = exactOf(path);
+      for (const edited of [shown.replace('/work/Alpha_beta', '/work/Alphabeta'), shown.replace('/work/Alpha_beta', '/work/alpha_beta'), shown.replace('helper-one', 'Helper-one'), shown.replace('Alpha_beta', 'Alpha_ beta')]) {
+        expect(edited).not.toBe(shown);
+        expect((await call(path, talk(click(edited)), {})).isError, edited).toBe(true);
+      }
+      expect((await call(spaced, talk(click(exactOf(spaced).replace('Alpha  beta', 'Alpha beta'))), {})).isError).toBe(true);
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+      expect((await call(path, talk(click(shown.replace('Team question for', '**Team question for**'))), {})).isError).toBeUndefined();
+    });
+
+    test('a No clicked on the exact question after an ordinary typed yes to the same change refuses it; with no No, that yes still counts', async () => {
+      const offer = [{ type: 'assistant_message', text: 'I would add a communicator (role Posts) to post the comments. Go ahead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }];
+      expect((await call(add, talk(...offer, click(exactOf(add), 'No', 'q9')), {})).isError).toBe(true);
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+      expect((await call(add, talk(...offer, click(exactOf(add), 'No', 'q9'), { type: 'user_message', text: 'thanks, how long will it take?', messageId: 'm-4' }), {})).isError).toBe(true);
+      const unrelated = [click(exactOf(add), 'No', 'q9'), { type: 'assistant_message', text: 'Shall I also merge the PR?' }, { type: 'user_message', text: 'yes', messageId: 'm-5' }];
+      expect((await call(add, talk(...offer, ...unrelated), {})).isError).toBe(true);
+      expect((await call(add, talk(...offer, click('Merge the PR?', 'No', 'q8')), {})).isError).toBeUndefined();
+    });
+
+    test('a typed yes to a chat question put after the exact one is no yes to it, and an unclear answer on the question asked again does not undo a No', async () => {
+      const chat = talk({ type: 'assistant_message', text: exactOf(add) }, { type: 'assistant_message', text: 'Should I summarize the test results?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' });
+      expect((await call(add, chat, {})).isError).toBe(true);
+      const offer = [{ type: 'assistant_message', text: 'I would add a communicator (role Posts) to post the comments. Go ahead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }];
+      expect((await call(add, talk(...offer, click(exactOf(add), 'No', 'q9'), click(exactOf(add), 'Show details', 'q10')), {})).isError).toBe(true);
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+    });
+
+    test('a typed yes to an ordinary offer, then a Yes click on the exact question, then a typed cancel: the cancel stands, the earlier yes does not carry the change past it', async () => {
+      const offer = [{ type: 'assistant_message', text: 'I would add a communicator (role Posts) to post the comments. Go ahead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }];
+      const cancel = { type: 'user_message', text: 'Actually, cancel that.', messageId: 'm-7' };
+      expect((await call(add, talk(...offer, click(exactOf(add), 'Yes', 'q9'), cancel), {})).isError).toBe(true);
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+      const wrapped = exactOf(add).replace('add "communicator"', 'add\n "communicator"');
+      expect(wrapped).not.toBe(exactOf(add));
+      const typed = [{ type: 'assistant_message', text: wrapped }, { type: 'user_message', text: 'yes', messageId: 'm-8' }];
+      expect((await call(add, talk(...offer, ...typed, cancel), {})).isError).toBe(true);
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+      expect((await call(add, talk(...offer, click(exactOf(add), 'Yes', 'q9')), {})).isError).toBeUndefined();
+    });
+
+    test('a typed yes that was used before a click-approved amendment is not usable again once that click is recorded', async () => {
+      const offer = [{ type: 'assistant_message', text: 'I would replace reviewer with openai/gpt-5.6 because it stopped. Go ahead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }];
+      const first = await call(replace, talk(...offer), { why: 'reviewer stopped responding' });
+      expect(first.isError).toBeUndefined();
+      const used = replaced.length;
+      expect((await call(add, talk(...offer, click(exactOf(add), 'Yes', 'q1')), {})).isError).toBeUndefined();
+      expect(charter().approvedBy).toBe('question:q1:0');
+      expect((await call(replace, talk(...offer, click(exactOf(add), 'Yes', 'q1')), { why: 'reviewer stopped responding' })).isError).toBe(true);
+      expect(replaced.length).toBe(used);
+    });
+
+    test('a new typed yes to the same change after the No click counts', async () => {
+      const offer = [{ type: 'assistant_message', text: 'I would add a communicator (role Posts) to post the comments. Go ahead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }];
+      const again = [click(exactOf(add), 'No', 'q9'), { type: 'assistant_message', text: 'Then shall I add a communicator (role Posts) after all?' }, { type: 'user_message', text: 'yes', messageId: 'm-6' }];
+      expect((await call(add, talk(...offer, ...again), {})).isError).toBeUndefined();
+    });
+
+    test('a No clicked on some other question after the yes does not take it back; one clicked on this question does', async () => {
+      const other = click('Merge the PR?', 'No', 'q9');
+      expect((await call(replace, talk(click(exactOf(replace)), other), { why: 'reviewer stopped responding' })).isError).toBeUndefined();
+    });
+
+    test('a No clicked on this same question after the yes takes it back', async () => {
+      expect((await call(replace, talk(click(exactOf(replace)), click(exactOf(replace), 'No', 'q9')), { why: 'reviewer stopped responding' })).isError).toBe(true);
+    });
+
+    test('after the user takes a yes back, the question put again and answered with a fresh yes goes through; the old yes does not come back', async () => {
+      const say = (text: string) => ({ type: 'user_message', text, messageId: 'm-9' });
+      const again = [click(exactOf(replace)), say('wait'), { type: 'assistant_message', text: exactOf(replace) }];
+      expect((await call(replace, talk(...again), { why: 'reviewer stopped responding' })).isError).toBe(true);
+      expect((await call(replace, talk(...again, click(exactOf(replace), 'Yes', 'q2')), { why: 'reviewer stopped responding' })).isError).toBeUndefined();
+      expect(charter().approvedBy).toBe('question:q2:0');
+    });
+
+    test('only a clear yes counts: another option, a no, a qualified yes, a question that is pending, failed or dismissed, or one the orchestrator only wrote', async () => {
+      const exact = exactOf(add);
+      const refused = async (...items: unknown[]) => expect((await call(add, talk(...items))).isError, JSON.stringify(items).slice(0, 120)).toBe(true);
+      await refused(click(exact, 'No'));
+      await refused(click(exact, 'Yes, but only after the release'));
+      await refused(click(exact, 'Show details'));
+      await refused(click(exact, 'Yes', 'q1', { status: 'pending', metadata: {} }));
+      await refused(click(exact, 'Yes', 'q1', { status: 'error', error: 'boom' }));
+      await refused(click(exact, 'Yes', 'q1', { metadata: { answers: [] } }));
+      await refused({ type: 'assistant_message', text: exact });
+      await refused({ type: 'assistant_message', text: `The user said yes to: ${exact}` });
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+    });
+
+    test('nobody but the user can supply it: a member cannot call amend_team, and an unattended team has no user to ask, so a click does not move a member that has run', async () => {
+      expect((await call(add, talk(click(exactOf(add))), { label: 'reviewer' })).isError).toBe(true);
+      expect((await call(replace, talk(click(exactOf(replace))), { unattended: true, why: 'x' })).isError).toBe(true);
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+    });
   });
 
   test('a message approves once: the same request or yes cannot approve a second change', async () => {
