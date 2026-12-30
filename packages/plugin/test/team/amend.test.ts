@@ -382,6 +382,21 @@ describe('amend_team', () => {
     expect(charter().changes!.at(-1)).toContain('with the user\'s yes (message m-3)');
   });
 
+  test('G7: a question-tool answer of yes approves where a typed yes does; another option, a dismissed or pending question do not', async () => {
+    const change: Change[] = [{ op: 'add', id: 'communicator', role: 'Posts', kind: 'communicator' }];
+    const question = (answers: unknown, extra: Record<string, unknown> = {}) => ({
+      type: 'tool_call', callId: 'q1', name: 'question', status: 'completed', error: null, metadata: { answers }, ...extra,
+      detail: { type: 'unknown', input: { questions: [{ question: 'Add a communicator that posts the comment?', options: [{ label: 'Yes, add communicator', description: 'Adds communicator, which posts it' }, { label: 'No', description: 'Keep the team as it is' }] }] } },
+    });
+    const talk = (item: unknown) => [...approved, { type: 'user_message', text: 'we need to post a comment somewhere', messageId: 'm-2' }, item] as never;
+    for (const item of [question([['No']]), question([['Yes, add communicator']], { status: 'running' }), question([['Yes, add communicator']], { error: 'dismissed' }), question(undefined, { status: 'running' })]) {
+      expect((await call(change, talk(item))).isError, JSON.stringify(item).slice(0, 60)).toBe(true);
+    }
+    expect(ids(charter())).not.toContain('communicator');
+    expect((await call(change, talk(question([['Yes, add communicator']])))).isError).toBeUndefined();
+    expect(charter().changes!.at(-1)).toContain('with the user\'s yes (message question:q1:0)');
+  });
+
   test('a message approves once: the same request or yes cannot approve a second change', async () => {
     const conversation = [...approved, { type: 'user_message', text: 'Add a communicator please', messageId: 'm-2' }];
     expect((await call([{ op: 'add', id: 'communicator', role: 'Posts', kind: 'communicator' }], conversation)).isError).toBeUndefined();

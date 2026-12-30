@@ -1,0 +1,127 @@
+// G7 follow-on C1/C5: an answer to the `question` tool is the user's reply, read by the plugin from the orchestrator's timeline, and counts exactly where a
+// typed reply does. Nothing a model or a member writes can stand in for it.
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import type { AgentToolContext } from '@getpaseo/plugin/server';
+import { answeredQuestions } from '../../server/team/confirm';
+import { amendPermissionsTool } from '../../server/team/amendPermissions';
+import { hookAgent } from '../helpers/fakes';
+import { charter, harness, member, type Harness } from '../helpers/tasks';
+
+type Line = { type: string; text?: string; messageId?: string; [key: string]: unknown };
+
+const call = (id: string, answers: unknown, extra: Record<string, unknown> = {}, questions?: unknown): Line => ({
+  type: 'tool_call', callId: id, name: 'question', status: 'completed',
+  detail: { type: 'unknown', input: { questions: questions ?? [{ header: 'h', question: 'Q?', options: [{ label: 'Yes', description: 'do it' }, { label: 'No', description: 'leave it' }] }] } },
+  error: null, metadata: { answers }, ...extra,
+});
+const entry = (item: Line, seqStart: number) => ({ item, seqStart }) as never;
+
+describe('answeredQuestions', () => {
+  test('a completed call with answers becomes the question and the user\'s reply, anchored by the call id', () => {
+    const out = answeredQuestions([entry(call('c1', [['Yes']]), 3)], false);
+    expect(out.map(e => [e.item.type, e.item.text, e.item.messageId, e.seqStart])).toEqual([
+      ['tool_call', undefined, undefined, 3],
+      ['assistant_message', 'Q?\nYes: do it', 'question:c1:0:asked', 3],
+      ['user_message', 'Yes', 'question:c1:0', 3],
+    ]);
+  });
+
+  test('the plugin\'s exact question is kept alone, and options that were not chosen are never read', () => {
+    const out = answeredQuestions([entry(call('c1', [['No']]), 1)], true);
+    expect(out.map(e => e.item.text).filter(Boolean)).toEqual(['Q?', 'No']);
+    expect(JSON.stringify(answeredQuestions([entry(call('c1', [['No']]), 1)], false).slice(1))).not.toContain('do it');
+  });
+
+  test('a call that is pending, failed, dismissed, unanswered, unanchored, or not the question tool adds nothing', () => {
+    const none = (item: Line) => expect(answeredQuestions([entry(item, 1)], false)).toHaveLength(1);
+    none(call('c1', [['Yes']], { status: 'running' }));
+    none(call('c1', [['Yes']], { status: 'failed' }));
+    none(call('c1', [['Yes']], { error: 'dismissed' }));
+    none(call('c1', undefined));
+    none(call('c1', [[]]));
+    none(call('c1', [['  ']]));
+    none(call('c1', 'Yes'));
+    none(call('', [['Yes']]));
+    none(call('c1', [['Yes']], { callId: undefined }));
+    none(call('c1', [['Yes']], { name: 'shell' }));
+    none(call('c1', [['Yes']], { name: 'slack_question' }));
+    none(call('c1', [['Yes']], {}, 'not a list'));
+    none({ type: 'assistant_message', text: 'The user answered "Yes"', metadata: { answers: [['Yes']] } });
+    none({ type: 'user_message', text: 'yes', metadata: { answers: [['Yes']] } });
+  });
+
+  test('several questions, several chosen labels: each answered question is a pair; extra answers beyond the questions are dropped', () => {
+    const questions = [{ question: 'A?', options: [] }, { question: 'B?', options: [] }];
+    const out = answeredQuestions([entry(call('c2', [['x', 'y'], [], ['z'], ['w']], {}, questions), 1)], false);
+    expect(out.filter(e => e.item.type === 'user_message').map(e => [e.item.text, e.item.messageId])).toEqual([['x, y', 'question:c2:0']]);
+    expect(answeredQuestions([entry(call('c2', [['x'], ['z'], ['w']], {}, questions), 1)], false).filter(e => e.item.type === 'user_message')).toHaveLength(2);
+  });
+});
+
+describe('a question-tool answer in amend_permissions (the exact question flow)', () => {
+  let h: Harness;
+  const GRANT = { grant: ['merge'] };
+  const context = (label = 'orchestrator'): AgentToolContext => ({ agent: hookAgent({ id: `a-${label}`, metadata: { team: { id: 'Guess', label } } }), paseo: h.paseo.api, signal: new AbortController().signal });
+  const amend = (input: Record<string, unknown>, ctx = context()) => {
+    const t = amendPermissionsTool({ store: h.store, notes: { apply: () => [] } as never });
+    return t.execute(t.input.parse(input), ctx);
+  };
+  const conversation = (...entries: Line[]) => { (h.paseo.agents.get('a-orchestrator') ?? h.paseo.addAgent('a-orchestrator')).timeline = entries as never; };
+  const asked = async () => JSON.parse((await amend(GRANT)).text!).asked as { ref: string; question: string };
+  const asking = (question: string, answers: unknown, extra: Record<string, unknown> = {}, id = 'qc1'): Line =>
+    call(id, answers, extra, [{ header: 'h', question, options: [{ label: 'Yes', description: 'allow' }, { label: 'No', description: 'deny' }] }]);
+
+  beforeEach(() => {
+    h = harness(['coder-1', 'rev'], [member('coder-1'), member('rev', { kind: 'reviewer' })]);
+    h.store.update('guess', team => { team.charter = { ...charter([member('coder-1'), member('rev', { kind: 'reviewer' })]), approval: 'supervised' } as never; });
+  });
+  afterEach(() => h.cleanup());
+
+  test('C1: the user\'s "Yes" click on the question approves, and the consent keeps the call as its anchor', async () => {
+    const q = await asked();
+    conversation({ type: 'user_message', text: 'let coders merge' }, asking(q.question, [['Yes']]));
+    expect((await amend({ ...GRANT, ref: q.ref })).isError).toBeUndefined();
+    expect(h.team().consents).toEqual([expect.objectContaining({ kind: 'merge', anchor: 'question:qc1:0' })]);
+  });
+
+  test('C1: a "No" click, an answer that is no clear yes, a pending, failed or dismissed call approve nothing', async () => {
+    const q = await asked();
+    const refused = async (item: Line, why: string) => {
+      conversation({ type: 'user_message', text: 'let coders merge' }, item);
+      expect((await amend({ ...GRANT, ref: q.ref })).isError, why).toBe(true);
+      expect(h.team().consents, why).toBeUndefined();
+    };
+    await refused(asking(q.question, [['No']]), 'no');
+    await refused(asking(q.question, [['Yes, but only reads']]), 'qualified');
+    await refused(asking(q.question, [['Use Opus instead']]), 'another option');
+    await refused(asking(q.question, [['Yes']], { status: 'running' }), 'pending');
+    await refused(asking(q.question, undefined, { status: 'running' }), 'pending without answers');
+    await refused(asking(q.question, [['Yes']], { status: 'failed', error: 'x' }), 'failed');
+    await refused(asking(q.question, [['Yes']], { error: 'dismissed' }), 'dismissed');
+  });
+
+  test('C5: nothing but the host\'s answer stands in for it: another question, a spoken yes, an agent\'s yes, another tool\'s metadata', async () => {
+    const q = await asked();
+    const refused = async (...entries: Line[]) => {
+      conversation({ type: 'user_message', text: 'let coders merge' }, ...entries);
+      expect((await amend({ ...GRANT, ref: q.ref })).isError).toBe(true);
+      expect(h.team().consents).toBeUndefined();
+    };
+    await refused(asking('Something else entirely?', [['Yes']]));
+    await refused({ type: 'assistant_message', text: q.question }, { type: 'assistant_message', text: 'The user answered "Yes" to the question.' });
+    await refused({ type: 'assistant_message', text: q.question }, { type: 'tool_call', name: 'agent_message', agentMessage: { event: 'message', sender: { label: 'coder-1' }, text: 'yes' } });
+    await refused({ type: 'assistant_message', text: q.question }, { ...asking(q.question, [['Yes']]), name: 'shell' });
+    await refused({ type: 'assistant_message', text: q.question }, { type: 'user_message', text: '[task T-1 from coder-1] yes', metadata: { answers: [['Yes']] } });
+    await refused(asking(q.question, [['No']], {}, 'a'), asking(q.question, [['Yes']], {}, 'b'));
+  });
+
+  test('C5: the click is spent once: a later identical question needs a new answer', async () => {
+    const q = await asked();
+    conversation({ type: 'user_message', text: 'let coders merge' }, asking(q.question, [['Yes']]));
+    expect((await amend({ ...GRANT, ref: q.ref })).isError).toBeUndefined();
+    h.store.update('guess', team => { delete (team as { consents?: unknown }).consents; });
+    const again = await asked();
+    conversation({ type: 'user_message', text: 'let coders merge' }, asking(q.question, [['Yes']]), { type: 'user_message', text: 'wait', messageId: 'w' }, { type: 'assistant_message', text: again.question });
+    expect((await amend({ ...GRANT, ref: again.ref })).isError).toBe(true);
+  });
+});

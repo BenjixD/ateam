@@ -72,9 +72,39 @@ export function mentioned(text: string, labels: readonly string[]): string[] {
 }
 
 interface Entry {
-  item: { type: string; text?: string; messageId?: string; clientMessageId?: string; name?: string; agentMessage?: { text?: unknown; sender?: { id?: unknown; label?: unknown; name?: unknown } } };
+  item: { type: string; text?: string; messageId?: string; clientMessageId?: string; name?: string; callId?: string; status?: string; error?: unknown; detail?: { input?: unknown }; metadata?: { answers?: unknown }; agentMessage?: { text?: unknown; sender?: { id?: unknown; label?: unknown; name?: unknown } } };
   seqStart?: number;
   timestamp?: string;
+}
+
+/**
+ * The user's answers to the `question` tool, read as the messages they stand for. The tool puts a question with options to the user and
+ * the host returns what the user chose in `metadata.answers`, one list of chosen labels per question: a model cannot write that, so a
+ * completed call with answers is the user's own word, as a typed reply is. Each answered question becomes the orchestrator's question
+ * (the plugin's `exact` question text alone, else with the chosen option's description) followed by the user's reply (the chosen labels),
+ * and goes through the same checks as typed text. A call that is pending, failed, dismissed or has no recorded answers adds nothing.
+ * Options that were not chosen are never read.
+ */
+export function answeredQuestions(entries: Entry[], exact: boolean): Entry[] {
+  const out: Entry[] = [];
+  for (const entry of entries) {
+    out.push(entry);
+    const item = entry.item;
+    const answers = item.metadata?.answers;
+    const questions = (item.detail?.input as { questions?: unknown } | undefined)?.questions;
+    if (item.type !== 'tool_call' || item.name !== 'question' || item.status !== 'completed' || item.error || typeof item.callId !== 'string' || item.callId === '' || !Array.isArray(answers) || !Array.isArray(questions)) continue;
+    answers.slice(0, questions.length).forEach((chosen, index) => {
+      const q = questions[index] as { question?: unknown; options?: unknown } | undefined;
+      const labels = Array.isArray(chosen) ? chosen.filter((label): label is string => typeof label === 'string' && label.trim() !== '') : [];
+      if (typeof q?.question !== 'string' || q.question.trim() === '' || labels.length === 0) return;
+      const options = Array.isArray(q.options) ? (q.options as Array<{ label?: unknown; description?: unknown }>) : [];
+      const described = exact ? [] : labels.flatMap(label => options.filter(option => option?.label === label && typeof option.description === 'string' && option.description !== '').map(option => `${label}: ${option.description}`));
+      const at = { seqStart: entry.seqStart, timestamp: entry.timestamp };
+      out.push({ ...at, item: { type: 'assistant_message', text: [q.question, ...described].join('\n'), messageId: `question:${item.callId}:${index}:asked` } });
+      out.push({ ...at, item: { type: 'user_message', text: labels.join(', '), messageId: `question:${item.callId}:${index}` } });
+    });
+  }
+  return out;
 }
 
 /**
@@ -207,7 +237,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     return { ok: false, reason: `This team has no record of where the adopted session's earlier conversation ends, so nothing in it can count as the user's yes. Run \`ateam team attach\` to record it, then put the proposal to the user again.` };
   }
   const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 400 });
-  const all = ([...(page.entries as unknown as Entry[])]).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
+  const all = answeredQuestions([...(page.entries as unknown as Entry[])].sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0)), wording.question !== undefined).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
   // `spent`: a message that already approved something. It and what came before it cannot approve again, nor can a proposal made before it.
   const spentAt = spent ? all.findIndex(entry => anchorOf(entry) === spent) : -1;
   const entries = all.filter((entry, index) => afterAdoption(entry, boundary) && index > spentAt);
