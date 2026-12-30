@@ -35,6 +35,7 @@ import { runGates } from './server/gate/prGate';
 import { repairAfterLoad, REPAIR_AFTER_LOAD_MS } from './server/reload/repair';
 import { aooActive, gateOn } from './server/aoo/legacy';
 import { aooJobs } from './server/aoo/jobs';
+import { isPaused } from './server/team/alwaysOn';
 import { AooRuntime } from './server/aoo/runtime';
 import { watchAoo } from './server/aoo/signal';
 import { BudgetGuard, RoutedNoticeBox, ScheduleCatchUp, Teller, tellUserTool } from './server/inbox';
@@ -210,12 +211,28 @@ export default function contribute(server: PluginServerContext) {
   const budget = new BudgetGuard({ teller, store, log, settle: teamId => metrics.settleLate(teamId) });
   const catchUp = new ScheduleCatchUp({ store, log });
   const always = { store };
+  // The gate wakes the orchestrator for a PR event: it needs a client of its own (no hook is running then), kept open because the wake is a timer that uses it later.
+  let gateClient: Promise<{ paseo: ReturnType<typeof createPaseoApi>; close: () => Promise<void> }> | undefined;
+  const wakeOrchestrator = async (teamId: string, text: string) => {
+    const team = store.get(teamId);
+    // Read again here, not when the gate pass began: the budget guard or the user may have paused the team since.
+    if (!team || isPaused(team)) return;
+    gateClient ??= connectDaemonClient(process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws').then(daemon => ({ paseo: createPaseoApi(daemon), close: () => daemon.close() }));
+    try {
+      await tasks.notifyOrchestrator((await gateClient).paseo, team, text);
+    } catch (error) {
+      const failed = gateClient;
+      gateClient = undefined;
+      void failed?.then(client => client.close()).catch(() => undefined);
+      throw error;
+    }
+  };
   const aoo = new AooRuntime({
     active: () => aooActive(always),
     jobs: aooJobs({
       budget: () => budget.run(),
       catchUp: () => catchUp.run(),
-      gate: async () => { if (gateOn(always)) await runGates({ store, teller, log }); },
+      gate: async () => { if (gateOn(always)) await runGates({ store, teller, log, wake: wakeOrchestrator }); },
     }),
     onError: (name, error) => log(`${name} failed: ${(error as Error).stack ?? error}`),
   });

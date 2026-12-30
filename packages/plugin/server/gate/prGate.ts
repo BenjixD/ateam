@@ -1,6 +1,7 @@
 // The PR gate of an always-on PR-review team: a cheap, model-free check that runs every few minutes, compares the pull
 // requests the user reviews with what it saw last time, and tells the inbox (one entry and one notification) only when something
-// changed. A run that finds nothing new writes nothing: no entry, no log line, no model turn. It only reads GitHub (`gh api user`,
+// changed. A run that finds nothing new writes nothing: no entry, no log line, no model turn. A new PR, new commits, a failed check or a review
+// also wake the orchestrator (a note it is prompted with), so no model poll is needed to find them (G7). It only reads GitHub (`gh api user`,
 // `gh search prs`, `gh pr view`, `gh api .../comments`): it posts, comments, reacts and deletes nothing.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -67,8 +68,13 @@ interface GateResult {
   error?: string;
 }
 
+/** The events that need the orchestrator's review work: it is woken for them (G7). Comments, merges and closes are only told to the inbox. */
+const WAKING: ReadonlySet<GateEvent['kind']> = new Set(['new', 'commits', 'checks', 'review']);
+
 interface GateDeps {
   teller: Pick<Teller, 'tell'>;
+  /** Wakes the orchestrator of the team with a note (no model is used to find the event; only this wake starts one). Absent: the orchestrator is not woken. */
+  wake?: (text: string) => Promise<void>;
   team: { id: string; name: string };
   folder: string;
   exec?: Exec;
@@ -238,6 +244,11 @@ class PrGate {
         });
         if (result.written || result.skipped === 'duplicate') told++;
         else this.deps.log?.(`pr gate: nothing written for ${url}`);
+        if (result.written && this.deps.wake && list.some(e => WAKING.has(e.kind))) {
+          const waking = list.filter(e => WAKING.has(e.kind));
+          const note = `[team] PR gate: ${label(pr)} (${pr.url}): ${waking.map(e => e.text.replace(/\.$/, '')).join('; ')}. Review it as the rules say if you have not reviewed this head yet; the gate found it without a model.`;
+          await this.deps.wake(note).catch(error => this.deps.log?.(`pr gate: could not wake the orchestrator for ${url}: ${(error as Error).message}`));
+        }
       }
 
       writeState(folder, { login, initialized: true, prs: next, failures: 0, checkedAt: now });
@@ -258,13 +269,15 @@ class PrGate {
 }
 
 /** One pass of the gate over every always-on team that opted in by having a `gate.json` in its folder; a team the user paused is skipped (one the daily budget paused is not: the gate costs nothing and is what tells the user). */
-export async function runGates(deps: { store: TeamStore; teller: Pick<Teller, 'tell'>; exec?: Exec; gh?: string; now?: () => number; log?: (message: string) => void }): Promise<Record<string, GateResult>> {
+export async function runGates(deps: { store: TeamStore; teller: Pick<Teller, 'tell'>; wake?: (teamId: string, text: string) => Promise<void>; exec?: Exec; gh?: string; now?: () => number; log?: (message: string) => void }): Promise<Record<string, GateResult>> {
   const results: Record<string, GateResult> = {};
   for (const team of listAlwaysOnTeams(deps.store)) {
     const folder = deps.store.folder(team.id);
     if ((isPaused(team) && team.alwaysOn?.pausedBy !== 'budget') || !existsSync(join(folder, CONFIG_FILE))) continue;
     try {
-      results[team.id] = await new PrGate({ ...deps, team: { id: team.id, name: team.name }, folder }).run();
+      // A team the budget paused is told but not woken: a wake is a model turn, and the guard stopped those.
+      const wake = deps.wake && !isPaused(team) ? (text: string) => deps.wake!(team.id, text) : undefined;
+      results[team.id] = await new PrGate({ ...deps, wake, team: { id: team.id, name: team.name }, folder }).run();
     } catch (error) {
       deps.log?.(`pr gate: ${team.name}: ${(error as Error).message}`);
       results[team.id] = { action: 'error', tracked: 0, told: 0, error: (error as Error).message };
