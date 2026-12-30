@@ -46,6 +46,13 @@ const QUALIFIER = /\b(?:but|only|except|unless|instead|however|without|not|never
 const ASKS_AFTER = /^(?:yes|y|yep|yea|yeah|yup|ok|okay|sure|absolutely|definitely|certainly|of course)[\s,.!;:-]+(?:what|why|how|who|which|where|when|can|could|would|should|is|are|does|did|will|tell|explain|show)\b/;
 const WEAK_YES = /^(?:ok|okay|sure)\b[\s,.!]*(.*)$/;
 const APPROVAL_AFTER = /^(?:yes|yep|yea|yeah|go ahead|do it|go for it|approve|approved|allow|allowed|proceed|please|all\b|that works|with that)\b/;
+const REFUSES = /\b(?:no|nope|nah|defer(?:red)?|postpone[ds]?|delay(?:ed)?|pause[ds]?|decline[ds]?|deny|denied|refuse[ds]?|reject(?:ed)?|cancel(?:led)?|stop|abort|skip|ignore|leave|keep|neither|none|nothing|instead|rather)\b|n't/;
+// What an option that reads as a yes may say about itself: nothing, or only that it is an approval. A description that names a member, a scope or a condition is not read as part of the yes.
+const PLAIN_YES = /^(?:(?:yes|ok|okay|sure|approve|approved|approves|allow|allowed|proceed|go ahead|do it|go for it|please|all|it|that|this|them|these|everything|and|the|a|request|requests|permission|permissions|change|changes|team|amendment|proposal|plan)\b[\s,.!;:-]*)*$/;
+// The text of a click that is not one clear answer: it carries no label, so no reader of replies can find a yes (or a name) in it.
+const UNCLEAR = 'Unclear choice';
+// A label that is no yes still must not carry doubt or a deferral for the wide reader of a typed "yes" (`isYes`) to find a yes in it ("Not sure", "Maybe later").
+const DOUBT = /\b(?:not|never|no|unsure|defer(?:red)?|postpone[ds]?|delay(?:ed)?|later|pause[ds]?|hold|wait|maybe|perhaps|undecided)\b|n't/;
 const REPLY_MAX = 160;
 const squash = (text: string) => text.toLowerCase().trim().replace(/[\s]+/g, ' ');
 
@@ -72,9 +79,57 @@ export function mentioned(text: string, labels: readonly string[]): string[] {
 }
 
 interface Entry {
-  item: { type: string; text?: string; messageId?: string; clientMessageId?: string; name?: string; agentMessage?: { text?: unknown; sender?: { id?: unknown; label?: unknown; name?: unknown } } };
+  item: { type: string; text?: string; messageId?: string; clientMessageId?: string; name?: string; callId?: string; status?: string; error?: unknown; detail?: { input?: unknown }; metadata?: { answers?: unknown }; agentMessage?: { text?: unknown; sender?: { id?: unknown; label?: unknown; name?: unknown } } };
   seqStart?: number;
   timestamp?: string;
+}
+
+/**
+ * What a click says to every reader of consent, from the whole chosen option: `yes` (the label, which the typed-reply readers read as the yes it is), `no` (the word
+ * No), or nothing clear (`UNCLEAR`, which carries no word of the label). One selection only. A refusal is clear. A yes must carry nothing that limits, refuses or defers
+ * it, in its label or its description; for the plugin's exact question it is also nothing but a bare yes with a plain description, so that no scope the user cannot be
+ * shown in the question's own words rides on a click. Any other label ("Show approval details", "Not sure", a name) is no answer.
+ */
+function clickOf(labels: string[], descriptions: string[]): string {
+  if (labels.length !== 1) return UNCLEAR;
+  const label = labels[0]!;
+  const kind = replyKind(label);
+  if (kind === 'no') return 'No';
+  if (kind !== 'yes') return UNCLEAR;
+  const body = squash(label.replace(LEADING_YES, ''));
+  if (REFUSES.test(body) || QUALIFIER.test(body) || DOUBT.test(body)) return UNCLEAR;
+  return isClearYes(label) && descriptions.every(text => PLAIN_YES.test(squash(text))) ? label : UNCLEAR;
+}
+
+/**
+ * The user's answers to the `question` tool, read as the messages they stand for. The tool puts a question with options to the user and
+ * the host returns what the user chose in `metadata.answers`, one list of chosen labels per question: a model cannot write that, so a
+ * completed call with answers is the user's own word, as a typed reply is. Each answered question becomes the orchestrator's question
+ * (its text alone: the plugin's exact question) followed by the user's reply (`clickOf` the chosen option: its label when that is a clear yes, `No` for a refusal, else `UNCLEAR`),
+ * and goes through the same checks as typed text. A call that is pending, failed, dismissed or has no recorded answers adds nothing.
+ * Options that were not chosen are never read.
+ */
+export function answeredQuestions(entries: Entry[]): Entry[] {
+  const out: Entry[] = [];
+  for (const entry of entries) {
+    out.push(entry);
+    const item = entry.item;
+    const answers = item.metadata?.answers;
+    const questions = (item.detail?.input as { questions?: unknown } | undefined)?.questions;
+    if (item.type !== 'tool_call' || item.name !== 'question' || item.status !== 'completed' || item.error || typeof item.callId !== 'string' || item.callId === '' || !Array.isArray(answers) || !Array.isArray(questions)) continue;
+    answers.slice(0, questions.length).forEach((chosen, index) => {
+      const q = questions[index] as { question?: unknown; options?: unknown } | undefined;
+      const labels = Array.isArray(chosen) ? chosen.filter((label): label is string => typeof label === 'string' && label.trim() !== '') : [];
+      if (typeof q?.question !== 'string' || q.question.trim() === '' || labels.length === 0) return;
+      const options = Array.isArray(q.options) ? (q.options as Array<{ label?: unknown; description?: unknown }>) : [];
+      const described = (label: string) => options.filter(option => option?.label === label && typeof option.description === 'string').map(option => option.description as string);
+      const at = { seqStart: entry.seqStart, timestamp: entry.timestamp };
+      // A click is one clear choice, or it is no answer: several labels chosen where one of them is a yes or a no, or a yes whose own words (label or description) refuse, limit or put it off, read as neither.
+      out.push({ ...at, item: { type: 'assistant_message', text: q.question, messageId: `question:${item.callId}:${index}:asked` } });
+      out.push({ ...at, item: { type: 'user_message', text: clickOf(labels, labels.flatMap(described)), messageId: `question:${item.callId}:${index}` } });
+    });
+  }
+  return out;
 }
 
 /**
@@ -171,6 +226,8 @@ interface ConfirmWording {
    * yes (`isClearYes`): a refusal answers the question, so a later yes does not.
    */
   question?: string;
+  /** The question is the plugin's own exact permission question, and its tool reads a click on it as the user's reply. Without it a click on the question tool is never read. */
+  clicks?: boolean;
   /** Replaces the closed list of plain yeses that answers a structured `question`. */
   yes?: (text: string) => boolean;
   /**
@@ -207,7 +264,10 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     return { ok: false, reason: `This team has no record of where the adopted session's earlier conversation ends, so nothing in it can count as the user's yes. Run \`ateam team attach\` to record it, then put the proposal to the user again.` };
   }
   const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 400 });
-  const all = ([...(page.entries as unknown as Entry[])]).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
+  // A click counts only where the plugin asked the exact question itself (a permission): any other reader (a name in an earlier message, a reply read against the changes it covers) cannot tell what a Yes was to, so it keeps to typed replies.
+  const clicks = wording.clicks === true && wording.question !== undefined;
+  const sorted = [...(page.entries as unknown as Entry[])].sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
+  const all = (clicks ? answeredQuestions(sorted) : sorted).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
   // `spent`: a message that already approved something. It and what came before it cannot approve again, nor can a proposal made before it.
   const spentAt = spent ? all.findIndex(entry => anchorOf(entry) === spent) : -1;
   const entries = all.filter((entry, index) => afterAdoption(entry, boundary) && index > spentAt);
@@ -240,7 +300,8 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
           const orchestratorSaid = spoken(entries[index]!, 'assistant_message');
           if (orchestratorSaid !== undefined) {
             if (plain(orchestratorSaid) === asked) away = false;
-            else if ([...orchestratorSaid.matchAll(/\(ref ([0-9a-f]+)\)/g)].some(m => !wanted.includes(m[1]!.toLowerCase()))) away = true;
+            // Another question put to the user through the question tool (its click is read as a reply): its answer is not this one's.
+            else if (/^question:.+:asked$/.test(entries[index]!.item.messageId ?? '') || [...orchestratorSaid.matchAll(/\(ref ([0-9a-f]+)\)/g)].some(m => !wanted.includes(m[1]!.toLowerCase()))) away = true;
             continue;
           }
           const text = spoken(entries[index]!, 'user_message');

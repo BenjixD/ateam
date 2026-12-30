@@ -134,6 +134,7 @@ export function amendPermissionsTool(deps: AmendPermissionsDeps, identity: Ident
           const confirmation = await confirmedByUser(context.paseo, context.agent.id, [ref], boundary, undefined, team.permissionConfirmedBy, {
             tool: AMEND_PERMISSIONS_TOOL,
             question,
+            clicks: true,
             yes: text => replyKind(text) === 'yes',
             reads: replyKind,
             ask: `Put the question from ${AMEND_PERMISSIONS_TOOL} (no ref) to the user word for word, the ref included, as a message of its own with nothing added before or after it; then end your turn.`,

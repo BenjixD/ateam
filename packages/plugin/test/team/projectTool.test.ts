@@ -88,6 +88,19 @@ describe('project_update', () => {
       expect(file()).toContain("waiting for the user's yes");
     });
 
+    test('G7: a click on the question tool is no yes to a goal revision: it is read from a typed reply only', async () => {
+      await start('supervised');
+      await revise();
+      const click = { type: 'tool_call', callId: 'q1', name: 'question', status: 'completed', error: null, metadata: { answers: [['Yes']] }, seqStart: 5,
+        detail: { type: 'unknown', input: { questions: [{ question: question(), options: [{ label: 'Yes' }, { label: 'No' }] }] } } };
+      timeline({ type: 'user_message', text: 'start' }, click as never);
+      const clicked = await run('orchestrator', { ascertainPending: [{ goal: 'G1', decision: 'confirm' }] });
+      expect(clicked.isError).toBe(true);
+      expect(file()).not.toContain('Ascertained v1');
+      timeline({ type: 'user_message', text: 'start' }, asked(), said('yes', 'm-yes'));
+      expect((await run('orchestrator', { ascertainPending: [{ goal: 'G1', decision: 'confirm' }] })).isError).toBeUndefined();
+    });
+
     test('supervised: the user\'s yes to the one-line proposal puts it in force, once, and the proposal is gone', async () => {
       await start('supervised');
       await revise();
