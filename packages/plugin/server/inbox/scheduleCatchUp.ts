@@ -67,8 +67,16 @@ export interface ScheduleApi {
   runOnce(id: string): Promise<ScheduleRecord | undefined>;
 }
 
+/** What `aoo install` and `uninstall` also need of the daemon (G19): the catch-up never changes or deletes a schedule. */
+export interface ScheduleAdmin extends ScheduleApi {
+  /** Changes a schedule's cadence or prompt in place (G19: install brings a declared schedule up to date). */
+  update(input: { id: string; name?: string; prompt?: string; cadence?: { type: 'cron'; expression: string; timezone?: string } }): Promise<ScheduleRecord>;
+  /** Deletes a schedule; one that is already gone is not an error (G19: uninstall). */
+  delete(id: string): Promise<void>;
+}
+
 /** The minute's local fields in `timeZone` (UTC when a cron cadence names none, as Paseo reads it). */
-function localFields(timeZone: string): (ms: number) => { month: number; day: number; weekday: number; hour: number; minute: number } {
+export function localFields(timeZone: string): (ms: number) => { month: number; day: number; weekday: number; hour: number; minute: number } {
   const format = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', weekday: 'short' });
   const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   return ms => {
@@ -166,7 +174,7 @@ export interface CatchUpDeps {
 const RUN_ONCE_WAIT_MS = 15_000;
 
 /** The daemon's schedule calls. A `run-once` that is still running when the wait ends is not an answer: the runs Paseo records say what became of it. */
-export function daemonScheduleApi(url = process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws'): ScheduleApi {
+export function daemonScheduleApi(url = process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws'): ScheduleAdmin {
   const call = async <T>(what: string, work: (client: Awaited<ReturnType<typeof connectDaemonClient>>) => Promise<T>, wait = callTimeoutMs('call')): Promise<T> => {
     const client = await connectDaemonClient(url);
     try {
@@ -192,6 +200,19 @@ export function daemonScheduleApi(url = process.env.PASEO_URL ?? 'ws://127.0.0.1
         });
         if (!reply.schedule) throw new Error(reply.error ?? 'schedule create answered nothing');
         return record(reply.schedule);
+      });
+    },
+    async update(input) {
+      return call('schedule update', async client => {
+        const reply = await client.scheduleUpdate({ id: input.id, ...(input.name !== undefined ? { name: input.name } : {}), ...(input.prompt !== undefined ? { prompt: input.prompt } : {}), ...(input.cadence ? { cadence: input.cadence } : {}) });
+        if (!reply.schedule) throw new Error(reply.error ?? 'schedule update answered nothing');
+        return record(reply.schedule);
+      });
+    },
+    async delete(id) {
+      await call('schedule delete', async client => {
+        const reply = await client.scheduleDelete({ id });
+        if (reply.error && !/not found/i.test(reply.error)) throw new Error(reply.error);
       });
     },
     async runOnce(id) {
