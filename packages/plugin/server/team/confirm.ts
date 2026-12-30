@@ -84,21 +84,29 @@ interface Entry {
   timestamp?: string;
 }
 
-/** Whether one chosen label, with the descriptions of the option it names, is not one clear answer. A refusal ("No") is clear; a yes must carry nothing that limits, refuses or defers it; anything else must carry no doubt. */
-function isUnclear(label: string, descriptions: string[], exact: boolean): boolean {
+/**
+ * What a click says to every reader of consent, from the whole chosen option: `yes` (the label, which the typed-reply readers read as the yes it is), `no` (the word
+ * No), or nothing clear (`UNCLEAR`, which carries no word of the label). One selection only. A refusal is clear. A yes must carry nothing that limits, refuses or defers
+ * it, in its label or its description; for the plugin's exact question it is also nothing but a bare yes with a plain description, so that no scope the user cannot be
+ * shown in the question's own words rides on a click. Any other label ("Show approval details", "Not sure", a name) is no answer.
+ */
+function clickOf(labels: string[], descriptions: string[], exact: boolean): string {
+  if (labels.length !== 1) return UNCLEAR;
+  const label = labels[0]!;
   const kind = replyKind(label);
-  if (kind === 'no') return false;
+  if (kind === 'no') return 'No';
+  if (kind !== 'yes') return UNCLEAR;
   const body = squash(label.replace(LEADING_YES, ''));
-  if (kind !== 'yes') return DOUBT.test(squash(label));
-  if (REFUSES.test(body) || QUALIFIER.test(body)) return true;
-  return exact ? descriptions.some(text => !PLAIN_YES.test(squash(text))) : descriptions.some(text => REFUSES.test(squash(text)) || QUALIFIER.test(squash(text)));
+  if (REFUSES.test(body) || QUALIFIER.test(body) || DOUBT.test(body)) return UNCLEAR;
+  if (exact) return isClearYes(label) && descriptions.every(text => PLAIN_YES.test(squash(text))) ? label : UNCLEAR;
+  return descriptions.every(text => !REFUSES.test(squash(text)) && !QUALIFIER.test(squash(text))) ? label : UNCLEAR;
 }
 
 /**
  * The user's answers to the `question` tool, read as the messages they stand for. The tool puts a question with options to the user and
  * the host returns what the user chose in `metadata.answers`, one list of chosen labels per question: a model cannot write that, so a
  * completed call with answers is the user's own word, as a typed reply is. Each answered question becomes the orchestrator's question
- * (for the plugin's `exact` question its text alone, else with the chosen option's description) followed by the user's reply (the chosen labels; `UNCLEAR`, which says nothing, when the click is no one clear answer),
+ * (for the plugin's `exact` question its text alone, else with the chosen option's description) followed by the user's reply (`clickOf` the chosen option: its label when that is a clear yes, `No` for a refusal, else `UNCLEAR`),
  * and goes through the same checks as typed text. A call that is pending, failed, dismissed or has no recorded answers adds nothing.
  * Options that were not chosen are never read.
  */
@@ -118,9 +126,8 @@ export function answeredQuestions(entries: Entry[], exact: boolean): Entry[] {
       const described = (label: string) => options.filter(option => option?.label === label && typeof option.description === 'string').map(option => option.description as string);
       const at = { seqStart: entry.seqStart, timestamp: entry.timestamp };
       // A click is one clear choice, or it is no answer: several labels chosen where one of them is a yes or a no, or a yes whose own words (label or description) refuse, limit or put it off, read as neither.
-      const unclear = labels.length > 1 ? labels.some(label => replyKind(label) !== 'other') : isUnclear(labels[0]!, described(labels[0]!), exact);
       out.push({ ...at, item: { type: 'assistant_message', text: [q.question, ...(exact ? [] : labels.flatMap(label => described(label).filter(text => text !== '').map(text => `${label}: ${text}`)))].join('\n'), messageId: `question:${item.callId}:${index}:asked` } });
-      out.push({ ...at, item: { type: 'user_message', text: unclear ? UNCLEAR : labels.join(', '), messageId: `question:${item.callId}:${index}` } });
+      out.push({ ...at, item: { type: 'user_message', text: clickOf(labels, labels.flatMap(described), exact), messageId: `question:${item.callId}:${index}` } });
     });
   }
   return out;

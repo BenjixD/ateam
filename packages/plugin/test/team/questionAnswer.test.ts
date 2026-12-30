@@ -29,7 +29,7 @@ describe('answeredQuestions', () => {
   test('the plugin\'s exact question is kept alone, the click is read by its label, and options that were not chosen are never read', () => {
     const out = answeredQuestions([entry(call('c1', [['No']]), 1)], true);
     expect(out.map(e => e.item.text).filter(Boolean)).toEqual(['Q?', 'No']);
-    expect(answeredQuestions([entry(call('c1', [['Other']]), 1)], true).at(-1)!.item.text).toBe('Other');
+    expect(answeredQuestions([entry(call('c1', [['Other']]), 1)], true).at(-1)!.item.text).toBe('Unclear choice');
     expect(JSON.stringify(answeredQuestions([entry(call('c1', [['No']]), 1)], false).slice(1))).not.toContain('do it');
   });
 
@@ -54,7 +54,7 @@ describe('answeredQuestions', () => {
   test('several questions, several chosen labels: each answered question is a pair; extra answers beyond the questions are dropped', () => {
     const questions = [{ question: 'A?', options: [] }, { question: 'B?', options: [] }];
     const out = answeredQuestions([entry(call('c2', [['coder-1', 'coder-2'], [], ['z'], ['w']], {}, questions), 1)], false);
-    expect(out.filter(e => e.item.type === 'user_message').map(e => [e.item.text, e.item.messageId])).toEqual([['coder-1, coder-2', 'question:c2:0']]);
+    expect(out.filter(e => e.item.type === 'user_message').map(e => [e.item.text, e.item.messageId])).toEqual([['Unclear choice', 'question:c2:0']]);
     expect(answeredQuestions([entry(call('c2', [['x'], ['z'], ['w']], {}, questions), 1)], false).filter(e => e.item.type === 'user_message')).toHaveLength(2);
   });
 });
@@ -148,6 +148,8 @@ describe('a question-tool answer in amend_permissions (the exact question flow)'
       [['Yes', 'Later'], [{ label: 'Yes' }, { label: 'Later' }]],
       [['Yes - defer this request'], [{ label: 'Yes - defer this request' }]],
       [['Yes - postpone it'], [{ label: 'Yes - postpone it' }]],
+      [['Yes - read access'], [{ label: 'Yes - read access' }]],
+      [['Show approval details'], [{ label: 'Show approval details' }]],
     ] as Array<[string[], Array<{ label: string }>]>) {
       conversation({ type: 'user_message', text: 'let coders merge' }, click(chosen, options));
       expect((await amend({ ...GRANT, ref: q.ref })).isError, chosen.join('+')).toBe(true);
@@ -165,13 +167,15 @@ describe('a question-tool answer in amend_permissions (the exact question flow)'
       [['Not sure'], [{ label: 'Not sure' }]],
       [['Maybe later'], [{ label: 'Maybe later' }]],
       [['Yes - defer this request'], [{ label: 'Yes - defer this request' }]],
+      [['Show approval details'], [{ label: 'Show approval details' }]],
+      [['Yes - read access'], [{ label: 'Yes - read access' }]],
     ] as Array<[string[], Array<{ label: string; description?: string }>]>) {
       expect(isYes(reply(chosen, options)), chosen.join('+')).toBe(false);
     }
     expect(isYes(reply(['Yes'], [{ label: 'Yes', description: 'Allow it' }]))).toBe(true);
     expect(isYes(reply(['Yes'], [{ label: 'Yes' }]))).toBe(true);
-    expect(isYes(reply(['Looks good'], [{ label: 'Looks good' }]))).toBe(true);
-    expect(isYes(reply(['Approve the team'], [{ label: 'Approve the team' }]))).toBe(true);
+    expect(isYes(reply(['Approve the team'], [{ label: 'Approve the team' }]))).toBe(false);
+    expect(reply(['No, keep it'], [{ label: 'No, keep it' }])).toBe('No');
     // the ordinary (not exact) question: the description is part of what was asked, so it only has to not refuse or limit
     const plain = (description: string) => answeredQuestions([entry(call('c8', [['Yes, add it']], {}, [{ header: 'h', question: 'Q?', options: [{ label: 'Yes, add it', description }] }]), 1)], false).at(-1)!.item.text!;
     expect(isYes(plain('Adds the communicator, which posts it'))).toBe(true);

@@ -389,7 +389,7 @@ describe('amend_team', () => {
       detail: { type: 'unknown', input: { questions: [{ question: 'Add a communicator that posts the comment?', options: [{ label: 'Yes, add communicator', description: 'Adds communicator, which posts it' }, { label: 'No', description: 'Keep the team as it is' }] }] } },
     });
     const talk = (item: unknown) => [...approved, { type: 'user_message', text: 'we need to post a comment somewhere', messageId: 'm-2' }, item] as never;
-    for (const item of [question([['No']]), question([['Not sure']]), question([['Yes', 'No']]), question([['Yes, but later']]), question([['Yes, add communicator']], { status: 'running' }), question([['Yes, add communicator']], { error: 'dismissed' }), question(undefined, { status: 'running' })]) {
+    for (const item of [question([['No']]), question([['Not sure']]), question([['Show approval details']]), question([['Yes', 'No']]), question([['Yes, but later']]), question([['Yes, add communicator']], { status: 'running' }), question([['Yes, add communicator']], { error: 'dismissed' }), question(undefined, { status: 'running' })]) {
       expect((await call(change, talk(item))).isError, JSON.stringify(item).slice(0, 60)).toBe(true);
     }
     expect(ids(charter())).not.toContain('communicator');
