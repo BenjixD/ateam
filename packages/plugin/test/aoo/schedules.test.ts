@@ -212,6 +212,34 @@ describe('a definition declares schedules (C1)', () => {
       expect(paseo).toHaveLength(1);
     });
 
+    test('an update that fails when the list is blind creates nothing: it fails closed, or creates only once Paseo shows the schedule absent', async () => {
+      await dailyInstall();
+      const file = join(env.AGENT_TEAMS_HOME!, 'aoo', 'daily-look', 'aoo.json');
+      writeFileSync(file, readFileSync(file, 'utf8').replace('0 9 * * 1-5', '30 8 * * 1-5'));
+      const asks = (listing: Array<'down' | 'ok'>, updateFails: boolean): ScheduleAdmin => {
+        let n = 0;
+        return { ...api(), list: async () => { if (listing[n++] === 'down') throw new Error('daemon down'); return paseo; }, update: async input => { calls.push(`update ${input.id}`); if (updateFails) { throw new Error('timed out'); } return paseo[0]!; } };
+      };
+      const go = (schedules: ScheduleAdmin) => run('install', { name: 'daily-look', team: 'PR watcher', yes: true }, { schedules });
+      calls.length = 0;
+      // the update may have been applied and its answer lost, and the list stays blind
+      expect((await go(asks(['down', 'down'], true))).out ?? '').not.toContain('installed');
+      expect(calls).toEqual(['update s1']);
+      expect(paseo).toHaveLength(1);
+      // a transient failure, and the schedule is plainly still there
+      calls.length = 0;
+      await go(asks(['down', 'ok'], true));
+      expect(calls).toEqual(['update s1']);
+      expect(paseo).toHaveLength(1);
+      expect(readRegistry(env)!['daily-look']!.added.find(i => i.key === 'schedule:morning')!.schedule).toMatchObject({ id: 's1', cron: '0 9 * * 1-5' });
+      // Paseo shows it absent: a new one is made, once
+      paseo = [];
+      calls.length = 0;
+      await go(asks(['down', 'ok'], true));
+      expect(calls).toEqual(['update s1', 'create daily-look-morning 30 8 * * 1-5 America/New_York']);
+      expect(paseo).toHaveLength(1);
+    });
+
     test('without a team it waits for one, and says so; no schedule is made', async () => {
       const result = await run('install', { name: 'daily-look', yes: true });
       expect(result.out).toMatch(/schedule:morning, which wait for a team/);

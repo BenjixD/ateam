@@ -315,12 +315,20 @@ function planSchedule(def: Definition, step: Extract<Step, { type: 'schedule' }>
     ...base, action: 'add', text: item?.schedule && rows === undefined ? `${key}: update "${name}" (${item.schedule.id}) to ${where}${unreachable}` : `${key}: create "${name}" at ${where}${item ? ' (the one made earlier is gone from Paseo)' : ''}${unreachable}`,
     run: async () => {
       if (!ctx.schedules) throw new Error('Paseo\'s schedules cannot be reached from here');
-      // Paseo's list could not be read: the one made earlier is changed by its id (a second one would run beside it); only when that id is not there is a new one made.
+      // Paseo's list could not be read: the one made earlier is changed by its id (a second one would run beside it). A new one is made only when Paseo then says, by a list that
+      // can be read, that nothing of that id or name is on this orchestrator; any other failure (a deadline, a dropped connection: the change may even have been made) stops here.
       if (item?.schedule && rows === undefined) {
         try {
           return remember((await ctx.schedules.update({ id: item.schedule.id, name, prompt: step.prompt, cadence })).id);
-        } catch {
-          // not there: made again below
+        } catch (error) {
+          let again: ScheduleRecord[];
+          try {
+            again = await ctx.schedules.list();
+          } catch {
+            throw new Error(`${name}: the update failed (${(error as Error).message}) and Paseo cannot be asked whether the schedule is still there; nothing was created. Run the install again.`);
+          }
+          const there = again.find(r => r.status !== 'completed' && (r.id === item.schedule!.id || (r.name === name && r.target?.agentId === agentId)));
+          if (there) throw new Error(`${name}: the update failed (${(error as Error).message}) and the schedule ${there.id} is still there; nothing was created. Run the install again.`);
         }
       }
       const created = await ctx.schedules.create({ name, prompt: step.prompt, cadence, agentId });
