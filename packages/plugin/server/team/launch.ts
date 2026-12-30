@@ -103,7 +103,7 @@ export interface LaunchOptions {
   worktreeRepo?: string;
   /** Run on the provider's own default model: the charter's model was refused. */
   defaultModel?: boolean;
-  /** The member already existed (its dead agent is replaced): it keeps its model even when the user's allowed-models list does not name it. Only a new member is checked. */
+  /** The member already existed (its dead agent is replaced): it keeps its model even when the user's allowed-models list does not name it. Only a new member, or one moved to another model (the list is read when it starts), is checked. */
   existing?: boolean;
 }
 

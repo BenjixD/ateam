@@ -239,6 +239,12 @@ describe('replacing a retired member', () => {
     }
   });
 
+  test('G7: a replacement that moves the member to a new model is started with the allowed-models check on (the list is read when it starts); one that keeps its model is not', async () => {
+    await retire(h.root);
+    await health.replaceNow(h.paseo.api, h.team(), 'coder', 'new model', { strictModel: true });
+    expect(launches.at(-1)!.options).toMatchObject({ existing: false });
+  });
+
   test('a start that fails leaves the member retired as it was, so resume_member still works', async () => {
     await retire(h.root);
     launchFails = () => 'no such model';
