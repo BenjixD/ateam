@@ -180,7 +180,8 @@ async function recoveryProof(paseo: PaseoApi, team: Team, changes: readonly Chan
     // A member that has been launched (it is on the roster, or an earlier agent of it ran) keeps its model until the user says otherwise: a dead agent
     // or a failed replacement of it is no reason to move it. Only a member whose model never started can be moved without the user's yes.
     if (team.members.some(m => m.label === change.id) || member.kept) {
-      const moved = team.members.some(m => m.label === change.id) && !settings.some(([key]) => key !== 'model') ? await fallbackProof(paseo, team, change, deps) : undefined;
+      // One member at a time: a call that moves several, or moves one with other changes, is the user's.
+      const moved = changes.length === 1 && team.members.some(m => m.label === change.id) && !settings.some(([key]) => key !== 'model') ? await fallbackProof(paseo, team, change, deps) : undefined;
       if (!moved) return undefined;
       proofs.push(moved);
       continue;
@@ -241,6 +242,10 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
         const keys = (changes as Change[]).map(change => `${change.op}:${change.id}`);
         const recovery = unattended ? undefined : await recoveryProof(paseo, team, changes as Change[], deps);
         const operational = recovery !== undefined;
+        // A move of a member that has an agent, made without the user's yes, is bound to the member and model the proof looked at: if either changes before it is applied, it is not applied.
+        const looked = operational ? team.members.find(m => m.label === (changes as Change[])[0]!.id) : undefined;
+        const lookedAt = looked && team.charter.members.find(m => m.label === looked.label);
+        const pinned = looked && lookedAt ? JSON.stringify([looked.agentId, lookedAt.model, lookedAt.provider, lookedAt.state]) : undefined;
         if (!unattended && !operational) {
           const { orchestrator } = team;
           const boundary = orchestrator ? { seq: orchestrator.boundarySeq, anchorMessageId: orchestrator.requestAnchor?.messageId } : undefined;
@@ -278,6 +283,11 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
         store.update(id, current => {
           if (!current.charter) return;
           // The yes was checked after an await: apply the changes to the charter as it is now, or not at all.
+          if (pinned) {
+            const now = current.members.find(m => m.label === looked!.label);
+            const entry = current.charter.members.find(m => m.label === looked!.label);
+            if (!now || !entry || JSON.stringify([now.agentId, entry.model, entry.provider, entry.state]) !== pinned) { stale = `${looked!.label} changed while the catalog was checked: call amend_team again.`; return; }
+          }
           if (anchor && !reused && current.charter.approvedBy === anchor) { stale = 'That message already approved a change.'; return; }
           // The receipt is what was checked, or another amendment has been approved meanwhile and this one is called again.
           if (anchor && (current.charter.approvedBy !== checkedBy || JSON.stringify(current.charter.approvedOps ?? null) !== checkedOps)) { stale = 'The approval changed while this was checked: call amend_team again.'; return; }

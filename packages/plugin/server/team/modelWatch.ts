@@ -129,15 +129,19 @@ export class ModelWatch {
     return true;
   }
 
-  /** The provider string this member runs on when the catalog has confirmed that model gone (two fresh lists 30 s apart), else nothing: a model that is still offered, or that nobody has looked at twice, is not gone. */
+  /**
+   * The provider string this member's agent runs on when the catalog has confirmed that model gone: two lists 30 s apart earlier, and a list read just now that still lacks it.
+   * It is the model the agent was really started on (not one the charter implies), and nothing when that is not known, or the model is offered, or nobody looked twice.
+   */
   async gone(paseo: PaseoApi, team: Team, label: string): Promise<string | undefined> {
-    const found = providersOf(team).find(m => m.label === label)?.provider;
-    return found !== undefined && (await this.deps.catalog.check(paseo, found)) === 'missing' ? norm(found) : undefined;
+    const entry = team.members.find(m => m.label === label);
+    const found = entry && [entry.launchedAs, entry.provider].find(exactProvider);
+    return found !== undefined && (await this.deps.catalog.check(paseo, found, true)) === 'missing' ? norm(found) : undefined;
   }
 
-  /** Whether the catalog lists this provider string's model now. */
+  /** Whether the catalog lists this provider string's model in a list read just now. */
   async offered(paseo: PaseoApi, provider: string): Promise<boolean> {
-    return (await this.deps.catalog.check(paseo, provider)) === 'offered';
+    return (await this.deps.catalog.check(paseo, provider, true)) === 'offered';
   }
 
   private async announce(paseo: PaseoApi, provider: string, members: Affected[], verified: boolean): Promise<void> {

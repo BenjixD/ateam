@@ -99,12 +99,12 @@ describe('amend_team: a member whose model is gone moves to its declared fallbac
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  const call = (changes: Change[], options: { conversation?: Array<{ type: string; text: string; messageId?: string }>; unattended?: boolean; noHooks?: boolean; list?: boolean } = {}) => {
+  const call = (changes: Change[], options: { conversation?: Array<{ type: string; text: string; messageId?: string }>; unattended?: boolean; noHooks?: boolean; list?: boolean; during?: () => void } = {}) => {
     const tool = amendTeamTool(store, {
       replace: async (_paseo, _team, label, why, origin, modelChanged) => { replaced.push({ label, why, origin, modelChanged }); return { agentId: 'r2', message: `${label} was replaced with a new worker (agent r2).` }; },
       impliedApproval: async () => true,
       allowedModels: () => list,
-      ...(options.noHooks ? {} : { modelGone: async (_p: unknown, _t: unknown, label: string) => gone[label], offered: async (_p: unknown, provider: string) => offered.includes(provider) }),
+      ...(options.noHooks ? {} : { modelGone: async (_p: unknown, _t: unknown, label: string) => { options.during?.(); return gone[label]; }, offered: async (_p: unknown, provider: string) => offered.includes(provider) }),
     });
     const paseo = fakePaseo('srv_1');
     paseo.addAgent('o1').timeline = options.conversation ?? approved;
@@ -171,6 +171,36 @@ describe('amend_team: a member whose model is gone moves to its declared fallbac
     refused(await call([move, { op: 'add', id: 'communicator', role: 'Posts', kind: 'communicator' }]));
     refused(await call([move, { op: 'remove', id: 'coder' }]));
     untouched();
+  });
+
+  test('C5: one call moves one member: two members on the same dead model, or a replace and another change, are the user\'s', async () => {
+    store.update('big-change', t => {
+      t.members.push({ label: 'coder', serverId: 'srv_1', agentId: 'c1', provider: 'opencode', launchedAs: `opencode-team/${DEAD}`, addedAt: 'now' });
+      Object.assign(t.charter!.members.find(m => m.label === 'coder')!, { state: 'active', provider: 'opencode', model: DEAD });
+    });
+    gone = { reviewer: `opencode-team/${DEAD}`, coder: `opencode-team/${DEAD}` };
+    for (const second of [{ op: 'replace', id: 'coder', model: FALLBACK }, { op: 'change', id: 'coder', model: FALLBACK }]) {
+      const result = await call([move, second as Change]);
+      expect(result, JSON.stringify(second)).toMatchObject({ isError: true });
+    }
+    untouched();
+    expect((await call([move])).isError).toBeUndefined();
+    expect(replaced.map(r => r.label)).toEqual(['reviewer']);
+  });
+
+  test('C5: the member is retired, re-modelled or re-launched while the catalog is being asked: nothing is applied', async () => {
+    const changes: Array<(t: Team) => void> = [
+      t => { t.members = t.members.filter(m => m.label !== 'reviewer'); t.charter!.members.find(m => m.label === 'reviewer')!.state = 'retired'; },
+      t => { t.charter!.members.find(m => m.label === 'reviewer')!.model = 'anthropic/claude-opus-5-5'; },
+      t => { t.members.find(m => m.label === 'reviewer')!.agentId = 'r9'; },
+    ];
+    for (const edit of changes) {
+      store.save(team());
+      const result = await call([move], { during: () => store.update('big-change', edit) });
+      expect(result.isError).toBe(true);
+      expect(replaced).toEqual([]);
+      expect(store.get('big-change')!.charter!.changes).toBeUndefined();
+    }
   });
 
   test('C5: a member that is not on the roster (planned, retired) is not moved by the fallback', async () => {

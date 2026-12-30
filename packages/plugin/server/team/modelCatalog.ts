@@ -10,10 +10,13 @@ export type Offer = 'offered' | 'missing' | 'unknown';
 // Shorter than CONFIRM_MS, so two looks that far apart are two lists, and the several models of one scan share one.
 const CACHE_MS = 20_000;
 const CONFIRM_MS = 30_000;
+// A look that gates a decision (a move without the user's yes) reads a list this young, never an older cached one.
+const FRESH_MS = 3_000;
 
 export interface ModelCatalogDeps {
   now?: () => number;
   cacheMs?: number;
+  freshMs?: number;
   confirmMs?: number;
 }
 
@@ -36,9 +39,9 @@ export class ModelCatalog {
   }
 
   /** The model ids the base provider offers now, from a list at most `cacheMs` old (`at`: when it was read); undefined when the daemon gives none. */
-  private async list(paseo: PaseoApi, base: string): Promise<{ ids: Set<string>; at: number } | undefined> {
+  private async list(paseo: PaseoApi, base: string, fresh = false): Promise<{ ids: Set<string>; at: number } | undefined> {
     const known = this.lists.get(base);
-    if (known && this.now() - known.at < (this.deps.cacheMs ?? CACHE_MS)) return known;
+    if (known && this.now() - known.at < (fresh ? this.deps.freshMs ?? FRESH_MS : this.deps.cacheMs ?? CACHE_MS)) return known;
     try {
       const { models } = await paseo.providers.listModels(base as never);
       if (!models || models.length === 0) return undefined;
@@ -50,12 +53,12 @@ export class ModelCatalog {
     }
   }
 
-  /** Whether the provider string's model is in its catalog. A provider whose catalog is not read here (claude, codex), a string with no model, or a list that is not there: `unknown`. */
-  async check(paseo: PaseoApi, provider: string): Promise<Offer> {
+  /** Whether the provider string's model is in its catalog. A provider whose catalog is not read here (claude, codex), a string with no model, or a list that is not there: `unknown`. `fresh`: from a list read just now, not a cached one. */
+  async check(paseo: PaseoApi, provider: string, fresh = false): Promise<Offer> {
     const parts = split(provider);
     if (!parts) return 'unknown';
     const key = `${parts.base}/${parts.model}`;
-    const listed = await this.list(paseo, parts.base);
+    const listed = await this.list(paseo, parts.base, fresh);
     if (!listed) return 'unknown';
     if (listed.ids.has(parts.model)) {
       this.misses.delete(key);
