@@ -47,6 +47,10 @@ const ASKS_AFTER = /^(?:yes|y|yep|yea|yeah|yup|ok|okay|sure|absolutely|definitel
 const WEAK_YES = /^(?:ok|okay|sure)\b[\s,.!]*(.*)$/;
 const APPROVAL_AFTER = /^(?:yes|yep|yea|yeah|go ahead|do it|go for it|approve|approved|allow|allowed|proceed|please|all\b|that works|with that)\b/;
 const REFUSES = /\b(?:no|nope|nah|decline[ds]?|deny|denied|refuse[ds]?|reject(?:ed)?|cancel(?:led)?|stop|abort|skip|ignore|leave|keep|neither|none|nothing|instead|rather)\b|n't/;
+// What an option that reads as a yes may say about itself: nothing, or only that it is an approval. A description that names a member, a scope or a condition is not read as part of the yes.
+const PLAIN_YES = /^(?:(?:yes|ok|okay|sure|approve|approved|approves|allow|allowed|proceed|go ahead|do it|go for it|please|all|it|that|this|them|these|everything|and|the|a|request|requests|permission|permissions|change|changes|team|amendment|proposal|plan)\b[\s,.!;:-]*)*$/;
+// The text of a click that is not one clear answer: it carries no label, so no reader of replies can find a yes (or a name) in it.
+const UNCLEAR = 'Unclear choice';
 const REPLY_MAX = 160;
 const squash = (text: string) => text.toLowerCase().trim().replace(/[\s]+/g, ' ');
 
@@ -82,7 +86,7 @@ interface Entry {
  * The user's answers to the `question` tool, read as the messages they stand for. The tool puts a question with options to the user and
  * the host returns what the user chose in `metadata.answers`, one list of chosen labels per question: a model cannot write that, so a
  * completed call with answers is the user's own word, as a typed reply is. Each answered question becomes the orchestrator's question
- * (for the plugin's `exact` question its text alone, else with the chosen option's description) followed by the user's reply (the chosen labels; "Unclear choice" when the click is no one clear answer: see `unclear`),
+ * (for the plugin's `exact` question its text alone, else with the chosen option's description) followed by the user's reply (the chosen labels; `UNCLEAR`, which says nothing, when the click is no one clear answer),
  * and goes through the same checks as typed text. A call that is pending, failed, dismissed or has no recorded answers adds nothing.
  * Options that were not chosen are never read.
  */
@@ -102,9 +106,9 @@ export function answeredQuestions(entries: Entry[], exact: boolean): Entry[] {
       const described = (label: string) => options.filter(option => option?.label === label && typeof option.description === 'string').map(option => option.description as string);
       const at = { seqStart: entry.seqStart, timestamp: entry.timestamp };
       // A click is one clear choice, or it is no answer: several labels chosen where one of them is a yes or a no, or a yes whose own words (label or description) refuse, limit or put it off, read as neither.
-      const unclear = labels.length > 1 ? labels.some(label => replyKind(label) !== 'other') : replyKind(labels[0]!) === 'yes' && [labels[0]!.replace(LEADING_YES, ''), ...described(labels[0]!)].some(text => REFUSES.test(squash(text)) || QUALIFIER.test(squash(text)));
+      const unclear = labels.length > 1 ? labels.some(label => replyKind(label) !== 'other') : replyKind(labels[0]!) === 'yes' && (REFUSES.test(squash(labels[0]!.replace(LEADING_YES, ''))) || QUALIFIER.test(squash(labels[0]!.replace(LEADING_YES, ''))) || described(labels[0]!).some(text => !PLAIN_YES.test(squash(text))));
       out.push({ ...at, item: { type: 'assistant_message', text: [q.question, ...(exact ? [] : labels.flatMap(label => described(label).filter(text => text !== '').map(text => `${label}: ${text}`)))].join('\n'), messageId: `question:${item.callId}:${index}:asked` } });
-      out.push({ ...at, item: { type: 'user_message', text: unclear ? `Unclear choice: ${labels.join(', ')}` : labels.join(', '), messageId: `question:${item.callId}:${index}` } });
+      out.push({ ...at, item: { type: 'user_message', text: unclear ? UNCLEAR : labels.join(', '), messageId: `question:${item.callId}:${index}` } });
     });
   }
   return out;

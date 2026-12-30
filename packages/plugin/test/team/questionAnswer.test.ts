@@ -2,7 +2,7 @@
 // typed reply does. Nothing a model or a member writes can stand in for it.
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { AgentToolContext } from '@getpaseo/plugin/server';
-import { answeredQuestions } from '../../server/team/confirm';
+import { answeredQuestions, isYes } from '../../server/team/confirm';
 import { amendPermissionsTool } from '../../server/team/amendPermissions';
 import { hookAgent } from '../helpers/fakes';
 import { charter, harness, member, type Harness } from '../helpers/tasks';
@@ -151,6 +151,20 @@ describe('a question-tool answer in amend_permissions (the exact question flow)'
       expect((await amend({ ...GRANT, ref: q.ref })).isError, chosen.join('+')).toBe(true);
       expect(h.team().consents).toBeUndefined();
     }
+  });
+
+  test('C5: a click that is no one clear answer carries no label, so not even the wide typed-yes reader (approve_team) finds a yes in it; a scoped description is never read as a plain yes', () => {
+    const reply = (chosen: string[], options: Array<{ label: string; description?: string }>) => answeredQuestions([entry(call('c9', [chosen], {}, [{ header: 'h', question: 'Q?', multiple: true, options }]), 1)], true).at(-1)!.item.text!;
+    for (const [chosen, options] of [
+      [['Yes', 'No'], [{ label: 'Yes' }, { label: 'No' }]],
+      [['Yes', 'Later'], [{ label: 'Yes' }, { label: 'Later' }]],
+      [['Yes'], [{ label: 'Yes', description: "Approve coder-1's request" }]],
+      [['Yes'], [{ label: 'Yes', description: 'Only the reads' }]],
+    ] as Array<[string[], Array<{ label: string; description?: string }>]>) {
+      expect(isYes(reply(chosen, options)), chosen.join('+')).toBe(false);
+    }
+    expect(isYes(reply(['Yes'], [{ label: 'Yes', description: 'Allow it' }]))).toBe(true);
+    expect(isYes(reply(['Yes'], [{ label: 'Yes' }]))).toBe(true);
   });
 
   test('C5: the click is spent once: a later identical question needs a new answer', async () => {
