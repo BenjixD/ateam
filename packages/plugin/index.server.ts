@@ -35,6 +35,7 @@ import { runGates } from './server/gate/prGate';
 import { repairAfterLoad, REPAIR_AFTER_LOAD_MS } from './server/reload/repair';
 import { aooActive, gateOn } from './server/aoo/legacy';
 import { aooJobs } from './server/aoo/jobs';
+import { OfflineNotice } from './server/aoo/offline';
 import { isPaused } from './server/team/alwaysOn';
 import { AooRuntime } from './server/aoo/runtime';
 import { watchAoo } from './server/aoo/signal';
@@ -74,6 +75,7 @@ export default function contribute(server: PluginServerContext) {
   // What waits for an orchestrator that is the user's own session: nothing may start a turn in it while the user types.
   // For an always-on team the ones meant for the user also go to the inbox, with a notification, while no terminal is attached.
   const teller = new Teller({ log });
+  const offline = new OfflineNotice({ store, teller, log });
   const notices = new RoutedNoticeBox(id => store.folder(id), { teller, team: id => store.get(id), folder: id => store.folder(id), log });
   let retirer: Retirer;
   let health: Health;
@@ -232,6 +234,7 @@ export default function contribute(server: PluginServerContext) {
     active: () => aooActive(always),
     jobs: aooJobs({
       budget: () => budget.run(),
+      offline: () => offline.run(),
       catchUp: () => catchUp.run(),
       gate: async () => { if (gateOn(always)) await runGates({ store, teller, log, wake: wakeOrchestrator }); },
     }),

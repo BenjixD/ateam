@@ -72,6 +72,20 @@ describe('a fresh machine', () => {
 });
 
 describe('install', () => {
+  test('G7: a finished install says so when the Mac is set to sleep, and says nothing when it is not', async () => {
+    const pmset = (sleep: number) => async () => ({ code: 0, stdout: ` sleep ${sleep} (sleep prevented by powerd)\n`, stderr: '', timedOut: false });
+    const plat = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    try {
+      const sleepy = await run('install', { name: 'watchdog', yes: true }, { exec: pmset(1) });
+      expect(sleepy.out).toMatch(/set to sleep after 1 minute idle.*caffeinate/);
+      await run('uninstall', { name: 'watchdog', yes: true });
+      expect((await run('install', { name: 'watchdog', yes: true }, { exec: pmset(0) })).out).not.toMatch(/set to sleep/);
+    } finally {
+      Object.defineProperty(process, 'platform', plat);
+    }
+  });
+
   test('refuses without a yes when nobody can be asked, and changes nothing', async () => {
     const result = await run('install', { name: 'watchdog' });
     expect(result.code).toBe(2);

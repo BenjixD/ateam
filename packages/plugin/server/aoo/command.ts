@@ -17,6 +17,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { launchAgentsDir, plistPath } from '../autostart/plist';
 import { runAutostartCommand } from '../autostart/command';
+import { sleepWarning } from './sleep';
 import { availableAoo, installAoo, type InstallContext, type Launchd, type Result, uninstallAoo } from './install';
 import { scaffoldAoo } from './scaffold';
 import { signalAoo } from './signal';
@@ -180,7 +181,7 @@ export async function runAoo(action: AooAction, args: AooArgs, ctx: AooContext):
         return { ok: r.code === 0, text: (r.err || r.out || '').trim() };
       },
     };
-    const install: InstallContext = { env: ctx.env, store, launchd, findTeam: name => findAooTeam(store, name, false), home, now, ...(ctx.confirm ? { confirm: ctx.confirm } : {}) };
+    const install: InstallContext = { env: ctx.env, store, launchd, findTeam: name => findAooTeam(store, name, false), home, now, sleepWarning: () => sleepWarning(exec), ...(ctx.confirm ? { confirm: ctx.confirm } : {}) };
     if (action === 'available') return availableAoo(install);
     if (!args.name) return { code: 2, err: `aoo ${action} <name>: see \`ateam aoo available\` for the names.\n` };
     const done = (result: Result): Result => {

@@ -13,10 +13,11 @@ export const CATCH_UP_EVERY_MS = 5 * 60_000;
 
 export const AOO_JOB_NAMES = ['budget guard', 'schedule catch-up', 'pr gate'] as const;
 
-export function aooJobs(parts: { budget: () => Promise<unknown>; catchUp: () => Promise<unknown>; gate: () => Promise<unknown> }): RuntimeJob[] {
+/** `offline` runs just before every catch-up pass, which refreshes the stamp it reads (aoo/offline.ts). */
+export function aooJobs(parts: { budget: () => Promise<unknown>; offline: () => Promise<unknown>; catchUp: () => Promise<unknown>; gate: () => Promise<unknown> }): RuntimeJob[] {
   return [
     { name: 'budget guard', firstMs: BUDGET_FIRST_CHECK_MS, everyMs: BUDGET_CHECK_MS, run: parts.budget },
-    { name: 'schedule catch-up', firstMs: CATCH_UP_FIRST_MS, everyMs: CATCH_UP_EVERY_MS, run: parts.catchUp },
+    { name: 'schedule catch-up', firstMs: CATCH_UP_FIRST_MS, everyMs: CATCH_UP_EVERY_MS, run: async () => { await parts.offline().catch(() => undefined); return parts.catchUp(); } },
     { name: 'pr gate', firstMs: GATE_FIRST_MS, everyMs: GATE_EVERY_MS, run: parts.gate },
   ];
 }
