@@ -46,11 +46,13 @@ const QUALIFIER = /\b(?:but|only|except|unless|instead|however|without|not|never
 const ASKS_AFTER = /^(?:yes|y|yep|yea|yeah|yup|ok|okay|sure|absolutely|definitely|certainly|of course)[\s,.!;:-]+(?:what|why|how|who|which|where|when|can|could|would|should|is|are|does|did|will|tell|explain|show)\b/;
 const WEAK_YES = /^(?:ok|okay|sure)\b[\s,.!]*(.*)$/;
 const APPROVAL_AFTER = /^(?:yes|yep|yea|yeah|go ahead|do it|go for it|approve|approved|allow|allowed|proceed|please|all\b|that works|with that)\b/;
-const REFUSES = /\b(?:no|nope|nah|decline[ds]?|deny|denied|refuse[ds]?|reject(?:ed)?|cancel(?:led)?|stop|abort|skip|ignore|leave|keep|neither|none|nothing|instead|rather)\b|n't/;
+const REFUSES = /\b(?:no|nope|nah|defer(?:red)?|postpone[ds]?|delay(?:ed)?|pause[ds]?|decline[ds]?|deny|denied|refuse[ds]?|reject(?:ed)?|cancel(?:led)?|stop|abort|skip|ignore|leave|keep|neither|none|nothing|instead|rather)\b|n't/;
 // What an option that reads as a yes may say about itself: nothing, or only that it is an approval. A description that names a member, a scope or a condition is not read as part of the yes.
 const PLAIN_YES = /^(?:(?:yes|ok|okay|sure|approve|approved|approves|allow|allowed|proceed|go ahead|do it|go for it|please|all|it|that|this|them|these|everything|and|the|a|request|requests|permission|permissions|change|changes|team|amendment|proposal|plan)\b[\s,.!;:-]*)*$/;
 // The text of a click that is not one clear answer: it carries no label, so no reader of replies can find a yes (or a name) in it.
 const UNCLEAR = 'Unclear choice';
+// A label that is no yes still must not carry doubt or a deferral for the wide reader of a typed "yes" (`isYes`) to find a yes in it ("Not sure", "Maybe later").
+const DOUBT = /\b(?:not|never|no|unsure|defer(?:red)?|postpone[ds]?|delay(?:ed)?|later|pause[ds]?|hold|wait|maybe|perhaps|undecided)\b|n't/;
 const REPLY_MAX = 160;
 const squash = (text: string) => text.toLowerCase().trim().replace(/[\s]+/g, ' ');
 
@@ -82,6 +84,16 @@ interface Entry {
   timestamp?: string;
 }
 
+/** Whether one chosen label, with the descriptions of the option it names, is not one clear answer. A refusal ("No") is clear; a yes must carry nothing that limits, refuses or defers it; anything else must carry no doubt. */
+function isUnclear(label: string, descriptions: string[], exact: boolean): boolean {
+  const kind = replyKind(label);
+  if (kind === 'no') return false;
+  const body = squash(label.replace(LEADING_YES, ''));
+  if (kind !== 'yes') return DOUBT.test(squash(label));
+  if (REFUSES.test(body) || QUALIFIER.test(body)) return true;
+  return exact ? descriptions.some(text => !PLAIN_YES.test(squash(text))) : descriptions.some(text => REFUSES.test(squash(text)) || QUALIFIER.test(squash(text)));
+}
+
 /**
  * The user's answers to the `question` tool, read as the messages they stand for. The tool puts a question with options to the user and
  * the host returns what the user chose in `metadata.answers`, one list of chosen labels per question: a model cannot write that, so a
@@ -106,7 +118,7 @@ export function answeredQuestions(entries: Entry[], exact: boolean): Entry[] {
       const described = (label: string) => options.filter(option => option?.label === label && typeof option.description === 'string').map(option => option.description as string);
       const at = { seqStart: entry.seqStart, timestamp: entry.timestamp };
       // A click is one clear choice, or it is no answer: several labels chosen where one of them is a yes or a no, or a yes whose own words (label or description) refuse, limit or put it off, read as neither.
-      const unclear = labels.length > 1 ? labels.some(label => replyKind(label) !== 'other') : replyKind(labels[0]!) === 'yes' && (REFUSES.test(squash(labels[0]!.replace(LEADING_YES, ''))) || QUALIFIER.test(squash(labels[0]!.replace(LEADING_YES, ''))) || (exact ? described(labels[0]!).some(text => !PLAIN_YES.test(squash(text))) : described(labels[0]!).some(text => REFUSES.test(squash(text)) || QUALIFIER.test(squash(text)))));
+      const unclear = labels.length > 1 ? labels.some(label => replyKind(label) !== 'other') : isUnclear(labels[0]!, described(labels[0]!), exact);
       out.push({ ...at, item: { type: 'assistant_message', text: [q.question, ...(exact ? [] : labels.flatMap(label => described(label).filter(text => text !== '').map(text => `${label}: ${text}`)))].join('\n'), messageId: `question:${item.callId}:${index}:asked` } });
       out.push({ ...at, item: { type: 'user_message', text: unclear ? UNCLEAR : labels.join(', '), messageId: `question:${item.callId}:${index}` } });
     });

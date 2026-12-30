@@ -146,6 +146,8 @@ describe('a question-tool answer in amend_permissions (the exact question flow)'
       [['Yes, but only reads'], [{ label: 'Yes, but only reads' }]],
       [['Yes', 'No'], [{ label: 'Yes' }, { label: 'No' }]],
       [['Yes', 'Later'], [{ label: 'Yes' }, { label: 'Later' }]],
+      [['Yes - defer this request'], [{ label: 'Yes - defer this request' }]],
+      [['Yes - postpone it'], [{ label: 'Yes - postpone it' }]],
     ] as Array<[string[], Array<{ label: string }>]>) {
       conversation({ type: 'user_message', text: 'let coders merge' }, click(chosen, options));
       expect((await amend({ ...GRANT, ref: q.ref })).isError, chosen.join('+')).toBe(true);
@@ -160,11 +162,16 @@ describe('a question-tool answer in amend_permissions (the exact question flow)'
       [['Yes', 'Later'], [{ label: 'Yes' }, { label: 'Later' }]],
       [['Yes'], [{ label: 'Yes', description: "Approve coder-1's request" }]],
       [['Yes'], [{ label: 'Yes', description: 'Only the reads' }]],
+      [['Not sure'], [{ label: 'Not sure' }]],
+      [['Maybe later'], [{ label: 'Maybe later' }]],
+      [['Yes - defer this request'], [{ label: 'Yes - defer this request' }]],
     ] as Array<[string[], Array<{ label: string; description?: string }>]>) {
       expect(isYes(reply(chosen, options)), chosen.join('+')).toBe(false);
     }
     expect(isYes(reply(['Yes'], [{ label: 'Yes', description: 'Allow it' }]))).toBe(true);
     expect(isYes(reply(['Yes'], [{ label: 'Yes' }]))).toBe(true);
+    expect(isYes(reply(['Looks good'], [{ label: 'Looks good' }]))).toBe(true);
+    expect(isYes(reply(['Approve the team'], [{ label: 'Approve the team' }]))).toBe(true);
     // the ordinary (not exact) question: the description is part of what was asked, so it only has to not refuse or limit
     const plain = (description: string) => answeredQuestions([entry(call('c8', [['Yes, add it']], {}, [{ header: 'h', question: 'Q?', options: [{ label: 'Yes, add it', description }] }]), 1)], false).at(-1)!.item.text!;
     expect(isYes(plain('Adds the communicator, which posts it'))).toBe(true);
