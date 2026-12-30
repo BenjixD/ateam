@@ -29,12 +29,31 @@ describe('ModelCatalog (G7 C3): a model that is gone from the catalog is found b
     clock += 10_000;
     expect(await c.check(d.api, SONNET)).toBe('unknown');
     expect(d.asked).toHaveLength(1);
-    clock += 25_000;
+    clock += 15_000;
     expect(await c.check(d.api, SONNET)).toBe('unknown');
-    clock += 30_000;
+    expect(c.suspected()).toBe(true);
+    clock += 20_000;
     expect(await c.check(d.api, SONNET)).toBe('missing');
+    expect(c.suspected()).toBe(false);
     expect(c.gone('opencode/anthropic/claude-sonnet-5-5')).toBe(true);
     expect(await c.check(d.api, 'opencode-team/openrouter/anthropic/claude-sonnet-5.5')).toBe('offered');
+  });
+
+  test('several models of one provider share a list, and each one that is missing is counted against every list it is missing from (a model checked second is not lost)', async () => {
+    clock = 0;
+    const d = daemon({ opencode: ['openrouter/anthropic/claude-sonnet-5.5'] });
+    const c = catalog();
+    const GONE = 'opencode-team/anthropic/claude-opus-5-5';
+    for (const at of [30_000, 65_000]) {
+      clock = at;
+      expect(await c.check(d.api, 'opencode-team/openrouter/anthropic/claude-sonnet-5.5')).toBe('offered');
+      await c.check(d.api, SONNET);
+      await c.check(d.api, GONE);
+    }
+    expect(d.asked).toHaveLength(2);
+    expect(c.gone(SONNET)).toBe(true);
+    expect(c.gone(GONE)).toBe(true);
+    expect(await c.check(d.api, GONE)).toBe('missing');
   });
 
   test('the start-up race: a list that is empty or fails says nothing, and a model that shows up in the next list was never gone', async () => {

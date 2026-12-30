@@ -140,9 +140,58 @@ describe('Health reports a member that fails on "Model unavailable" (C4)', () =>
     const hl = health(watch());
     for (const label of ['coder-1', 'coder-2', 'reviewer']) await fail(hl, label);
     expect(told).toHaveLength(1);
-    expect(told[0]).toMatchObject({ title: `${DEAD} is no longer offered` });
+    expect(told[0]).toMatchObject({ title: `${DEAD} is unavailable` });
+    expect(told[0]!.text).toContain('Model unavailable');
+    expect(told[0]!.text).not.toContain('gone from its provider');
     expect(told.filter(entry => /cannot run/.test(entry.title))).toEqual([]);
     expect(notes).toHaveLength(1);
+    expect(notes[0]!.text).toContain('has not confirmed it gone');
+  });
+
+  test('a catalog that has confirmed the model gone makes the same notice a removal; a list that is empty (a start) still groups the failures, worded as failures', async () => {
+    const w = watch();
+    await w.scan(api());
+    clock += 70_000;
+    await w.scan(api());
+    expect(told).toHaveLength(1);
+    const hl = health(w);
+    for (const label of ['coder-1', 'coder-2']) await fail(hl, label);
+    expect(told).toHaveLength(1);
+    expect(notes).toHaveLength(1);
+
+    told = [];
+    notes = [];
+    offered = [];
+    const fresh = health(watch());
+    for (const label of ['coder-1', 'coder-2']) await fail(fresh, label);
+    expect(told.map(entry => entry.title)).toEqual([`${DEAD} is unavailable`]);
+    expect(notes).toHaveLength(1);
+  });
+
+  test('C4: members that fail at the same moment, while the catalog is still being read, send one notice, not one each', async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    (h.paseo.api as unknown as { providers: { listModels: unknown } }).providers.listModels = async (provider: string) => { await held; return { provider, models: [{ id: FALLBACK, label: FALLBACK }] }; };
+    const hl = health(watch());
+    const failing = Promise.all(['coder-1', 'coder-2', 'reviewer'].map(label => fail(hl, label, 3)));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    release();
+    await failing;
+    expect(told).toHaveLength(1);
+    expect(notes).toHaveLength(1);
+  });
+
+  test('an outage the catalog never confirmed lapses after an hour (a later failure is told again); a confirmed one does not', async () => {
+    offered = [];
+    const w = new ModelWatch({ store: h.store, catalog: new ModelCatalog({ now: () => clock }), tasks: { notifyOrchestrator: async (_p, team, text) => { notes.push({ team: team.id, text }); } }, teller: { tell: async entry => { told.push(entry as never); return undefined as never; } }, now: () => clock });
+    const hl = health(w);
+    await fail(hl, 'coder-1');
+    clock += 30 * 60_000;
+    await fail(hl, 'coder-2');
+    expect(told).toHaveLength(1);
+    clock += 31 * 60_000;
+    await fail(hl, 'reviewer');
+    expect(told).toHaveLength(2);
   });
 
   test('a member whose model the catalog still offers is told as before, on its own', async () => {
@@ -175,4 +224,3 @@ describe('Health.liftModel does not lift a limit or a refused sign-in', () => {
     expect((hl as any).blocked.get('guess/coder-1')).toMatchObject({ kind: 'limit' });
   });
 });
-

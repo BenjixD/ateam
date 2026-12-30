@@ -12,6 +12,7 @@ import { exactProvider } from './providers';
 import type { TeamStore } from './store';
 
 const ORCHESTRATOR = 'orchestrator';
+const UNVERIFIED_MS = 3_600_000;
 
 export interface Affected {
   teamId: string;
@@ -27,6 +28,7 @@ export interface ModelWatchDeps {
   /** Lets go of a member Health holds back for an unavailable model (Health.liftModel). */
   lift?: (teamId: string, label: string) => void;
   log?: (message: string) => void;
+  now?: () => number;
 }
 
 /** The provider string each member of the team runs, or would be started on: what its agent really started on, else what the charter says. */
@@ -50,7 +52,7 @@ const norm = (provider: string): string => provider.replace(/^([^/]+)-team\//, '
 const modelOf = (provider: string): string => provider.slice(provider.indexOf('/') + 1);
 
 export class ModelWatch {
-  private readonly outages = new Set<string>();
+  private readonly outages = new Map<string, { verified: boolean; at: number }>();
 
   constructor(private readonly deps: ModelWatchDeps) {}
 
@@ -59,9 +61,38 @@ export class ModelWatch {
     return teams.filter(team => !team.endedAt).flatMap(team => providersOf(team).filter(m => norm(m.provider) === norm(provider)).map(m => ({ teamId: team.id, teamName: team.name, label: m.label })));
   }
 
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  /** An announced outage that has not ended. One the catalog never confirmed (members failed on the model and the list could not say) lapses after an hour, so a later failure is told again. */
+  private active(provider: string): boolean {
+    const outage = this.outages.get(provider);
+    if (!outage) return false;
+    if (outage.verified || this.now() - outage.at < UNVERIFIED_MS) return true;
+    this.outages.delete(provider);
+    return false;
+  }
+
+  /** Takes the outage for the caller: false when it is announced already (the check and the claim have no await between them, so two members failing together announce once). */
+  private claim(provider: string, verified: boolean): boolean {
+    if (this.active(provider)) {
+      const outage = this.outages.get(provider)!;
+      if (verified) outage.verified = true;
+      return false;
+    }
+    this.outages.set(provider, { verified, at: this.now() });
+    return true;
+  }
+
   /** Whether the model of this provider string is in an outage that was announced and has not ended. */
   inOutage(provider: string): boolean {
-    return this.outages.has(norm(provider));
+    return this.active(norm(provider));
+  }
+
+  /** Whether the catalog has seen a model missing once and wants another look soon. */
+  suspected(): boolean {
+    return this.deps.catalog.suspected();
   }
 
   /** One pass over every team: a model the catalog has confirmed missing is announced once; one offered again ends its outage. Returns the providers announced. */
@@ -71,44 +102,45 @@ export class ModelWatch {
     const announced: string[] = [];
     for (const provider of providers) {
       const offer = await this.deps.catalog.check(paseo, provider);
-      if (offer === 'missing' && !this.outages.has(provider)) {
-        await this.announce(paseo, provider, this.on(provider, teams));
+      if (offer === 'missing' && this.claim(provider, true)) {
+        await this.announce(paseo, provider, this.on(provider, teams), true);
         announced.push(provider);
       } else if (offer === 'offered' && this.outages.has(provider)) {
         this.end(provider, this.on(provider, teams));
       }
     }
-    for (const provider of [...this.outages]) if (!providers.has(provider)) this.outages.delete(provider);
+    for (const provider of [...this.outages.keys()]) if (!providers.has(provider)) this.outages.delete(provider);
     return announced;
   }
 
   /**
    * A member's turns fail on "Model unavailable". True when this is a model outage that is announced (now or before), so the caller sends nothing of its own;
-   * false when the catalog still offers the model: then the member's trouble is its own, and the caller tells it as before.
+   * false when the catalog lists the model: then the member's trouble is its own, and the caller tells it as before. When the catalog has not confirmed the model gone
+   * (a list that is empty, short or not read, as just after a start) the members' failures are still one notice, worded as the failures they are, not as a removal.
    */
   async memberFailed(paseo: PaseoApi, team: Team, label: string): Promise<boolean> {
     const found = providersOf(team).find(m => m.label === label)?.provider;
     const mine = found === undefined ? undefined : norm(found);
     if (!mine) return false;
-    if (this.outages.has(mine)) return true;
-    if ((await this.deps.catalog.check(paseo, mine)) === 'offered') return false;
-    await this.announce(paseo, mine, this.on(mine, this.deps.store.list()));
+    if (this.active(mine)) return true;
+    const offer = await this.deps.catalog.check(paseo, mine);
+    if (offer === 'offered') return false;
+    if (this.claim(mine, offer === 'missing')) await this.announce(paseo, mine, this.on(mine, this.deps.store.list()), offer === 'missing');
     return true;
   }
 
-  private async announce(paseo: PaseoApi, provider: string, members: Affected[]): Promise<void> {
-    this.outages.add(provider);
+  private async announce(paseo: PaseoApi, provider: string, members: Affected[], verified: boolean): Promise<void> {
     if (members.length === 0) return;
     const model = modelOf(provider);
     const names = (list: Affected[]) => list.map(m => `${m.label}${new Set(list.map(x => x.teamId)).size > 1 ? ` (${m.teamName})` : ''}`).join(', ');
-    this.deps.log?.(`model ${model} is no longer offered; on it: ${names(members)}`);
+    this.deps.log?.(verified ? `model ${model} is no longer offered; on it: ${names(members)}` : `members fail on "Model unavailable" (${model}); on it: ${names(members)}`);
     const byTeam = new Map<string, Affected[]>();
     for (const member of members) byTeam.set(member.teamId, [...(byTeam.get(member.teamId) ?? []), member]);
     for (const [teamId, list] of byTeam) {
       const team = this.deps.store.get(teamId);
       const workers = list.filter(m => m.label !== ORCHESTRATOR).map(m => m.label);
       if (!team || workers.length === 0) continue;
-      const note = `[team] the model ${model} is no longer offered by its provider. On it: ${workers.join(', ')}. The plugin does not restart them while that lasts. Say so to the user in one line; change their model with amend_team (the plugin checks the user's say-so), or wait: it carries on when the model is offered again.`;
+      const note = `[team] ${verified ? `the model ${model} is no longer offered by its provider` : `members fail with "Model unavailable" on ${model} (its provider's catalog has not confirmed it gone)`}. On it: ${workers.join(', ')}. The plugin does not restart them while that lasts. Say so to the user in one line; change their model with amend_team (the plugin checks the user's say-so), or wait: it carries on when the model is offered again.`;
       try {
         await this.deps.tasks.notifyOrchestrator(paseo, team, note);
       } catch (error) {
@@ -123,8 +155,8 @@ export class ModelWatch {
         team: team.id,
         name: team.name,
         kind: 'notice',
-        title: `${model} is no longer offered`,
-        text: `${model} is gone from its provider's catalog. Members on it: ${names(members)}. They cannot run until it is offered again or their model is changed; the plugin stops restarting them meanwhile and tells you nothing more about this one.`,
+        title: verified ? `${model} is no longer offered` : `${model} is unavailable`,
+        text: `${verified ? `${model} is gone from its provider's catalog.` : `Turns on ${model} fail with "Model unavailable".`} Members on it: ${names(members)}. They cannot run until it works again or their model is changed; the plugin stops restarting them meanwhile and tells you nothing more about this one.`,
       });
     } catch (error) {
       this.deps.log?.(`could not tell the user that ${model} is gone: ${(error as Error).message}`);

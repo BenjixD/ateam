@@ -7,7 +7,8 @@ import { baseProvider } from './providers';
 
 export type Offer = 'offered' | 'missing' | 'unknown';
 
-const CACHE_MS = 60_000;
+// Shorter than CONFIRM_MS, so two looks that far apart are two lists, and the several models of one scan share one.
+const CACHE_MS = 20_000;
 const CONFIRM_MS = 30_000;
 
 export interface ModelCatalogDeps {
@@ -26,6 +27,7 @@ function split(provider: string): { base: string; model: string } | undefined {
 export class ModelCatalog {
   private readonly lists = new Map<string, { at: number; ids: Set<string> }>();
   private readonly misses = new Map<string, { first: number; last: number }>();
+  private readonly seen = new Map<string, number>();
 
   constructor(private readonly deps: ModelCatalogDeps = {}) {}
 
@@ -33,16 +35,16 @@ export class ModelCatalog {
     return (this.deps.now ?? Date.now)();
   }
 
-  /** The model ids the base provider offers now, from a list at most `cacheMs` old; undefined when the daemon gives none. `fresh`: this call read it. */
-  private async list(paseo: PaseoApi, base: string): Promise<{ ids: Set<string>; fresh: boolean } | undefined> {
+  /** The model ids the base provider offers now, from a list at most `cacheMs` old (`at`: when it was read); undefined when the daemon gives none. */
+  private async list(paseo: PaseoApi, base: string): Promise<{ ids: Set<string>; at: number } | undefined> {
     const known = this.lists.get(base);
-    if (known && this.now() - known.at < (this.deps.cacheMs ?? CACHE_MS)) return { ids: known.ids, fresh: false };
+    if (known && this.now() - known.at < (this.deps.cacheMs ?? CACHE_MS)) return known;
     try {
       const { models } = await paseo.providers.listModels(base as never);
       if (!models || models.length === 0) return undefined;
-      const ids = new Set(models.map(model => model.id));
-      this.lists.set(base, { at: this.now(), ids });
-      return { ids, fresh: true };
+      const list = { at: this.now(), ids: new Set(models.map(model => model.id)) };
+      this.lists.set(base, list);
+      return list;
     } catch {
       return undefined;
     }
@@ -57,11 +59,20 @@ export class ModelCatalog {
     if (!listed) return 'unknown';
     if (listed.ids.has(parts.model)) {
       this.misses.delete(key);
+      this.seen.delete(key);
       return 'offered';
     }
-    const seen = this.misses.get(key);
-    if (listed.fresh) this.misses.set(key, { first: seen?.first ?? this.now(), last: this.now() });
+    // A miss counts once for each list it is found missing in, whichever model of the scan reads the list first.
+    if (this.seen.get(key) !== listed.at) {
+      this.seen.set(key, listed.at);
+      this.misses.set(key, { first: this.misses.get(key)?.first ?? listed.at, last: listed.at });
+    }
     return this.gone(provider) ? 'missing' : 'unknown';
+  }
+
+  /** Whether some model has been missing from a list but not yet in two lists far enough apart: another look is due soon. */
+  suspected(): boolean {
+    return [...this.misses.values()].some(miss => miss.last - miss.first < (this.deps.confirmMs ?? CONFIRM_MS));
   }
 
   /** Whether the model has been found missing in two fresh lists `confirmMs` apart, and not offered since. */

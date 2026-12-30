@@ -57,6 +57,7 @@ const NOTE_SWEEP_EVERY_MS = 10 * 60_000;
 /** The first looks at the models' catalog (the daemon's list is short for a few seconds after a start, and two looks 30 s apart confirm a miss), then every few minutes. */
 const MODEL_SCAN_AT_MS = [30_000, 65_000];
 const MODEL_SCAN_EVERY_MS = 5 * 60_000;
+const MODEL_CONFIRM_AFTER_MS = 35_000;
 const LATE_CHARGE_CHECKS_MS = [2 * 60_000, 10 * 60_000];
 const STARTUP_SETTLE_MS = 30_000;
 
@@ -249,13 +250,16 @@ export default function contribute(server: PluginServerContext) {
   aooEnsure = () => aoo.ensure();
   aoo.ensure(true);
   // A model that leaves the catalog is found by looking, not by a failed turn: a pass soon after the load, a second one 30 s later that confirms a miss, then every few minutes.
-  const scanModels = () => void safely('model catalog scan', async () => {
+  // A model missing from one list is looked for again 35 s later (the confirming look), not at the next five-minute pass.
+  const modelScans: Array<ReturnType<typeof setTimeout>> = [];
+  const scanModels = (confirming = false): void => void safely('model catalog scan', async () => {
     if (store.list().every(team => team.endedAt)) return;
     const daemon = await connectDaemonClient(process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws');
     try { await modelWatch.scan(createPaseoApi(daemon)); } finally { await daemon.close().catch(() => undefined); }
+    if (!confirming && modelWatch.suspected()) modelScans.push(setTimeout(() => scanModels(true), MODEL_CONFIRM_AFTER_MS).unref());
   });
-  const modelScans = MODEL_SCAN_AT_MS.map(ms => setTimeout(scanModels, ms));
-  const modelScanEvery = setInterval(scanModels, MODEL_SCAN_EVERY_MS);
+  modelScans.push(...MODEL_SCAN_AT_MS.map(ms => setTimeout(() => scanModels(), ms)));
+  const modelScanEvery = setInterval(() => scanModels(), MODEL_SCAN_EVERY_MS);
   for (const timer of modelScans) timer.unref();
   modelScanEvery.unref();
 
