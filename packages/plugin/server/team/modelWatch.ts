@@ -132,16 +132,15 @@ export class ModelWatch {
   /**
    * The provider string this member's agent runs on when the catalog has confirmed that model gone: two lists 30 s apart earlier, and a list read just now that still lacks it.
    * It is the model the agent was really started on (not one the charter implies), and nothing when that is not known, or the model is offered, or nobody looked twice.
+   * With `instead`, the model it would move to: it must be offered in that same list, never in another read a moment later.
    */
-  async gone(paseo: PaseoApi, team: Team, label: string): Promise<string | undefined> {
+  async gone(paseo: PaseoApi, team: Team, label: string, instead?: string): Promise<string | undefined> {
     const entry = team.members.find(m => m.label === label);
     const found = entry && [entry.launchedAs, entry.provider].find(exactProvider);
-    return found !== undefined && (await this.deps.catalog.check(paseo, found, true)) === 'missing' ? norm(found) : undefined;
-  }
-
-  /** Whether the catalog lists this provider string's model in a list read just now. */
-  async offered(paseo: PaseoApi, provider: string): Promise<boolean> {
-    return (await this.deps.catalog.check(paseo, provider, true)) === 'offered';
+    if (found === undefined) return undefined;
+    if (instead === undefined) return (await this.deps.catalog.check(paseo, found, true)) === 'missing' ? norm(found) : undefined;
+    const [source, target] = await this.deps.catalog.pair(paseo, found, instead);
+    return source === 'missing' && target === 'offered' ? norm(found) : undefined;
   }
 
   private async announce(paseo: PaseoApi, provider: string, members: Affected[], verified: boolean): Promise<void> {

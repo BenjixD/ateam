@@ -104,7 +104,7 @@ describe('amend_team: a member whose model is gone moves to its declared fallbac
       replace: async (_paseo, _team, label, why, origin, modelChanged) => { replaced.push({ label, why, origin, modelChanged }); return { agentId: 'r2', message: `${label} was replaced with a new worker (agent r2).` }; },
       impliedApproval: async () => true,
       allowedModels: () => list,
-      ...(options.noHooks ? {} : { modelGone: async (_p: unknown, _t: unknown, label: string) => { options.during?.(); return gone[label]; }, offered: async (_p: unknown, provider: string) => offered.includes(provider) }),
+      ...(options.noHooks ? {} : { modelGone: async (_p: unknown, _t: unknown, label: string, instead?: string) => { options.during?.(); return instead !== undefined && !offered.includes(instead) ? undefined : gone[label]; } }),
     });
     const paseo = fakePaseo('srv_1');
     paseo.addAgent('o1').timeline = options.conversation ?? approved;
@@ -200,6 +200,17 @@ describe('amend_team: a member whose model is gone moves to its declared fallbac
       expect(result.isError).toBe(true);
       expect(replaced).toEqual([]);
       expect(store.get('big-change')!.charter!.changes).toBeUndefined();
+    }
+  });
+
+  test('C5: the user takes the fallback off the list (or off the model) while the catalog is read: the move is not applied, and the member is not launched on it', async () => {
+    for (const revoke of [() => { list = { models: LIST.models.filter(m => m.id !== FALLBACK).map(({ fallback: _f, ...m }) => m) }; }, () => { list = { models: LIST.models.map(({ fallback: _f, ...m }) => m) }; }]) {
+      list = LIST;
+      store.save(team());
+      let looks = 0;
+      const result = await call([move], { during: () => { if (++looks === 2) revoke(); } });
+      expect(result).toMatchObject({ isError: true, text: expect.stringContaining('no longer a declared fallback') });
+      untouched();
     }
   });
 

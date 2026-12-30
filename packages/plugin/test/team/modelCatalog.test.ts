@@ -114,4 +114,18 @@ describe('ModelCatalog (G7 C3): a model that is gone from the catalog is found b
     clock += 5_000;
     expect(await c.check(d.api, SONNET, true)).toBe('unknown');
   });
+
+  test('pair: two models are judged against one list read just now, so a model that came back cannot be called gone beside one offered by the same list', async () => {
+    clock = 0;
+    const FALLBACK = 'opencode/openrouter/anthropic/claude-sonnet-5.5';
+    const d = daemon({ opencode: ['openrouter/anthropic/claude-sonnet-5.5'] });
+    const c = catalog();
+    for (const at of [30_000, 65_000]) { clock = at; await c.check(d.api, SONNET); }
+    clock += 5_000;
+    expect(await c.pair(d.api, SONNET, FALLBACK)).toEqual(['missing', 'offered']);
+    d.lists.opencode = ['openrouter/anthropic/claude-sonnet-5.5', 'anthropic/claude-sonnet-5-5'];
+    clock += 5_000;
+    expect(await c.pair(d.api, SONNET, FALLBACK)).toEqual(['offered', 'offered']);
+    expect(await c.pair(d.api, SONNET, 'claude/sonnet')).toEqual(['unknown', 'unknown']);
+  });
 });

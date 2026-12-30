@@ -65,14 +65,17 @@ describe('ModelWatch.gone (the proof a move without the user\'s yes rests on)', 
     h.store.update('guess', t => { t.members.find(m => m.label === 'coder-1')!.launchedAs = `opencode-team/${DEAD}`; });
     expect(await w.gone(api(), team(), 'coder-1')).toBe(`opencode/${DEAD}`);
     expect(await w.gone(api(), team(), 'later')).toBeUndefined();
+    // the model it would move to is judged on the same list as the one that is gone
+    offered = [FALLBACK];
+    clock += 5_000;
+    expect(await w.gone(api(), team(), 'coder-1', `opencode/${FALLBACK}`)).toBe(`opencode/${DEAD}`);
+    expect(await w.gone(api(), team(), 'coder-1', 'opencode/openrouter/not/there')).toBeUndefined();
+    offered = [];
+    clock += 5_000;
+    expect(await w.gone(api(), team(), 'coder-1', `opencode/${FALLBACK}`)).toBeUndefined();
     offered = [FALLBACK, DEAD];
     clock += 5_000;
     expect(await w.gone(api(), team(), 'coder-1')).toBeUndefined();
-    expect(await w.offered(api(), `opencode/${DEAD}`)).toBe(true);
-    offered = [];
-    expect(await w.offered(api(), `opencode/${FALLBACK}`)).toBe(true);
-    clock += 5_000;
-    expect(await w.offered(api(), `opencode/${FALLBACK}`)).toBe(false);
   });
 });
 

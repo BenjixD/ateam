@@ -57,9 +57,22 @@ export class ModelCatalog {
   async check(paseo: PaseoApi, provider: string, fresh = false): Promise<Offer> {
     const parts = split(provider);
     if (!parts) return 'unknown';
+    return this.judge(provider, await this.list(paseo, parts.base, fresh));
+  }
+
+  /** Two models judged against one list read just now, so that "this one is gone and that one is offered" is never said of two different moments. Models of different providers: `unknown` for both. */
+  async pair(paseo: PaseoApi, first: string, second: string): Promise<[Offer, Offer]> {
+    const a = split(first);
+    const b = split(second);
+    if (!a || !b || a.base !== b.base) return ['unknown', 'unknown'];
+    const listed = await this.list(paseo, a.base, true);
+    return [this.judge(first, listed), this.judge(second, listed)];
+  }
+
+  private judge(provider: string, listed: { ids: Set<string>; at: number } | undefined): Offer {
+    const parts = split(provider);
+    if (!parts || !listed) return 'unknown';
     const key = `${parts.base}/${parts.model}`;
-    const listed = await this.list(paseo, parts.base, fresh);
-    if (!listed) return 'unknown';
     if (listed.ids.has(parts.model)) {
       this.misses.delete(key);
       this.seen.delete(key);
