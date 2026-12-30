@@ -10,7 +10,7 @@ import { basename } from 'node:path';
 import { loadTemplate, templateNames } from '../teams/templates';
 import { fallbacksOf, listId, membersRefusal, NO_LIST, type AllowedModels } from '../models';
 import { baseProvider } from './providers';
-import { confirmedByUser, isYes, plain, replyKind } from './confirm';
+import { confirmedByUser, isYes, mentioned, plain, replyKind } from './confirm';
 import { amendQuestion } from './amendQuestion';
 import { type Explicit, explicitAmendment, explicitRequest, followUpsAnswered, type FollowUpRecord, namesFollowUp, offerCovers, roleWord, takenOut } from './explicit';
 import { readTeamMeta } from './meta';
@@ -120,8 +120,8 @@ const namesOp = (said: string, change: { op: string; id: string }): boolean => {
 /** The plugin's own question for a call's changes (it ends with its ref): a reply to it is read against that exact text only, never by the free-text matcher. */
 const ASKED = /team question for [^]*\(ref [0-9a-f]{8}\)/i;
 
-/** A message that stops what was agreed to: said after a yes, it takes the yes back. */
-const WITHDRAWS = /\b(?:cancel(?:l?ed|l?ing)?|stop|don'?t|do not|never ?mind|forget it|wait|hold (?:on|off)|undo|revert|scrap|abort)\b|\bno\b/i;
+/** A message that stops or revises what was agreed to: said after a yes, it takes the yes back (so does any later message that names a member of the change). */
+const WITHDRAWS = /\b(?:instead|rather|actually|change|switch|replace|swap|use|cancel(?:l?ed|l?ing)?|stop|don'?t|do not|never ?mind|forget it|wait|hold (?:on|off)|undo|revert|scrap|abort)\b|\bno\b/i;
 
 /** A change with `provider`, taken from `agent` (its old name) when only that is given. */
 const withProvider = ({ agent, ...change }: z.infer<typeof changeSchema>): Omit<z.infer<typeof changeSchema>, 'agent'> =>
@@ -289,7 +289,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
             clicks: true,
             reads: replyKind,
             // Anything the user writes after the yes that says no, stop or cancel, or takes a member of the change out, takes it back (the call is refused, not read around it).
-            withdrawn: later => later.some(text => replyKind(text) === 'no' || WITHDRAWS.test(text) || (changes as Change[]).some(change => takenOut(text, change.id, known.get(change.id)))),
+            withdrawn: later => later.some(text => replyKind(text) === 'no' || WITHDRAWS.test(text) || mentioned(text, (changes as Change[]).map(change => change.id)).length > 0 || (changes as Change[]).some(change => takenOut(text, change.id, known.get(change.id)))),
             ask: `Put the question from ${AMEND_TOOL} to the user word for word, the ref included, as a message of its own with nothing added before or after it; then end your turn.`,
           });
           let confirmation = await attempt(false);

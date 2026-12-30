@@ -471,7 +471,7 @@ describe('amend_team', () => {
 
     test('what the user writes after the click that takes it back (no, cancel, wait, take the member out) is honoured; a remark that does not is not', async () => {
       const say = (text: string) => ({ type: 'user_message', text, messageId: 'm-9' });
-      for (const text of ['No, cancel the replacement', 'wait', 'actually, stop', 'keep reviewer as it is']) {
+      for (const text of ['No, cancel the replacement', 'wait', 'actually, stop', 'keep reviewer as it is', 'Actually, replace reviewer with anthropic/claude-sonnet-5-5 instead.', 'make it sonnet instead', 'what is the reviewer doing now?']) {
         expect((await call(replace, talk(click(exactOf(replace)), say(text)), { why: 'reviewer stopped responding' })).isError, text).toBe(true);
       }
       expect(replaced).toEqual([]);
