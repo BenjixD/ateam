@@ -551,6 +551,17 @@ describe('amend_team', () => {
       expect((await call(add, talk(...offer, click(exactOf(add), 'Yes', 'q9')), {})).isError).toBeUndefined();
     });
 
+    test('a typed yes that was used before a click-approved amendment is not usable again once that click is recorded', async () => {
+      const offer = [{ type: 'assistant_message', text: 'I would replace reviewer with openai/gpt-5.6 because it stopped. Go ahead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }];
+      const first = await call(replace, talk(...offer), { why: 'reviewer stopped responding' });
+      expect(first.isError).toBeUndefined();
+      const used = replaced.length;
+      expect((await call(add, talk(...offer, click(exactOf(add), 'Yes', 'q1')), {})).isError).toBeUndefined();
+      expect(charter().approvedBy).toBe('question:q1:0');
+      expect((await call(replace, talk(...offer, click(exactOf(add), 'Yes', 'q1')), { why: 'reviewer stopped responding' })).isError).toBe(true);
+      expect(replaced.length).toBe(used);
+    });
+
     test('a new typed yes to the same change after the No click counts', async () => {
       const offer = [{ type: 'assistant_message', text: 'I would add a communicator (role Posts) to post the comments. Go ahead?' }, { type: 'user_message', text: 'yes', messageId: 'm-3' }];
       const again = [click(exactOf(add), 'No', 'q9'), { type: 'assistant_message', text: 'Then shall I add a communicator (role Posts) after all?' }, { type: 'user_message', text: 'yes', messageId: 'm-6' }];

@@ -285,7 +285,12 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   const sorted = [...(page.entries as unknown as Entry[])].sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
   const all = (clicks ? answeredQuestions(sorted) : sorted).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
   // `spent`: a message that already approved something. It and what came before it cannot approve again, nor can a proposal made before it.
-  const spentAt = spent ? all.findIndex(entry => anchorOf(entry) === spent) : -1;
+  let spentAt = spent ? all.findIndex(entry => anchorOf(entry) === spent) : -1;
+  // A yes that was a click is not an entry of a typed-only reader, but it still marks where earlier yeses were spent: whatever came before it stays behind.
+  if (spent && spentAt < 0 && /^question:.+:\d+$/.test(spent)) {
+    const click = answeredQuestions(sorted).find(entry => anchorOf(entry) === spent);
+    if (click) spentAt = all.reduce((last, entry, index) => ((entry.seqStart ?? 0) <= (click.seqStart ?? 0) ? index : last), -1);
+  }
   let entries = all.filter((entry, index) => afterAdoption(entry, boundary) && index > spentAt);
   // What the user typed: a message that is a harness or plugin block is no one's reply, and a block inside one is cut out.
   const spoken = (entry: Entry, type: string) => (entry.item.type === type && typeof entry.item.text === 'string' ? (type === 'user_message' ? userText(entry.item.text) : entry.item.text) : undefined);
