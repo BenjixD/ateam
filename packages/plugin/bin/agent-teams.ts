@@ -123,8 +123,9 @@ autostart: macOS only. install writes ~/Library/LaunchAgents/io.github.benjixd.a
 models: the global allowed-models list (~/.config/agent-teams/models.json): the only models a team may use. approve_team, amend_team, launch_member, \`aoo install\`
         and \`team start --spawn\` refuse any other (a Claude Code model such as claude-haiku-5-5 counts as anthropic/claude-haiku-5-5), naming the list. Members already running on another model keep running. No list: every model is allowed.
   list                  The list, with each model's use hint (--json: the file's content)
-  add <id>              Adds a model (the ids \`opencode models\` prints, such as anthropic/claude-sonnet-5-5); --hint "what it is for" (Opus for hard work, Haiku for light work)
-  remove <id>           Takes one off. Edit the file by hand if you prefer: {"models": [{"id": "...", "hint": "..."}]}
+  add <id>              Adds a model (the ids \`opencode models\` prints, such as anthropic/claude-sonnet-5-5); --hint "what it is for" (Opus for hard work, Haiku for light work);
+                        --fallback <id,id> the models, themselves on the list, a member is moved to without asking you when this one is gone from its provider's catalog
+  remove <id>           Takes one off. Edit the file by hand if you prefer: {"models": [{"id": "...", "hint": "...", "fallback": ["..."]}]}
 
 templates: the built-in templates and the ones in ~/.config/agent-teams/templates, which override a built-in of the same name.
   list                  Every template with its description and where it comes from
@@ -168,7 +169,7 @@ async function main(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       dir: { type: 'string' }, project: { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' },
-      mode: { type: 'string' }, hint: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, config: { type: 'string' }, 'print-default': { type: 'boolean' }, squash: { type: 'boolean' }, merge: { type: 'boolean' }, rebase: { type: 'boolean' }, 'delete-branch': { type: 'boolean' }, team: { type: 'string' }, set: { type: 'string', multiple: true }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, recover: { type: 'boolean' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, budget: { type: 'string' }, 'budget-counts': { type: 'string' }, yes: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      mode: { type: 'string' }, hint: { type: 'string' }, fallback: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, config: { type: 'string' }, 'print-default': { type: 'boolean' }, squash: { type: 'boolean' }, merge: { type: 'boolean' }, rebase: { type: 'boolean' }, 'delete-branch': { type: 'boolean' }, team: { type: 'string' }, set: { type: 'string', multiple: true }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, recover: { type: 'boolean' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, budget: { type: 'string' }, 'budget-counts': { type: 'string' }, yes: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   const [group, action, template, ...extra] = positionals;
@@ -214,7 +215,7 @@ async function main(argv: string[]): Promise<number> {
     return print(await runAoo(action as AooAction, { name: template, json: values.json, ...(budget !== undefined ? { budget } : {}), ...(counts ? { budgetCounts: counts } : {}), ...(values.team ? { team: values.team } : {}), ...(values.set?.length ? { set: values.set } : {}), ...(values.yes ? { yes: true } : {}), ...(values['dry-run'] ? { dryRun: true } : {}) }, { env: process.env, bundle: fileURLToPath(import.meta.url), ...(process.stdin.isTTY && process.stdout.isTTY ? { confirm: confirmPlan } : {}) }), values.json);
   }
   if (group === 'models' && (MODELS_ACTIONS as readonly string[]).includes(action) && extra.length === 0 && !values.help) {
-    const { code, out, err } = runModels(action as ModelsAction, template, { hint: values.hint, json: values.json });
+    const { code, out, err } = runModels(action as ModelsAction, template, { hint: values.hint, fallback: values.fallback, json: values.json });
     if (out) process.stdout.write(out);
     if (err) process.stderr.write(err);
     return code;

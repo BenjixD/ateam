@@ -8,7 +8,8 @@ import { buildCharter, markCharterMember } from '../teams';
 import { amendCharter, type Change, OPS } from '../teams/amend';
 import { basename } from 'node:path';
 import { loadTemplate, templateNames } from '../teams/templates';
-import { membersRefusal, NO_LIST, type AllowedModels } from '../models';
+import { fallbacksOf, listId, membersRefusal, NO_LIST, type AllowedModels } from '../models';
+import { baseProvider } from './providers';
 import { confirmedByUser, isYes } from './confirm';
 import { type Explicit, explicitAmendment, explicitRequest, followUpsAnswered, type FollowUpRecord, namesFollowUp, offerCovers, roleWord, takenOut } from './explicit';
 import { readTeamMeta } from './meta';
@@ -85,6 +86,10 @@ interface AmendDeps {
   impliedApproval?: () => Promise<boolean>;
   /** The user's allowed-models list. Default: none, so every model is allowed. */
   allowedModels?: () => AllowedModels;
+  /** The provider string the member runs on, when the plugin itself has found that model gone from its provider's catalog (two lists 30 s apart); nothing otherwise. Default: nothing, so no fallback applies. */
+  modelGone?: (paseo: PaseoApi, team: Team, label: string) => Promise<string | undefined>;
+  /** Whether the provider's catalog offers this provider string right now. Default: no. */
+  offered?: (paseo: PaseoApi, provider: string) => Promise<boolean>;
   /** The follow-ups the orchestrator recorded for the team, open and recently closed: a reply that names one by its id ("F560 is done") answers what it says. Default: none. */
   followUps?: (teamId: string) => FollowUpRecord[];
 }
@@ -147,7 +152,23 @@ const hasRun = (team: Team, label: string): boolean => {
   return team.members.some(m => m.label === label) || !!member?.kept || !!member?.resume || member?.state === 'retired' || member?.state === 'active';
 };
 
-async function recoveryProof(team: Team, changes: readonly Change[]): Promise<string[] | undefined> {
+/**
+ * A member that has run, moved without a yes from the user because the user declared the move: its model is gone from the catalog (the plugin looked, twice),
+ * and the new model is a `fallback` of its entry on the user's allowed-models list, is on that list itself, and is offered now. Only the model changes, on an
+ * opencode member; every other case (no fallback declared, a model off the list, a model that is still offered or that nobody looked at) is the user's call.
+ */
+async function fallbackProof(paseo: PaseoApi, team: Team, change: Change, deps: AmendDeps): Promise<string | undefined> {
+  if (change.op !== 'replace' || change.provider !== undefined || !change.model?.trim() || !deps.modelGone || !deps.offered) return undefined;
+  const running = await deps.modelGone(paseo, team, change.id);
+  if (!running || baseProvider(running) !== 'opencode' || !running.includes('/')) return undefined;
+  const old = running.slice(running.indexOf('/') + 1);
+  const wanted = listId(change.model, 'opencode');
+  if (!fallbacksOf(old, deps.allowedModels?.() ?? NO_LIST, 'opencode').includes(wanted)) return undefined;
+  if (!(await deps.offered(paseo, `opencode/${wanted}`))) return undefined;
+  return `${change.id}: ${old} is gone from its provider's catalog; ${wanted} is the user's declared fallback and is offered`;
+}
+
+async function recoveryProof(paseo: PaseoApi, team: Team, changes: readonly Change[], deps: AmendDeps): Promise<string[] | undefined> {
   if (!team.charter) return undefined;
   const proofs: string[] = [];
   for (const change of changes) {
@@ -158,7 +179,12 @@ async function recoveryProof(team: Team, changes: readonly Change[]): Promise<st
     if (!member) return undefined;
     // A member that has been launched (it is on the roster, or an earlier agent of it ran) keeps its model until the user says otherwise: a dead agent
     // or a failed replacement of it is no reason to move it. Only a member whose model never started can be moved without the user's yes.
-    if (team.members.some(m => m.label === change.id) || member.kept) return undefined;
+    if (team.members.some(m => m.label === change.id) || member.kept) {
+      const moved = team.members.some(m => m.label === change.id) && !settings.some(([key]) => key !== 'model') ? await fallbackProof(paseo, team, change, deps) : undefined;
+      if (!moved) return undefined;
+      proofs.push(moved);
+      continue;
+    }
     {
       const failure = member.startFailure;
       if (change.op !== 'change' || member.state !== 'planned' || !failure) return undefined;
@@ -213,7 +239,7 @@ export function amendTeamTool(store: TeamStore, deps: AmendDeps, identity: Ident
         const checkedOps = JSON.stringify(team.charter.approvedOps ?? null);
         const checkedBy = team.charter.approvedBy;
         const keys = (changes as Change[]).map(change => `${change.op}:${change.id}`);
-        const recovery = unattended ? undefined : await recoveryProof(team, changes as Change[]);
+        const recovery = unattended ? undefined : await recoveryProof(paseo, team, changes as Change[], deps);
         const operational = recovery !== undefined;
         if (!unattended && !operational) {
           const { orchestrator } = team;

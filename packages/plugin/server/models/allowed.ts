@@ -10,6 +10,11 @@ export interface AllowedModel {
   id: string;
   /** What it is for, in a few words: shown to the orchestrator, which picks by the worker's needs. */
   hint?: string;
+  /**
+   * Models to move a member to, in order, when this one is gone from its provider's catalog: declared by the user, each one on the list itself.
+   * It is the user's standing yes to that one move (amend_team checks the catalog before it counts); without one the user is asked.
+   */
+  fallback?: string[];
 }
 
 export interface AllowedModels {
@@ -24,7 +29,7 @@ export const allowedModelsFile = (env: NodeJS.ProcessEnv = process.env): string 
 export function readAllowedModels(env: NodeJS.ProcessEnv = process.env): AllowedModels {
   const file = allowedModelsFile(env);
   if (!existsSync(file)) return { models: [] };
-  const bad = (why: string) => new Error(`${file} is not a valid allowed-models list (${why}): fix it, or run \`ateam models list\`. Expected {"models": [{"id": "anthropic/claude-sonnet-5-5", "hint": "general work"}]}.`);
+  const bad = (why: string) => new Error(`${file} is not a valid allowed-models list (${why}): fix it, or run \`ateam models list\`. Expected {"models": [{"id": "anthropic/claude-sonnet-5-5", "hint": "general work", "fallback": ["openrouter/anthropic/claude-sonnet-5.5"]}]}.`);
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(file, 'utf8'));
@@ -35,11 +40,20 @@ export function readAllowedModels(env: NodeJS.ProcessEnv = process.env): Allowed
   if (!Array.isArray(list)) throw bad('no "models" array');
   const models: AllowedModel[] = [];
   for (const entry of list) {
-    const item = typeof entry === 'string' ? { id: entry } : (entry as { id?: unknown; hint?: unknown } | null);
+    const item = typeof entry === 'string' ? { id: entry } : (entry as { id?: unknown; hint?: unknown; fallback?: unknown } | null);
     if (!item || typeof item.id !== 'string' || !item.id.trim()) throw bad('every entry needs an "id" string');
     if (item.hint !== undefined && typeof item.hint !== 'string') throw bad(`the hint of ${item.id} is not a string`);
     const id = item.id.trim();
-    if (!models.some(m => m.id === id)) models.push({ id, ...(item.hint?.trim() ? { hint: item.hint.trim() } : {}) });
+    const fallback = (item as { fallback?: unknown }).fallback;
+    if (fallback !== undefined && (!Array.isArray(fallback) || fallback.some(f => typeof f !== 'string' || !f.trim()))) throw bad(`the fallback of ${id} is not a list of model ids`);
+    const next = (fallback as string[] | undefined)?.map(f => f.trim());
+    if (!models.some(m => m.id === id)) models.push({ id, ...(item.hint?.trim() ? { hint: item.hint.trim() } : {}), ...(next?.length ? { fallback: [...new Set(next)] } : {}) });
+  }
+  for (const model of models) {
+    for (const id of model.fallback ?? []) {
+      if (id === model.id) throw bad(`${model.id} is its own fallback`);
+      if (!models.some(m => m.id === id)) throw bad(`the fallback ${id} of ${model.id} is not on the list itself`);
+    }
   }
   return { models };
 }
@@ -49,7 +63,17 @@ export function writeAllowedModels(allowed: AllowedModels, env: NodeJS.ProcessEn
 }
 
 /** The list as lines for a person or an orchestrator: `id: hint`. */
-export const describeAllowed = (allowed: AllowedModels): string[] => allowed.models.map(m => (m.hint ? `${m.id}: ${m.hint}` : m.id));
+export const describeAllowed = (allowed: AllowedModels): string[] => allowed.models.map(m => (m.hint ? `${m.id}: ${m.hint}` : m.id) + (m.fallback?.length ? ` (fallback: ${m.fallback.join(', ')})` : ''));
+
+/**
+ * The models the user declared as the move for `model` when it is gone, in order: the `fallback` of its list entry. A model off the list has none,
+ * and neither has one with no entry of its own; a fallback that is not itself on the list is never returned.
+ */
+export function fallbacksOf(model: string, allowed: AllowedModels, provider?: string): string[] {
+  const id = listId(model, provider);
+  const entry = allowed.models.find(m => m.id === id);
+  return (entry?.fallback ?? []).filter(f => f !== id && allowed.models.some(m => m.id === f));
+}
 
 const CLAUDE_ALIASES = ['opus', 'sonnet', 'haiku'];
 

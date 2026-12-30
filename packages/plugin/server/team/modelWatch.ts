@@ -129,6 +129,17 @@ export class ModelWatch {
     return true;
   }
 
+  /** The provider string this member runs on when the catalog has confirmed that model gone (two fresh lists 30 s apart), else nothing: a model that is still offered, or that nobody has looked at twice, is not gone. */
+  async gone(paseo: PaseoApi, team: Team, label: string): Promise<string | undefined> {
+    const found = providersOf(team).find(m => m.label === label)?.provider;
+    return found !== undefined && (await this.deps.catalog.check(paseo, found)) === 'missing' ? norm(found) : undefined;
+  }
+
+  /** Whether the catalog lists this provider string's model now. */
+  async offered(paseo: PaseoApi, provider: string): Promise<boolean> {
+    return (await this.deps.catalog.check(paseo, provider)) === 'offered';
+  }
+
   private async announce(paseo: PaseoApi, provider: string, members: Affected[], verified: boolean): Promise<void> {
     if (members.length === 0) return;
     const model = modelOf(provider);
