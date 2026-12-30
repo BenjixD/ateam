@@ -414,7 +414,13 @@ describe('amend_team', () => {
     const wrong = await call(change, talk(click('Replace reviewer with Sonnet?')), { why: 'reviewer stopped responding' });
     expect(wrong.isError).toBe(true);
     expect(charter().members.find(m => m.label === 'reviewer')!.model).not.toBe('openai/gpt-5.6');
-    const right = await call(change, talk(click('Replace reviewer with gpt-5.6?')), { why: 'reviewer stopped responding' });
+    // two members, two models: the question must tie each member to its own model
+    const two: Change[] = [{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }, { op: 'replace', id: 'coder', model: 'claude-opus-5-5' }];
+    const swapped = await call(two, talk(click('Replace coder with openai/gpt-5.6 and reviewer with claude-opus-5-5?')), { why: 'both stopped responding' });
+    expect(swapped.isError).toBe(true);
+    const bare = await call(change, talk(click('Replace reviewer with gpt-5.6?')), { why: 'reviewer stopped responding' });
+    expect(bare.isError).toBe(true);
+    const right = await call(change, talk(click('Replace reviewer with openai/gpt-5.6?')), { why: 'reviewer stopped responding' });
     expect(right.isError).toBeUndefined();
   });
 

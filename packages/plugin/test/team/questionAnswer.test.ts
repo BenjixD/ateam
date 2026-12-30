@@ -182,6 +182,16 @@ describe('a question-tool answer in amend_permissions (the exact question flow)'
     expect(isYes(plain('Decline this request'))).toBe(false);
   });
 
+  test('C5: a click on a question about models counts only when one clause ties each member to its own whole model id', () => {
+    const bound = [{ id: 'reviewer', model: 'openai/gpt-5.6' }, { id: 'coder', model: 'claude-opus-5-5' }];
+    const reply = (asked: string) => answeredQuestions([entry(call('b1', [['Yes']], {}, [{ header: 'h', question: asked, options: [{ label: 'Yes' }] }]), 1)], false, bound).at(-1)!.item.text!;
+    expect(reply('Replace reviewer with openai/gpt-5.6 and coder with claude-opus-5-5?')).toBe('Yes');
+    expect(reply('Replace coder with openai/gpt-5.6 and reviewer with claude-opus-5-5?')).toBe('Unclear choice');
+    expect(reply('Replace reviewer with gpt-5.6 and coder with claude-opus-5-5?')).toBe('Unclear choice');
+    expect(reply('Replace reviewer with openrouter/openai/gpt-5.6 and coder with claude-opus-5-5?')).toBe('Unclear choice');
+    expect(reply('Replace reviewer and coder with openai/gpt-5.6 or claude-opus-5-5?')).toBe('Unclear choice');
+  });
+
   test('C5: the click is spent once: a later identical question needs a new answer', async () => {
     const q = await asked();
     conversation({ type: 'user_message', text: 'let coders merge' }, asking(q.question, [['Yes']]));

@@ -86,17 +86,28 @@ interface Entry {
   timestamp?: string;
 }
 
+/** A member and the model a change gives it. */
+export interface Binding { id: string; model: string }
+
+const mentions = (clause: string, name: string): boolean => new RegExp(`(?<![\\w./-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w/-]|\\.\\w)`).test(clause);
+
+/** Whether the question, clause by clause, ties each member to the model it is given and to no other model of the change. */
+function bindsAll(question: string, bound: readonly Binding[]): boolean {
+  const clauses = question.split(/[;,?]|\.(?=\s|$)|\band\b|\bwhile\b/);
+  return bound.every(({ id, model }) => clauses.some(clause => mentions(clause, id) && mentions(clause, model) && bound.every(other => other.model === model || mentions(clause, other.model) === false)));
+}
+
 /**
  * What a click says to every reader of consent, from the whole chosen option: `yes` (the label, which the typed-reply readers read as the yes it is), `no` (the word
  * No), or nothing clear (`UNCLEAR`, which carries no word of the label). One selection only. A refusal is clear. A yes must carry nothing that limits, refuses or defers
  * it, in its label or its description; for the plugin's exact question it is also nothing but a bare yes with a plain description, so that no scope the user cannot be
  * shown in the question's own words rides on a click. Any other label ("Show approval details", "Not sure", a name) is no answer.
  */
-function clickOf(labels: string[], descriptions: string[], exact: boolean, question: string, mustName: readonly string[] = []): string {
+function clickOf(labels: string[], descriptions: string[], exact: boolean, question: string, bound: readonly Binding[] = []): string {
   if (labels.length !== 1) return UNCLEAR;
   // A yes to a question about preparing, showing, weighing or skipping the change, or one that puts a condition or a time on it ("after the release"), is no yes to doing it now.
   const asked = squash(question).replace(/\?/g, ' ');
-  if (!exact && (PREPARES.test(asked) || QUALIFIER.test(asked) || mustName.some(name => !asked.includes(name)))) return UNCLEAR;
+  if (!exact && (PREPARES.test(asked) || QUALIFIER.test(asked) || !bindsAll(asked, bound))) return UNCLEAR;
   const label = labels[0]!;
   const kind = replyKind(label);
   if (kind === 'no') return 'No';
@@ -115,7 +126,7 @@ function clickOf(labels: string[], descriptions: string[], exact: boolean, quest
  * and goes through the same checks as typed text. A call that is pending, failed, dismissed or has no recorded answers adds nothing.
  * Options that were not chosen are never read.
  */
-export function answeredQuestions(entries: Entry[], exact: boolean, mustName: readonly string[] = []): Entry[] {
+export function answeredQuestions(entries: Entry[], exact: boolean, bound: readonly Binding[] = []): Entry[] {
   const out: Entry[] = [];
   for (const entry of entries) {
     out.push(entry);
@@ -132,7 +143,7 @@ export function answeredQuestions(entries: Entry[], exact: boolean, mustName: re
       const at = { seqStart: entry.seqStart, timestamp: entry.timestamp };
       // A click is one clear choice, or it is no answer: several labels chosen where one of them is a yes or a no, or a yes whose own words (label or description) refuse, limit or put it off, read as neither.
       out.push({ ...at, item: { type: 'assistant_message', text: [q.question, ...(exact ? [] : labels.flatMap(label => described(label).filter(text => text !== '').map(text => `${label}: ${text}`)))].join('\n'), messageId: `question:${item.callId}:${index}:asked` } });
-      out.push({ ...at, item: { type: 'user_message', text: clickOf(labels, labels.flatMap(described), exact, q.question, mustName), messageId: `question:${item.callId}:${index}` } });
+      out.push({ ...at, item: { type: 'user_message', text: clickOf(labels, labels.flatMap(described), exact, q.question, bound), messageId: `question:${item.callId}:${index}` } });
     });
   }
   return out;
@@ -246,8 +257,8 @@ interface ConfirmWording {
   covers?: (said: string[], reply: string) => boolean;
   /** The reply holds the whole proposal in itself (it names a follow-up the orchestrator recorded), so `covers` runs even when the orchestrator said nothing before it. */
   alone?: (reply: string) => boolean;
-  /** What a click's question must name for the click to count as a yes to this change (the model it moves a member to): a question that does not show it is no yes to it. */
-  mustName?: string[];
+  /** Each member a change gives a model, and that model (the whole id): a click counts as a yes to the change only when one clause of its question names both, and no other change's model. */
+  bound?: Binding[];
   /**
    * The user's yes may be an earlier message, not only the latest: one the plugin finds in the timeline (never one the orchestrator reports), that no
    * later message of the user's has taken back. `withdrawn` gets what the user wrote after it; a "no" at the start of a later message always withdraws.
@@ -273,7 +284,7 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   // A click counts only where the caller checks what the question asked for: the plugin's exact question, or a reply read against the changes it covers. A default reader (a name in an earlier message) cannot tell what a Yes was to, so it keeps to typed replies.
   const clicks = wording.question !== undefined || wording.covers !== undefined;
   const sorted = [...(page.entries as unknown as Entry[])].sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
-  const all = (clicks ? answeredQuestions(sorted, wording.question !== undefined, (wording.mustName ?? []).map(name => squash(name))) : sorted).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
+  const all = (clicks ? answeredQuestions(sorted, wording.question !== undefined, (wording.bound ?? []).map(({ id, model }) => ({ id: squash(id), model: squash(model) }))) : sorted).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
   // `spent`: a message that already approved something. It and what came before it cannot approve again, nor can a proposal made before it.
   const spentAt = spent ? all.findIndex(entry => anchorOf(entry) === spent) : -1;
   const entries = all.filter((entry, index) => afterAdoption(entry, boundary) && index > spentAt);
