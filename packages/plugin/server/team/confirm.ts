@@ -53,9 +53,6 @@ const PLAIN_YES = /^(?:(?:yes|ok|okay|sure|approve|approved|approves|allow|allow
 const UNCLEAR = 'Unclear choice';
 // A label that is no yes still must not carry doubt or a deferral for the wide reader of a typed "yes" (`isYes`) to find a yes in it ("Not sure", "Maybe later").
 const DOUBT = /\b(?:not|never|no|unsure|defer(?:red)?|postpone[ds]?|delay(?:ed)?|later|pause[ds]?|hold|wait|maybe|perhaps|undecided)\b|n't/;
-// What a question must ask for a click on it to approve a team or an unrelated brief by the default reader, and what makes it a question about reading, not doing.
-const GO_AHEAD = /\b(?:approve|approving|start|starting|launch|launching|go ahead|proceed|create|creating|set up|spin up|begin|kick off|run|go with|use|using|continue|build)\b/;
-const INFORMS = /\b(?:show|see|view|read|explain|describe|details?|tell me|learn|preview|summar(?:y|ise|ize)|list|compare|what|why|how|which)\b/;
 const REPLY_MAX = 160;
 const squash = (text: string) => text.toLowerCase().trim().replace(/[\s]+/g, ' ');
 
@@ -104,9 +101,6 @@ function clickOf(labels: string[], descriptions: string[], exact: boolean): stri
   if (exact) return isClearYes(label) && descriptions.every(text => PLAIN_YES.test(squash(text))) ? label : UNCLEAR;
   return descriptions.every(text => !REFUSES.test(squash(text)) && !QUALIFIER.test(squash(text))) ? label : UNCLEAR;
 }
-
-/** Whether an entry is the user's click on a `question` tool option, as `answeredQuestions` projects it. */
-const clicked = (entry: Entry | undefined): boolean => /^question:.+:\d+$/.test(entry?.item.messageId ?? '');
 
 /**
  * The user's answers to the `question` tool, read as the messages they stand for. The tool puts a question with options to the user and
@@ -269,7 +263,10 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
     return { ok: false, reason: `This team has no record of where the adopted session's earlier conversation ends, so nothing in it can count as the user's yes. Run \`ateam team attach\` to record it, then put the proposal to the user again.` };
   }
   const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: 'tail', limit: 400 });
-  const all = answeredQuestions([...(page.entries as unknown as Entry[])].sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0)), wording.question !== undefined).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
+  // A click counts only where the caller checks what the question asked for: the plugin's exact question, or a reply read against the changes it covers. A default reader (a name in an earlier message) cannot tell what a Yes was to, so it keeps to typed replies.
+  const clicks = wording.question !== undefined || wording.covers !== undefined;
+  const sorted = [...(page.entries as unknown as Entry[])].sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
+  const all = (clicks ? answeredQuestions(sorted, wording.question !== undefined) : sorted).sort((a, b) => (a.seqStart ?? 0) - (b.seqStart ?? 0));
   // `spent`: a message that already approved something. It and what came before it cannot approve again, nor can a proposal made before it.
   const spentAt = spent ? all.findIndex(entry => anchorOf(entry) === spent) : -1;
   const entries = all.filter((entry, index) => afterAdoption(entry, boundary) && index > spentAt);
@@ -323,11 +320,8 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   const proposed = asked !== undefined ? reply >= 0 : wording.covers
     // A short yes answers the message the orchestrator wrote last before it, not an earlier one.
     ? reply >= 0 && (said.length > 0 || wording.alone?.(spoken(entries[reply], 'user_message')!) === true) && wording.covers(said.length > 0 ? [spoken(said[said.length - 1]!, 'assistant_message')!] : [], spoken(entries[reply], 'user_message')!)
-    // A click answers the one question it was made on (`question:<call>:<n>:asked`), never an earlier message of the orchestrator's that happens to name the team.
-    : (clicked(entries[reply]) ? said.filter(entry => entry.item.messageId === `${entries[reply]!.item.messageId}:asked`) : said).some(entry => {
+    : said.some(entry => {
       const text = spoken(entry, 'assistant_message')?.toLowerCase();
-      // A click is a yes to what its question asks: that question must ask to go ahead, not to show, explain or read.
-      if (text !== undefined && clicked(entries[reply]) && !(GO_AHEAD.test(text) && !INFORMS.test(text))) return false;
       return text !== undefined && wanted.some(name => text.includes(name));
     });
 
