@@ -206,6 +206,15 @@ async function startMember(paseo: PaseoApi, deps: LaunchDeps, team: Team, input:
     const plan = await planWorktree({ directory: source, label: planned.label, teamName: team.name, ...(input.branch ? { continueBranch: input.branch } : {}) }, deps.git ?? runGit).catch(error => { throw explainWorktreeError(error, source, team.directory, planned.label); });
     worktree = await createMemberWorktree(paseo, plan, { teamId: team.id, teamName: team.name, label: planned.label, directory: source });
   }
+  // The list is read again after the worktree was made (which takes a while): a model the user took off meanwhile is not started.
+  if (!options.existing && !kept) {
+    try {
+      assertAllowed(deps, provider, planned.label);
+    } catch (error) {
+      if (worktree?.workspaceId && !options.reuseWorktree) await paseo.workspaces.archive(worktree.workspaceId).catch(() => undefined);
+      throw error;
+    }
+  }
   const prompt = firstPromptOf(team, planned.label, input, deps.store.teamFilePath(team.id), worktree, undefined, taskPrompt);
 
   deps.tasks.expectLaunch(team.id, planned.label);
