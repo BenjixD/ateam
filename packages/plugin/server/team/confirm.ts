@@ -93,6 +93,11 @@ const mentions = (clause: string, name: string): boolean => new RegExp(`(?<![\\w
 
 /** Whether the question, clause by clause, ties each member to the model it is given and to no other model of the change. */
 function bindsAll(question: string, bound: readonly Binding[]): boolean {
+  if (bound.length === 0) return true;
+  // A question that offers a choice ("X or Y", "either"), or names a model the change does not give anyone, is no yes to this change's model.
+  if (/\b(?:or|either|neither|whichever)\b/.test(question)) return false;
+  const models = bound.map(item => item.model);
+  if ((question.match(/[\w.-]+(?:\/[\w.-]+)+|\b(?:claude|gpt|gemini|opus|sonnet|haiku)[\w.-]*/g) ?? []).some(token => !models.some(model => model.includes(token.replace(/\.+$/, ''))))) return false;
   const clauses = question.split(/[;,?]|\.(?=\s|$)|\band\b|\bwhile\b/);
   return bound.every(({ id, model }) => clauses.some(clause => mentions(clause, id) && mentions(clause, model) && bound.every(other => other.model === model || mentions(clause, other.model) === false)));
 }

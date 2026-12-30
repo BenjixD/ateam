@@ -418,6 +418,8 @@ describe('amend_team', () => {
     const two: Change[] = [{ op: 'replace', id: 'reviewer', model: 'openai/gpt-5.6' }, { op: 'replace', id: 'coder', model: 'claude-opus-5-5' }];
     const swapped = await call(two, talk(click('Replace coder with openai/gpt-5.6 and reviewer with claude-opus-5-5?')), { why: 'both stopped responding' });
     expect(swapped.isError).toBe(true);
+    const either = await call(change, talk(click('Replace reviewer with openai/gpt-5.6 or claude-opus-5-5?')), { why: 'reviewer stopped responding' });
+    expect(either.isError).toBe(true);
     const bare = await call(change, talk(click('Replace reviewer with gpt-5.6?')), { why: 'reviewer stopped responding' });
     expect(bare.isError).toBe(true);
     const right = await call(change, talk(click('Replace reviewer with openai/gpt-5.6?')), { why: 'reviewer stopped responding' });

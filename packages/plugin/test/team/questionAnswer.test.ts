@@ -190,6 +190,10 @@ describe('a question-tool answer in amend_permissions (the exact question flow)'
     expect(reply('Replace reviewer with gpt-5.6 and coder with claude-opus-5-5?')).toBe('Unclear choice');
     expect(reply('Replace reviewer with openrouter/openai/gpt-5.6 and coder with claude-opus-5-5?')).toBe('Unclear choice');
     expect(reply('Replace reviewer and coder with openai/gpt-5.6 or claude-opus-5-5?')).toBe('Unclear choice');
+    // one change, a question that offers two destinations
+    const one = (asked: string) => answeredQuestions([entry(call('b2', [['Yes']], {}, [{ header: 'h', question: asked, options: [{ label: 'Yes' }] }]), 1)], false, [bound[0]!]).at(-1)!.item.text!;
+    expect(one('Replace reviewer with openai/gpt-5.6?')).toBe('Yes');
+    for (const asked of ['Replace reviewer with openai/gpt-5.6 or claude-opus-5-5?', 'Replace reviewer with either openai/gpt-5.6 or opus?', 'Replace reviewer with openai/gpt-5.6/claude-opus-5-5?', 'Replace reviewer with openai/gpt-5.6 (not sonnet, gpt-6)?']) expect(one(asked), asked).toBe('Unclear choice');
   });
 
   test('C5: the click is spent once: a later identical question needs a new answer', async () => {
