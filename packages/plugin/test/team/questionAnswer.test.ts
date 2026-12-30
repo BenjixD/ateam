@@ -26,9 +26,10 @@ describe('answeredQuestions', () => {
     ]);
   });
 
-  test('the plugin\'s exact question is kept alone, and options that were not chosen are never read', () => {
+  test('the plugin\'s exact question is kept alone, the reply carries the chosen option\'s meaning, and options that were not chosen are never read', () => {
     const out = answeredQuestions([entry(call('c1', [['No']]), 1)], true);
-    expect(out.map(e => e.item.text).filter(Boolean)).toEqual(['Q?', 'No']);
+    expect(out.map(e => e.item.text).filter(Boolean)).toEqual(['Q?', 'No: leave it']);
+    expect(answeredQuestions([entry(call('c1', [['Other']]), 1)], true).at(-1)!.item.text).toBe('Other');
     expect(JSON.stringify(answeredQuestions([entry(call('c1', [['No']]), 1)], false).slice(1))).not.toContain('do it');
   });
 
@@ -113,6 +114,28 @@ describe('a question-tool answer in amend_permissions (the exact question flow)'
     await refused({ type: 'assistant_message', text: q.question }, { ...asking(q.question, [['Yes']]), name: 'shell' });
     await refused({ type: 'assistant_message', text: q.question }, { type: 'user_message', text: '[task T-1 from coder-1] yes', metadata: { answers: [['Yes']] } });
     await refused(asking(q.question, [['No']], {}, 'a'), asking(q.question, [['Yes']], {}, 'b'));
+  });
+
+  test('C5: a click on another question, put after the permission question, does not answer it', async () => {
+    const q = await asked();
+    conversation({ type: 'user_message', text: 'let coders merge' }, { type: 'assistant_message', text: q.question }, call('other', [['Yes']], {}, [{ header: 'h', question: 'Which colour for the button?', options: [{ label: 'Yes', description: 'blue' }] }]));
+    expect((await amend({ ...GRANT, ref: q.ref })).isError).toBe(true);
+    expect(h.team().consents).toBeUndefined();
+    // put again and answered by a click, it counts
+    conversation({ type: 'user_message', text: 'let coders merge' }, { type: 'assistant_message', text: q.question }, call('other', [['Yes']], {}, [{ header: 'h', question: 'Which colour?', options: [{ label: 'Yes' }] }]), asking(q.question, [['Yes']], {}, 'again'));
+    expect((await amend({ ...GRANT, ref: q.ref })).isError).toBeUndefined();
+  });
+
+  test('C5: a "Yes" whose description limits or declines it is no clear yes; one whose description agrees is', async () => {
+    const q = await asked();
+    const answer = (description: string) => call('qd', [['Yes']], {}, [{ header: 'h', question: q.question, options: [{ label: 'Yes', description }, { label: 'No', description: 'deny' }] }]);
+    for (const description of ['only for reads, not merges', 'but not now', 'No, do not change anything']) {
+      conversation({ type: 'user_message', text: 'let coders merge' }, answer(description));
+      expect((await amend({ ...GRANT, ref: q.ref })).isError, description).toBe(true);
+      expect(h.team().consents).toBeUndefined();
+    }
+    conversation({ type: 'user_message', text: 'let coders merge' }, answer('allow it'));
+    expect((await amend({ ...GRANT, ref: q.ref })).isError).toBeUndefined();
   });
 
   test('C5: the click is spent once: a later identical question needs a new answer', async () => {

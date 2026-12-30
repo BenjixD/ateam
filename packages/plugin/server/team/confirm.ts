@@ -81,7 +81,7 @@ interface Entry {
  * The user's answers to the `question` tool, read as the messages they stand for. The tool puts a question with options to the user and
  * the host returns what the user chose in `metadata.answers`, one list of chosen labels per question: a model cannot write that, so a
  * completed call with answers is the user's own word, as a typed reply is. Each answered question becomes the orchestrator's question
- * (the plugin's `exact` question text alone, else with the chosen option's description) followed by the user's reply (the chosen labels),
+ * (for the plugin's `exact` question its text alone, else with the chosen option's description) followed by the user's reply (the chosen labels, with each one's description for an exact question),
  * and goes through the same checks as typed text. A call that is pending, failed, dismissed or has no recorded answers adds nothing.
  * Options that were not chosen are never read.
  */
@@ -98,10 +98,11 @@ export function answeredQuestions(entries: Entry[], exact: boolean): Entry[] {
       const labels = Array.isArray(chosen) ? chosen.filter((label): label is string => typeof label === 'string' && label.trim() !== '') : [];
       if (typeof q?.question !== 'string' || q.question.trim() === '' || labels.length === 0) return;
       const options = Array.isArray(q.options) ? (q.options as Array<{ label?: unknown; description?: unknown }>) : [];
-      const described = exact ? [] : labels.flatMap(label => options.filter(option => option?.label === label && typeof option.description === 'string' && option.description !== '').map(option => `${label}: ${option.description}`));
+      const describe = (label: string) => options.filter(option => option?.label === label && typeof option.description === 'string' && option.description !== '').map(option => `${label}: ${option.description}`);
       const at = { seqStart: entry.seqStart, timestamp: entry.timestamp };
-      out.push({ ...at, item: { type: 'assistant_message', text: [q.question, ...described].join('\n'), messageId: `question:${item.callId}:${index}:asked` } });
-      out.push({ ...at, item: { type: 'user_message', text: labels.join(', '), messageId: `question:${item.callId}:${index}` } });
+      // An exact question keeps its own text, and the reply carries what the chosen option says it means: a label that reads as yes with a description that limits it is no clear yes.
+      out.push({ ...at, item: { type: 'assistant_message', text: [q.question, ...(exact ? [] : labels.flatMap(describe))].join('\n'), messageId: `question:${item.callId}:${index}:asked` } });
+      out.push({ ...at, item: { type: 'user_message', text: exact ? labels.map(label => describe(label)[0] ?? label).join(', ') : labels.join(', '), messageId: `question:${item.callId}:${index}` } });
     });
   }
   return out;
@@ -270,7 +271,8 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
           const orchestratorSaid = spoken(entries[index]!, 'assistant_message');
           if (orchestratorSaid !== undefined) {
             if (plain(orchestratorSaid) === asked) away = false;
-            else if ([...orchestratorSaid.matchAll(/\(ref ([0-9a-f]+)\)/g)].some(m => !wanted.includes(m[1]!.toLowerCase()))) away = true;
+            // Another question put to the user through the question tool (its click is read as a reply): its answer is not this one's.
+            else if (/^question:.+:asked$/.test(entries[index]!.item.messageId ?? '') || [...orchestratorSaid.matchAll(/\(ref ([0-9a-f]+)\)/g)].some(m => !wanted.includes(m[1]!.toLowerCase()))) away = true;
             continue;
           }
           const text = spoken(entries[index]!, 'user_message');
