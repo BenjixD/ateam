@@ -612,6 +612,22 @@ describe('a schedule whose runs keep failing is told to the inbox (G7)', () => {
     expect(told.map(t => t.text!.split('.')[0])).toEqual([KEY, 'Model unavailable']);
   });
 
+  test('one streak, one notice for each error text: an error that comes back after another is not told twice', async () => {
+    const OTHER = 'Model unavailable: openrouter/x';
+    const { told, teller } = tellerFor();
+    const { w, catchUp } = over(failing(3), teller);
+    await catchUp.run();
+    const more = (error: string, n: number) => { w.fake.state.held = w.fake.state.held.map(s => ({ ...s, runs: [...s.runs, run(NOW - 40_000 + n, 'failed', error)] })); };
+    more(OTHER, 10);
+    await catchUp.run();
+    expect(told).toHaveLength(2);
+    more(KEY, 20);
+    await catchUp.run();
+    more(OTHER, 30);
+    await catchUp.run();
+    expect(told).toHaveLength(2);
+  });
+
   test('a success and three new failures between two passes are another streak, told again with the same error', async () => {
     const { told, teller } = tellerFor();
     const { w, catchUp } = over(failing(3), teller);
