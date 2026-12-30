@@ -457,6 +457,27 @@ describe('amend_team', () => {
       expect(ids(charter())).toEqual(['coder', 'reviewer']);
     });
 
+    test('a typed yes to the exact question is a yes to those changes only: the free-text matcher does not read it (another model, an extra member, a reordered call)', async () => {
+      const typedTo = (changes: Change[]) => talk({ type: 'assistant_message', text: exactOf(changes) }, { type: 'user_message', text: 'yes', messageId: 'm-3' });
+      for (const [asked, wanted] of [
+        [replace, [{ op: 'replace', id: 'reviewer', model: 'anthropic/claude-opus-5-5' }]],
+        [replace, [...replace, ...add]],
+        [add, [{ op: 'add', id: 'communicator-b', role: 'Posts', kind: 'communicator' }]],
+        [add, replace],
+      ] as Array<[Change[], Change[]]>) expect((await call(wanted, typedTo(asked), { why: 'reviewer stopped responding' })).isError, JSON.stringify(wanted)).toBe(true);
+      expect(ids(charter())).toEqual(['coder', 'reviewer']);
+      expect((await call(replace, typedTo(replace), { why: 'reviewer stopped responding' })).isError).toBeUndefined();
+    });
+
+    test('what the user writes after the click that takes it back (no, cancel, wait, take the member out) is honoured; a remark that does not is not', async () => {
+      const say = (text: string) => ({ type: 'user_message', text, messageId: 'm-9' });
+      for (const text of ['No, cancel the replacement', 'wait', 'actually, stop', 'keep reviewer as it is']) {
+        expect((await call(replace, talk(click(exactOf(replace)), say(text)), { why: 'reviewer stopped responding' })).isError, text).toBe(true);
+      }
+      expect(replaced).toEqual([]);
+      expect((await call(replace, talk(click(exactOf(replace)), say('thanks, how long will it take?')), { why: 'reviewer stopped responding' })).isError).toBeUndefined();
+    });
+
     test('only a clear yes counts: another option, a no, a qualified yes, a question that is pending, failed or dismissed, or one the orchestrator only wrote', async () => {
       const exact = exactOf(add);
       const refused = async (...items: unknown[]) => expect((await call(add, talk(...items))).isError, JSON.stringify(items).slice(0, 120)).toBe(true);

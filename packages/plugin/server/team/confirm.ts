@@ -228,6 +228,8 @@ interface ConfirmWording {
   question?: string;
   /** The question is the plugin's own exact permission question, and its tool reads a click on it as the user's reply. Without it a click on the question tool is never read. */
   clicks?: boolean;
+  /** For a structured `question`: what the user wrote after the reply (texts, oldest first) takes the yes back, so it no longer counts. */
+  withdrawn?: (later: string[]) => boolean;
   /** Replaces the closed list of plain yeses that answers a structured `question`. */
   yes?: (text: string) => boolean;
   /**
@@ -349,6 +351,10 @@ export async function confirmedByUser(paseo: PaseoApi, agentId: string, names: r
   const text = spoken(entries[reply], 'user_message')!;
   if (!yes(text)) {
     return { ok: false, reason: `The user's last message is not a yes: "${truncate(text, 160)}". Answer what they said, change the proposal if they asked, and ask again; call ${wording.tool} only after a clear yes.${why}` };
+  }
+  if (asked !== undefined && wording.withdrawn) {
+    const later = entries.slice(reply + 1).map(entry => spoken(entry, 'user_message')).filter((value): value is string => value !== undefined);
+    if (wording.withdrawn(later)) return { ok: false, reason: `The user wrote after their yes: "${truncate(later.join(' / '), 160)}", which takes it back. Ask again, with the question, and call ${wording.tool} only after a new clear yes.` };
   }
   return { ok: true, reply: text, anchor: anchorOf(entries[reply]) };
 }
