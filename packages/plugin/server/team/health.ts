@@ -16,6 +16,7 @@ import { markCharterMember } from '../teams/charter';
 import { appendHistory, createMemberWorktree, explainWorktreeError, type Git, listWorktrees, planWorktree, realPath, runGit, worktreeBlocker, worktreeSource } from '../worktrees';
 import type { AllowedModels } from '../models/allowed';
 import { type LaunchInput, type LaunchOptions, type LaunchResult, memberProvider } from './launch';
+import { clearFault, setFault } from './faultFile';
 import { clearHung, setHung } from './hungFile';
 import { census as takeCensus, HungWatch, type Run as CensusRun } from './census';
 import { readTeamMeta } from './meta';
@@ -49,6 +50,8 @@ const BLOCK_BACKOFF_MS = 30 * 60_000;
 const BRIDGE_RETRY_MS = 10 * 60_000;
 /** Reloads of a member whose model is unavailable before it is held back. */
 const MODEL_RELOADS = 2;
+/** Failed turns in a row on a fault that often passes before it is an outage that is told. */
+const SOFT_FAILS = 3;
 const BLOCK_BACKOFF_MAX_MS = 4 * 3_600_000;
 
 const NOT_FOUND = /not found|unknown agent|no such/i;
@@ -139,6 +142,8 @@ export class Health {
   /** Members (by team and label: a replacement inherits it) whose last turns failed on a provider limit: until when they are left alone, how many failures in a row, and whether the user was told. */
   /** How many sweeps in a row found a member in error because its model is unavailable: a reload does not help, so after two the member is left alone for a while. */
   private readonly modelFaults = new Map<string, number>();
+  /** Failed turns in a row on a fault that often passes (no connection, model unavailable), by member: the user is told at the third. */
+  private readonly netStreak = new Map<string, number>();
   /** When a member was last reloaded for a bind conflict: an error text that stays on an agent is not a reason to reload it every sweep. */
   private readonly bridgeSeen = new Map<string, number>();
   private readonly blocked = new Map<string, { until: number; failures: number; message: string; kind: ProviderFaultKind; told: Set<ProviderFaultKind> }>();
@@ -232,15 +237,29 @@ export class Health {
   async turnEnded(paseo: PaseoApi, agent: Pick<PluginHookAgent, 'id' | 'metadata'>, outcome: { kind: 'completed' | 'failed' | 'canceled'; message?: string }): Promise<void> {
     const meta = readTeamMeta(agent.metadata);
     if (!meta) return;
+    const teamId = this.deps.store.idOf(meta.teamId);
+    const key = this.blockKey(teamId, meta.label);
     if (outcome.kind === 'completed') {
-      this.blocked.delete(this.blockKey(this.deps.store.idOf(meta.teamId), meta.label));
-      this.modelFaults.delete(this.blockKey(this.deps.store.idOf(meta.teamId), meta.label));
+      this.blocked.delete(key);
+      this.modelFaults.delete(key);
+      this.netStreak.delete(key);
+      if (meta.label === ORCHESTRATOR_LABEL) clearFault(this.deps.store.folder(teamId));
     }
     if (outcome.kind !== 'failed') return;
     const fault = providerFault(outcome.message);
+    const soft = fault?.kind === 'network' || fault?.kind === 'unavailable';
+    if (!soft) this.netStreak.delete(key);
     if (!fault) return;
+    // The fault is on record from the first failed turn (the state word and the watchdog read it); only the notice below waits for the third.
+    if (meta.label === ORCHESTRATOR_LABEL) setFault(this.deps.store.folder(teamId), { agentId: agent.id, kind: fault.kind, message: fault.message, at: this.now() });
+    // A lost connection passes, and a model that is unavailable often is only so until the server was restarted: only the third failed turn in a row is an outage worth the notice.
+    if (soft) {
+      const streak = (this.netStreak.get(key) ?? 0) + 1;
+      this.netStreak.set(key, streak);
+      if (streak < SOFT_FAILS) return;
+    }
     this.paseo = paseo;
-    await this.block({ agentId: agent.id, teamId: this.deps.store.idOf(meta.teamId), label: meta.label }, fault.message, fault.kind);
+    await this.block({ agentId: agent.id, teamId, label: meta.label }, fault.message, fault.kind);
   }
 
   private blockKey(teamId: string, label: string): string {
@@ -269,8 +288,9 @@ export class Health {
     const minutes = Math.round((until - this.now()) / 60_000);
     this.log(`${meta.label}: its provider refused the turn (${message}); not restarting it for ${minutes} min`);
     const unavailable = kind === 'unavailable' || modelUnavailable(message);
-    const why = unavailable ? 'its model is unavailable' : kind === 'auth' ? 'its model provider does not accept the account or key' : 'its model provider refused the turn';
-    const fix = unavailable ? 'Check that the model is still offered (and signed in), or change its model with amend_team.' : kind === 'auth' ? 'The user has to sign in to the provider again or fix its API key; or change the member\'s model with amend_team.' : 'Change its model with amend_team, or wait.';
+    const offline = kind === 'network';
+    const why = offline ? 'its model provider cannot be reached' : unavailable ? 'its model is unavailable' : kind === 'auth' ? 'its model provider does not accept the account or key' : 'its model provider refused the turn';
+    const fix = offline ? 'The machine\'s connection is down or the provider is; it carries on by itself when the connection is back.' : unavailable ? 'Check that the model is still offered (and signed in), or change its model with amend_team.' : kind === 'auth' ? 'The user has to sign in to the provider again or fix its API key; or change the member\'s model with amend_team.' : 'Change its model with amend_team, or wait.';
     // The two deliveries start together and fail on their own: a send to the orchestrator that hangs must not hold back the user's notice.
     const toOrchestrator = async () => {
       if (meta.label === ORCHESTRATOR_LABEL) return;
@@ -289,8 +309,8 @@ export class Health {
           team: team.id,
           name: team.name,
           kind: 'notice',
-          title: unavailable ? `${meta.label} cannot run: its model is unavailable` : kind === 'auth' ? `${meta.label} cannot run: provider sign-in or account error` : `${meta.label} cannot run: provider budget or quota`,
-          text: `${meta.label} of ${team.name} failed its turn: ${message}. Restarting it would fail the same way, so the plugin stops restarting it (next try in ${minutes} min). ${unavailable ? 'Check that the model is still offered and its provider signed in, or switch the member\'s model.' : kind === 'auth' ? 'Sign in to the provider again or fix its API key (or the account), or switch the member\'s model.' : 'Raise the provider\'s budget or switch the member\'s model.'}`,
+          title: offline ? `${meta.label} cannot run: its model provider cannot be reached` : unavailable ? `${meta.label} cannot run: its model is unavailable` : kind === 'auth' ? `${meta.label} cannot run: provider sign-in or account error` : `${meta.label} cannot run: provider budget or quota`,
+          text: `${meta.label} of ${team.name} failed its turn: ${message}. Restarting it would fail the same way, so the plugin stops restarting it (next try in ${minutes} min). ${offline ? 'Check the connection (DNS, VPN, network); it carries on by itself when it is back.' : unavailable ? 'Check that the model is still offered and its provider signed in, or switch the member\'s model.' : kind === 'auth' ? 'Sign in to the provider again or fix its API key (or the account), or switch the member\'s model.' : 'Raise the provider\'s budget or switch the member\'s model.'}`,
         });
       } catch (error) {
         this.log(`${meta.label}: could not tell the user about the provider limit: ${(error as Error).message}`);
@@ -423,7 +443,9 @@ export class Health {
     const faults = this.blockKey(teamId, entry.label);
     if (!failing) this.modelFaults.delete(faults);
     else if (!options.ignoreBlock) this.modelFaults.set(faults, (this.modelFaults.get(faults) ?? 0) + 1);
-    const seen = options.ignoreBlock || status !== 'error' || ref.lastError == null ? undefined : providerFault(String(ref.lastError));
+    // A model that is unavailable is reloaded twice first (above), and a lost connection is told by turnEnded only (three turns in a row).
+    const found = options.ignoreBlock || status !== 'error' || ref.lastError == null ? undefined : providerFault(String(ref.lastError));
+    const seen = found?.kind === 'unavailable' || found?.kind === 'network' ? undefined : found;
     const fault = seen ?? (!options.ignoreBlock && status === 'error' && failing && (this.modelFaults.get(faults) ?? 0) > MODEL_RELOADS ? { kind: 'unavailable' as const, message: faultText(String(ref.lastError)) } : undefined);
     // A new kind of fault (a sign-in problem after a limit) is a new outage and is told once too; the same kind is not blocked again by a sweep.
     if (fault && this.blocked.get(this.blockKey(teamId, entry.label))?.kind !== fault.kind) await this.block({ agentId: entry.agentId, teamId, label: entry.label }, fault.message, fault.kind);

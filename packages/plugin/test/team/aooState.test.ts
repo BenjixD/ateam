@@ -10,6 +10,7 @@ import type { Team } from '../../server/model/types';
 import { markAlwaysOn, pauseAlwaysOn } from '../../server/team/alwaysOn';
 import { TeamStore } from '../../server/team/store';
 import { TaskStore } from '../../server/tasks/TaskStore';
+import { clearFault, setFault } from '../../server/team/faultFile';
 import { setHung } from '../../server/team/hungFile';
 
 const NOW = Date.parse('2026-12-17T10:00:00.000Z');
@@ -110,6 +111,7 @@ describe('aooState: one word, one fixed order (G7 C9)', () => {
     expect(word({ active: 2 })).toBe('working');
     expect(word({})).toBe('idle');
     expect(new Set(AOO_STATES).size).toBe(AOO_STATES.length);
+    expect(word({ fault: { kind: 'auth', message: 'x-api-key header is required', at: minutesAgo(5) } })).toBe('faulted');
   });
 
   test('every state is a single word and has a doc line with what the user does', () => {
@@ -284,6 +286,20 @@ describe('aoo list and status show the state (G7 C9), each one forced through th
     });
   });
 
+  test('G7: a fault the plugin recorded makes aoo list say faulted, with the error and the remedy in aoo status; a later completed turn (cleared record) brings idle back', async () => {
+    new TaskStore(id => store.folder(id)).create('pr', { from: 'orchestrator', to: 'a', message: 'q' });
+    inbox.append({ team: 'pr', kind: 'permission', title: 'an ask from six days ago' });
+    expect(await row()).toBe('working');
+    setFault(store.folder('pr'), { agentId: 'agent-pr', kind: 'auth', message: '[System Error] x-api-key header is required', at: NOW - 5 * 60_000 });
+    expect(await row()).toBe('faulted');
+    expect(await row({ exec: exec('error') })).toBe('faulted');
+    const out = await status();
+    expect(out).toContain('state: faulted: its model provider cannot answer since 2026-12-17 09:55Z: [System Error] x-api-key header is required');
+    expect(out).toMatch(/openrouter/);
+    clearFault(store.folder('pr'));
+    expect(await row()).toBe('working');
+  });
+
   test('idle, working, unknown', async () => {
     expect(await row()).toBe('idle');
     expect(await row({ exec: exec('running') })).toBe('working');
@@ -362,5 +378,40 @@ describe('permission asks that nobody can answer any more (G7)', () => {
     expect(needs([entry('permission', 30)])).toEqual(['permission 30h']);
     expect(aooState(base({ needsYou: needs([entry('permission', 6 * 24)], false).map(title => ({ kind: 'permission', title })) })).state).toBe('idle');
     expect(aooState(base({ needsYou: needs([entry('permission', 1)]).map(title => ({ kind: 'permission', title })) })).state).toBe('blocked');
+  });
+});
+
+describe('a model provider that cannot answer (G7: the state word shows it)', () => {
+  const fault = (kind: 'auth' | 'limit' | 'unavailable' | 'network' = 'auth') => ({ kind, message: '[System Error] x-api-key header is required', at: minutesAgo(5) });
+
+  test('an idle or errored agent with a fault is faulted, whatever waits in the inbox or the task list; the reason and the remedy name it', () => {
+    for (const agent of ['idle', 'error', 'unknown'] as const) {
+      const result = aooState(base({ agent, fault: fault(), needsYou: [{ kind: 'permission', title: 'old ask' }], active: 1, failed: [{ id: 'T-1', to: 'a' }] }));
+      expect(result.state).toBe('faulted');
+      expect(result.reason).toContain('x-api-key header is required');
+    }
+    expect(aooState(base({ fault: fault('auth') })).todo).toMatch(/openrouter/);
+    expect(aooState(base({ fault: fault('network') })).todo).toMatch(/connection/);
+    expect(aooState(base({ fault: fault('limit') })).todo).toMatch(/budget or quota/);
+    expect(aooState(base({ fault: fault('unavailable') })).todo).toMatch(/opencode models/);
+  });
+
+  test('the order: paused and capped win, a gone agent is down or recovering, a running turn is working; no fault is the old table', () => {
+    expect(word({ fault: fault(), paused: { by: 'user', at: '2026-12-17T09:00:00.000Z' } })).toBe('paused');
+    expect(word({ fault: fault(), paused: { by: 'budget', at: '2026-12-17T09:00:00.000Z' } })).toBe('capped');
+    expect(word({ fault: fault(), agent: 'closed' })).toBe('recovering');
+    expect(word({ fault: fault(), agent: 'none' })).toBe('down');
+    expect(word({ fault: fault(), agent: 'running' })).toBe('working');
+    expect(word({ agent: 'error' })).toBe('recovering');
+  });
+
+  test('readAooSignals shows a record only for the roster\'s agent and only while it is recent', () => {
+    const team = { id: 't', name: 'T', orchestrator: { agentId: 'ag' }, members: [] } as unknown as Team;
+    const src = { team, now: NOW, agents: new Map([['ag', 'idle']]), unread: [], teamFolder: () => '/nonexistent', autostartLog: '', dailyBudget: 5 };
+    const record = { agentId: 'ag', kind: 'auth' as const, message: 'x-api-key header is required', at: minutesAgo(5) };
+    expect(readAooSignals({ ...src, fault: record }).fault).toMatchObject({ kind: 'auth' });
+    expect(readAooSignals({ ...src, fault: { ...record, agentId: 'other' } }).fault).toBeUndefined();
+    expect(readAooSignals({ ...src, fault: { ...record, at: NOW - 7 * 3_600_000 } }).fault).toBeUndefined();
+    expect(readAooSignals(src).fault).toBeUndefined();
   });
 });

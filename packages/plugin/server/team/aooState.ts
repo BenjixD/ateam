@@ -7,12 +7,14 @@ import type { InboxEntry } from '../inbox/Inbox';
 import { type Task, teamMeta } from '../protocol';
 import { TaskStore } from '../tasks/TaskStore';
 import { shellArg } from './alwaysOn';
+import { faultHolds, type FaultRecord } from './faultFile';
 import { holds, type HungRecord } from './hungFile';
 
 /**
  * In the order they win when several apply:
  *  paused     the user paused it (the user's own stop is the truth, whatever else is going on)
  *  capped     the daily budget was reached and the budget guard paused it
+ *  faulted    the agent is up but its model provider refuses or cannot be reached (a key, a limit, an unavailable model, no connection): it cannot think
  *  recovering the agent is down and the watchdog is bringing it back
  *  down       the agent or the opencode server is not running and nothing is fixing it
  *  working    doing work now (its agent is running a turn, or a task is moving): an orchestrator that is working is not "blocked",
@@ -22,13 +24,14 @@ import { holds, type HungRecord } from './hungFile';
  *  unknown    Paseo did not answer, so nothing more is known
  *  idle       on, with nothing to do
  */
-export const AOO_STATES = ['paused', 'capped', 'recovering', 'down', 'blocked', 'stuck', 'unknown', 'working', 'idle'] as const;
+export const AOO_STATES = ['paused', 'capped', 'faulted', 'recovering', 'down', 'blocked', 'stuck', 'unknown', 'working', 'idle'] as const;
 type AooStateWord = (typeof AOO_STATES)[number];
 
 /** What each state means and what the user should do; README.md lists the same. `<name>` is the team's name. */
 export const AOO_STATE_DOCS: Readonly<Record<AooStateWord, { meaning: string; todo: string }>> = {
   paused: { meaning: 'you paused it', todo: 'Nothing, until you want it back: `ateam aoo resume <name>`.' },
   capped: { meaning: 'the daily budget was reached and the budget guard paused it', todo: 'Nothing: it resumes by itself on the next day. To go on now: `ateam aoo resume <name>`.' },
+  faulted: { meaning: 'its agent is up but its model provider refuses its turns or cannot be reached: a key, a limit, an unavailable model or no connection', todo: 'Fix what the reason says (sign in or fix the API key, raise the limit, change its model, or wait for the connection); it carries on by itself with its next turn that completes.' },
   recovering: { meaning: 'the agent is not running and the watchdog is bringing it back', todo: 'Nothing: the watchdog looks every 2 minutes. If it stays this way for long, read `~/.agent-teams/logs/autostart.log`.' },
   down: { meaning: 'the agent or the opencode server is not running and nothing is bringing it back', todo: 'Check that the watchdog is installed (`ateam autostart status`) and read `~/.agent-teams/logs/autostart.log`; reopen it by hand with `ateam team attach <name>`.' },
   blocked: { meaning: 'it needs you: a member waits for your yes or no, or it left you a notice that asks something', todo: 'Open it with `ateam aoo attach <name>`: it prints the inbox first, and answering unblocks it.' },
@@ -65,6 +68,8 @@ export interface AooSignals {
   dailyBudget: number;
   agent: AgentSignal;
   watchdog: WatchdogSignal;
+  /** The model provider refuses the orchestrator's turns, or cannot be reached (provider-fault.json), and no turn has completed since. Absent: no fault is known. */
+  fault?: Pick<FaultRecord, 'kind' | 'message' | 'at'>;
   /** Unread inbox entries that ask something of the user. */
   needsYou: Array<Pick<InboxEntry, 'kind' | 'title'>>;
   /** Tasks that failed lately, open tasks that have not moved for hours, and how many open ones are moving. */
@@ -100,12 +105,19 @@ const NEEDS_USER_KINDS: readonly string[] = ['permission', 'blocked', 'needs-you
  */
 export const PERMISSION_ASK_FRESH_MS = 24 * 3_600_000;
 
+const FAULT_TODO: Record<FaultRecord['kind'], string> = {
+  auth: 'Sign in to the provider again or fix its API key (the opencode service may lack the key of a direct provider: use an `openrouter/...` model), or change the orchestrator\'s model.',
+  limit: 'Raise the provider\'s budget or quota, or change the orchestrator\'s model; or wait for the limit to pass.',
+  unavailable: 'The orchestrator\'s model is not offered by the opencode server (`opencode models`): change its model, or sign in to the provider.',
+  network: 'Nothing to change in the team: check the connection (DNS, VPN, network); it carries on by itself when it is back.',
+};
+
 const stamp = (ms: number): string => new Date(ms).toISOString().replace('T', ' ').replace(/:\d\d\.\d+Z$/, 'Z');
 const stampIso = (iso: string): string => iso.replace('T', ' ').replace(/:\d\d(\.\d+)?Z$/, 'Z');
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export function aooState(s: AooSignals): AooState {
-  const done = (state: AooStateWord, reason: string): AooState => ({ state, reason, todo: AOO_STATE_DOCS[state].todo.replace(/<name>/g, shellArg(s.name)) });
+  const done = (state: AooStateWord, reason: string, todo?: string): AooState => ({ state, reason, todo: (todo ?? AOO_STATE_DOCS[state].todo).replace(/<name>/g, shellArg(s.name)) });
   const fresh = s.watchdog.lastRunAt !== undefined && s.now - s.watchdog.lastRunAt < WATCHDOG_FRESH_MS;
   const seenFresh = s.watchdog.seenAt !== undefined && s.now - s.watchdog.seenAt < WATCHDOG_FRESH_MS;
 
@@ -113,6 +125,10 @@ export function aooState(s: AooSignals): AooState {
   if (s.paused) return done('capped', `the daily budget of $${s.dailyBudget} was reached${s.paused.reason ? ` (${s.paused.reason})` : ''}; paused on ${stampIso(s.paused.at)}`);
 
   if (s.agent === 'none') return done('down', 'it has no orchestrator session recorded: run `ateam team attach` first');
+  // The agent is up (an `error` status is only its last failed turn) but cannot think: not a job for the watchdog, and not `blocked` on the user's inbox.
+  if (s.fault && (s.agent === 'idle' || s.agent === 'error' || s.agent === 'unknown')) {
+    return done('faulted', `its model provider cannot answer since ${stamp(s.fault.at)}: ${s.fault.message}`, FAULT_TODO[s.fault.kind]);
+  }
   if (s.agent === 'closed' || s.agent === 'error' || s.agent === 'archived' || s.agent === 'absent') {
     const what = s.agent === 'absent' ? 'Paseo has no such agent' : `its agent is ${s.agent}`;
     const repair = s.watchdog.repair;
@@ -208,6 +224,8 @@ interface SignalSources {
   agentMoved?: Map<string, number>;
   /** Whether a member has a permission request open now; read only for a permission ask older than `PERMISSION_ASK_FRESH_MS`. Absent: not known, and the old ask counts. */
   pendingAsks?: boolean;
+  /** What the plugin saw fail the orchestrator's last turn on the model provider (`provider-fault.json`); it holds for the roster's agent while it is recent. */
+  fault?: FaultRecord;
 }
 
 const KNOWN_AGENT = new Set(['running', 'idle', 'closed', 'error', 'archived']);
@@ -250,6 +268,7 @@ export function readAooSignals(src: SignalSources): AooSignals {
     ...(pause ? { paused: { by: team.alwaysOn?.pausedBy === 'budget' ? 'budget' as const : 'user' as const, at: pause, ...(team.alwaysOn?.pauseReason ? { reason: team.alwaysOn.pauseReason } : {}) } } : {}),
     dailyBudget: src.dailyBudget,
     agent,
+    ...(faultHolds(src.fault, id, now) ? { fault: { kind: src.fault.kind, message: src.fault.message, at: src.fault.at } } : {}),
     watchdog: { ...(run ? { lastRunAt: run.at, ...(run.doneAt !== undefined ? { seenAt: run.doneAt, paseo: run.paseo, opencode: run.opencode } : {}) } : {}), ...(repair ? { repair } : {}) },
     needsYou,
     failed,

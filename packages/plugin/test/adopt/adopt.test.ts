@@ -587,6 +587,17 @@ describe('attach', () => {
     expect(failed).toEqual(expect.arrayContaining([expect.stringMatching(/workspace/), expect.stringMatching(/session's$/), expect.stringMatching(/healthy/)]));
   });
 
+  test('an agent whose last turn failed on its model provider (x-api-key, no connection) is healthy: a reopen cannot change it, so it does not fail the attach (G7)', async () => {
+    for (const text of ['[System Error] x-api-key header is required', "Can't reach api.anthropic.com (ENOTFOUND)", 'Model unavailable: anthropic/claude-sonnet-5-5']) {
+      const paseo = new FakePaseo();
+      await adopted(paseo);
+      paseo.agents.get('ag_1')!.lastError = text;
+      const out = await attachTeam(deps(paseo, { directory: project }), { sessionId: SES });
+      expect(out.checks.filter(c => !c.ok)).toEqual([]);
+      expect(out.checks.find(c => /healthy/.test(c.name))?.detail).toContain('its model provider refuses the turns');
+    }
+  });
+
   test('a reopened session that never settles fails; success never claims the bridge or the tools', async () => {
     const paseo = new FakePaseo();
     await adopted(paseo);

@@ -1,5 +1,6 @@
 // `ateam aoo list|status|pause|resume|enable|disable|attach`: always-on orchestrators from a terminal. Everything but the
 // state of the orchestrator's agent comes from the team records on disk; nothing here posts outside, stops an agent or deletes anything.
+import { readFault } from '../team/faultFile';
 import { readHung } from '../team/hungFile';
 import { runCommand, type Exec } from '../autostart/exec';
 import type { Team } from '../model/types';
@@ -144,7 +145,7 @@ const day = (iso: string): string => iso.replace('T', ' ').replace(/:\d\d(\.\d+)
 
 /** The one-word health of the team (server/team/aooState.ts), from the records on disk, the inbox, the watchdog's log and Paseo's list. */
 const healthOf = (team: Team, agents: (Map<string, string> & { moved?: Map<string, number> }) | undefined, store: TeamStore, inbox: Inbox, env: NodeJS.ProcessEnv, now: Date, pendingAsks?: boolean) =>
-  aooState(readAooSignals({ team, now: now.getTime(), agents, unread: inbox.list({ team: team.id, unread: true }), teamFolder: id => store.folder(id), autostartLog: readAutostartLog(logFile(env)), dailyBudget: dailyBudgetOf(team), hung: readHung(store.folder(team.id)), ...(pendingAsks === undefined ? {} : { pendingAsks }), ...(agents?.moved ? { agentMoved: agents.moved } : {}) }));
+  aooState(readAooSignals({ team, now: now.getTime(), agents, unread: inbox.list({ team: team.id, unread: true }), teamFolder: id => store.folder(id), autostartLog: readAutostartLog(logFile(env)), dailyBudget: dailyBudgetOf(team), hung: readHung(store.folder(team.id)), fault: readFault(store.folder(team.id)), ...(pendingAsks === undefined ? {} : { pendingAsks }), ...(agents?.moved ? { agentMoved: agents.moved } : {}) }));
 
 const entryLine = (entry: InboxEntry): string => `  ${day(entry.at)}${entry.kind ? ` [${entry.kind}]` : ''} ${entry.title}${entry.text ? `: ${entry.text}` : ''}${entry.url ? ` ${entry.url}` : ''}`;
 
