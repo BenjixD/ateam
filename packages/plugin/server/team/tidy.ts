@@ -4,10 +4,10 @@
 // deleted: what leaves the record is written to reports/archive/tidy-<time>.md first (the goal files are rendered from the record, as goals/G<n>.md was).
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { DEFAULT_KEEP_CHANGES, goalSets, tidyProject, type Project, type Team, type TidyResult } from '../model';
 import { appendHistory } from '../worktrees';
-import { renderGoalFile, renderProject, writeProjectFiles } from './projectFiles';
+import { projectFiles, renderGoalFile, renderProject, writeProjectFiles } from './projectFiles';
 import type { TeamStore } from './store';
 
 /** When the cleanup is due: PROJECT.md or memory.md above these sizes (bytes), or this many reports (or bytes of them) outside reports/archive/. */
@@ -118,9 +118,10 @@ function scan(path: string, depth = 0): Scan {
         return { newest: Math.max(sum.newest, inner.newest), refs: [...sum.refs, ...inner.refs], unknown: sum.unknown || inner.unknown };
       }, { newest: stat.mtimeMs, refs: [], unknown: false });
     }
-    if (!TEXT.test(basename(path))) return { newest: stat.mtimeMs, refs: [], unknown: false };
     if (stat.size > READ_LIMIT) return { newest: stat.mtimeMs, refs: [], unknown: true };
-    return { newest: stat.mtimeMs, refs: readFileSync(path, 'utf8').match(/\bG\d+\b/g) ?? [], unknown: false };
+    const data = readFileSync(path);
+    if (data.subarray(0, 8192).includes(0)) return { newest: stat.mtimeMs, refs: [], unknown: false };
+    return { newest: stat.mtimeMs, refs: data.toString('utf8').match(/\bG\d+\b/g) ?? [], unknown: false };
   } catch {
     return { newest: Date.now(), refs: [], unknown: true };
   }
@@ -165,11 +166,32 @@ function moveToArchive(folder: string, names: string[]): string[] {
 const stampOf = (at: string): string => at.replace(/[:.]/g, '-');
 const noteName = (at: string): string => `tidy-${stampOf(at)}.md`;
 
-/** reports/archive/tidy-<time>.md: the text the cleanup took out of the record (the goal files, outcomes, context sections, memory entries, change lines), so it loses nothing. */
-function saveDropped(folder: string, before: Project, record: TidyResult, at: string): string | undefined {
+/**
+ * reports/archive/tidy-<time>.md: the text the cleanup took out of the record (the goal files, outcomes, context sections, memory entries, change lines), so
+ * it loses nothing. Every goals/G<n>.md that writing the project will unlink is kept as it is on disk; a dropped goal's spec is also rendered from the
+ * record when the file is missing or differs.
+ */
+function saveDropped(folder: string, before: Project, after: Team, record: TidyResult, at: string): string | undefined {
   const { dropped } = record;
+  const keep = new Set(projectFiles(after).map(f => f.path));
+  const onDisk = new Map<string, string>();
+  try {
+    for (const name of readdirSync(join(folder, 'goals'))) {
+      if (/^G\d+\.md$/.test(name) && !keep.has(`goals/${name}`)) onDisk.set(name.slice(0, -3), readFileSync(join(folder, 'goals', name), 'utf8'));
+    }
+  } catch {
+    // no goals folder
+  }
+  const goalParts = [...new Set([...record.specs, ...onDisk.keys()])].flatMap(id => {
+    const disk = onDisk.get(id);
+    const rendered = record.specs.includes(id) ? renderGoalFile(before, id) : undefined;
+    return [
+      ...(disk !== undefined ? [`## goals/${id}.md (as on disk)\n\n${disk}`] : []),
+      ...(rendered !== undefined && rendered !== disk ? [`## goals/${id}.md (from the record)\n\n${rendered}`] : []),
+    ];
+  });
   const parts = [
-    ...record.specs.map(id => `## goals/${id}.md\n\n${renderGoalFile(before, id)}`),
+    ...goalParts,
     ...(dropped.outcomes.length ? [`## Outcomes\n\n${dropped.outcomes.map(o => `- ${o.id}: ${o.text}`).join('\n')}`] : []),
     ...dropped.context.map(c => `## Context section: ${c.heading}\n\n${c.text}`),
     ...(dropped.memory.length ? [`## Memory entries\n\n${dropped.memory.map(e => `- ${e.id} (${e.section}${e.goal ? `, ${e.goal}` : ''}): ${e.text}${e.key ? ` [${e.key}]` : ''}${e.quote ? ` ("${e.quote}")` : ''}`).join('\n')}`] : []),
@@ -238,7 +260,7 @@ export function tidyTeam(store: TeamStore, id: string, run: TidyRun = {}): TidyR
     moved = moveToArchive(folder, planned);
     const snapshot = structuredClone(current.project);
     record = tidyProject(current.project, at, { keep: run.keep, keepChanges, also: alsoOf(moved.length), savedTo: `reports/${ARCHIVE}/${noteName(at)}` });
-    savedTo = saveDropped(folder, snapshot, record, at);
+    savedTo = saveDropped(folder, snapshot, current, record, at);
   });
   if (!record) return undefined;
   const done: TidyResult = record;

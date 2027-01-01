@@ -4,6 +4,8 @@ import { dropGoalFile, forget, type ForgetOp } from './projectGoals';
 import type { MemoryEntry, Project, ProjectItem } from './types';
 
 export const DEFAULT_KEEP_CHANGES = 10;
+/** The change log never holds more lines than this (the project record's own cap). */
+const MAX_CHANGES = 50;
 
 export interface TidyOptions {
   /** Goal ids to treat as active whatever their status (their spec, memory and reports stay). */
@@ -38,10 +40,10 @@ export interface TidyResult {
   summary?: string;
 }
 
-/** The goals that stay, and the ones known to be finished. Any other id (one not yet made, say) is neither, and nothing about it is dropped. */
+/** The goals that stay, and which ids are known to be finished. Any other id (one not made yet, say) is neither, and nothing about it is dropped. */
 export interface GoalSets {
   active: Set<string>;
-  finished: Set<string>;
+  isFinished: (id: string) => boolean;
 }
 
 const goalRefs = (text: string): string[] => [...text.matchAll(/\bG(\d+)\b/g)].map(m => `G${m[1]}`);
@@ -49,7 +51,8 @@ const numberOf = (id: string): number => Number(/\d+/.exec(id)?.[0] ?? 0);
 
 /**
  * Active: not done, the `keep` ids, and the goal an entry's text names first (`G25: ...` under the id G19). Finished: done and not active, and every
- * id below the highest goal the project has that no goal carries any more (a goal that was removed, its number not made again).
+ * id below the highest goal id the project has that no goal carries any more (a goal that was removed, its number not made again). A number in a
+ * goal's text never makes another id finished.
  */
 export function goalSets(project: Project, keep: string[] = []): GoalSets {
   const active = new Set(keep.map(id => id.trim().toUpperCase()).filter(Boolean));
@@ -62,11 +65,12 @@ export function goalSets(project: Project, keep: string[] = []): GoalSets {
       if (goal.status === 'done') done.add(id); else active.add(id);
     }
   }
-  const highest = Math.max(0, ...[...known].map(numberOf));
-  const finished = new Set<string>();
-  for (let n = 1; n <= highest; n++) if (!known.has(`G${n}`) || done.has(`G${n}`)) finished.add(`G${n}`);
-  for (const id of active) finished.delete(id);
-  return { active, finished };
+  const highest = project.goals.reduce((most, goal) => Math.max(most, numberOf(goal.id)), 0);
+  const isFinished = (id: string): boolean => {
+    const key = id.toUpperCase();
+    return !active.has(key) && (done.has(key) || (!known.has(key) && numberOf(key) < highest));
+  };
+  return { active, isFinished };
 }
 
 export const activeGoals = (project: Project, keep: string[] = []): Set<string> => goalSets(project, keep).active;
@@ -74,12 +78,12 @@ export const activeGoals = (project: Project, keep: string[] = []): Set<string> 
 /** Whether a piece of text is about finished goals only: it names goals, and every one of them is known to be finished. */
 export const aboutFinishedGoals = (text: string, sets: GoalSets): boolean => {
   const refs = goalRefs(text);
-  return refs.length > 0 && refs.every(ref => sets.finished.has(ref));
+  return refs.length > 0 && refs.every(sets.isFinished);
 };
 
 /**
- * The context without its sections (a heading and what follows it to the next heading of its level or above) whose heading names finished goals only.
- * A subsection of a dropped one that names a goal that is not finished stays, with what follows it.
+ * The context without its sections (a heading and what follows it to the next heading of its level or above) whose heading names finished goals only
+ * and whose text names no goal that is not finished. A subsection of one that names a goal that is not finished stays, with what follows it.
  */
 function dropContextSections(context: string, sets: GoalSets): { text: string; dropped: TidyDropped['context'] } {
   const out: string[] = [];
@@ -88,7 +92,11 @@ function dropContextSections(context: string, sets: GoalSets): { text: string; d
   let fenced = false;
   let current: { heading: string; lines: string[] } | undefined;
   const close = () => {
-    if (current) dropped.push({ heading: current.heading, text: current.lines.join('\n').trim() });
+    if (current) {
+      const text = current.lines.join('\n');
+      if (goalRefs(text).every(sets.isFinished)) dropped.push({ heading: current.heading, text: text.trim() });
+      else out.push(...current.lines);
+    }
     current = undefined;
   };
   for (const line of context.split('\n')) {
@@ -122,7 +130,7 @@ export function tidyProject(project: Project, at: string, options: TidyOptions =
   const result: TidyResult = { active: [...sets.active].sort(), specs: [], outcomes: [], contextSections: [], memory: [], changes: 0, dropped: { outcomes: [], context: [], memory: [], changes: [] } };
 
   for (const id of Object.keys(project.goalFiles ?? {})) {
-    if (!sets.finished.has(id.toUpperCase())) continue;
+    if (!sets.isFinished(id)) continue;
     dropGoalFile(project, id);
     result.specs.push(id);
   }
@@ -141,7 +149,7 @@ export function tidyProject(project: Project, at: string, options: TidyOptions =
     }
   }
   const gone = (project.memory?.entries ?? [])
-    .filter(e => e.scope === 'goal' && (e.section === 'answers' || e.section === 'lessons') && e.goal !== undefined && sets.finished.has(e.goal.toUpperCase()));
+    .filter(e => e.scope === 'goal' && (e.section === 'answers' || e.section === 'lessons') && e.goal !== undefined && sets.isFinished(e.goal));
   if (gone.length) {
     const ops: ForgetOp[] = gone.map(e => ({ section: e.section, id: e.id }));
     const copies = gone.map(e => structuredClone(e));
@@ -149,7 +157,7 @@ export function tidyProject(project: Project, at: string, options: TidyOptions =
     result.memory = ops.map(op => op.id);
     result.dropped.memory = copies;
   }
-  const keepChanges = Math.max(0, options.keepChanges ?? DEFAULT_KEEP_CHANGES);
+  const keepChanges = Math.min(MAX_CHANGES, Math.max(0, options.keepChanges ?? DEFAULT_KEEP_CHANGES));
   const changes = project.changes ?? [];
   const others = [
     result.specs.length ? `${result.specs.length} spec${result.specs.length === 1 ? '' : 's'} (${result.specs.join(', ')})` : '',
@@ -165,7 +173,7 @@ export function tidyProject(project: Project, at: string, options: TidyOptions =
     const saved = did.length && options.savedTo ? `its text is in ${options.savedTo}` : '';
     result.summary = `tidy, dropped ${did.length ? did.join(', ') : 'nothing from the record'}${[also, saved].filter(Boolean).map(t => `; ${t}`).join('')}`;
     result.dropped.changes = changes.slice(0, result.changes);
-    project.changes = [...changes.slice(result.changes), `${at}: ${result.summary}`].slice(-50);
+    project.changes = [...changes.slice(result.changes), `${at}: ${result.summary}`].slice(-MAX_CHANGES);
     project.updatedAt = at;
   }
   return result;

@@ -167,7 +167,7 @@ Options:
   --team <team>         aoo install: the team a watcher is for; review-level (the fast lane): the team whose review-level.json to use (default: the team of this session or agent)
   --keep <goals>        project tidy: goal ids to keep as active besides the project's own (G7,G19): their reports, spec and memory stay
   --keep-days <n>       project tidy: a report changed in the last n days stays (default 1)
-  --keep-changes <n>    project tidy: the change-log lines that stay (default 10)
+  --keep-changes <n>    project tidy: the change-log lines that stay (default 10, at most 50)
   --check               project tidy: only say whether the cleanup is due (PROJECT.md, memory.md or reports/ over their sizes) and what the sizes are
   --config <file>       review-level: a config file to use instead of the team's
   --print-default       review-level: print the built-in default config (a starting point for a team's review-level.json)

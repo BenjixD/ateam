@@ -118,7 +118,7 @@ describe('tidyProject: what a finished goal leaves behind', () => {
   test('a heading inside a code fence does not start or end a section, and a context with only finished sections ends empty', () => {
     const project = emptyProject();
     project.goals.push({ id: 'G1', text: 'one', status: 'done' });
-    project.context = '## Spec G1\n\n```\n## Not a heading, G9\n```\n\nstill G1';
+    project.context = '## Spec G1\n\n```\n## Not a heading, G1\n```\n\nstill G1';
     tidyProject(project, AT);
     expect(project.context).toBeUndefined();
     project.context = 'Intro\n\n```\n## Spec G1\n```\n\n## Spec G1 v2\ntext';
@@ -133,6 +133,31 @@ describe('tidyProject: what a finished goal leaves behind', () => {
     tidyProject(project, AT);
     expect(project.context).toBe('### G3 follow-up\n\nlive\n\n## G9 plan\n\nfuture');
     expect(project.outcomes.map(o => o.id)).toContain('O4');
+  });
+
+  test('a finished goal\'s section whose text names an active or unknown goal stays whole, and a number in a goal\'s title makes no other goal finished, at no cost', () => {
+    const project = build();
+    project.context = '## G1 migration\n\nG3 rollout is still blocked.\n\n## G2 notes\n\nplain old text';
+    project.goals.push({ id: 'G4', text: 'G20261231: migrate reporting' });
+    const started = Date.now();
+    const result = tidyProject(project, AT);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(project.context).toBe('## G1 migration\n\nG3 rollout is still blocked.');
+    expect(result.contextSections).toEqual(['G2 notes']);
+    expect(project.outcomes.map(o => o.id)).toEqual(['O1', 'O3']);
+    project.outcomes.push({ id: 'O9', text: 'G20000 done' } as never);
+    tidyProject(project, AT);
+    expect(project.outcomes.map(o => o.id)).toContain('O9');
+  });
+
+  test('the change log never holds more than its cap: what --keep-changes above it would push out is archived too', () => {
+    const project = build();
+    project.changes = Array.from({ length: 50 }, (_, i) => `line ${i}`);
+    const result = tidyProject(project, AT, { keepChanges: 80 });
+    expect(project.changes).toHaveLength(50);
+    expect(result.dropped.changes.length + project.changes.length).toBe(51 - 0);
+    expect(result.dropped.changes.length).toBe(result.changes);
+    expect([...result.dropped.changes, ...project.changes.slice(0, -1)]).toEqual(Array.from({ length: 50 }, (_, i) => `line ${i}`));
   });
 
   test('an outcome that names no goal stays, and so does one that names an active goal', () => {
@@ -298,7 +323,34 @@ describe('tidyTeam: nothing is lost', () => {
   });
 });
 
+describe('tidyTeam: goal files on disk', () => {
+  test('a goals/G<n>.md that writing the project unlinks is kept as it is on disk, a restored one without a spec included, and one that differs from the record too', () => {
+    writeFileSync(join(folder(), 'goals', 'G1.md'), 'hand edited G1 text');
+    writeFileSync(join(folder(), 'goals', 'G9.md'), 'a copy left by a restore');
+    writeFileSync(join(folder(), 'goals', 'notes.md'), 'not a goal file');
+    const out = tidyTeam(store, ID, { now: NOW })!;
+    const note = readFileSync(join(folder(), out.savedTo!), 'utf8');
+    expect(note).toContain('## goals/G1.md (as on disk)\n\nhand edited G1 text');
+    expect(note).toContain('## goals/G1.md (from the record)');
+    expect(note).toContain('## goals/G9.md (as on disk)\n\na copy left by a restore');
+    expect(existsSync(join(folder(), 'goals', 'G9.md'))).toBe(false);
+    expect(existsSync(join(folder(), 'goals', 'notes.md'))).toBe(true);
+  });
+});
+
 describe('tidyTeam: which reports stay', () => {
+  test('a text report of any extension that mentions an active goal stays, and a binary one is matched by its name', () => {
+    report('T-50.markdown', 'about G3');
+    report('T-51.html', '<p>G3</p>');
+    report('T-52.html', '<p>G1</p>');
+    writeFileSync(join(folder(), 'reports', 'T-53.bin'), Buffer.from([0, 1, 2, 71, 51]));
+    utimesSync(join(folder(), 'reports', 'T-53.bin'), new Date(NOW.getTime() - 10 * DAY), new Date(NOW.getTime() - 10 * DAY));
+    const out = tidyTeam(store, ID, { now: NOW })!;
+    expect(out.archive).toEqual(expect.arrayContaining(['T-52.html', 'T-53.bin']));
+    expect(out.archive).not.toContain('T-50.markdown');
+    expect(out.archive).not.toContain('T-51.html');
+  });
+
   const old = (path: string) => utimesSync(path, new Date(NOW.getTime() - 10 * DAY), new Date(NOW.getTime() - 10 * DAY));
 
   test('a big report that mentions an active goal stays, however big; one too big to read stays too, for its goals cannot be established', () => {
