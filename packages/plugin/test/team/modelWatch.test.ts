@@ -249,3 +249,31 @@ describe('Health.liftModel does not lift a limit or a refused sign-in', () => {
     expect((hl as any).blocked.get('guess/coder-1')).toMatchObject({ kind: 'limit' });
   });
 });
+
+describe('ModelWatch.scanDirect: an agent on a direct provider is told once (G7 not-working list)', () => {
+  const on = (id: string, provider: string) => h.paseo.addAgent(id, { provider });
+
+  test('the agents of a team that run on anthropic/... directly are one line for the team; an OpenRouter one, a claude agent and an archived one are not', async () => {
+    const w = watch();
+    on('a-coder-1', 'opencode-team/anthropic/claude-opus-5-5');
+    on('a-coder-2', 'opencode-team/anthropic/claude-opus-5-5');
+    on('a-reviewer', 'opencode-team/openrouter/anthropic/claude-sonnet-5.5');
+    expect(await w.scanDirect(api())).toEqual(['coder-1, coder-2 run on anthropic/claude-opus-5-5, a direct provider.']);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ team: 'guess', title: 'Guess: 2 agents on a direct provider' });
+    expect(told[0]!.text).toContain('openrouter/');
+    expect(await w.scanDirect(api())).toEqual([]);
+    expect(told).toHaveLength(1);
+  });
+
+  test('a single agent is named; a team that moved to OpenRouter says nothing; an archived agent says nothing', async () => {
+    const w = watch();
+    on('a-coder-1', 'claude/claude-opus-5-5');
+    on('a-coder-2', 'opencode-team/openrouter/x/y');
+    on('a-reviewer', 'opencode-team/anthropic/claude-sonnet-5-5').archivedAt = '2026-12-14T10:00:00Z';
+    expect(await w.scanDirect(api())).toEqual([]);
+    on('a-coder-1', 'opencode-team/anthropic/claude-haiku-5-5').archivedAt = null;
+    expect(await w.scanDirect(api())).toEqual(['coder-1 runs on anthropic/claude-haiku-5-5, a direct provider.']);
+    expect(told[0]!.title).toBe('Guess: coder-1 on a direct provider');
+  });
+});

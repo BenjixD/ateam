@@ -8,7 +8,7 @@ import type { Team } from '../model';
 import type { TaskService } from '../tasks';
 import { memberProvider } from './launch';
 import type { ModelCatalog } from './modelCatalog';
-import { exactProvider } from './providers';
+import { baseProvider, exactProvider } from './providers';
 import type { TeamStore } from './store';
 
 const ORCHESTRATOR = 'orchestrator';
@@ -53,6 +53,8 @@ const modelOf = (provider: string): string => provider.slice(provider.indexOf('/
 
 export class ModelWatch {
   private readonly outages = new Map<string, { verified: boolean; at: number }>();
+  /** The direct-provider agents already told: `team/label/provider`. */
+  private readonly toldDirect = new Set<string>();
 
   constructor(private readonly deps: ModelWatchDeps) {}
 
@@ -111,6 +113,47 @@ export class ModelWatch {
     }
     for (const provider of [...this.outages.keys()]) if (!providers.has(provider)) this.outages.delete(provider);
     return announced;
+  }
+
+  /**
+   * Agents of a running team on a direct provider (`opencode/anthropic/...`, not `opencode/openrouter/...`): the user's rule is that OpenCode agents go through OpenRouter,
+   * and the direct provider's key may be missing on the opencode service or billed elsewhere. The roster of an adopted orchestrator does not record its model, so the agent
+   * says what it really runs on. One line for each team and provider, once while this plugin runs; an agent that is archived or closed is not looked at. Returns the lines told.
+   */
+  async scanDirect(paseo: PaseoApi): Promise<string[]> {
+    const told: string[] = [];
+    for (const team of this.deps.store.list().filter(t => !t.endedAt)) {
+      const found = new Map<string, string[]>();
+      for (const entry of team.members) {
+        if (!entry.agentId) continue;
+        try {
+          const ref = paseo.agents.ref(entry.agentId);
+          await ref.refresh();
+          const provider = ref.current()?.provider;
+          if (ref.archivedAt || ref.status === 'closed' || !exactProvider(provider) || baseProvider(provider) !== 'opencode') continue;
+          const model = modelOf(provider.trim());
+          if (model.startsWith('openrouter/')) continue;
+          found.set(model, [...(found.get(model) ?? []), entry.label]);
+        } catch {
+          // An agent on another host, or one Paseo no longer has: nothing to say about it here.
+        }
+      }
+      for (const [model, labels] of found) {
+        const key = `${team.id}/${model}`;
+        if (this.toldDirect.has(key)) continue;
+        this.toldDirect.add(key);
+        const line = `${labels.join(', ')} ${labels.length > 1 ? 'run' : 'runs'} on ${model}, a direct provider.`;
+        told.push(line);
+        this.deps.log?.(`model watch: ${team.name}: ${line}`);
+        try {
+          await this.deps.teller?.tell({ team: team.id, name: team.name, kind: 'notice', title: `${team.name}: ${labels.length > 1 ? `${labels.length} agents` : labels[0]} on a direct provider`, text: `${line} Use an openrouter/... model (\`ateam models\` lists what is allowed): a direct provider's key may be missing on the opencode service, and its turns are billed apart. Replace the agent on an OpenRouter model; the plugin does not change a model on its own.` });
+        } catch (error) {
+          this.toldDirect.delete(key);
+          this.deps.log?.(`model watch: direct-provider notice for ${team.name} failed: ${(error as Error).message}`);
+        }
+      }
+    }
+    return told;
   }
 
   /**

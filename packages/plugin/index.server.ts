@@ -255,7 +255,7 @@ export default function contribute(server: PluginServerContext) {
   const scanModels = (confirming = false): void => void safely('model catalog scan', async () => {
     if (store.list().every(team => team.endedAt)) return;
     const daemon = await connectDaemonClient(process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws');
-    try { await modelWatch.scan(createPaseoApi(daemon)); } finally { await daemon.close().catch(() => undefined); }
+    try { const api = createPaseoApi(daemon); await modelWatch.scan(api); await modelWatch.scanDirect(api); } finally { await daemon.close().catch(() => undefined); }
     if (!confirming && modelWatch.suspected()) modelScans.push(setTimeout(() => scanModels(true), MODEL_CONFIRM_AFTER_MS).unref());
   });
   modelScans.push(...MODEL_SCAN_AT_MS.map(ms => setTimeout(() => scanModels(), ms)));
