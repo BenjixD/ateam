@@ -463,7 +463,7 @@ function purgeAnswer(project: Project, gone: MemoryEntry): void {
   }
 }
 
-function forget(project: Project, ops: ForgetOp[], did: string[]): void {
+export function forget(project: Project, ops: ForgetOp[], did: string[]): void {
   for (const op of ops) {
     const entries = memoryOf(project);
     const index = entries.findIndex(e => e.section === op.section && e.id.toLowerCase() === op.id.trim().toLowerCase());

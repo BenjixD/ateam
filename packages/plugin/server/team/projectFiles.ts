@@ -69,7 +69,7 @@ function pendingLines(project: Project, id: string): string[] {
 }
 
 /** goals/G<n>.md. */
-function renderGoalFile(project: Project, id: string): string {
+export function renderGoalFile(project: Project, id: string): string {
   const goal = project.goals.find(g => g.id === id);
   const file = goalFileOf(project, id);
   const questions = file?.questions ?? [];

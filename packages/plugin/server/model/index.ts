@@ -6,5 +6,6 @@ export * from './charterView';
 export * from './teamFile';
 export * from './project';
 export * from './projectGoals';
+export * from './tidy';
 export { isRemote } from './remote';
 export * from './orchestrator';
