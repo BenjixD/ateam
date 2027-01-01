@@ -25,6 +25,7 @@ import { startTeam, type OrchestratorProvider } from '../server/team/start';
 import { AOO_ACTIONS, type AooAction, runAoo } from '../server/aoo/command';
 import { alwaysOnEndRefusal, isAlwaysOn, shellArg } from '../server/team/alwaysOn';
 import { TeamStore } from '../server/team/store';
+import { runProjectTidy } from '../server/team/tidy';
 import { createInterface } from 'node:readline/promises';
 import { teamsDir } from '../server/shared';
 import { readAllowedModels } from '../server/models';
@@ -44,6 +45,7 @@ Usage: ateam team adopt [<template>] [options]     (the session you are in becom
        ateam team approval <team> <supervised|manual> [--url <ws-url>] [--json]     (only a stricter mode: widening goes through the orchestrator)
        ateam pr-merge <owner/repo> <n> [--squash|--merge|--rebase] [--delete-branch]     (merges a PR; if gh refuses because it is in a stack, merges through merge-async instead)
        ateam review-level [--team <team>] [--config <file>] [--json] | --print-default     (the fast lane: how many reviewers a PR needs, none / one / both; reads a diff on stdin: gh pr diff <n> | ateam review-level)
+       ateam project tidy [--check] [--dry-run] [--team <team>] [--keep <G7,G19>] [--keep-days <n>] [--keep-changes <n>] [--json]     (the regular cleanup of a project: finished goals' reports, specs, outcomes and memory)
        ateam aoo list|status|pause|resume|attach|enable|disable [<team>] [--budget <dollars>] [--budget-counts all|autonomous] [--json]
        ateam aoo available|new <name>|install <name>|uninstall <name> [--team <team>] [--set <key=value>] [--yes] [--dry-run] [--json]
        ateam team migrate <team id> | --all [--dry-run] [--json]
@@ -127,6 +129,12 @@ models: the global allowed-models list (~/.config/agent-teams/models.json): the 
                         --fallback <id,id> the models, themselves on the list, a member is moved to without asking you when this one is gone from its provider's catalog
   remove <id>           Takes one off. Edit the file by hand if you prefer: {"models": [{"id": "...", "hint": "...", "fallback": ["..."]}]}
 
+project tidy: the orchestrator's regular cleanup, so what finished goals leave behind does not grow its context. It moves reports that name no active goal
+        (and were not changed in the last day) to reports/archive/, drops the spec of a finished goal, the outcomes and context sections that are about finished
+        goals only, the answers and lessons of one finished goal, and all but the latest 10 change-log lines, leaves one line in the change log and HISTORY.md, and
+        prints the sizes before and after. Preferences, the glossary and project-wide answers stay. --dry-run shows it without changing anything; --check only
+        says whether it is due. Without --team it is the team this session is the orchestrator of.
+
 templates: the built-in templates and the ones in ~/.config/agent-teams/templates, which override a built-in of the same name.
   list                  Every template with its description and where it comes from
   show <name>           Print the template's file
@@ -156,6 +164,10 @@ Options:
   --budget-counts <what>  aoo enable: what the budget counts: all turns, the ones you type too (the default), or autonomous (schedule, event, restart) only
   --yes                 team end: the user's yes to ending an always-on orchestrator; aoo install|uninstall: the yes to the plan
   --team <team>         aoo install: the team a watcher is for; review-level (the fast lane): the team whose review-level.json to use (default: the team of this session or agent)
+  --keep <goals>        project tidy: goal ids to keep as active besides the project's own (G7,G19): their reports, spec and memory stay
+  --keep-days <n>       project tidy: a report changed in the last n days stays (default 1)
+  --keep-changes <n>    project tidy: the change-log lines that stay (default 10)
+  --check               project tidy: only say whether the cleanup is due (PROJECT.md, memory.md or reports/ over their sizes) and what the sizes are
   --config <file>       review-level: a config file to use instead of the team's
   --print-default       review-level: print the built-in default config (a starting point for a team's review-level.json)
   --set <key=value>     aoo install: a setting of the definition (repeatable; a list is comma separated)
@@ -169,7 +181,7 @@ async function main(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       dir: { type: 'string' }, project: { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' },
-      mode: { type: 'string' }, hint: { type: 'string' }, fallback: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, config: { type: 'string' }, 'print-default': { type: 'boolean' }, squash: { type: 'boolean' }, merge: { type: 'boolean' }, rebase: { type: 'boolean' }, 'delete-branch': { type: 'boolean' }, team: { type: 'string' }, set: { type: 'string', multiple: true }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, recover: { type: 'boolean' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, budget: { type: 'string' }, 'budget-counts': { type: 'string' }, yes: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      mode: { type: 'string' }, hint: { type: 'string' }, fallback: { type: 'string' }, thinking: { type: 'string' }, url: { type: 'string' }, 'prompt-file': { type: 'string' }, for: { type: 'string' }, copy: { type: 'boolean' }, force: { type: 'boolean' }, 'replace-iterm': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, config: { type: 'string' }, 'print-default': { type: 'boolean' }, squash: { type: 'boolean' }, merge: { type: 'boolean' }, rebase: { type: 'boolean' }, 'delete-branch': { type: 'boolean' }, keep: { type: 'string' }, 'keep-days': { type: 'string' }, 'keep-changes': { type: 'string' }, check: { type: 'boolean' }, team: { type: 'string' }, set: { type: 'string', multiple: true }, to: { type: 'string' }, templates: { type: 'string' }, spawn: { type: 'boolean' }, 'allow-dir': { type: 'boolean' }, name: { type: 'string' }, session: { type: 'string' }, recover: { type: 'boolean' }, all: { type: 'boolean' }, 'no-request': { type: 'boolean' }, bin: { type: 'string' }, 'no-bin': { type: 'boolean' }, task: { type: 'string' }, 'task-file': { type: 'string' }, unattended: { type: 'boolean' }, budget: { type: 'string' }, 'budget-counts': { type: 'string' }, yes: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   const [group, action, template, ...extra] = positionals;
@@ -192,6 +204,9 @@ async function main(argv: string[]): Promise<number> {
     if (out) process.stdout.write(out);
     if (err) process.stderr.write(err);
     return code;
+  }
+  if (group === 'project' && action === 'tidy' && !template && !values.help) {
+    return print(runProjectTidy({ team: values.team, check: values.check, dryRun: values['dry-run'], keep: values.keep, keepDays: values['keep-days'], keepChanges: values['keep-changes'] }, new TeamStore(teamsDir(process.env)), process.env), values.json);
   }
   if (group === 'skills' && (action === 'install' || action === 'remove') && !template && !values.help) return skills(action, values);
   if (group === 'agent' && (action === 'install' || action === 'remove') && !template && !values.help) return agent(action, values);

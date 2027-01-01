@@ -1,0 +1,332 @@
+// `ateam project tidy`: the regular cleanup of a project. The record's side (specs, outcomes, context sections, memory, change log) and the files' side
+// (reports moved to reports/archive/, sizes before and after), and the command that runs it.
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { activeGoals, applyProjectUpdate, emptyProject, tidyProject, type Project, type ProjectUpdate, type Team } from '../../server/model';
+import { ALWAYS_ON_RULES, buildTeamPrompt, TIDY_RULES } from '../../server/team/prompt';
+import { TeamStore } from '../../server/team/store';
+import { DEFAULT_KEEP_DAYS, describeTidy, dueReasons, measure, runProjectTidy, tidyTeam } from '../../server/team/tidy';
+
+const AT = '2026-12-31T10:00:00.000Z';
+const spec = (goal: string) => `Spec ${goal} v1 (proposed)\nDirective: "Make it fast". Why: speed -> happy users. Outcome: pages load in a second. Signal: the p95 number on the dashboard.\nCriteria (at most 7): C1 [signal; approved] p95 under 1s; how: dashboard`;
+
+/** A project with goals G1 (done), G2 (done), G3 (active), each with a spec, and one answer, lesson, preference and glossary entry each way. */
+function build(): Project {
+  const project = emptyProject();
+  const up = (update: ProjectUpdate, at = '2026-12-01T00:00:00.000Z') => applyProjectUpdate(project, update, at);
+  up({
+    context: '## Background\n\nA web app.\n\n## Spec G1 v1 (proposed)\n\nold spec text\n\n### Detail\n\nmore of G1\n\n## Spec G3 v1\n\nthe live one\n\n## Notes\n\nkept',
+    add: [{ kind: 'goal', text: 'G1: fast pages' }, { kind: 'goal', text: 'G2: cheap pages' }, { kind: 'goal', text: 'Third goal' }, { kind: 'outcome', text: 'Happy users' }, { kind: 'outcome', text: 'By morning: G1 merged and G2 scored' }, { kind: 'outcome', text: 'G3 ships and G1 stays fast' }],
+  });
+  up({ goal: { id: 'G1', spec: spec('G1'), version: 1 }, ask: [{ goal: 'G1', key: 'scale', text: 'How many users?', proposed: 'a thousand', cost: 'med' }] });
+  up({ goal: { id: 'G2', spec: spec('G2'), version: 1 } });
+  up({ goal: { id: 'G3', spec: spec('G3'), version: 1 } });
+  up({ close: [{ goal: 'G1', key: 'scale', status: 'answered', answer: 'millions', quote: 'millions of users' }] });
+  up({
+    note: [
+      { section: 'preferences', text: 'No extra round trips', quote: 'no round trips', scope: 'project' },
+      { section: 'preferences', text: 'G1 only: keep it short', quote: 'short', goal: 'G1', scope: 'goal' },
+      { section: 'glossary', text: 'pane = a terminal', scope: 'project' },
+      { section: 'answers', text: 'Users are developers', quote: 'devs', key: 'who-are-users', goal: 'G1', scope: 'project' },
+      { section: 'answers', text: 'G2 wants five tries', quote: 'five', key: 'other', goal: 'G2', scope: 'goal' },
+      { section: 'lessons', text: 'G1 lesson', quote: 'lesson one', goal: 'G1', scope: 'goal' },
+      { section: 'lessons', text: 'A lesson for the whole project', quote: 'always', scope: 'project' },
+      { section: 'lessons', text: 'G3 lesson', quote: 'lesson three', goal: 'G3', scope: 'goal' },
+    ],
+  });
+  up({ change: [{ id: 'G1', status: 'done' }, { id: 'G2', status: 'done' }] }, '2026-12-20T00:00:00.000Z');
+  return project;
+}
+
+describe('tidyProject: what a finished goal leaves behind', () => {
+  test('active goals are the ones not done, with the goal an entry names first and the ids asked to keep', () => {
+    const project = build();
+    expect([...activeGoals(project)]).toEqual(['G3']);
+    expect([...activeGoals(project, ['g1'])].sort()).toEqual(['G1', 'G3']);
+    project.goals[2].text = 'G25: renumbered';
+    expect([...activeGoals(project)].sort()).toEqual(['G25', 'G3']);
+  });
+
+  test('drops the spec and questions of finished goals, the outcomes and context sections about them only, and their one-goal answers and lessons', () => {
+    const project = build();
+    const result = tidyProject(project, AT);
+    expect(Object.keys(project.goalFiles ?? {})).toEqual(['G3']);
+    expect(result.specs).toEqual(['G1', 'G2']);
+    expect(project.outcomes.map(o => o.id)).toEqual(['O1', 'O3']);
+    expect(result.outcomes).toEqual(['O2']);
+    expect(project.context).toBe('## Background\n\nA web app.\n\n## Spec G3 v1\n\nthe live one\n\n## Notes\n\nkept');
+    expect(result.contextSections).toEqual(['Spec G1 v1 (proposed)']);
+    const kept = project.memory!.entries.map(e => `${e.section}:${e.text}`);
+    expect(kept).toEqual([
+      'answers:millions',
+      'preferences:No extra round trips',
+      'preferences:G1 only: keep it short',
+      'glossary:pane = a terminal',
+      'answers:Users are developers',
+      'lessons:A lesson for the whole project',
+      'lessons:G3 lesson',
+    ]);
+    expect(result.memory.length).toBe(2);
+  });
+
+  test('the user\'s preferences, the glossary and project-wide answers and lessons always stay, even when their goal is done', () => {
+    const project = build();
+    tidyProject(project, AT);
+    const entries = project.memory!.entries;
+    expect(entries.filter(e => e.section === 'preferences').length).toBe(2);
+    expect(entries.some(e => e.section === 'glossary')).toBe(true);
+    expect(entries.some(e => e.text === 'Users are developers' && e.goal === 'G1')).toBe(true);
+  });
+
+  test('asking to keep a finished goal keeps its spec, outcomes, memory and nothing is said about it', () => {
+    const project = build();
+    const result = tidyProject(project, AT, { keep: ['G1'] });
+    expect(Object.keys(project.goalFiles ?? {})).toEqual(['G1', 'G3']);
+    expect(project.outcomes.map(o => o.id)).toEqual(['O1', 'O2', 'O3']);
+    expect(project.memory!.entries.some(e => e.text === 'G1 lesson')).toBe(true);
+    expect(result.specs).toEqual(['G2']);
+  });
+
+  test('an answer that closed a question is forgotten on the question too, and only for the goal that was dropped', () => {
+    const project = build();
+    project.memory!.entries.find(e => e.text === 'G2 wants five tries')!.links = ['G3/Q1'];
+    project.goalFiles!.G3.questions.push({ id: 'Q1', key: 'other', qid: 'other:x', text: 'Five?', proposed: 'no', cost: 'low', status: 'answered', answer: 'five', quote: 'five', at: AT, needAt: 'later' } as never);
+    tidyProject(project, AT);
+    const q = project.goalFiles!.G3.questions.find(x => x.id === 'Q1')!;
+    expect(q.forgotten).toBe(true);
+    expect(q.answer).toBeUndefined();
+  });
+
+  test('the change log keeps its latest lines, counting the note, and the note says what was done; a project with nothing to drop gets no note', () => {
+    const project = build();
+    project.changes = Array.from({ length: 30 }, (_, i) => `line ${i}`);
+    const result = tidyProject(project, AT, { keepChanges: 5, also: 'archived 3 reports to reports/archive/' });
+    expect(project.changes).toHaveLength(5);
+    expect(project.changes!.slice(0, 4)).toEqual(['line 27', 'line 28', 'line 29'].length ? ['line 26', 'line 27', 'line 28', 'line 29'] : []);
+    expect(project.changes![4]).toBe(`${AT}: ${result.summary}`);
+    expect(result.summary).toMatch(/^tidy, dropped 2 specs \(G1, G2\), outcome O2, 1 context section, 2 memory entries \(.*\), 26 old change lines; archived 3 reports/);
+    expect(project.updatedAt).toBe(AT);
+
+    const again = tidyProject(project, '2026-12-31T11:00:00.000Z', { keepChanges: 5 });
+    expect(again.summary).toBeUndefined();
+    expect(project.changes).toHaveLength(5);
+    expect(project.updatedAt).toBe(AT);
+  });
+
+  test('a heading inside a code fence does not start or end a section, and a context with only finished sections ends empty', () => {
+    const project = emptyProject();
+    project.goals.push({ id: 'G1', text: 'one', status: 'done' });
+    project.context = '## Spec G1\n\n```\n## Not a heading, G9\n```\n\nstill G1';
+    tidyProject(project, AT);
+    expect(project.context).toBeUndefined();
+    project.context = 'Intro\n\n```\n## Spec G1\n```\n\n## Spec G1 v2\ntext';
+    tidyProject(project, AT);
+    expect(project.context).toBe('Intro\n\n```\n## Spec G1\n```');
+  });
+
+  test('an outcome that names no goal stays, and so does one that names an active goal', () => {
+    const project = build();
+    tidyProject(project, AT);
+    expect(project.outcomes.map(o => o.text)).toEqual(['Happy users', 'G3 ships and G1 stays fast']);
+  });
+});
+
+let home: string;
+let store: TeamStore;
+const ID = 'b042ae78-244e-5f2d-9508-a23e8c39a6b1';
+const folder = () => store.folder(ID);
+const DAY = 86_400_000;
+const NOW = new Date('2026-12-31T12:00:00Z');
+
+const team = (project: Project, extra: Partial<Team> = {}): Team => ({ id: ID, name: 'Tidy team', directory: '/d', workspaceId: 'w', serverId: 's', createdAt: '2026-12-01T00:00:00Z', members: [], project, ...extra });
+
+function report(name: string, text: string, ageDays = 10): void {
+  mkdirSync(join(folder(), 'reports'), { recursive: true });
+  const path = join(folder(), 'reports', name);
+  writeFileSync(path, text);
+  const when = new Date(NOW.getTime() - ageDays * DAY);
+  utimesSync(path, when, when);
+}
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'agent-teams-tidy-'));
+  store = new TeamStore(join(home, 'teams'), undefined);
+  store.upsert(ID, () => team(build(), { orchestrator: { agentId: 'a-orch', sessionId: 'ses_orch' } as never }));
+  report('T-1-coder.md', 'Did G1 work.');
+  report('T-2-coder.md', 'Did G3 work and mentioned G1.');
+  report('T-3-coder.md', 'No goal named here.');
+  report('T-4-coder.md', 'G1 again, but fresh.', 0);
+  report('G3-design.md', 'no mention in the text');
+  report('G1-design.md', 'G1 design');
+  mkdirSync(join(folder(), 'reports', 'G1-tools'));
+  writeFileSync(join(folder(), 'reports', 'G1-tools', 'a.txt'), 'x');
+  utimesSync(join(folder(), 'reports', 'G1-tools'), new Date(NOW.getTime() - 10 * DAY), new Date(NOW.getTime() - 10 * DAY));
+  mkdirSync(join(folder(), 'reports', 'archive'));
+  writeFileSync(join(folder(), 'reports', 'archive', 'old.md'), 'already archived');
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+const names = () => readdirSync(join(folder(), 'reports')).sort();
+
+describe('tidyTeam: the files', () => {
+  test('moves the reports that name no active goal to reports/archive/, keeps the others and the recent ones, and deletes nothing', () => {
+    const before = measure(folder());
+    const out = tidyTeam(store, ID, { now: NOW })!;
+    expect(out.archive.sort()).toEqual(['G1-design.md', 'G1-tools', 'T-1-coder.md', 'T-3-coder.md']);
+    expect(names()).toEqual(['G3-design.md', 'T-2-coder.md', 'T-4-coder.md', 'archive']);
+    expect(readdirSync(join(folder(), 'reports', 'archive')).sort()).toEqual(['G1-design.md', 'G1-tools', 'T-1-coder.md', 'T-3-coder.md', 'old.md']);
+    expect(readFileSync(join(folder(), 'reports', 'archive', 'T-1-coder.md'), 'utf8')).toBe('Did G1 work.');
+    expect(out.kept).toBe(3);
+    expect(before.reportFiles).toBe(7);
+    expect(out.after.reportFiles).toBe(3);
+    expect(out.after.archived).toBe(5);
+    expect(DEFAULT_KEEP_DAYS).toBe(1);
+  });
+
+  test('updates the record under the store, regenerates PROJECT.md and memory.md, and leaves a note in the change log and HISTORY.md', () => {
+    const out = tidyTeam(store, ID, { now: NOW })!;
+    const saved = store.get(ID)!.project!;
+    expect(Object.keys(saved.goalFiles ?? {})).toEqual(['G3']);
+    expect(saved.changes!.at(-1)).toContain('tidy, dropped 2 specs (G1, G2), outcome O2');
+    expect(saved.changes!.at(-1)).toContain('archived 4 reports to reports/archive/');
+    const project = readFileSync(join(folder(), 'PROJECT.md'), 'utf8');
+    expect(project).not.toContain('Spec G1 v1');
+    expect(project).not.toContain('By morning');
+    expect(existsSync(join(folder(), 'goals', 'G1.md'))).toBe(false);
+    expect(existsSync(join(folder(), 'goals', 'G3.md'))).toBe(true);
+    const memory = readFileSync(join(folder(), 'project', 'memory.md'), 'utf8');
+    expect(memory).toContain('No extra round trips');
+    expect(memory).not.toContain('G2 wants five tries');
+    expect(readFileSync(join(folder(), 'HISTORY.md'), 'utf8')).toMatch(/project tidy, dropped 2 specs \(G1, G2\)/);
+    expect(out.after.projectBytes).toBeLessThan(out.before.projectBytes);
+    expect(out.after.memoryBytes).toBeLessThan(out.before.memoryBytes);
+  });
+
+  test('a dry run changes nothing and says the sizes it would leave', () => {
+    const snapshot = readFileSync(join(folder(), 'team.json'), 'utf8');
+    const out = tidyTeam(store, ID, { now: NOW, dryRun: true })!;
+    expect(out.dryRun).toBe(true);
+    expect(out.archive).toHaveLength(4);
+    expect(readFileSync(join(folder(), 'team.json'), 'utf8')).toBe(snapshot);
+    expect(names()).toEqual(['G1-design.md', 'G1-tools', 'G3-design.md', 'T-1-coder.md', 'T-2-coder.md', 'T-3-coder.md', 'T-4-coder.md', 'archive']);
+    expect(existsSync(join(folder(), 'HISTORY.md'))).toBe(false);
+    const real = tidyTeam(store, ID, { now: NOW })!;
+    expect(out.after).toEqual(real.after);
+    expect(describeTidy(out)).toMatch(/Would tidy .*dry run: nothing changed/);
+  });
+
+  test('running it again has nothing to do and writes no note', () => {
+    tidyTeam(store, ID, { now: NOW });
+    const changes = store.get(ID)!.project!.changes;
+    const again = tidyTeam(store, ID, { now: NOW })!;
+    expect(again.archive).toEqual([]);
+    expect(again.record.summary).toBeUndefined();
+    expect(store.get(ID)!.project!.changes).toEqual(changes);
+    expect(describeTidy(again)).toContain('none to archive');
+  });
+
+  test('keep: a finished goal\'s reports and spec stay, and a report changed within --keep-days stays', () => {
+    const out = tidyTeam(store, ID, { now: NOW, keep: ['G1'], keepDays: 20 })!;
+    expect(out.archive).toEqual([]);
+    expect(Object.keys(store.get(ID)!.project!.goalFiles ?? {})).toEqual(['G1', 'G3']);
+  });
+
+  test('a team without a project, or without reports, is tidied without error; an unknown team is undefined', () => {
+    store.update(ID, t => { delete t.project; });
+    rmSync(join(folder(), 'reports'), { recursive: true });
+    expect(tidyTeam(store, ID, { now: NOW })!.archive).toEqual([]);
+    expect(tidyTeam(store, 'nope', { now: NOW })).toBeUndefined();
+  });
+
+  test('a report of a same-named file already in the archive is not overwritten', () => {
+    writeFileSync(join(folder(), 'reports', 'archive', 'T-1-coder.md'), 'older copy');
+    tidyTeam(store, ID, { now: NOW });
+    expect(readFileSync(join(folder(), 'reports', 'archive', 'T-1-coder.md'), 'utf8')).toBe('older copy');
+    expect(existsSync(join(folder(), 'reports', 'T-1-coder.md'))).toBe(true);
+  });
+});
+
+describe('when tidy is due', () => {
+  test('a size over its limit, a report of no active goal, or something a finished goal left makes it due; a tidied project is not', () => {
+    const sizes = measure(folder());
+    expect(dueReasons(sizes, { archive: 0, record: tidyProject(emptyProject(), AT) })).toEqual([]);
+    expect(dueReasons({ ...sizes, memoryBytes: 13_000 }, { archive: 0, record: tidyProject(emptyProject(), AT) })[0]).toMatch(/^project\/memory.md is 12.7 KB \(over 11.7 KB\)/);
+    expect(dueReasons({ ...sizes, projectBytes: 13_000 }, { archive: 0, record: tidyProject(emptyProject(), AT) })[0]).toMatch(/^PROJECT.md is/);
+    expect(dueReasons({ ...sizes, reportFiles: 201 }, { archive: 0, record: tidyProject(emptyProject(), AT) })[0]).toMatch(/^reports\/ holds 201 files/);
+    expect(dueReasons(sizes, { archive: 3, record: tidyProject(emptyProject(), AT) })).toEqual(['3 reports of no active goal']);
+    expect(dueReasons(sizes, { archive: 0, record: tidyProject(build(), AT) })[0]).toMatch(/^finished goals left the spec of G1, the spec of G2, outcome O2, the context section "Spec G1 v1 \(proposed\)", 2 memory entries/);
+  });
+});
+
+describe('ateam project tidy', () => {
+  const env = { OPENCODE_SESSION_ID: 'ses_orch' } as NodeJS.ProcessEnv;
+
+  test('finds the team of this session, says it is due with --check, and changes nothing', () => {
+    const out = runProjectTidy({ check: true }, store, env);
+    expect(out.code).toBe(0);
+    expect(out.out).toMatch(/Tidy is due: .*reports? of no active goal/);
+    expect(names()).toContain('G1-design.md');
+    expect((out.json as { due: string[] }).due.length).toBeGreaterThan(0);
+  });
+
+  test('runs the cleanup, then says it is not due; --team takes the id or its start', () => {
+    const run = runProjectTidy({ team: ID.slice(0, 8), keepDays: '1' }, store, {});
+    expect(run.code).toBe(0);
+    expect(run.out).toContain('Tidied team');
+    expect(run.out).toMatch(/PROJECT\.md\s+[\d.]+ KB -> [\d.]+ KB/);
+    expect(runProjectTidy({ check: true }, store, env).out).toContain('Tidy is not due.');
+  });
+
+  test('refuses what it cannot do: no team, an unknown team, a bad goal id or number', () => {
+    expect(runProjectTidy({}, store, {})).toMatchObject({ code: 2, err: expect.stringContaining('no team to tidy') });
+    expect(runProjectTidy({ team: 'nonexistent' }, store, {})).toMatchObject({ code: 1, err: 'no team nonexistent\n' });
+    expect(runProjectTidy({ team: ID, keep: 'G1,x' }, store, {})).toMatchObject({ code: 2, err: expect.stringContaining('"X"') });
+    expect(runProjectTidy({ team: ID, keepDays: 'soon' }, store, {})).toMatchObject({ code: 2, err: expect.stringContaining('--keep-days takes a number') });
+    expect(names()).toContain('G1-design.md');
+  });
+
+  test('--dry-run prints the plan and moves nothing', () => {
+    const out = runProjectTidy({ team: ID, dryRun: true }, store, {});
+    expect(out.out).toContain('dry run');
+    expect(names()).toContain('T-1-coder.md');
+  });
+});
+
+describe('cleanup is a duty of every orchestrator', () => {
+  const read = (file: string) => readFileSync(join(__dirname, '../..', file), 'utf8');
+  const input = (label: string, extra = {}) => ({ meta: { teamId: 'big-change', label }, teamFile: '/t/team/TEAM.md', templatesDir: '/templates', ...extra });
+
+  test('its rules are in the orchestrator\'s prompt, adopted or not, and in the team-status skill; a member does not get them', () => {
+    for (const adopted of [false, true]) expect(buildTeamPrompt(input('orchestrator', { adopted }))).toContain(TIDY_RULES);
+    expect(buildTeamPrompt(input('coder-1'))).not.toContain(TIDY_RULES);
+    expect(read('skills/team-status/SKILL.md')).toContain(TIDY_RULES);
+    expect(read('agents/orchestrator.md')).not.toContain(TIDY_RULES);
+  });
+
+  test('they name the triggers (a goal done, a file grown large, the weekly tidy), the commands and what stays', () => {
+    expect(TIDY_RULES).toContain('right after you mark a goal done');
+    expect(TIDY_RULES).toContain('PROJECT.md, project/memory.md or reports/ grown large');
+    expect(TIDY_RULES).toContain('weekly tidy');
+    expect(TIDY_RULES).toContain('`ateam project tidy --check`');
+    expect(TIDY_RULES).toContain('`ateam project tidy`');
+    expect(TIDY_RULES).toContain('reports/archive/');
+    expect(TIDY_RULES).toContain('the user\'s preferences, the glossary and every project-wide answer');
+    expect(TIDY_RULES).toContain('never trim memory by hand');
+  });
+
+  test('an always-on orchestrator, which deletes nothing, tidies weekly as the one exception', () => {
+    expect(ALWAYS_ON_RULES).toContain('Delete nothing');
+    expect(ALWAYS_ON_RULES).toContain('The one exception is your own cleanup, `ateam project tidy`');
+    expect(ALWAYS_ON_RULES).toContain('deletes no file');
+    expect(ALWAYS_ON_RULES).toContain('no "tidy" line from the last 7 days');
+  });
+
+  test('the command is in the help text', () => {
+    const usage = readFileSync(join(__dirname, '../../bin/agent-teams.ts'), 'utf8');
+    expect(usage).toContain('ateam project tidy [--check] [--dry-run]');
+    expect(usage).toContain('project tidy: the orchestrator\'s regular cleanup');
+    expect(usage).toContain('--keep-days <n>');
+  });
+});
