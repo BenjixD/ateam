@@ -301,6 +301,18 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     expect((await wake()).result).toBe('none');
   });
 
+  test('where the user chose to be notified rather than prompted, the weekly tidy check notifies nobody, and another team notice still does', async () => {
+    wakeMode = 'notify';
+    await h.service.notifyOrchestrator(h.paseo.api, h.team(), tidyWakeText(['reports/ holds 101 files']));
+    expect(await h.service.wakeNow('guess')).toBe('none');
+    expect(notified).toEqual([]);
+    await h.service.notifyOrchestrator(h.paseo.api, h.team(), '[team] communicator may be hung.');
+    expect(await h.service.wakeNow('guess')).toBe('woken');
+    expect(notified).toHaveLength(1);
+    expect(notified[0]!.body).toContain('communicator may be hung');
+    expect(notified[0]!.body).not.toContain('tidy');
+  });
+
   test('a notice that could not be queued is kept and tried again', async () => {
     await h.service.notifyOrchestrator(h.paseo.api, h.team(), '[team] communicator may be hung.');
     h.paseo.sendError = new Error('socket closed');

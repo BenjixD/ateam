@@ -7,7 +7,6 @@ import { writeFileAtomic } from '../shared';
 import { TIDY_NOTICE } from '../tasks/NoticeBox';
 import { isPaused, listAlwaysOnTeams } from '../team/alwaysOn';
 import type { TeamStore } from '../team/store';
-import { MAX_CHANGES } from '../model';
 import { tidyTeam, wakeReasons } from '../team/tidy';
 
 export const TIDY_CHECK_FILE = 'tidy-check.json';
@@ -45,7 +44,7 @@ export class TidyCheck {
       const folder = this.deps.store.folder(team.id);
       if (now - checkedAtOf(folder) < TIDY_CHECK_EVERY_MS) continue;
       try {
-        const report = tidyTeam(this.deps.store, team.id, { dryRun: true, now: new Date(now), keepChanges: MAX_CHANGES });
+        const report = tidyTeam(this.deps.store, team.id, { dryRun: true, now: new Date(now), holdLog: true });
         const reasons = report ? wakeReasons(report.before, report.after, { archive: report.archive.length, record: report.record }) : [];
         if (reasons.length) {
           await this.deps.wake(team.id, tidyWakeText(reasons));

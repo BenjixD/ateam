@@ -88,6 +88,15 @@ describe('the weekly tidy check wakes an orchestrator only when it is over its l
     expect(both.woken[0]!.text).toMatch(/PROJECT.md is/);
   });
 
+  test('a change log at its cap of 50 lines does not make an unrelated small cleanup look like a shrink: the projection holds the log as it is', async () => {
+    const w = world(1, 0, false, 50);
+    const project = w.store.get(w.team.id)!.project!;
+    project.context = `## Background\n\n${'an active context line\n'.repeat(800)}`;
+    w.store.update(w.team.id, team => { team.project = project; });
+    expect(await w.check.run()).toBe(0);
+    expect(w.woken).toEqual([]);
+  });
+
   test('a paused team is left for after its resume (no stamp), and a wake that fails is tried again at the next pass', async () => {
     const w = world(101, 0);
     pauseAlwaysOn(w.store, w.team.id, { by: 'user' });

@@ -288,6 +288,8 @@ export interface TidyRun {
   /** Plan only: nothing is written or moved. */
   dryRun?: boolean;
   now?: Date;
+  /** A dry run projects the sizes with the change log as it is (no trimming, no note), so they show only what the cleanup takes out of the rest. */
+  holdLog?: boolean;
   /** Called with the planned moves, before the run saves and moves anything (a test changes a report here, as a member may while the run works). */
   afterPlan?: (planned: string[]) => void;
 }
@@ -324,6 +326,10 @@ export function tidyTeam(store: TeamStore, id: string, run: TidyRun = {}): TidyR
     const record = tidyProject(copy.project, at, { keep: run.keep, keepChanges, also: alsoOf(move.length), savedTo: `reports/${ARCHIVE}/${noteName(at)}` });
     // As the run does: with nothing to move and nothing to say, nothing is written.
     if (!move.length && !record.summary) return { team: id, dryRun: true, before, after: before, record, archive: [], kept: reportNames(folder).length, due: dueReasons(before, { archive: 0, record }) };
+    if (run.holdLog && copy.project) {
+      if (team.project?.changes) copy.project.changes = structuredClone(team.project.changes);
+      else delete copy.project.changes;
+    }
     const stay = reportNames(folder).filter(name => !move.includes(name)).map(name => treeSize(join(folder, 'reports', name)));
     const archivedAfter = before.archived + move.reduce((sum, name) => sum + treeSize(join(folder, 'reports', name)).files, 0);
     const copied = filesToCopy(folder, team, copy).length;

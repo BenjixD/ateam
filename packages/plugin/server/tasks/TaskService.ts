@@ -13,7 +13,7 @@ import type { TeamStore } from '../team/store';
 import { buildAgentCard, buildAgentCards } from './agentCard';
 import { UpdateBox, updatesText } from './UpdateBox';
 import { NoticeBox } from './NoticeBox';
-import { digest, isTeamNotice } from './NoticeBox';
+import { digest, isTeamNotice, TIDY_NOTICE } from './NoticeBox';
 import { carriesRule, noticePrompt } from './notices';
 import { type PluginTurn, Presence } from './Presence';
 import { type MessageContent, TaskStore } from './TaskStore';
@@ -879,7 +879,8 @@ export class TaskService {
     if (team.alwaysOn?.pausedAt) return 'off';
     const seen = this.notified.get(team.id) ?? new Set<string>();
     const fresh = this.updates.unread(team.id, ORCHESTRATOR_LABEL).filter(item => mode === 'idle' || !seen.has(item.taskId));
-    const notices = this.wakeNotices(team).filter(text => mode === 'idle' || !this.noticesToldToUser.has(`${team.id}:${text}`));
+    // The weekly tidy check is for the orchestrator alone: where the user chose to be notified instead of the orchestrator being prompted, it is not passed on.
+    const notices = this.wakeNotices(team).filter(text => mode === 'idle' || (!this.noticesToldToUser.has(`${team.id}:${text}`) && !text.startsWith(TIDY_NOTICE)));
     if (fresh.length === 0 && notices.length === 0) {
       this.wakeState.setPending(teamId, []);
       return 'none';
