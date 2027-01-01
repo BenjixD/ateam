@@ -351,7 +351,26 @@ describe('tidyTeam: goal files on disk', () => {
     expect(readFileSync(join(folder(), 'goals', 'G3.md'), 'utf8')).not.toContain('local edit');
     const again = tidyTeam(store, ID, { now: new Date(NOW.getTime() + 5000) })!;
     expect(again.savedTo).toBeUndefined();
+    writeFileSync(join(folder(), 'PROJECT.md'), 'a hand-added standing line');
+    const noop = tidyTeam(store, ID, { now: new Date(NOW.getTime() + 6000) })!;
+    expect(noop.archive).toEqual([]);
+    expect(readFileSync(join(folder(), 'PROJECT.md'), 'utf8')).toBe('a hand-added standing line');
     expect(existsSync(join(folder(), 'reports', 'archive', 'tidy-2026-12-31T12-00-05-000Z-goals'))).toBe(false);
+  });
+
+  test('PROJECT.md edited by hand is copied before tidy rewrites it, and the dry run counts that copy and the note the same way the run does', () => {
+    writeFileSync(join(folder(), 'PROJECT.md'), 'a hand-added standing line');
+    const dry = tidyTeam(store, ID, { now: NOW, dryRun: true })!;
+    const out = tidyTeam(store, ID, { now: NOW })!;
+    expect(readFileSync(join(folder(), 'reports', 'archive', 'tidy-2026-12-31T12-00-00-000Z-goals', 'PROJECT.md'), 'utf8')).toBe('a hand-added standing line');
+    expect(dry.after.archived).toBe(out.after.archived);
+  });
+
+  test('a retained goal file edited by hand is copied when something else is tidied, and the dry run and the run count the archive the same', () => {
+    writeFileSync(join(folder(), 'goals', 'G3.md'), 'local edit');
+    const dry = tidyTeam(store, ID, { now: NOW, dryRun: true })!;
+    const out = tidyTeam(store, ID, { now: NOW })!;
+    expect(dry.after.archived).toBe(out.after.archived);
   });
 
   test('an archive folder of the same time that already exists is never written into: the earlier backup and the live files survive, and the run stops', () => {
@@ -391,13 +410,14 @@ describe('tidyTeam: which reports stay', () => {
       utimesSync(join(folder(), 'reports', name), new Date(NOW.getTime() - age * DAY), new Date(NOW.getTime() - age * DAY));
     }
     const utf16 = (text: string, be = false) => { const le = Buffer.from(text, 'utf16le'); return be ? Buffer.from(le).swap16() : le; };
-    for (const [name, data] of [['T-56.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), utf16('关于G3')])], ['T-57.txt', Buffer.concat([Buffer.from([0xfe, 0xff]), utf16('关于G3', true)])], ['T-58.txt', utf16('about G3')], ['T-59.txt', utf16('about G1', true)]] as const) {
+    for (const [name, data] of [['T-56.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), utf16('关于G3')])], ['T-57.txt', Buffer.concat([Buffer.from([0xfe, 0xff]), utf16('关于G3', true)])], ['T-58.txt', utf16('about G3')], ['T-59.txt', utf16('about G1', true)], ['T-60.txt', utf16('关于G3')], ['T-61.txt', Buffer.concat([utf16('关于'.repeat(200)), utf16('G3')])], ['T-62.txt', utf16('关于G1')]] as const) {
       writeFileSync(join(folder(), 'reports', name), data);
       utimesSync(join(folder(), 'reports', name), new Date(NOW.getTime() - 10 * DAY), new Date(NOW.getTime() - 10 * DAY));
     }
     const out = tidyTeam(store, ID, { now: NOW })!;
     expect(out.archive).toEqual(expect.arrayContaining(['T-52.html', 'T-53.bin', 'T-55.txt', 'T-59.txt']));
-    for (const kept of ['T-56.txt', 'T-57.txt', 'T-58.txt']) expect(out.archive).not.toContain(kept);
+    expect(out.archive).toContain('T-62.txt');
+    for (const kept of ['T-56.txt', 'T-57.txt', 'T-58.txt', 'T-60.txt', 'T-61.txt']) expect(out.archive).not.toContain(kept);
     expect(out.archive).not.toContain('T-54.txt');
     expect(out.archive).not.toContain('T-50.markdown');
     expect(out.archive).not.toContain('T-51.html');

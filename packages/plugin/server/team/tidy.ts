@@ -109,20 +109,16 @@ interface Scan {
   unknown: boolean;
 }
 
-/** A file's text: UTF-8, or UTF-16 (with a byte order mark, or plain ASCII text with NULs every other byte); any other file with NULs is binary, read with its NULs left out. */
-function textOf(data: Buffer): string {
-  if (data[0] === 0xff && data[1] === 0xfe) return data.subarray(2).toString('utf16le');
-  if (data[0] === 0xfe && data[1] === 0xff) return Buffer.from(data.subarray(2)).swap16().toString('utf16le');
-  const head = data.subarray(0, 4096);
-  if (!head.includes(0)) return data.toString('utf8');
-  let even = 0;
-  let odd = 0;
-  head.forEach((byte, i) => {
-    if (byte === 0) (i % 2 ? odd++ : even++);
-  });
-  if (odd > head.length / 4) return data.toString('utf16le');
-  if (even > head.length / 4) return Buffer.from(data).swap16().toString('utf16le');
-  return data.toString('latin1').replace(/\0/g, '');
+/**
+ * The readings of a file's text that its goal ids are searched in: UTF-8; UTF-16 with a byte order mark; and, for any other file with NULs (UTF-16 without a
+ * mark, or binary), every plausible one (the NULs left out, UTF-16 either way round), since which it is cannot be told.
+ */
+function textsOf(data: Buffer): string[] {
+  if (data[0] === 0xff && data[1] === 0xfe) return [data.subarray(2).toString('utf16le')];
+  if (data[0] === 0xfe && data[1] === 0xff) return [Buffer.from(data.subarray(2)).swap16().toString('utf16le')];
+  if (!data.subarray(0, 4096).includes(0)) return [data.toString('utf8')];
+  const even = data.length - (data.length % 2);
+  return [data.toString('latin1').replace(/\0/g, ''), data.subarray(0, even).toString('utf16le'), Buffer.from(data.subarray(0, even)).swap16().toString('utf16le')];
 }
 
 function scan(path: string, depth = 0): Scan {
@@ -137,7 +133,7 @@ function scan(path: string, depth = 0): Scan {
     }
     if (stat.size > READ_LIMIT) return { newest: stat.mtimeMs, refs: [], unknown: true };
     const data = readFileSync(path);
-    return { newest: stat.mtimeMs, refs: textOf(data).match(/\bG\d+\b/g) ?? [], unknown: false };
+    return { newest: stat.mtimeMs, refs: textsOf(data).flatMap(text => text.match(/\bG\d+\b/g) ?? []), unknown: false };
   } catch {
     return { newest: Date.now(), refs: [], unknown: true };
   }
@@ -187,14 +183,14 @@ const noteName = (at: string): string => `tidy-${stampOf(at)}.md`;
  * record rendered before (`beforeTeam`), which is a local edit.
  */
 function filesToCopy(folder: string, beforeTeam: Team, after: Team): string[] {
-  const wasRendered = new Map(projectFiles(beforeTeam).map(f => [f.path, f.content]));
+  const wasRendered = new Map([...projectFiles(beforeTeam).map(f => [f.path, f.content] as const), ['PROJECT.md', renderProject(beforeTeam)] as const]);
   const kept = new Set(projectFiles(after).map(f => f.path));
   const goals = join(folder, 'goals');
   const unlinked = (existsSync(goals) ? readdirSync(goals) : []).filter(name => /^G\d+\.md$/.test(name) && !kept.has(`goals/${name}`)).map(name => `goals/${name}`);
-  return [...unlinked, ...kept].filter(path => {
+  return [...unlinked, ...kept, 'PROJECT.md'].filter(path => {
     const file = join(folder, path);
     if (!existsSync(file)) return false;
-    return !kept.has(path) || !readFileSync(file).equals(Buffer.from(wasRendered.get(path) ?? '\0'));
+    return (!kept.has(path) && path !== 'PROJECT.md') || !readFileSync(file).equals(Buffer.from(wasRendered.get(path) ?? '\0'));
   });
 }
 
@@ -283,10 +279,16 @@ export function tidyTeam(store: TeamStore, id: string, run: TidyRun = {}): TidyR
     copy.project ??= { goals: [], outcomes: [] };
     const record = tidyProject(copy.project, at, { keep: run.keep, keepChanges, also: alsoOf(move.length), savedTo: `reports/${ARCHIVE}/${noteName(at)}` });
     const stay = reportNames(folder).filter(name => !move.includes(name)).map(name => treeSize(join(folder, 'reports', name)));
-    const archivedAfter = before.archived + move.reduce((sum, name) => sum + treeSize(join(folder, 'reports', name)).files, 0) + (tookOut(record) ? 1 : 0) + filesToCopy(folder, team, copy).length;
-    const after = { ...projected(copy), reportFiles: stay.reduce((sum, r) => sum + r.files, 0), reportBytes: stay.reduce((sum, r) => sum + r.bytes, 0), archived: archivedAfter };
+    const archivedAfter = before.archived + move.reduce((sum, name) => sum + treeSize(join(folder, 'reports', name)).files, 0);
+    const copied = filesToCopy(folder, team, copy).length;
+    const archivedTotal = archivedAfter + copied + (tookOut(record) || copied ? 1 : 0);
+    const after = { ...projected(copy), reportFiles: stay.reduce((sum, r) => sum + r.files, 0), reportBytes: stay.reduce((sum, r) => sum + r.bytes, 0), archived: archivedTotal };
     return { team: id, dryRun: true, before, after, record, archive: move, kept: stay.length, due: dueReasons(before, { archive: move.length, record }) };
   }
+
+  // Nothing to do: the record is not written, so files on disk (PROJECT.md, goal files) that were edited by hand are left as they are.
+  const plan = tidyTeam(store, id, { ...run, dryRun: true });
+  if (plan && !plan.archive.length && !plan.record.summary) return { ...plan, dryRun: false, after: plan.before, due: [] };
 
   // Planned, moved and recorded under the team's lock, from the record as it is then: a goal reopened a moment ago keeps its reports and its spec.
   let record: TidyResult | undefined;
