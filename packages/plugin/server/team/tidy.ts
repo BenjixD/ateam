@@ -2,7 +2,7 @@
 // The record's side (specs, outcomes, memory, change log) is model/tidy.ts; this is the files: the reports of finished goals move to reports/archive/,
 // and the sizes before and after. Planned, moved and recorded under the team's lock (`TeamStore.update`), so the plugin in the daemon sees it. Nothing is
 // deleted: what leaves the record is written to reports/archive/tidy-<time>.md first (the goal files are rendered from the record, as goals/G<n>.md was).
-import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_KEEP_CHANGES, goalSets, tidyProject, type Project, type Team, type TidyResult } from '../model';
@@ -65,6 +65,16 @@ const treeSize = (path: string): { files: number; bytes: number } => {
   }
 };
 
+/** Whether the path has a directory entry, a dangling link included. */
+const occupied = (path: string): boolean => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const reportNames = (folder: string): string[] => {
   try {
     return readdirSync(join(folder, 'reports')).filter(name => name !== ARCHIVE && !name.startsWith('.'));
@@ -116,7 +126,7 @@ interface Scan {
 function textsOf(data: Buffer): string[] {
   if (data[0] === 0xff && data[1] === 0xfe) return [data.subarray(2).toString('utf16le')];
   if (data[0] === 0xfe && data[1] === 0xff) return [Buffer.from(data.subarray(2)).swap16().toString('utf16le')];
-  if (!data.subarray(0, 4096).includes(0)) return [data.toString('utf8')];
+  if (!data.includes(0)) return [data.toString('utf8')];
   const even = data.length - (data.length % 2);
   return [data.toString('latin1').replace(/\0/g, ''), data.subarray(0, even).toString('utf16le'), Buffer.from(data.subarray(0, even)).swap16().toString('utf16le')];
 }
@@ -152,7 +162,7 @@ export function plannedArchive(folder: string, active: Set<string>, keepDays: nu
     const lead = /^G\d+/.exec(name)?.[0];
     if (lead && active.has(lead)) continue;
     if (found.refs.some(ref => active.has(ref))) continue;
-    if (existsSync(join(folder, 'reports', ARCHIVE, name))) continue;
+    if (occupied(join(folder, 'reports', ARCHIVE, name))) continue;
     move.push(name);
   }
   return move;
@@ -166,6 +176,7 @@ function moveToArchive(folder: string, names: string[]): string[] {
   const moved: string[] = [];
   for (const name of names) {
     try {
+      if (occupied(join(archive, name))) continue;
       renameSync(join(folder, 'reports', name), join(archive, name));
       moved.push(name);
     } catch {
@@ -278,6 +289,8 @@ export function tidyTeam(store: TeamStore, id: string, run: TidyRun = {}): TidyR
     const copy = structuredClone(team);
     copy.project ??= { goals: [], outcomes: [] };
     const record = tidyProject(copy.project, at, { keep: run.keep, keepChanges, also: alsoOf(move.length), savedTo: `reports/${ARCHIVE}/${noteName(at)}` });
+    // As the run does: with nothing to move and nothing to say, nothing is written.
+    if (!move.length && !record.summary) return { team: id, dryRun: true, before, after: before, record, archive: [], kept: reportNames(folder).length, due: dueReasons(before, { archive: 0, record }) };
     const stay = reportNames(folder).filter(name => !move.includes(name)).map(name => treeSize(join(folder, 'reports', name)));
     const archivedAfter = before.archived + move.reduce((sum, name) => sum + treeSize(join(folder, 'reports', name)).files, 0);
     const copied = filesToCopy(folder, team, copy).length;

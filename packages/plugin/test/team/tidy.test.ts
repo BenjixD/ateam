@@ -1,6 +1,6 @@
 // `ateam project tidy`: the regular cleanup of a project. The record's side (specs, outcomes, context sections, memory, change log) and the files' side
 // (reports moved to reports/archive/, sizes before and after), and the command that runs it.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, symlinkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -355,6 +355,7 @@ describe('tidyTeam: goal files on disk', () => {
     const noop = tidyTeam(store, ID, { now: new Date(NOW.getTime() + 6000) })!;
     expect(noop.archive).toEqual([]);
     expect(readFileSync(join(folder(), 'PROJECT.md'), 'utf8')).toBe('a hand-added standing line');
+    expect(tidyTeam(store, ID, { now: new Date(NOW.getTime() + 7000), dryRun: true })).toMatchObject({ archive: [], after: noop.after });
     expect(existsSync(join(folder(), 'reports', 'archive', 'tidy-2026-12-31T12-00-05-000Z-goals'))).toBe(false);
   });
 
@@ -371,6 +372,17 @@ describe('tidyTeam: goal files on disk', () => {
     const dry = tidyTeam(store, ID, { now: NOW, dryRun: true })!;
     const out = tidyTeam(store, ID, { now: NOW })!;
     expect(dry.after.archived).toBe(out.after.archived);
+  });
+
+  test('a report named like the note this run writes is not moved over it, and neither is one whose archive name is a dangling link', () => {
+    report('tidy-2026-12-31T12-00-00-000Z.md', 'an old report');
+    symlinkSync('/nonexistent-target', join(folder(), 'reports', 'archive', 'T-3-coder.md'));
+    const out = tidyTeam(store, ID, { now: NOW })!;
+    expect(readFileSync(join(folder(), out.savedTo!), 'utf8')).toContain('Nothing here is in force');
+    expect(existsSync(join(folder(), 'reports', 'tidy-2026-12-31T12-00-00-000Z.md'))).toBe(true);
+    expect(out.archive).not.toContain('tidy-2026-12-31T12-00-00-000Z.md');
+    expect(out.archive).not.toContain('T-3-coder.md');
+    expect(existsSync(join(folder(), 'reports', 'T-3-coder.md'))).toBe(true);
   });
 
   test('an archive folder of the same time that already exists is never written into: the earlier backup and the live files survive, and the run stops', () => {
@@ -410,14 +422,14 @@ describe('tidyTeam: which reports stay', () => {
       utimesSync(join(folder(), 'reports', name), new Date(NOW.getTime() - age * DAY), new Date(NOW.getTime() - age * DAY));
     }
     const utf16 = (text: string, be = false) => { const le = Buffer.from(text, 'utf16le'); return be ? Buffer.from(le).swap16() : le; };
-    for (const [name, data] of [['T-56.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), utf16('关于G3')])], ['T-57.txt', Buffer.concat([Buffer.from([0xfe, 0xff]), utf16('关于G3', true)])], ['T-58.txt', utf16('about G3')], ['T-59.txt', utf16('about G1', true)], ['T-60.txt', utf16('关于G3')], ['T-61.txt', Buffer.concat([utf16('关于'.repeat(200)), utf16('G3')])], ['T-62.txt', utf16('关于G1')]] as const) {
+    for (const [name, data] of [['T-56.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), utf16('关于G3')])], ['T-57.txt', Buffer.concat([Buffer.from([0xfe, 0xff]), utf16('关于G3', true)])], ['T-58.txt', utf16('about G3')], ['T-59.txt', utf16('about G1', true)], ['T-60.txt', utf16('关于G3')], ['T-61.txt', Buffer.concat([utf16('关于'.repeat(200)), utf16('G3')])], ['T-62.txt', utf16('关于G1')], ['T-63.txt', utf16(`${'关于'.repeat(1100)}G3`)]] as const) {
       writeFileSync(join(folder(), 'reports', name), data);
       utimesSync(join(folder(), 'reports', name), new Date(NOW.getTime() - 10 * DAY), new Date(NOW.getTime() - 10 * DAY));
     }
     const out = tidyTeam(store, ID, { now: NOW })!;
     expect(out.archive).toEqual(expect.arrayContaining(['T-52.html', 'T-53.bin', 'T-55.txt', 'T-59.txt']));
     expect(out.archive).toContain('T-62.txt');
-    for (const kept of ['T-56.txt', 'T-57.txt', 'T-58.txt', 'T-60.txt', 'T-61.txt']) expect(out.archive).not.toContain(kept);
+    for (const kept of ['T-56.txt', 'T-57.txt', 'T-58.txt', 'T-60.txt', 'T-61.txt', 'T-63.txt']) expect(out.archive).not.toContain(kept);
     expect(out.archive).not.toContain('T-54.txt');
     expect(out.archive).not.toContain('T-50.markdown');
     expect(out.archive).not.toContain('T-51.html');
