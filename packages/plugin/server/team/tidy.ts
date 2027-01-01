@@ -2,7 +2,7 @@
 // The record's side (specs, outcomes, memory, change log) is model/tidy.ts; this is the files: the reports of finished goals move to reports/archive/,
 // and the sizes before and after. Planned, moved and recorded under the team's lock (`TeamStore.update`), so the plugin in the daemon sees it. Nothing is
 // deleted: what leaves the record is written to reports/archive/tidy-<time>.md first (the goal files are rendered from the record, as goals/G<n>.md was).
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_KEEP_CHANGES, goalSets, tidyProject, type Project, type Team, type TidyResult } from '../model';
@@ -97,6 +97,7 @@ export function dueReasons(sizes: Sizes, plan: { archive: number; record: TidyRe
     plan.archive ? `${plan.archive} report${plan.archive === 1 ? '' : 's'} of no active goal` : '',
     record.specs.length + record.outcomes.length + record.contextSections.length + record.memory.length
       ? `finished goals left ${[...record.specs.map(id => `the spec of ${id}`), ...record.outcomes.map(id => `outcome ${id}`), ...record.contextSections.map(h => `the context section "${h}"`), ...(record.memory.length ? [`${record.memory.length} memory entries`] : [])].join(', ')}` : '',
+    record.changes ? `${record.changes} old change-log line${record.changes === 1 ? '' : 's'}` : '',
   ].filter(Boolean);
 }
 
@@ -120,8 +121,9 @@ function scan(path: string, depth = 0): Scan {
     }
     if (stat.size > READ_LIMIT) return { newest: stat.mtimeMs, refs: [], unknown: true };
     const data = readFileSync(path);
-    if (data.subarray(0, 8192).includes(0)) return { newest: stat.mtimeMs, refs: [], unknown: false };
-    return { newest: stat.mtimeMs, refs: data.toString('utf8').match(/\bG\d+\b/g) ?? [], unknown: false };
+    // A file with NULs (UTF-16 text, or binary) is read with the NULs left out, so ASCII text in UTF-16 still names its goals.
+    const text = data.includes(0) ? data.toString('latin1').replace(/\0/g, '') : data.toString('utf8');
+    return { newest: stat.mtimeMs, refs: text.match(/\bG\d+\b/g) ?? [], unknown: false };
   } catch {
     return { newest: Date.now(), refs: [], unknown: true };
   }
@@ -166,28 +168,35 @@ function moveToArchive(folder: string, names: string[]): string[] {
 const stampOf = (at: string): string => at.replace(/[:.]/g, '-');
 const noteName = (at: string): string => `tidy-${stampOf(at)}.md`;
 
+/** The goals/G<n>.md files that writing `after`'s project files would unlink. */
+function unlinkedGoalFiles(folder: string, after: Team): string[] {
+  const keep = new Set(projectFiles(after).map(f => f.path));
+  const goals = join(folder, 'goals');
+  return (existsSync(goals) ? readdirSync(goals) : []).filter(name => /^G\d+\.md$/.test(name) && !keep.has(`goals/${name}`));
+}
+
 /**
  * reports/archive/tidy-<time>.md: the text the cleanup took out of the record (the goal files, outcomes, context sections, memory entries, change lines), so
- * it loses nothing. Every goals/G<n>.md that writing the project will unlink is kept as it is on disk; a dropped goal's spec is also rendered from the
- * record when the file is missing or differs.
+ * it loses nothing. Every goals/G<n>.md that writing the project will unlink is copied as it is, byte for byte, to reports/archive/tidy-<time>-goals/; a
+ * dropped goal's spec is also rendered into the note when there is no such file or its text differs. Throws, before anything is changed, when a goal file
+ * cannot be read or copied.
  */
 function saveDropped(folder: string, before: Project, after: Team, record: TidyResult, at: string): string | undefined {
   const { dropped } = record;
-  const keep = new Set(projectFiles(after).map(f => f.path));
+  const goals = join(folder, 'goals');
+  const names = unlinkedGoalFiles(folder, after);
+  const copies = `reports/${ARCHIVE}/${noteName(at).replace(/\.md$/, '')}-goals`;
   const onDisk = new Map<string, string>();
-  try {
-    for (const name of readdirSync(join(folder, 'goals'))) {
-      if (/^G\d+\.md$/.test(name) && !keep.has(`goals/${name}`)) onDisk.set(name.slice(0, -3), readFileSync(join(folder, 'goals', name), 'utf8'));
-    }
-  } catch {
-    // no goals folder
+  for (const name of names) {
+    mkdirSync(join(folder, copies), { recursive: true });
+    copyFileSync(join(goals, name), join(folder, copies, name));
+    onDisk.set(name.slice(0, -3), readFileSync(join(goals, name), 'utf8'));
   }
   const goalParts = [...new Set([...record.specs, ...onDisk.keys()])].flatMap(id => {
-    const disk = onDisk.get(id);
     const rendered = record.specs.includes(id) ? renderGoalFile(before, id) : undefined;
     return [
-      ...(disk !== undefined ? [`## goals/${id}.md (as on disk)\n\n${disk}`] : []),
-      ...(rendered !== undefined && rendered !== disk ? [`## goals/${id}.md (from the record)\n\n${rendered}`] : []),
+      ...(onDisk.has(id) ? [`## goals/${id}.md\n\nCopied as it was to ${copies}/${id}.md.`] : []),
+      ...(rendered !== undefined && rendered !== onDisk.get(id) ? [`## goals/${id}.md (from the record)\n\n${rendered}`] : []),
     ];
   });
   const parts = [
@@ -245,7 +254,7 @@ export function tidyTeam(store: TeamStore, id: string, run: TidyRun = {}): TidyR
     copy.project ??= { goals: [], outcomes: [] };
     const record = tidyProject(copy.project, at, { keep: run.keep, keepChanges, also: alsoOf(move.length), savedTo: `reports/${ARCHIVE}/${noteName(at)}` });
     const stay = reportNames(folder).filter(name => !move.includes(name)).map(name => treeSize(join(folder, 'reports', name)));
-    const archivedAfter = before.archived + move.reduce((sum, name) => sum + treeSize(join(folder, 'reports', name)).files, 0) + (tookOut(record) ? 1 : 0);
+    const archivedAfter = before.archived + move.reduce((sum, name) => sum + treeSize(join(folder, 'reports', name)).files, 0) + (tookOut(record) ? 1 : 0) + unlinkedGoalFiles(folder, copy).length;
     const after = { ...projected(copy), reportFiles: stay.reduce((sum, r) => sum + r.files, 0), reportBytes: stay.reduce((sum, r) => sum + r.bytes, 0), archived: archivedAfter };
     return { team: id, dryRun: true, before, after, record, archive: move, kept: stay.length, due: dueReasons(before, { archive: move.length, record }) };
   }
@@ -257,10 +266,14 @@ export function tidyTeam(store: TeamStore, id: string, run: TidyRun = {}): TidyR
   store.update(id, current => {
     current.project ??= { goals: [], outcomes: [] };
     const planned = plannedArchive(folder, goalSets(current.project, run.keep).active, keepDays, now.getTime());
-    moved = moveToArchive(folder, planned);
+    const options = (count: number) => ({ keep: run.keep, keepChanges, also: alsoOf(count), savedTo: `reports/${ARCHIVE}/${noteName(at)}` });
+    // What goes out of the record is saved first, from a trial run of the same cleanup: a goal file that cannot be saved stops everything, with nothing moved.
     const snapshot = structuredClone(current.project);
-    record = tidyProject(current.project, at, { keep: run.keep, keepChanges, also: alsoOf(moved.length), savedTo: `reports/${ARCHIVE}/${noteName(at)}` });
-    savedTo = saveDropped(folder, snapshot, current, record, at);
+    const trial = structuredClone(current);
+    trial.project ??= { goals: [], outcomes: [] };
+    savedTo = saveDropped(folder, snapshot, trial, tidyProject(trial.project, at, options(planned.length)), at);
+    moved = moveToArchive(folder, planned);
+    record = tidyProject(current.project, at, options(moved.length));
   });
   if (!record) return undefined;
   const done: TidyResult = record;

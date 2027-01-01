@@ -1,6 +1,6 @@
 // `ateam project tidy`: the regular cleanup of a project. The record's side (specs, outcomes, context sections, memory, change log) and the files' side
 // (reports moved to reports/archive/, sizes before and after), and the command that runs it.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -215,7 +215,7 @@ describe('tidyTeam: the files', () => {
     expect(out.kept).toBe(3);
     expect(before.reportFiles).toBe(7);
     expect(out.after.reportFiles).toBe(3);
-    expect(out.after.archived).toBe(6);
+    expect(out.after.archived).toBe(8);
     expect(DEFAULT_KEEP_DAYS).toBe(1);
   });
 
@@ -283,7 +283,7 @@ describe('tidyTeam: the files', () => {
 });
 
 describe('tidyTeam: nothing is lost', () => {
-  const noteFile = () => readdirSync(join(folder(), 'reports', 'archive')).find(n => n.startsWith('tidy-'))!;
+  const noteFile = () => readdirSync(join(folder(), 'reports', 'archive')).find(n => /^tidy-.*\.md$/.test(n))!;
 
   test('what it takes out of the record (the goal files, outcomes, context sections, memory entries, old change lines) is readable in reports/archive/ afterwards', () => {
     const goalFile = readFileSync(join(folder(), 'goals', 'G1.md'), 'utf8');
@@ -291,10 +291,10 @@ describe('tidyTeam: nothing is lost', () => {
     const out = tidyTeam(store, ID, { now: NOW })!;
     expect(existsSync(join(folder(), 'goals', 'G1.md'))).toBe(false);
     const note = readFileSync(join(folder(), 'reports', 'archive', noteFile()), 'utf8');
-    expect(note).toContain('## goals/G1.md');
-    expect(note).toContain('p95 under 1s');
-    expect(note).toContain(goalFile.split('\n')[0]);
-    expect(note).toContain('## goals/G2.md');
+    expect(note).toContain('## goals/G1.md\n\nCopied as it was');
+    expect(note).toContain('## goals/G2.md\n\nCopied as it was');
+    expect(readFileSync(join(folder(), 'reports', 'archive', noteFile().replace(/\.md$/, '-goals'), 'G1.md'), 'utf8')).toBe(goalFile);
+    expect(goalFile).toContain('p95 under 1s');
     expect(note).toContain('By morning: G1 merged and G2 scored');
     expect(note).toContain('## Context section: Spec G1 v1 (proposed)');
     expect(note).toContain('old spec text');
@@ -324,17 +324,33 @@ describe('tidyTeam: nothing is lost', () => {
 });
 
 describe('tidyTeam: goal files on disk', () => {
-  test('a goals/G<n>.md that writing the project unlinks is kept as it is on disk, a restored one without a spec included, and one that differs from the record too', () => {
+  test('a goals/G<n>.md that writing the project unlinks is copied byte for byte first, a restored one without a spec and a non-UTF-8 one included, and one that differs from the record is rendered too', () => {
     writeFileSync(join(folder(), 'goals', 'G1.md'), 'hand edited G1 text');
-    writeFileSync(join(folder(), 'goals', 'G9.md'), 'a copy left by a restore');
+    writeFileSync(join(folder(), 'goals', 'G9.md'), Buffer.from([0xff, 0xfe, 0x47, 0x00, 0x39, 0x00]));
     writeFileSync(join(folder(), 'goals', 'notes.md'), 'not a goal file');
     const out = tidyTeam(store, ID, { now: NOW })!;
     const note = readFileSync(join(folder(), out.savedTo!), 'utf8');
-    expect(note).toContain('## goals/G1.md (as on disk)\n\nhand edited G1 text');
+    const copies = join(folder(), 'reports', 'archive', 'tidy-2026-12-31T12-00-00-000Z-goals');
+    expect(readFileSync(join(copies, 'G1.md'), 'utf8')).toBe('hand edited G1 text');
+    expect([...readFileSync(join(copies, 'G9.md'))]).toEqual([0xff, 0xfe, 0x47, 0x00, 0x39, 0x00]);
+    expect(readdirSync(copies).sort()).toEqual(['G1.md', 'G2.md', 'G9.md']);
     expect(note).toContain('## goals/G1.md (from the record)');
-    expect(note).toContain('## goals/G9.md (as on disk)\n\na copy left by a restore');
+    expect(note).toContain('## goals/G9.md\n\nCopied as it was to reports/archive/tidy-2026-12-31T12-00-00-000Z-goals/G9.md');
     expect(existsSync(join(folder(), 'goals', 'G9.md'))).toBe(false);
     expect(existsSync(join(folder(), 'goals', 'notes.md'))).toBe(true);
+  });
+
+  test('a goal file that cannot be read stops the tidy before anything is moved or changed', () => {
+    chmodSync(join(folder(), 'goals', 'G1.md'), 0o000);
+    try {
+      const snapshot = readFileSync(join(folder(), 'team.json'), 'utf8');
+      expect(() => tidyTeam(store, ID, { now: NOW })).toThrow();
+      expect(readFileSync(join(folder(), 'team.json'), 'utf8')).toBe(snapshot);
+      expect(names()).toContain('T-1-coder.md');
+      expect(existsSync(join(folder(), 'goals', 'G1.md'))).toBe(true);
+    } finally {
+      chmodSync(join(folder(), 'goals', 'G1.md'), 0o644);
+    }
   });
 });
 
@@ -343,10 +359,15 @@ describe('tidyTeam: which reports stay', () => {
     report('T-50.markdown', 'about G3');
     report('T-51.html', '<p>G3</p>');
     report('T-52.html', '<p>G1</p>');
-    writeFileSync(join(folder(), 'reports', 'T-53.bin'), Buffer.from([0, 1, 2, 71, 51]));
+    writeFileSync(join(folder(), 'reports', 'T-53.bin'), Buffer.from([0, 1, 2, 71, 49]));
     utimesSync(join(folder(), 'reports', 'T-53.bin'), new Date(NOW.getTime() - 10 * DAY), new Date(NOW.getTime() - 10 * DAY));
+    for (const [name, data, age] of [['T-54.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('about G3', 'utf16le')]), 10], ['T-55.txt', Buffer.from('about G1', 'utf16le'), 10]] as const) {
+      writeFileSync(join(folder(), 'reports', name), data);
+      utimesSync(join(folder(), 'reports', name), new Date(NOW.getTime() - age * DAY), new Date(NOW.getTime() - age * DAY));
+    }
     const out = tidyTeam(store, ID, { now: NOW })!;
-    expect(out.archive).toEqual(expect.arrayContaining(['T-52.html', 'T-53.bin']));
+    expect(out.archive).toEqual(expect.arrayContaining(['T-52.html', 'T-53.bin', 'T-55.txt']));
+    expect(out.archive).not.toContain('T-54.txt');
     expect(out.archive).not.toContain('T-50.markdown');
     expect(out.archive).not.toContain('T-51.html');
   });
@@ -402,6 +423,10 @@ describe('when tidy is due', () => {
     expect(dueReasons({ ...sizes, memoryBytes: 13_000 }, { archive: 0, record: tidyProject(emptyProject(), AT) })[0]).toMatch(/^project\/memory.md is 12.7 KB \(over 11.7 KB\)/);
     expect(dueReasons({ ...sizes, projectBytes: 13_000 }, { archive: 0, record: tidyProject(emptyProject(), AT) })[0]).toMatch(/^PROJECT.md is/);
     expect(dueReasons({ ...sizes, reportFiles: 201 }, { archive: 0, record: tidyProject(emptyProject(), AT) })[0]).toMatch(/^reports\/ holds 201 files/);
+    const logOnly = emptyProject();
+    logOnly.changes = Array.from({ length: 12 }, (_, i) => `line ${i}`);
+    expect(dueReasons(sizes, { archive: 0, record: tidyProject(logOnly, AT) })).toEqual(['3 old change-log lines']);
+    expect(dueReasons(sizes, { archive: 0, record: tidyProject(logOnly, AT) })).toEqual([]);
     expect(dueReasons(sizes, { archive: 3, record: tidyProject(emptyProject(), AT) })).toEqual(['3 reports of no active goal']);
     expect(dueReasons(sizes, { archive: 0, record: tidyProject(build(), AT) })[0]).toMatch(/^finished goals left the spec of G1, the spec of G2, outcome O2, the context section "Spec G1 v1 \(proposed\)", 2 memory entries/);
   });
