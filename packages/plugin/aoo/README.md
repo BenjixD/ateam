@@ -46,9 +46,7 @@ installing again brings it up to date (a changed cron, time zone or prompt is an
 `aoo status` and `aoo list` show every schedule that wakes the orchestrator with its cron, next run and an estimate of what it costs a day (runs a day times what a
 quiet turn of this team cost, or $0.20 until it has three), and mark those no definition declared (a poll the orchestrator made itself, for instance).
 
-A weekly cleanup of the project (`ateam project tidy`, see the root README) is part of every orchestrator's rules, so no schedule is needed for it: an always-on orchestrator tidies at a wake when the change log has no tidy line from the last 7 days. To wake an idle one for it, declare a schedule in the definition (a quiet turn, about $0.03 a week):
-
-    { "type": "schedule", "name": "tidy", "cron": "0 9 * * 1", "prompt": "Weekly tidy: run `ateam project tidy --check`; if it says tidy is due, run `ateam project tidy` and end your turn. If it is not due, end your turn without a message." }
+A weekly cleanup of the project (`ateam project tidy`, see the root README) needs no schedule, and so no model turn to look: the plugin measures every always-on team once a week itself (a timer job, `server/aoo/tidyCheck.ts`) and wakes the orchestrator with a `[team tidy] Weekly tidy check` prompt only when PROJECT.md or project/memory.md is over 15 KB or reports/ over 100 files (or 2 MB) and a tidy would take something out. A team that is small, or whose reports are all of active goals, is never woken for it. The last check is `tidy-check.json` in the team's folder.
 
 A model turn on a clock costs money, and a watcher does not need one: the PR gate (a model-free check every 5 minutes) wakes `pr-review` when a pull request changed.
 So `pr-review` declares **no** schedule by default. Its one is opt-in: `"cron": "{{sweep}}", "optIn": true` makes a schedule only when the user gives the

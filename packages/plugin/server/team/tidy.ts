@@ -10,8 +10,8 @@ import { appendHistory } from '../worktrees';
 import { projectFiles, renderGoalFile, renderProject, writeProjectFiles } from './projectFiles';
 import type { TeamStore } from './store';
 
-/** When the cleanup is due: PROJECT.md or memory.md above these sizes (bytes), or this many reports (or bytes of them) outside reports/archive/. */
-export const TIDY_THRESHOLDS = { projectBytes: 12_000, memoryBytes: 12_000, reportFiles: 200, reportBytes: 2_000_000 } as const;
+/** The limits the weekly check wakes the orchestrator over: PROJECT.md or memory.md above these sizes (bytes), or this many reports (or bytes of them) outside reports/archive/. */
+export const TIDY_THRESHOLDS = { projectBytes: 15 * 1024, memoryBytes: 15 * 1024, reportFiles: 100, reportBytes: 2_000_000 } as const;
 /** A report changed within this many days stays, whatever it mentions: its task may still be open. */
 export const DEFAULT_KEEP_DAYS = 1;
 const ARCHIVE = 'archive';
@@ -95,20 +95,49 @@ export function measure(folder: string): Sizes {
   };
 }
 
-/** Why the cleanup is due, one phrase each; empty when it is not: a size over its threshold, or something a finished goal left that the cleanup would take out. */
-export function dueReasons(sizes: Sizes, plan: { archive: number; record: TidyResult }): string[] {
+/** The sizes that are over their limits, one phrase each; `only` limits it to some of PROJECT.md, project/memory.md and reports/. */
+export function overLimits(sizes: Sizes, only: { project?: boolean; memory?: boolean; reports?: boolean } = { project: true, memory: true, reports: true }): string[] {
   const kb = (bytes: number) => `${(bytes / 1024).toFixed(1)} KB`;
+  return [
+    only.project && sizes.projectBytes > TIDY_THRESHOLDS.projectBytes ? `PROJECT.md is ${kb(sizes.projectBytes)} (over ${kb(TIDY_THRESHOLDS.projectBytes)})` : '',
+    only.memory && sizes.memoryBytes > TIDY_THRESHOLDS.memoryBytes ? `project/memory.md is ${kb(sizes.memoryBytes)} (over ${kb(TIDY_THRESHOLDS.memoryBytes)})` : '',
+    only.reports && (sizes.reportFiles > TIDY_THRESHOLDS.reportFiles || sizes.reportBytes > TIDY_THRESHOLDS.reportBytes)
+      ? `reports/ holds ${sizes.reportFiles} files, ${kb(sizes.reportBytes)} (over ${TIDY_THRESHOLDS.reportFiles} files or ${kb(TIDY_THRESHOLDS.reportBytes)})` : '',
+  ].filter(Boolean);
+}
+
+/** What a tidy would take out, one phrase each (`log` counts the old change-log lines too, which are no bloat: the log is capped). */
+function work(plan: { archive: number; record: TidyResult }, log: boolean): string[] {
   const { record } = plan;
   return [
-    sizes.projectBytes > TIDY_THRESHOLDS.projectBytes ? `PROJECT.md is ${kb(sizes.projectBytes)} (over ${kb(TIDY_THRESHOLDS.projectBytes)})` : '',
-    sizes.memoryBytes > TIDY_THRESHOLDS.memoryBytes ? `project/memory.md is ${kb(sizes.memoryBytes)} (over ${kb(TIDY_THRESHOLDS.memoryBytes)})` : '',
-    sizes.reportFiles > TIDY_THRESHOLDS.reportFiles || sizes.reportBytes > TIDY_THRESHOLDS.reportBytes
-      ? `reports/ holds ${sizes.reportFiles} files, ${kb(sizes.reportBytes)} (over ${TIDY_THRESHOLDS.reportFiles} files or ${kb(TIDY_THRESHOLDS.reportBytes)})` : '',
     plan.archive ? `${plan.archive} report${plan.archive === 1 ? '' : 's'} of no active goal` : '',
     record.specs.length + record.outcomes.length + record.contextSections.length + record.memory.length
       ? `finished goals left ${[...record.specs.map(id => `the spec of ${id}`), ...record.outcomes.map(id => `outcome ${id}`), ...record.contextSections.map(h => `the context section "${h}"`), ...(record.memory.length ? [`${record.memory.length} memory entries`] : [])].join(', ')}` : '',
-    record.changes ? `${record.changes} old change-log line${record.changes === 1 ? '' : 's'}` : '',
+    log && record.changes ? `${record.changes} old change-log line${record.changes === 1 ? '' : 's'}` : '',
   ].filter(Boolean);
+}
+
+/**
+ * Why the cleanup is due, one phrase each; empty when it is not: something a tidy would take out (a size over its limit is named too, but alone it is no
+ * reason: reports of active goals stay, so a tidy that has nothing to take out cannot make it smaller).
+ */
+export function dueReasons(sizes: Sizes, plan: { archive: number; record: TidyResult }): string[] {
+  const found = work(plan, true);
+  return found.length ? [...overLimits(sizes), ...found] : [];
+}
+
+/**
+ * Why the weekly check wakes the orchestrator: an area over its limit that the tidy would make smaller (`after` is the dry run's projection), and a tidy that
+ * would take something out beyond old log lines. An over-limit area it cannot shrink (reports of active goals) is no reason. Empty when it does not wake.
+ */
+export function wakeReasons(before: Sizes, after: Sizes, plan: { archive: number; record: TidyResult }): string[] {
+  const found = work(plan, false);
+  const over = overLimits(before, {
+    project: after.projectBytes < before.projectBytes,
+    memory: after.memoryBytes < before.memoryBytes,
+    reports: after.reportFiles < before.reportFiles || after.reportBytes < before.reportBytes,
+  });
+  return over.length && found.length ? [...over, ...found] : [];
 }
 
 interface Scan {
@@ -259,6 +288,8 @@ export interface TidyRun {
   /** Plan only: nothing is written or moved. */
   dryRun?: boolean;
   now?: Date;
+  /** A dry run projects the sizes with the change log as it is (no trimming, no note), so they show only what the cleanup takes out of the rest. */
+  holdLog?: boolean;
   /** Called with the planned moves, before the run saves and moves anything (a test changes a report here, as a member may while the run works). */
   afterPlan?: (planned: string[]) => void;
 }
@@ -295,6 +326,10 @@ export function tidyTeam(store: TeamStore, id: string, run: TidyRun = {}): TidyR
     const record = tidyProject(copy.project, at, { keep: run.keep, keepChanges, also: alsoOf(move.length), savedTo: `reports/${ARCHIVE}/${noteName(at)}` });
     // As the run does: with nothing to move and nothing to say, nothing is written.
     if (!move.length && !record.summary) return { team: id, dryRun: true, before, after: before, record, archive: [], kept: reportNames(folder).length, due: dueReasons(before, { archive: 0, record }) };
+    if (run.holdLog && copy.project) {
+      if (team.project?.changes) copy.project.changes = structuredClone(team.project.changes);
+      else delete copy.project.changes;
+    }
     const stay = reportNames(folder).filter(name => !move.includes(name)).map(name => treeSize(join(folder, 'reports', name)));
     const archivedAfter = before.archived + move.reduce((sum, name) => sum + treeSize(join(folder, 'reports', name)).files, 0);
     const copied = filesToCopy(folder, team, copy).length;

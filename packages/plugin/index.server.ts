@@ -6,6 +6,7 @@ import { TeamPlugin } from './server/team/plugin';
 import { TeamStore } from './server/team/store';
 import { type LaunchDeps, launchMember, launchMemberTool } from './server/team/launch';
 import { PermissionPolicy } from './server/team/permissions';
+import { TidyCheck } from './server/aoo/tidyCheck';
 import { scheduleSweepAfterLoad } from './server/team/sweepAfterLoad';
 import { connectDaemonClient } from './server/adopt/connect';
 import { createPaseoApi } from '@getpaseo/client';
@@ -237,6 +238,7 @@ export default function contribute(server: PluginServerContext) {
       throw error;
     }
   };
+  const tidyCheck = new TidyCheck({ store, wake: wakeOrchestrator, log });
   const aoo = new AooRuntime({
     active: () => aooActive(always),
     jobs: aooJobs({
@@ -244,6 +246,7 @@ export default function contribute(server: PluginServerContext) {
       offline: () => offline.run(),
       catchUp: () => catchUp.run(),
       gate: async () => { if (gateOn(always)) await runGates({ store, teller, log, wake: wakeOrchestrator }); },
+      tidy: () => tidyCheck.run(),
     }),
     onError: (name, error) => log(`${name} failed: ${(error as Error).stack ?? error}`),
   });

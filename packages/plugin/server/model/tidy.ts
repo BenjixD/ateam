@@ -5,7 +5,7 @@ import type { MemoryEntry, Project, ProjectItem } from './types';
 
 export const DEFAULT_KEEP_CHANGES = 10;
 /** The change log never holds more lines than this (the project record's own cap). */
-const MAX_CHANGES = 50;
+export const MAX_CHANGES = 50;
 
 export interface TidyOptions {
   /** Goal ids to treat as active whatever their status (their spec, memory and reports stay). */

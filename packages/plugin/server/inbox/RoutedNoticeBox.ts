@@ -2,7 +2,7 @@
 // (`[permission]`) or one that did not retire cleanly (`[team ...]`) also go to the inbox, with a notification, while no terminal is
 // attached. Nothing is dropped or changed: the orchestrator reads what it read before.
 import type { Team } from '../model/types';
-import { NoticeBox } from '../tasks/NoticeBox';
+import { NoticeBox, TIDY_NOTICE } from '../tasks/NoticeBox';
 import { firstLine } from '../shared/text';
 import { isAlwaysOn } from '../team/alwaysOn';
 import { isTerminalAttached } from './attached';
@@ -16,7 +16,7 @@ export interface NoticeRouting {
   log?: (message: string) => void;
 }
 
-export const isUserNotice = (text: string): boolean => text.startsWith('[permission]') || text.startsWith('[team');
+export const isUserNotice = (text: string): boolean => text.startsWith('[permission]') || (text.startsWith('[team') && !text.startsWith(TIDY_NOTICE));
 
 export class RoutedNoticeBox extends NoticeBox {
   /** `folder`: as for `NoticeBox`. */
