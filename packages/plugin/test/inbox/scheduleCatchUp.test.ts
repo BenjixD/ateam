@@ -18,6 +18,7 @@ const schedule = (extra: Partial<ScheduleRecord> = {}): ScheduleRecord => ({
   updatedAt: iso(NOW), expiresAt: null, maxRuns: null, runs: [], ...extra,
 });
 const BUSY = 'Agent 8143e86e-7bef already has an active run';
+const BRIDGE = 'Cannot connect the Paseo tool bridge to OpenCode. Install the plugin from /x';
 const RESTART = 'Daemon restarted before the scheduled run completed';
 
 type Taken = 'succeeded' | 'busy' | 'running' | 'none' | 'throws' | 'timeout' | 'timeoutFailed';
@@ -98,6 +99,13 @@ describe('isMissedRun: only the runs the orchestrator could not take', () => {
     expect(isMissedRun(run(NOW, 'failed', 'Agent x already has an active run, and then some'))).toBe(false);
     expect(isMissedRun(run(NOW, 'succeeded'))).toBe(false);
     expect(isMissedRun(run(NOW, 'running'))).toBe(false);
+  });
+
+  test('a scheduled run that found no tool bridge is a missed run; the same failure of a run started by hand is not, so a broken bridge is asked once, not in a loop', () => {
+    expect(isMissedRun(run(NOW, 'failed', BRIDGE, NOW - 400))).toBe(true);
+    expect(isMissedRun(run(NOW, 'failed', `Error: ${BRIDGE}`, NOW - 400))).toBe(true);
+    expect(isMissedRun(run(NOW, 'failed', BRIDGE))).toBe(false);
+    expect(isMissedRun(run(NOW, 'failed', `the model said: ${BRIDGE}`, NOW - 400))).toBe(false);
   });
 });
 
@@ -657,5 +665,42 @@ describe('a schedule whose runs keep failing is told to the inbox (G7)', () => {
 
   test('the plugin gives the catch-up the teller', () => {
     expect(readFileSync(join(__dirname, '../../index.server.ts'), 'utf8')).toMatch(/new ScheduleCatchUp\(\{ store, log, teller \}\)/);
+  });
+});
+
+describe('a lost slot is told, and a run that cannot start is tried again (G7 not-working list)', () => {
+  const tellerFor = () => {
+    const told: Array<{ team: string; kind: string; title: string; text?: string }> = [];
+    return { told, teller: { tell: async (input: (typeof told)[number]) => { told.push(input); return { written: true as const, entry: input as never }; } } };
+  };
+  const over = (runs: ScheduleRun[], teller: ReturnType<typeof tellerFor>['teller']) => {
+    const w = world([schedule({ runs })]);
+    return { w, catchUp: new ScheduleCatchUp({ store: w.store, api: w.fake.api, agentState: async () => 'idle', now: () => w.clock.now, teller }) };
+  };
+
+  test('two slots lost to a busy orchestrator and one to the tool bridge are one run, and one line in the inbox says so', async () => {
+    const { told, teller } = tellerFor();
+    const { w, catchUp } = over([run(NOW - 3 * HOUR, 'succeeded'), run(NOW - 2 * HOUR, 'failed', BUSY, NOW - 2 * HOUR - 400), run(NOW - HOUR, 'failed', BRIDGE, NOW - HOUR - 400), run(NOW - 60_000, 'failed', BUSY, NOW - 60_400)], teller);
+    expect(await catchUp.run()).toEqual([{ team: w.team.id, action: 'asked', schedule: 'ff1cf7c1', failed: 3 }]);
+    expect(w.fake.ran).toEqual(['ff1cf7c1']);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ kind: 'schedule', title: 'Schedule "pr-review-hourly": 3 runs could not start' });
+    expect(told[0]!.text).toContain('already has an active run');
+    await catchUp.run();
+    expect(w.fake.ran).toEqual(['ff1cf7c1']);
+  });
+
+  test('slots dropped while the plugin was down are caught up without a notice (nothing failed); a bridge that stays broken is asked once for each failed slot, not every pass', async () => {
+    const { told, teller } = tellerFor();
+    const { w, catchUp } = over([run(NOW - HOUR, 'failed', BRIDGE, NOW - HOUR - 400)], teller);
+    w.fake.state.taken = 'timeoutFailed';
+    await catchUp.run();
+    await catchUp.run();
+    w.clock.now += 5 * 60_000;
+    await catchUp.run();
+    expect(w.fake.ran).toEqual(['ff1cf7c1']);
+    expect(told).toHaveLength(1);
+    const quiet = over([run(NOW - 3 * HOUR, 'succeeded')], tellerFor().teller);
+    expect(await quiet.catchUp.run()).toEqual([{ team: quiet.w.team.id, action: 'ok' }]);
   });
 });

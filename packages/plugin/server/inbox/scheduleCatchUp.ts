@@ -232,10 +232,11 @@ export function daemonScheduleApi(url = process.env.PASEO_URL ?? 'ws://127.0.0.1
 
 const BUSY = /^Agent \S+ already has an active run$/;
 const RESTARTED = /^Daemon restarted before the scheduled run completed$/;
+const BRIDGE = /^(?:Error: )?Cannot connect the Paseo tool bridge to OpenCode/;
 const isBusyFailure = (run: ScheduleRun): boolean => run.status === 'failed' && BUSY.test(run.error ?? '');
 
-/** A run Paseo failed because the orchestrator could not take it then (it was in a turn, or the daemon restarted in the middle): the run is lost, not the agent's work. Anything else (a turn that errored, a permission wait) is not a missed run, and asking for it again would only fail again. */
-export const isMissedRun = (run: ScheduleRun): boolean => run.status === 'failed' && (BUSY.test(run.error ?? '') || RESTARTED.test(run.error ?? ''));
+/** A run Paseo failed because the orchestrator could not take it then (it was in a turn, the daemon restarted in the middle, or the Paseo tool bridge to OpenCode was not up when the schedule fired): the run is lost, not the agent's work. Anything else (a turn that errored, a permission wait) is not a missed run, and asking for it again would only fail again. */
+export const isMissedRun = (run: ScheduleRun): boolean => run.status === 'failed' && (BUSY.test(run.error ?? '') || RESTARTED.test(run.error ?? '') || (BRIDGE.test(run.error ?? '') && run.scheduledFor !== run.startedAt));
 
 const lastSuccess = (runs: ScheduleRun[]): number | undefined => {
   const times = runs.filter(run => run.status === 'succeeded').map(run => Date.parse(run.startedAt));
@@ -391,6 +392,19 @@ export class ScheduleCatchUp {
     }
   }
 
+  /** The runs that failed before the orchestrator could take them are one run asked for now: told once in the inbox, so a slot that was lost is never silent. Slots dropped while the plugin was down are not told (nothing failed). */
+  private async tellCaughtUp(team: Team, schedule: ScheduleRecord, failed: ScheduleRun[]): Promise<void> {
+    if (!failed.length || !this.deps.teller) return;
+    const label = schedule.name ?? schedule.id;
+    const last = failed.reduce((a, b) => (Date.parse(b.startedAt) > Date.parse(a.startedAt) ? b : a));
+    const error = redactSecrets((last.error ?? 'no error recorded').split('\n')[0]!.trim()).slice(0, 200);
+    try {
+      await this.deps.teller.tell({ team: team.id, name: team.name, kind: 'schedule', title: `Schedule "${label}": ${failed.length} run${failed.length > 1 ? 's' : ''} could not start`, text: `${error}. Asked once more now as one run, as the orchestrator is idle.` });
+    } catch (e) {
+      this.deps.log?.(`schedule catch-up notice for ${label}: ${(e as Error).message}`);
+    }
+  }
+
   async check(team: Team): Promise<CatchUpOutcome[]> {
     const now = this.now();
     const agents = new Map<string, string>([[team.orchestrator!.agentId, 'orchestrator'], ...team.members.filter(m => m.agentId).map(m => [m.agentId, m.label] as [string, string])]);
@@ -445,6 +459,7 @@ export class ScheduleCatchUp {
           else if (!fresh.length) delete entry.pending;
         }
         this.deps.log?.(`schedule catch-up: ${team.name}: ${failed.length || 1} missed run${failed.length > 1 ? 's' : ''} of "${schedule.name ?? schedule.id}" asked for as one run`);
+        await this.tellCaughtUp(team, schedule, failed);
         outcomes.push({ team: team.id, action: 'asked', schedule: schedule.id, failed: failed.length });
       } catch (error) {
         this.deps.log?.(`schedule catch-up: ${team.name}: "${schedule.name ?? schedule.id}": ${(error as Error).message}`);
