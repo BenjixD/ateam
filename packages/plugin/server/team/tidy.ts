@@ -10,8 +10,8 @@ import { appendHistory } from '../worktrees';
 import { projectFiles, renderGoalFile, renderProject, writeProjectFiles } from './projectFiles';
 import type { TeamStore } from './store';
 
-/** When the cleanup is due: PROJECT.md or memory.md above these sizes (bytes), or this many reports (or bytes of them) outside reports/archive/. */
-export const TIDY_THRESHOLDS = { projectBytes: 12_000, memoryBytes: 12_000, reportFiles: 200, reportBytes: 2_000_000 } as const;
+/** The limits the weekly check wakes the orchestrator over: PROJECT.md or memory.md above these sizes (bytes), or this many reports (or bytes of them) outside reports/archive/. */
+export const TIDY_THRESHOLDS = { projectBytes: 15 * 1024, memoryBytes: 15 * 1024, reportFiles: 100, reportBytes: 2_000_000 } as const;
 /** A report changed within this many days stays, whatever it mentions: its task may still be open. */
 export const DEFAULT_KEEP_DAYS = 1;
 const ARCHIVE = 'archive';
@@ -95,20 +95,42 @@ export function measure(folder: string): Sizes {
   };
 }
 
-/** Why the cleanup is due, one phrase each; empty when it is not: a size over its threshold, or something a finished goal left that the cleanup would take out. */
-export function dueReasons(sizes: Sizes, plan: { archive: number; record: TidyResult }): string[] {
+/** The sizes that are over their limits, one phrase each. */
+export function overLimits(sizes: Sizes): string[] {
   const kb = (bytes: number) => `${(bytes / 1024).toFixed(1)} KB`;
-  const { record } = plan;
   return [
     sizes.projectBytes > TIDY_THRESHOLDS.projectBytes ? `PROJECT.md is ${kb(sizes.projectBytes)} (over ${kb(TIDY_THRESHOLDS.projectBytes)})` : '',
     sizes.memoryBytes > TIDY_THRESHOLDS.memoryBytes ? `project/memory.md is ${kb(sizes.memoryBytes)} (over ${kb(TIDY_THRESHOLDS.memoryBytes)})` : '',
     sizes.reportFiles > TIDY_THRESHOLDS.reportFiles || sizes.reportBytes > TIDY_THRESHOLDS.reportBytes
       ? `reports/ holds ${sizes.reportFiles} files, ${kb(sizes.reportBytes)} (over ${TIDY_THRESHOLDS.reportFiles} files or ${kb(TIDY_THRESHOLDS.reportBytes)})` : '',
+  ].filter(Boolean);
+}
+
+/** What a tidy would take out, one phrase each (`log` counts the old change-log lines too, which are no bloat: the log is capped). */
+function work(plan: { archive: number; record: TidyResult }, log: boolean): string[] {
+  const { record } = plan;
+  return [
     plan.archive ? `${plan.archive} report${plan.archive === 1 ? '' : 's'} of no active goal` : '',
     record.specs.length + record.outcomes.length + record.contextSections.length + record.memory.length
       ? `finished goals left ${[...record.specs.map(id => `the spec of ${id}`), ...record.outcomes.map(id => `outcome ${id}`), ...record.contextSections.map(h => `the context section "${h}"`), ...(record.memory.length ? [`${record.memory.length} memory entries`] : [])].join(', ')}` : '',
-    record.changes ? `${record.changes} old change-log line${record.changes === 1 ? '' : 's'}` : '',
+    log && record.changes ? `${record.changes} old change-log line${record.changes === 1 ? '' : 's'}` : '',
   ].filter(Boolean);
+}
+
+/**
+ * Why the cleanup is due, one phrase each; empty when it is not: something a tidy would take out (a size over its limit is named too, but alone it is no
+ * reason: reports of active goals stay, so a tidy that has nothing to take out cannot make it smaller).
+ */
+export function dueReasons(sizes: Sizes, plan: { archive: number; record: TidyResult }): string[] {
+  const found = work(plan, true);
+  return found.length ? [...overLimits(sizes), ...found] : [];
+}
+
+/** Why the weekly check wakes the orchestrator: a size over its limit, and a tidy that would take something out of it (not just old log lines). Empty when it does not. */
+export function wakeReasons(sizes: Sizes, plan: { archive: number; record: TidyResult }): string[] {
+  const found = work(plan, false);
+  const over = overLimits(sizes);
+  return over.length && found.length ? [...over, ...found] : [];
 }
 
 interface Scan {

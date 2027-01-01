@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { activeGoals, applyProjectUpdate, emptyProject, tidyProject, type Project, type ProjectUpdate, type Team } from '../../server/model';
 import { ALWAYS_ON_RULES, buildTeamPrompt, TIDY_RULES } from '../../server/team/prompt';
 import { TeamStore } from '../../server/team/store';
-import { DEFAULT_KEEP_DAYS, describeTidy, dueReasons, measure, runProjectTidy, tidyTeam } from '../../server/team/tidy';
+import { DEFAULT_KEEP_DAYS, describeTidy, dueReasons, measure, runProjectTidy, tidyTeam, wakeReasons } from '../../server/team/tidy';
 
 const AT = '2026-12-31T10:00:00.000Z';
 const spec = (goal: string) => `Spec ${goal} v1 (proposed)\nDirective: "Make it fast". Why: speed -> happy users. Outcome: pages load in a second. Signal: the p95 number on the dashboard.\nCriteria (at most 7): C1 [signal; approved] p95 under 1s; how: dashboard`;
@@ -506,15 +506,31 @@ describe('when tidy is due', () => {
   test('a size over its limit, a report of no active goal, or something a finished goal left makes it due; a tidied project is not', () => {
     const sizes = measure(folder());
     expect(dueReasons(sizes, { archive: 0, record: tidyProject(emptyProject(), AT) })).toEqual([]);
-    expect(dueReasons({ ...sizes, memoryBytes: 13_000 }, { archive: 0, record: tidyProject(emptyProject(), AT) })[0]).toMatch(/^project\/memory.md is 12.7 KB \(over 11.7 KB\)/);
-    expect(dueReasons({ ...sizes, projectBytes: 13_000 }, { archive: 0, record: tidyProject(emptyProject(), AT) })[0]).toMatch(/^PROJECT.md is/);
-    expect(dueReasons({ ...sizes, reportFiles: 201 }, { archive: 0, record: tidyProject(emptyProject(), AT) })[0]).toMatch(/^reports\/ holds 201 files/);
+    const none = { archive: 0, record: tidyProject(emptyProject(), AT) };
+    const some = { archive: 2, record: tidyProject(emptyProject(), AT) };
+    expect(dueReasons({ ...sizes, memoryBytes: 16_000 }, none)).toEqual([]);
+    expect(dueReasons({ ...sizes, memoryBytes: 16_000 }, some)[0]).toMatch(/^project\/memory.md is 15.6 KB \(over 15.0 KB\)/);
+    expect(dueReasons({ ...sizes, projectBytes: 16_000 }, some)[0]).toMatch(/^PROJECT.md is/);
+    expect(dueReasons({ ...sizes, reportFiles: 101 }, some)[0]).toMatch(/^reports\/ holds 101 files.*over 100 files/);
+    expect(dueReasons({ ...sizes, reportFiles: 100, projectBytes: 15_360 }, some)).toEqual(['2 reports of no active goal']);
     const logOnly = emptyProject();
     logOnly.changes = Array.from({ length: 12 }, (_, i) => `line ${i}`);
     expect(dueReasons(sizes, { archive: 0, record: tidyProject(logOnly, AT) })).toEqual(['3 old change-log lines']);
     expect(dueReasons(sizes, { archive: 0, record: tidyProject(logOnly, AT) })).toEqual([]);
     expect(dueReasons(sizes, { archive: 3, record: tidyProject(emptyProject(), AT) })).toEqual(['3 reports of no active goal']);
     expect(dueReasons(sizes, { archive: 0, record: tidyProject(build(), AT) })[0]).toMatch(/^finished goals left the spec of G1, the spec of G2, outcome O2, the context section "Spec G1 v1 \(proposed\)", 2 memory entries/);
+  });
+});
+
+describe('when the weekly check wakes the orchestrator', () => {
+  const big = { ...measure('/nonexistent'), reportFiles: 101 };
+  test('only a size over its limit together with something a tidy would take out; old log lines alone, or an over-limit nothing can shrink, wake nobody', () => {
+    const logOnly = emptyProject();
+    logOnly.changes = Array.from({ length: 12 }, (_, i) => `line ${i}`);
+    expect(wakeReasons(big, { archive: 0, record: tidyProject(emptyProject(), AT) })).toEqual([]);
+    expect(wakeReasons(big, { archive: 0, record: tidyProject(logOnly, AT) })).toEqual([]);
+    expect(wakeReasons({ ...big, reportFiles: 100 }, { archive: 5, record: tidyProject(emptyProject(), AT) })).toEqual([]);
+    expect(wakeReasons(big, { archive: 5, record: tidyProject(emptyProject(), AT) })).toEqual([expect.stringMatching(/^reports\/ holds 101 files/), '5 reports of no active goal']);
   });
 });
 
@@ -574,7 +590,7 @@ describe('cleanup is a duty of every orchestrator', () => {
   test('they name the triggers (a goal done, a file grown large, the weekly tidy), the commands and what stays', () => {
     expect(TIDY_RULES).toContain('right after you mark a goal done');
     expect(TIDY_RULES).toContain('PROJECT.md, project/memory.md or reports/ grown large');
-    expect(TIDY_RULES).toContain('weekly tidy');
+    expect(TIDY_RULES).toContain('Weekly tidy check');
     expect(TIDY_RULES).toContain('`ateam project tidy --check`');
     expect(TIDY_RULES).toContain('`ateam project tidy`');
     expect(TIDY_RULES).toContain('reports/archive/');
@@ -586,7 +602,7 @@ describe('cleanup is a duty of every orchestrator', () => {
     expect(ALWAYS_ON_RULES).toContain('Delete nothing');
     expect(ALWAYS_ON_RULES).toContain('The one exception is your own cleanup, `ateam project tidy`');
     expect(ALWAYS_ON_RULES).toContain('deletes no file');
-    expect(ALWAYS_ON_RULES).toContain('no "tidy" line from the last 7 days');
+    expect(ALWAYS_ON_RULES).toContain('"[agent-teams] Weekly tidy check" prompt wakes you');
   });
 
   test('the command is in the help text', () => {
