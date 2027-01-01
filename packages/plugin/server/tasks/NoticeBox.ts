@@ -65,6 +65,8 @@ export class NoticeBox {
 
 const NOTICE_MAX = 200;
 
+/** The plugin's weekly tidy check (aoo/tidyCheck.ts): a team notice, so it wakes an always-on orchestrator, but routine, so it is not passed on to the user. */
+export const TIDY_NOTICE = '[team tidy]';
 export const isTeamNotice = (text: string) => text.startsWith('[team') || text.startsWith('[permission]');
 const DIGEST_MAX = 800;
 

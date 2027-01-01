@@ -296,7 +296,7 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     const { result, prompts } = await wake();
     expect(result).toBe('woken');
     expect(prompts).toHaveLength(1);
-    expect(prompts[0]).toMatch(/^\[team\] Weekly tidy check.*ateam project tidy/s);
+    expect(prompts[0]).toMatch(/^\[team tidy\] Weekly tidy check.*ateam project tidy/s);
     await h.service.notifyOrchestrator(h.paseo.api, h.team(), '[agent-teams] Weekly tidy check: nothing');
     expect((await wake()).result).toBe('none');
   });

@@ -615,7 +615,7 @@ describe('cleanup is a duty of every orchestrator', () => {
     expect(ALWAYS_ON_RULES).toContain('Delete nothing');
     expect(ALWAYS_ON_RULES).toContain('The one exception is your own cleanup, `ateam project tidy`');
     expect(ALWAYS_ON_RULES).toContain('deletes no file');
-    expect(ALWAYS_ON_RULES).toContain('"[team] Weekly tidy check" prompt wakes you');
+    expect(ALWAYS_ON_RULES).toContain('"[team tidy] Weekly tidy check" prompt wakes you');
   });
 
   test('the command is in the help text', () => {

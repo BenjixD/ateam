@@ -12,13 +12,14 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 /** An always-on team whose goal G1 is done and whose G2 is active, with `old` reports of G1 and `live` of G2, all ten days old. */
-function world(old: number, live: number, outcome = false) {
+function world(old: number, live: number, outcome = false, log = 0) {
   const root = tmp('tidycheck');
   roots.push(root);
   const project = emptyProject();
   applyProjectUpdate(project, { add: [{ kind: 'goal', text: 'G1: first' }, { kind: 'goal', text: 'G2: second' }] }, '2026-12-01T00:00:00.000Z');
   if (outcome) applyProjectUpdate(project, { add: [{ kind: 'outcome', text: 'G1 ships' }] }, '2026-12-01T12:00:00.000Z');
   applyProjectUpdate(project, { change: [{ id: 'G1', status: 'done' }] }, '2026-12-02T00:00:00.000Z');
+  project.changes = Array.from({ length: log }, (_, i) => `2026-12-01: change ${i} ${'x'.repeat(400)}`);
   const team = makeTeam('3110dd4c-0000-0000-0000-000000000000', { project });
   const store = teamStore(root, [team]);
   const folder = store.folder(team.id);
@@ -40,7 +41,7 @@ describe('the weekly tidy check wakes an orchestrator only when it is over its l
     const w = world(101, 0);
     expect(await w.check.run()).toBe(1);
     expect(w.woken).toHaveLength(1);
-    expect(w.woken[0]!.text).toMatch(/^\[team\] Weekly tidy check.*reports\/ holds 101 files.*101 reports of no active goal.*ateam project tidy/s);
+    expect(w.woken[0]!.text).toMatch(/^\[team tidy\] Weekly tidy check.*reports\/ holds 101 files.*101 reports of no active goal.*ateam project tidy/s);
     expect(existsSync(join(w.folder, TIDY_CHECK_FILE))).toBe(true);
     w.clock.now += 6 * DAY;
     expect(await w.check.run()).toBe(0);
@@ -70,6 +71,21 @@ describe('the weekly tidy check wakes an orchestrator only when it is over its l
     expect(w.woken).toEqual([]);
     const both = world(1, 100, true);
     expect(await both.check.run()).toBe(1);
+  });
+
+  test('an over-limit PROJECT.md whose only shrinkage is old log lines wakes nobody for an unrelated small cleanup, but does when a finished goal\'s notes leave it', async () => {
+    const only = world(1, 0, false, 45);
+    const project = only.store.get(only.team.id)!.project!;
+    project.context = `## Background\n\n${'an active context line\n'.repeat(800)}`;
+    only.store.update(only.team.id, team => { team.project = project; });
+    expect(await only.check.run()).toBe(0);
+    expect(only.woken).toEqual([]);
+    const both = world(0, 0, true, 45);
+    const big = both.store.get(both.team.id)!.project!;
+    big.context = `## Background\n\n${'an active context line\n'.repeat(800)}\n## Spec G1 notes\n\n${'old notes of the finished goal\n'.repeat(100)}`;
+    both.store.update(both.team.id, team => { team.project = big; });
+    expect(await both.check.run()).toBe(1);
+    expect(both.woken[0]!.text).toMatch(/PROJECT.md is/);
   });
 
   test('a paused team is left for after its resume (no stamp), and a wake that fails is tried again at the next pass', async () => {

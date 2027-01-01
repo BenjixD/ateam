@@ -4,6 +4,8 @@ import { describe, expect, test } from 'vitest';
 import { clearTerminalAttached, Inbox, isTerminalAttached, markTerminalAttached, RoutedNoticeBox, Teller, tellUserTool } from '../../server/inbox';
 import { NOTHING_DELIVERED, STATE_IT, tellDescription } from '../../server/inbox/tellTool';
 import type { Identity } from '../../server/team/identity';
+import { tidyWakeText } from '../../server/aoo/tidyCheck';
+import { isTeamNotice } from '../../server/tasks/NoticeBox';
 import { fakeExec, makeTeam, NOW, tmp } from './helpers';
 
 function world(alwaysOn: Record<string, unknown> | null = {}) {
@@ -38,6 +40,19 @@ describe('the attached marker', () => {
 });
 
 describe('RoutedNoticeBox (C3)', () => {
+  test('the weekly tidy check is a team notice for the orchestrator only: nothing in the inbox, no notification, while another [team notice still goes to the user', async () => {
+    const w = world();
+    w.notices.add(w.team.id, tidyWakeText(['reports/ holds 101 files']));
+    await settle();
+    expect(w.notices.pending(w.team.id)).toEqual([expect.stringMatching(/^\[team tidy\] Weekly tidy check/)]);
+    expect(isTeamNotice(w.notices.pending(w.team.id)[0]!)).toBe(true);
+    expect(w.inbox.list()).toEqual([]);
+    expect(w.notifications.calls).toHaveLength(0);
+    w.notices.add(w.team.id, '[team] coder did not retire cleanly');
+    await settle();
+    expect(w.inbox.list()).toHaveLength(1);
+  });
+
   test('an always-on team with no terminal attached: a notice for the user goes to the orchestrator and to the inbox, with a notification', async () => {
     const w = world();
     w.notices.add(w.team.id, permission);
