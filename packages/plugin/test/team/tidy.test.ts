@@ -385,6 +385,29 @@ describe('tidyTeam: goal files on disk', () => {
     expect(existsSync(join(folder(), 'reports', 'T-3-coder.md'))).toBe(true);
   });
 
+  test('a report edited after the plan is checked again just before it moves: it stays, is not counted as moved, and the dry run does not forecast the move onto the run\'s own note', () => {
+    report('tidy-2026-12-31T12-00-00-000Z.md', 'an old report');
+    report('tidy-2026-12-31T12-00-00-000Z-goals', 'an old report too');
+    const dry = tidyTeam(store, ID, { now: NOW, dryRun: true })!;
+    expect(dry.archive).not.toContain('tidy-2026-12-31T12-00-00-000Z.md');
+    expect(dry.archive).not.toContain('tidy-2026-12-31T12-00-00-000Z-goals');
+    const out = tidyTeam(store, ID, {
+      now: NOW,
+      afterPlan: planned => {
+        expect(planned).toContain('T-1-coder.md');
+        expect(planned).toContain('T-3-coder.md');
+        writeFileSync(join(folder(), 'reports', 'T-1-coder.md'), 'now it names G3');
+        writeFileSync(join(folder(), 'reports', 'T-3-coder.md'), 'edited again, still names no goal');
+        utimesSync(join(folder(), 'reports', 'T-3-coder.md'), new Date(NOW.getTime() + 1000), new Date(NOW.getTime() + 1000));
+      },
+    })!;
+    expect(out.archive).not.toContain('T-1-coder.md');
+    expect(out.archive).not.toContain('T-3-coder.md');
+    expect(out.record.summary).toContain(`archived ${out.archive.length} report`);
+    expect(readFileSync(join(folder(), 'reports', 'T-1-coder.md'), 'utf8')).toBe('now it names G3');
+    expect(existsSync(join(folder(), 'reports', 'archive', 'T-1-coder.md'))).toBe(false);
+  });
+
   test('an archive folder of the same time that already exists is never written into: the earlier backup and the live files survive, and the run stops', () => {
     const dir = join(folder(), 'reports', 'archive', 'tidy-2026-12-31T12-00-00-000Z-goals');
     mkdirSync(dir, { recursive: true });

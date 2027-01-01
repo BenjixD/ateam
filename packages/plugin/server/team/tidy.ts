@@ -153,30 +153,32 @@ function scan(path: string, depth = 0): Scan {
  * The reports (names in reports/) that move to the archive: not changed within `keepDays` days (a folder: none of its files), not named for an active
  * goal, not mentioning one anywhere in their text, and whose goals can be established (one too big to read stays). A name the archive has stays too.
  */
-export function plannedArchive(folder: string, active: Set<string>, keepDays: number, now: number): string[] {
-  const move: string[] = [];
-  for (const name of reportNames(folder)) {
-    const path = join(folder, 'reports', name);
-    const found = scan(path);
-    if (now - found.newest < keepDays * 86_400_000 || found.unknown) continue;
-    const lead = /^G\d+/.exec(name)?.[0];
-    if (lead && active.has(lead)) continue;
-    if (found.refs.some(ref => active.has(ref))) continue;
-    if (occupied(join(folder, 'reports', ARCHIVE, name))) continue;
-    move.push(name);
-  }
-  return move;
+export function plannedArchive(folder: string, active: Set<string>, keepDays: number, now: number, reserved: string[] = []): string[] {
+  return reportNames(folder).filter(name => movable(folder, name, active, keepDays, now) && !reserved.includes(name));
 }
 
-/** Moves the named reports into reports/archive/ and says which moved: one that cannot be moved stays where it is. */
-function moveToArchive(folder: string, names: string[]): string[] {
+/** Whether the report `name` goes to the archive: the rules of `plannedArchive` for one report, and the archive has no entry of that name. */
+function movable(folder: string, name: string, active: Set<string>, keepDays: number, now: number): boolean {
+  const found = scan(join(folder, 'reports', name));
+  if (now - found.newest < keepDays * 86_400_000 || found.unknown) return false;
+  const lead = /^G\d+/.exec(name)?.[0];
+  if (lead && active.has(lead)) return false;
+  if (found.refs.some(ref => active.has(ref))) return false;
+  return !occupied(join(folder, 'reports', ARCHIVE, name));
+}
+
+/** The names the run itself makes in reports/archive/ (its note and the folder of copies): no report moves onto them. */
+const reservedNames = (at: string): string[] => [noteName(at), `${noteName(at).replace(/\.md$/, '')}-goals`];
+
+/** Moves the named reports into reports/archive/ and says which moved. Each is checked again just before it moves (a member may have written it since the plan): one that changed, or whose archive name is taken, or that cannot be moved, stays. */
+function moveToArchive(folder: string, names: string[], recheck: (name: string) => boolean): string[] {
   if (!names.length) return [];
   const archive = join(folder, 'reports', ARCHIVE);
   mkdirSync(archive, { recursive: true });
   const moved: string[] = [];
   for (const name of names) {
     try {
-      if (occupied(join(archive, name))) continue;
+      if (!recheck(name)) continue;
       renameSync(join(folder, 'reports', name), join(archive, name));
       moved.push(name);
     } catch {
@@ -257,6 +259,8 @@ export interface TidyRun {
   /** Plan only: nothing is written or moved. */
   dryRun?: boolean;
   now?: Date;
+  /** Called with the planned moves, before the run saves and moves anything (a test changes a report here, as a member may while the run works). */
+  afterPlan?: (planned: string[]) => void;
 }
 
 /** The sizes PROJECT.md and project/memory.md would have for `team`, measured by rendering it into a temporary folder. */
@@ -285,7 +289,7 @@ export function tidyTeam(store: TeamStore, id: string, run: TidyRun = {}): TidyR
   const alsoOf = (count: number) => (count ? `archived ${count} report${count === 1 ? '' : 's'} to reports/archive/` : undefined);
 
   if (run.dryRun) {
-    const move = plannedArchive(folder, goalSets(team.project ?? { goals: [], outcomes: [] }, run.keep).active, keepDays, now.getTime());
+    const move = plannedArchive(folder, goalSets(team.project ?? { goals: [], outcomes: [] }, run.keep).active, keepDays, now.getTime(), reservedNames(at));
     const copy = structuredClone(team);
     copy.project ??= { goals: [], outcomes: [] };
     const record = tidyProject(copy.project, at, { keep: run.keep, keepChanges, also: alsoOf(move.length), savedTo: `reports/${ARCHIVE}/${noteName(at)}` });
@@ -309,7 +313,9 @@ export function tidyTeam(store: TeamStore, id: string, run: TidyRun = {}): TidyR
   let savedTo: string | undefined;
   store.update(id, current => {
     current.project ??= { goals: [], outcomes: [] };
-    const planned = plannedArchive(folder, goalSets(current.project, run.keep).active, keepDays, now.getTime());
+    const active = goalSets(current.project, run.keep).active;
+    const planned = plannedArchive(folder, active, keepDays, now.getTime(), reservedNames(at));
+    run.afterPlan?.(planned);
     const options = (count: number) => ({ keep: run.keep, keepChanges, also: alsoOf(count), savedTo: `reports/${ARCHIVE}/${noteName(at)}` });
     // What goes out of the record is saved first, from a trial run of the same cleanup: a goal file that cannot be saved stops everything, with nothing moved.
     const snapshot = structuredClone(current);
@@ -317,7 +323,7 @@ export function tidyTeam(store: TeamStore, id: string, run: TidyRun = {}): TidyR
     const trial = structuredClone(current);
     trial.project ??= { goals: [], outcomes: [] };
     savedTo = saveDropped(folder, snapshot, trial, tidyProject(trial.project, at, options(planned.length)), at);
-    moved = moveToArchive(folder, planned);
+    moved = moveToArchive(folder, planned, name => !reservedNames(at).includes(name) && movable(folder, name, active, keepDays, now.getTime()));
     record = tidyProject(current.project, at, options(moved.length));
   });
   if (!record) return undefined;
