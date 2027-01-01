@@ -1,6 +1,6 @@
 // The weekly tidy check of every always-on orchestrator (`ateam project tidy`): it costs no model turn. Once a week per team the plugin measures PROJECT.md,
 // project/memory.md and reports/ itself (a dry run of the tidy) and wakes the orchestrator only when one is over its limit and a tidy would take something out
-// of it (`wakeReasons`); a project that is small, or that a tidy cannot shrink, is never woken for it. The week is a stamp of its own in the team's folder.
+// of it (`wakeReasons`), as a `[team]` notice, which wakes an always-on orchestrator; a project that is small, or that a tidy cannot shrink, is never woken for it. The week is a stamp of its own in the team's folder.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from '../shared';
@@ -20,7 +20,7 @@ interface TidyCheckDeps {
 }
 
 export const tidyWakeText = (reasons: string[]): string =>
-  `[agent-teams] Weekly tidy check (made without a model turn): ${reasons.join('; ')}. Run \`ateam project tidy --dry-run\`, then \`ateam project tidy\`, and end your turn without a message to the user.`;
+  `[team] Weekly tidy check (made without a model turn): ${reasons.join('; ')}. Run \`ateam project tidy --dry-run\`, then \`ateam project tidy\`, and end your turn without a message to the user.`;
 
 const checkedAtOf = (folder: string): number => {
   try {
@@ -44,7 +44,7 @@ export class TidyCheck {
       if (now - checkedAtOf(folder) < TIDY_CHECK_EVERY_MS) continue;
       try {
         const report = tidyTeam(this.deps.store, team.id, { dryRun: true, now: new Date(now) });
-        const reasons = report ? wakeReasons(report.before, { archive: report.archive.length, record: report.record }) : [];
+        const reasons = report ? wakeReasons(report.before, report.after, { archive: report.archive.length, record: report.record }) : [];
         if (reasons.length) {
           await this.deps.wake(team.id, tidyWakeText(reasons));
           woke++;

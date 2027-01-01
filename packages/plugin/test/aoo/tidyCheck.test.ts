@@ -12,11 +12,12 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 /** An always-on team whose goal G1 is done and whose G2 is active, with `old` reports of G1 and `live` of G2, all ten days old. */
-function world(old: number, live: number) {
+function world(old: number, live: number, outcome = false) {
   const root = tmp('tidycheck');
   roots.push(root);
   const project = emptyProject();
   applyProjectUpdate(project, { add: [{ kind: 'goal', text: 'G1: first' }, { kind: 'goal', text: 'G2: second' }] }, '2026-12-01T00:00:00.000Z');
+  if (outcome) applyProjectUpdate(project, { add: [{ kind: 'outcome', text: 'G1 ships' }] }, '2026-12-01T12:00:00.000Z');
   applyProjectUpdate(project, { change: [{ id: 'G1', status: 'done' }] }, '2026-12-02T00:00:00.000Z');
   const team = makeTeam('3110dd4c-0000-0000-0000-000000000000', { project });
   const store = teamStore(root, [team]);
@@ -39,7 +40,7 @@ describe('the weekly tidy check wakes an orchestrator only when it is over its l
     const w = world(101, 0);
     expect(await w.check.run()).toBe(1);
     expect(w.woken).toHaveLength(1);
-    expect(w.woken[0]!.text).toMatch(/^\[agent-teams\] Weekly tidy check.*reports\/ holds 101 files.*101 reports of no active goal.*ateam project tidy/s);
+    expect(w.woken[0]!.text).toMatch(/^\[team\] Weekly tidy check.*reports\/ holds 101 files.*101 reports of no active goal.*ateam project tidy/s);
     expect(existsSync(join(w.folder, TIDY_CHECK_FILE))).toBe(true);
     w.clock.now += 6 * DAY;
     expect(await w.check.run()).toBe(0);
@@ -61,6 +62,14 @@ describe('the weekly tidy check wakes an orchestrator only when it is over its l
     w.clock.now += 3 * DAY;
     expect(await w.check.run()).toBe(0);
     expect(w.woken).toEqual([]);
+  });
+
+  test('101 reports of an active goal and a removable finished-goal outcome wake nobody: the tidy cannot shrink the over-limit area', async () => {
+    const w = world(0, 101, true);
+    expect(await w.check.run()).toBe(0);
+    expect(w.woken).toEqual([]);
+    const both = world(1, 100, true);
+    expect(await both.check.run()).toBe(1);
   });
 
   test('a paused team is left for after its resume (no stamp), and a wake that fails is tried again at the next pass', async () => {

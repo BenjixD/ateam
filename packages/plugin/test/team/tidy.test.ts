@@ -523,14 +523,27 @@ describe('when tidy is due', () => {
 });
 
 describe('when the weekly check wakes the orchestrator', () => {
-  const big = { ...measure('/nonexistent'), reportFiles: 101 };
-  test('only a size over its limit together with something a tidy would take out; old log lines alone, or an over-limit nothing can shrink, wake nobody', () => {
+  const plain = { ...measure('/nonexistent'), projectBytes: 5_000, memoryBytes: 5_000, reportFiles: 10, reportBytes: 1_000 };
+  const small = emptyProject();
+
+  test('only an area over its limit that the tidy makes smaller, and something it takes out besides old log lines; an over-limit nothing can shrink wakes nobody', () => {
     const logOnly = emptyProject();
     logOnly.changes = Array.from({ length: 12 }, (_, i) => `line ${i}`);
-    expect(wakeReasons(big, { archive: 0, record: tidyProject(emptyProject(), AT) })).toEqual([]);
-    expect(wakeReasons(big, { archive: 0, record: tidyProject(logOnly, AT) })).toEqual([]);
-    expect(wakeReasons({ ...big, reportFiles: 100 }, { archive: 5, record: tidyProject(emptyProject(), AT) })).toEqual([]);
-    expect(wakeReasons(big, { archive: 5, record: tidyProject(emptyProject(), AT) })).toEqual([expect.stringMatching(/^reports\/ holds 101 files/), '5 reports of no active goal']);
+    const reports = { ...plain, reportFiles: 101 };
+    const fewer = { ...reports, reportFiles: 96 };
+    expect(wakeReasons(reports, reports, { archive: 0, record: tidyProject(small, AT) })).toEqual([]);
+    expect(wakeReasons(reports, reports, { archive: 0, record: tidyProject(logOnly, AT) })).toEqual([]);
+    expect(wakeReasons(reports, fewer, { archive: 5, record: tidyProject(emptyProject(), AT) })).toEqual([expect.stringMatching(/^reports\/ holds 101 files/), '5 reports of no active goal']);
+    expect(wakeReasons({ ...plain, reportFiles: 100 }, { ...plain, reportFiles: 95 }, { archive: 5, record: tidyProject(emptyProject(), AT) })).toEqual([]);
+  });
+
+  test('an over-limit area that is not the one the cleanup shrinks does not count: 101 reports of an active goal with a small finished-goal outcome, and a big PROJECT.md with one report to archive', () => {
+    const many = { ...plain, reportFiles: 101 };
+    const outcome = tidyProject(build(), AT);
+    expect(wakeReasons(many, { ...many, projectBytes: 4_000 }, { archive: 0, record: outcome })).toEqual([]);
+    const big = { ...plain, projectBytes: 16_000 };
+    expect(wakeReasons(big, { ...big, reportFiles: 9 }, { archive: 1, record: tidyProject(emptyProject(), AT) })).toEqual([]);
+    expect(wakeReasons(big, { ...big, projectBytes: 9_000 }, { archive: 0, record: outcome })[0]).toMatch(/^PROJECT.md is 15.6 KB/);
   });
 });
 
@@ -602,7 +615,7 @@ describe('cleanup is a duty of every orchestrator', () => {
     expect(ALWAYS_ON_RULES).toContain('Delete nothing');
     expect(ALWAYS_ON_RULES).toContain('The one exception is your own cleanup, `ateam project tidy`');
     expect(ALWAYS_ON_RULES).toContain('deletes no file');
-    expect(ALWAYS_ON_RULES).toContain('"[agent-teams] Weekly tidy check" prompt wakes you');
+    expect(ALWAYS_ON_RULES).toContain('"[team] Weekly tidy check" prompt wakes you');
   });
 
   test('the command is in the help text', () => {

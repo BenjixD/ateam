@@ -1,6 +1,7 @@
 // G7 C12: a communicator that dies never strands an always-on orchestrator's task. The plugin waits for it (reload) or re-creates it and
 // sends the task again, nobody is alarmed, and what the plugin has to tell the orchestrator (nothing could bring the member back, a turn
 // that never ends) wakes it instead of waiting for a tool call an idle daemon never makes. Fakes only: no live daemon.
+import { tidyWakeText } from '../../server/aoo/tidyCheck';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { Health } from '../../server/team/health';
 import { recordMember } from '../../server/team/roster';
@@ -287,6 +288,16 @@ describe('what the plugin has to tell an always-on orchestrator wakes it (G7 C12
     expect(result).toBe('woken');
     expect(prompts).toEqual(['[team] communicator stopped and no new worker could be started: no model.']);
     expect(h.service.drainNotes({ team: h.team(), label: 'orchestrator', agentId: 'a-orchestrator' } as never)).toEqual([]);
+    expect((await wake()).result).toBe('none');
+  });
+
+  test('the weekly tidy check\'s notice wakes an idle always-on orchestrator through the same path, with no other pending work, and an [agent-teams] one would not', async () => {
+    await h.service.notifyOrchestrator(h.paseo.api, h.team(), tidyWakeText(['reports/ holds 101 files, 40.0 KB (over 100 files or 1953.1 KB)', '5 reports of no active goal']));
+    const { result, prompts } = await wake();
+    expect(result).toBe('woken');
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toMatch(/^\[team\] Weekly tidy check.*ateam project tidy/s);
+    await h.service.notifyOrchestrator(h.paseo.api, h.team(), '[agent-teams] Weekly tidy check: nothing');
     expect((await wake()).result).toBe('none');
   });
 

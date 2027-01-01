@@ -95,13 +95,13 @@ export function measure(folder: string): Sizes {
   };
 }
 
-/** The sizes that are over their limits, one phrase each. */
-export function overLimits(sizes: Sizes): string[] {
+/** The sizes that are over their limits, one phrase each; `only` limits it to some of PROJECT.md, project/memory.md and reports/. */
+export function overLimits(sizes: Sizes, only: { project?: boolean; memory?: boolean; reports?: boolean } = { project: true, memory: true, reports: true }): string[] {
   const kb = (bytes: number) => `${(bytes / 1024).toFixed(1)} KB`;
   return [
-    sizes.projectBytes > TIDY_THRESHOLDS.projectBytes ? `PROJECT.md is ${kb(sizes.projectBytes)} (over ${kb(TIDY_THRESHOLDS.projectBytes)})` : '',
-    sizes.memoryBytes > TIDY_THRESHOLDS.memoryBytes ? `project/memory.md is ${kb(sizes.memoryBytes)} (over ${kb(TIDY_THRESHOLDS.memoryBytes)})` : '',
-    sizes.reportFiles > TIDY_THRESHOLDS.reportFiles || sizes.reportBytes > TIDY_THRESHOLDS.reportBytes
+    only.project && sizes.projectBytes > TIDY_THRESHOLDS.projectBytes ? `PROJECT.md is ${kb(sizes.projectBytes)} (over ${kb(TIDY_THRESHOLDS.projectBytes)})` : '',
+    only.memory && sizes.memoryBytes > TIDY_THRESHOLDS.memoryBytes ? `project/memory.md is ${kb(sizes.memoryBytes)} (over ${kb(TIDY_THRESHOLDS.memoryBytes)})` : '',
+    only.reports && (sizes.reportFiles > TIDY_THRESHOLDS.reportFiles || sizes.reportBytes > TIDY_THRESHOLDS.reportBytes)
       ? `reports/ holds ${sizes.reportFiles} files, ${kb(sizes.reportBytes)} (over ${TIDY_THRESHOLDS.reportFiles} files or ${kb(TIDY_THRESHOLDS.reportBytes)})` : '',
   ].filter(Boolean);
 }
@@ -126,10 +126,17 @@ export function dueReasons(sizes: Sizes, plan: { archive: number; record: TidyRe
   return found.length ? [...overLimits(sizes), ...found] : [];
 }
 
-/** Why the weekly check wakes the orchestrator: a size over its limit, and a tidy that would take something out of it (not just old log lines). Empty when it does not. */
-export function wakeReasons(sizes: Sizes, plan: { archive: number; record: TidyResult }): string[] {
+/**
+ * Why the weekly check wakes the orchestrator: an area over its limit that the tidy would make smaller (`after` is the dry run's projection), and a tidy that
+ * would take something out beyond old log lines. An over-limit area it cannot shrink (reports of active goals) is no reason. Empty when it does not wake.
+ */
+export function wakeReasons(before: Sizes, after: Sizes, plan: { archive: number; record: TidyResult }): string[] {
   const found = work(plan, false);
-  const over = overLimits(sizes);
+  const over = overLimits(before, {
+    project: after.projectBytes < before.projectBytes,
+    memory: after.memoryBytes < before.memoryBytes,
+    reports: after.reportFiles < before.reportFiles || after.reportBytes < before.reportBytes,
+  });
   return over.length && found.length ? [...over, ...found] : [];
 }
 
