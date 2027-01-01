@@ -340,6 +340,31 @@ describe('tidyTeam: goal files on disk', () => {
     expect(existsSync(join(folder(), 'goals', 'notes.md'))).toBe(true);
   });
 
+  test('a kept goal file or memory.md that was edited by hand is copied before it is rewritten from the record, and one that was not is not copied', () => {
+    writeFileSync(join(folder(), 'goals', 'G3.md'), 'local edit of the live goal');
+    writeFileSync(join(folder(), 'project', 'memory.md'), 'local edit of memory');
+    const out = tidyTeam(store, ID, { now: NOW })!;
+    const copies = join(folder(), 'reports', 'archive', 'tidy-2026-12-31T12-00-00-000Z-goals');
+    expect(readFileSync(join(copies, 'G3.md'), 'utf8')).toBe('local edit of the live goal');
+    expect(readFileSync(join(copies, 'project-memory.md'), 'utf8')).toBe('local edit of memory');
+    expect(readFileSync(join(folder(), out.savedTo!), 'utf8')).toContain('## goals/G3.md\n\nCopied as it was');
+    expect(readFileSync(join(folder(), 'goals', 'G3.md'), 'utf8')).not.toContain('local edit');
+    const again = tidyTeam(store, ID, { now: new Date(NOW.getTime() + 5000) })!;
+    expect(again.savedTo).toBeUndefined();
+    expect(existsSync(join(folder(), 'reports', 'archive', 'tidy-2026-12-31T12-00-05-000Z-goals'))).toBe(false);
+  });
+
+  test('an archive folder of the same time that already exists is never written into: the earlier backup and the live files survive, and the run stops', () => {
+    const dir = join(folder(), 'reports', 'archive', 'tidy-2026-12-31T12-00-00-000Z-goals');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'G1.md'), 'previous backup');
+    writeFileSync(join(folder(), 'goals', 'G1.md'), 'live bytes');
+    expect(() => tidyTeam(store, ID, { now: NOW })).toThrow();
+    expect(readFileSync(join(dir, 'G1.md'), 'utf8')).toBe('previous backup');
+    expect(readFileSync(join(folder(), 'goals', 'G1.md'), 'utf8')).toBe('live bytes');
+    expect(names()).toContain('T-1-coder.md');
+  });
+
   test('a goal file that cannot be read stops the tidy before anything is moved or changed', () => {
     chmodSync(join(folder(), 'goals', 'G1.md'), 0o000);
     try {
@@ -365,8 +390,14 @@ describe('tidyTeam: which reports stay', () => {
       writeFileSync(join(folder(), 'reports', name), data);
       utimesSync(join(folder(), 'reports', name), new Date(NOW.getTime() - age * DAY), new Date(NOW.getTime() - age * DAY));
     }
+    const utf16 = (text: string, be = false) => { const le = Buffer.from(text, 'utf16le'); return be ? Buffer.from(le).swap16() : le; };
+    for (const [name, data] of [['T-56.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), utf16('关于G3')])], ['T-57.txt', Buffer.concat([Buffer.from([0xfe, 0xff]), utf16('关于G3', true)])], ['T-58.txt', utf16('about G3')], ['T-59.txt', utf16('about G1', true)]] as const) {
+      writeFileSync(join(folder(), 'reports', name), data);
+      utimesSync(join(folder(), 'reports', name), new Date(NOW.getTime() - 10 * DAY), new Date(NOW.getTime() - 10 * DAY));
+    }
     const out = tidyTeam(store, ID, { now: NOW })!;
-    expect(out.archive).toEqual(expect.arrayContaining(['T-52.html', 'T-53.bin', 'T-55.txt']));
+    expect(out.archive).toEqual(expect.arrayContaining(['T-52.html', 'T-53.bin', 'T-55.txt', 'T-59.txt']));
+    for (const kept of ['T-56.txt', 'T-57.txt', 'T-58.txt']) expect(out.archive).not.toContain(kept);
     expect(out.archive).not.toContain('T-54.txt');
     expect(out.archive).not.toContain('T-50.markdown');
     expect(out.archive).not.toContain('T-51.html');
