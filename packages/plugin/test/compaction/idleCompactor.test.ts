@@ -998,3 +998,68 @@ describe('the turn hook', () => {
     }, h.paseo.api, agent(), 'completed', 't1')).resolves.toBeUndefined();
   });
 });
+
+describe('compactions that keep failing are told, and stopped for a while (G7 not-working list)', () => {
+  let told: Array<{ kind: string; title: string; text?: string }>;
+  beforeEach(() => {
+    told = [];
+    compactor['deps'].teller = { tell: async input => { told.push(input); return { written: true } as never; } };
+    alwaysOn();
+  });
+
+  test('two failures tell nothing; the third tells once (with how to look), and the agent is left alone for half an hour: no model call meanwhile', async () => {
+    compactError = new Error('opencode answered 500 to the compact request');
+    for (let i = 0; i < 2; i++) expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    expect(told).toEqual([]);
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ kind: 'notice', title: 'coder: compaction failed 3 times in a row' });
+    expect(told[0]!.text).toContain('30 minutes');
+    compactError = undefined;
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    expect(compacts).toEqual([]);
+    clock += 31 * 60_000;
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+    expect(compacts).toEqual(['ses_a']);
+  });
+
+  test('timeouts count, and a failure after the pause is not told again', async () => {
+    build({ finishes: false });
+    compactor['deps'].teller = { tell: async input => { told.push(input); return { written: true } as never; } };
+    const fresh = () => { context = { promptTokens: 80_000, assistantSeq: 10 }; };
+    for (let i = 0; i < 3; i++) { fresh(); await compactor.afterTurn(h.paseo.api, agent(), 'completed'); }
+    expect(told.map(t => t.title)).toEqual(['coder: compaction timed out 3 times in a row']);
+    clock += 31 * 60_000;
+    fresh();
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('failed');
+    expect(told).toHaveLength(1);
+  });
+
+  test('an agent that is cooling still has the resume note its turn has read taken out', async () => {
+    compactError = new Error('500');
+    for (let i = 0; i < 3; i++) await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+    const cleared: string[] = [];
+    compactor['deps'].ledger = { clearAgent: async (_team: string, agentId: string) => { cleared.push(agentId); return true; }, clearInactive: async () => false } as never;
+    compactError = undefined;
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    expect(cleared).toEqual(['a-coder']);
+    expect(compacts).toEqual([]);
+  });
+
+  test('a success in between clears the count; another agent is not held back by one that fails; a team that is busy is not a failure', async () => {
+    compactError = new Error('500');
+    await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+    await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+    compactError = undefined;
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('compacted');
+    context = { promptTokens: 80_000, assistantSeq: 10 };
+    compactError = new Error('500');
+    await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+    await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+    expect(told).toEqual([]);
+    await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+    expect(told).toHaveLength(1);
+    compactError = undefined;
+    expect(await compactor.afterTurn(h.paseo.api, agent('other'), 'completed')).toBe('compacted');
+  });
+});

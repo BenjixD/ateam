@@ -28,6 +28,9 @@
 //   * just before the request, a resume note (resumeNote.ts: intent, progress, state, next step, key files, gotchas, from what the plugin records, no model
 //     turn) is stored as an instruction entry of the session, which the compaction keeps, and taken out again (noteLedger.ts) once read, when no request goes out, when its member retires or the team ends;
 //   * the compaction is a turn in the metrics (trigger `compaction`, counted as autonomous), with its own tokens and cost.
+//   * a compaction that fails or does not finish in time three times in a row for one agent is told once (until one completes) in the inbox (a model, key or connection
+//     problem that would otherwise be a silent loop of costly calls), and that agent is left alone for `COOLDOWN_MS`; the next try is the first again.
+//     A compaction taken back because the team became busy is not a failure. One that completes clears the count.
 // It never throws into the turn hooks: a failure is logged, and the member simply keeps its long context.
 import type { PaseoApi } from '@getpaseo/client';
 import { orchestratorOf, type Team } from '../model';
@@ -35,6 +38,7 @@ import type { PluginHookAgent } from '@getpaseo/plugin/server';
 import { baseProvider } from '../team/providers';
 import { compactionOf } from '../team/alwaysOn';
 import type { Identity } from '../team/identity';
+import type { Teller } from '../inbox/tell';
 import { type Abort, type Compact, type ContextSource, NotIdleError, type SessionContext, type PutInstruction } from './opencodeSession';
 import type { NoteLedger } from './noteLedger';
 import { RESUME_NOTE_KEY } from './resumeNote';
@@ -59,6 +63,8 @@ interface CompactorDeps {
   ledger?: NoteLedger;
   /** The compaction `id` of the agent's session was asked for: its usage is the compaction's own, not the next turn's (see Metrics). */
   requested?: (agent: PluginHookAgent, id: string, pending: { teamId: string; label: string; session: string }) => void;
+  /** Where a run of failed compactions is told. */
+  teller?: Pick<Teller, 'tell'>;
   log?: (message: string) => void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -82,6 +88,9 @@ type CompactOutcome = 'compacted' | 'skipped' | 'failed';
 
 /** A turn the plugin saw begin and never saw end is forgotten after this (a killed agent has no end). */
 const STALE_MS = 30 * 60_000;
+/** Failed or timed-out compactions in a row of one agent that are told, and how long the agent is then left alone. */
+export const COMPACTION_FAILURES_TOLD = 3;
+export const COOLDOWN_MS = 30 * 60_000;
 const NOT_FOUND = /not found|unknown agent|no such/i;
 const IN_PROGRESS = new Set(['TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING']);
 
@@ -95,6 +104,8 @@ export class IdleCompactor {
   private readonly own = new Set<string>();
   /** The agents whose turn start was taken as the compaction's own: it is checked in the session that no user message came with it (see `stop`). */
   private readonly swallowed = new Set<string>();
+  /** Compactions of an agent that failed in a row, and until when it is left alone once they reached the limit. */
+  private readonly failing = new Map<string, { count: number; until?: number; told?: boolean }>();
 
   constructor(private readonly deps: CompactorDeps) {}
 
@@ -129,6 +140,7 @@ export class IdleCompactor {
     }
     this.inFlight.add(agent.id);
     const teamId = found.team.id;
+    let failure: 'failed' | 'timeout' | 'ok' | undefined;
     let id: string | undefined;
     let status: 'completed' | 'failed' | 'timeout' = 'failed';
     let model: string | undefined;
@@ -139,6 +151,12 @@ export class IdleCompactor {
     try {
       await this.retryGone(found.team);
       await this.deps.ledger?.clearAgent(teamId, agent.id).catch(() => false);
+      // Cooling only holds back a new request: the note a turn has read is taken out above as for any agent.
+      const cooling = this.failing.get(agent.id)?.until;
+      if (cooling !== undefined) {
+        if ((this.deps.now ?? Date.now)() < cooling) return 'skipped';
+        this.failing.set(agent.id, { count: COMPACTION_FAILURES_TOLD - 1, told: true });
+      }
       const seen = this.began.get(teamId) ?? 0;
       this.swallowed.delete(agent.id);
       if ((await this.busy(paseo, teamId, agent.id)) !== undefined) return 'skipped';
@@ -176,6 +194,7 @@ export class IdleCompactor {
       // A queued request that was cancelled never ran: the note put for it has nothing to carry over. Any other end (interrupted, gone, timed out) is not
       // known to be that, so the note stays until the member's next turn end reads it, or the sweep.
       if (done && 'cancelled' in done && done.cancelled) await this.deps.ledger?.clearAgent(teamId, agent.id).catch(() => false);
+      failure = status === 'completed' ? 'ok' : done && 'stopped' in done ? undefined : status;
       if (status !== 'completed') log(`compaction: ${found.label}: the compaction ${done && 'stopped' in done ? `was taken back (${done.stopped})` : status === 'failed' ? 'failed' : 'did not finish in time'} (its cost so far is recorded)`);
       return status === 'completed' ? 'compacted' : 'failed';
     } catch (error) {
@@ -183,8 +202,10 @@ export class IdleCompactor {
       if (stored && !id) await this.deps.ledger?.clearAgent(teamId, agent.id).catch(() => false);
       if (error instanceof NotIdleError) return 'skipped';
       log(`compaction: ${found.label}: ${(error as Error).message}`);
+      failure = 'failed';
       return 'failed';
     } finally {
+      await this.settleFailures(agent.id, found.team, found.label, failure);
       this.inFlight.delete(agent.id);
       this.own.delete(agent.id);
       this.swallowed.delete(agent.id);
@@ -202,6 +223,24 @@ export class IdleCompactor {
     if (!this.swallowed.has(agentId)) return undefined;
     const now = (await this.deps.context(session))?.userSeq;
     return now !== undefined && now > (before ?? 0) ? 'a turn began on the session' : undefined;
+  }
+
+  /** Counts the compactions that failed in a row; at the limit the inbox is told once (what the last one said) and the agent is left alone for a while. */
+  private async settleFailures(agentId: string, team: Team, label: string, result: 'failed' | 'timeout' | 'ok' | undefined): Promise<void> {
+    if (!result) return;
+    if (result === 'ok') { this.failing.delete(agentId); return; }
+    const before = this.failing.get(agentId);
+    const count = (before?.count ?? 0) + 1;
+    if (count < COMPACTION_FAILURES_TOLD) { this.failing.set(agentId, { count }); return; }
+    this.failing.set(agentId, { count, until: (this.deps.now ?? Date.now)() + COOLDOWN_MS, told: true });
+    const log = this.deps.log ?? (() => {});
+    log(`compaction: ${label}: ${count} failed in a row; left alone for ${COOLDOWN_MS / 60_000} minutes`);
+    if (before?.told) return;
+    try {
+      await this.deps.teller?.tell({ team: team.id, name: team.name, kind: 'notice', title: `${label}: compaction ${result === 'timeout' ? 'timed out' : 'failed'} ${count} times in a row`, text: `Its context stays long (each wake costs more) and each try costs a model call. The plugin stops trying for ${COOLDOWN_MS / 60_000} minutes, then tries once more. A model, key or connection problem is the usual cause: \`ateam aoo status ${team.name}\`.` });
+    } catch (error) {
+      log(`compaction: ${label}: the notice could not be written: ${(error as Error).message}`);
+    }
   }
 
   /** A removal that failed once for a member that is gone since (retired, archived by hand) is tried again at the next turn end of its team. */

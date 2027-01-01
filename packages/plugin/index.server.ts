@@ -102,7 +102,7 @@ export default function contribute(server: PluginServerContext) {
     if (!teamId) return;
     for (const ms of LATE_CHARGE_CHECKS_MS) setTimeout(() => void safely('late compaction charges', () => metrics.settleLate(teamId)), ms).unref();
   };
-  const compactor = new IdleCompactor({ identity, openTasks: teamId => tasks.store.list(teamId), context: opencodeContext(), compact: opencodeCompact(), abort: opencodeAbort(), record: async (paseo, agent, compaction) => { await metrics.compactionEnded(paseo, agent, compaction); settleLater(compaction.team?.id ?? identity.lookup(agent)?.team.id, compaction.status); }, team: teamId => store.get(teamId), apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), requested: (agent, id, pending) => metrics.compactionRequested(agent.id, id, { ...pending, provider: agent.provider }), putInstruction: opencodeInstruction(), ledger: resumeNotes, note: (teamId, label) => { const team = store.get(teamId); if (!team) return undefined; const records = notes.read(teamId); return resumeNote({ team, label, tasks: tasks.store.list(teamId), records: { decisions: records.decisions, followUps: records.followUps, mergeOrder: records.mergeOrder, member: records.members[label] }, folder: store.folder(teamId), now: new Date() }); }, log });
+  const compactor = new IdleCompactor({ identity, openTasks: teamId => tasks.store.list(teamId), context: opencodeContext(), compact: opencodeCompact(), abort: opencodeAbort(), record: async (paseo, agent, compaction) => { await metrics.compactionEnded(paseo, agent, compaction); settleLater(compaction.team?.id ?? identity.lookup(agent)?.team.id, compaction.status); }, team: teamId => store.get(teamId), teller, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), requested: (agent, id, pending) => metrics.compactionRequested(agent.id, id, { ...pending, provider: agent.provider }), putInstruction: opencodeInstruction(), ledger: resumeNotes, note: (teamId, label) => { const team = store.get(teamId); if (!team) return undefined; const records = notes.read(teamId); return resumeNote({ team, label, tasks: tasks.store.list(teamId), records: { decisions: records.decisions, followUps: records.followUps, mergeOrder: records.mergeOrder, member: records.members[label] }, folder: store.folder(teamId), now: new Date() }); }, log });
   const mcpSignIn = new McpSignIn({ cli: opencodeCli(), log });
   const approvals = new Approvals({ store, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), log, released: (teamId, label, ids) => permissions.release(teamId, label, ids), serviceStatus: (service, cwd) => mcpSignIn.status(service, cwd) });
   state = new TeamState({ store, tasks, notes, metrics, notices, prStates: new PrStates({ log }), allowedModels, apiOf: (paseo, serverId) => hosts.apiFor(paseo, serverId), pendingPermissions: (paseo, team) => approvals.needsYou(paseo, team), log });
@@ -255,7 +255,11 @@ export default function contribute(server: PluginServerContext) {
   const scanModels = (confirming = false): void => void safely('model catalog scan', async () => {
     if (store.list().every(team => team.endedAt)) return;
     const daemon = await connectDaemonClient(process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws');
-    try { await modelWatch.scan(createPaseoApi(daemon)); } finally { await daemon.close().catch(() => undefined); }
+    try {
+      const api = createPaseoApi(daemon);
+      await modelWatch.scan(api);
+      await modelWatch.scanDirect(api).catch(error => log(`direct-provider scan failed: ${(error as Error).message}`));
+    } finally { await daemon.close().catch(() => undefined); }
     if (!confirming && modelWatch.suspected()) modelScans.push(setTimeout(() => scanModels(true), MODEL_CONFIRM_AFTER_MS).unref());
   });
   modelScans.push(...MODEL_SCAN_AT_MS.map(ms => setTimeout(() => scanModels(), ms)));
