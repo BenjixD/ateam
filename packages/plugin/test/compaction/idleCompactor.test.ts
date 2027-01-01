@@ -1035,6 +1035,17 @@ describe('compactions that keep failing are told, and stopped for a while (G7 no
     expect(told).toHaveLength(1);
   });
 
+  test('an agent that is cooling still has the resume note its turn has read taken out', async () => {
+    compactError = new Error('500');
+    for (let i = 0; i < 3; i++) await compactor.afterTurn(h.paseo.api, agent(), 'completed');
+    const cleared: string[] = [];
+    compactor['deps'].ledger = { clearAgent: async (_team: string, agentId: string) => { cleared.push(agentId); return true; }, clearInactive: async () => false } as never;
+    compactError = undefined;
+    expect(await compactor.afterTurn(h.paseo.api, agent(), 'completed')).toBe('skipped');
+    expect(cleared).toEqual(['a-coder']);
+    expect(compacts).toEqual([]);
+  });
+
   test('a success in between clears the count; another agent is not held back by one that fails; a team that is busy is not a failure', async () => {
     compactError = new Error('500');
     await compactor.afterTurn(h.paseo.api, agent(), 'completed');

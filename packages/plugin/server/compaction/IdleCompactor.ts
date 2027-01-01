@@ -138,11 +138,6 @@ export class IdleCompactor {
       if (found) await this.deps.ledger?.clearAgent(found.team.id, agent.id).catch(() => false);
       return 'skipped';
     }
-    const cooling = this.failing.get(agent.id)?.until;
-    if (cooling !== undefined) {
-      if ((this.deps.now ?? Date.now)() < cooling) return 'skipped';
-      this.failing.set(agent.id, { count: COMPACTION_FAILURES_TOLD - 1, told: true });
-    }
     this.inFlight.add(agent.id);
     const teamId = found.team.id;
     let failure: 'failed' | 'timeout' | 'ok' | undefined;
@@ -156,6 +151,12 @@ export class IdleCompactor {
     try {
       await this.retryGone(found.team);
       await this.deps.ledger?.clearAgent(teamId, agent.id).catch(() => false);
+      // Cooling only holds back a new request: the note a turn has read is taken out above as for any agent.
+      const cooling = this.failing.get(agent.id)?.until;
+      if (cooling !== undefined) {
+        if ((this.deps.now ?? Date.now)() < cooling) return 'skipped';
+        this.failing.set(agent.id, { count: COMPACTION_FAILURES_TOLD - 1, told: true });
+      }
       const seen = this.began.get(teamId) ?? 0;
       this.swallowed.delete(agent.id);
       if ((await this.busy(paseo, teamId, agent.id)) !== undefined) return 'skipped';

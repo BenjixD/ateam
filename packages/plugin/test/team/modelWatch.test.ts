@@ -276,4 +276,12 @@ describe('ModelWatch.scanDirect: an agent on a direct provider is told once (G7 
     expect(await w.scanDirect(api())).toEqual(['coder-1 runs on anthropic/claude-haiku-5-5, a direct provider.']);
     expect(told[0]!.title).toBe('Guess: coder-1 on a direct provider');
   });
+
+  test('an adopted orchestrator that has no roster row is looked at too, once, beside the roster\'s agents', async () => {
+    const w = watch();
+    on('a-orch', 'opencode-team/anthropic/claude-opus-5-5');
+    h.store.update('guess', team => { team.orchestrator = { sessionId: 'ses_x', agentId: 'a-orch', serverId: 'srv_1', adoptedAt: 'now', boundarySeq: 1 } as never; });
+    expect(await w.scanDirect(api())).toEqual(['orchestrator runs on anthropic/claude-opus-5-5, a direct provider.']);
+    expect(await w.scanDirect(api())).toEqual([]);
+  });
 });

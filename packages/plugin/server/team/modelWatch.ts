@@ -4,7 +4,7 @@
 // offered again the outage ends, and the members Health held back for it are let go at once.
 import type { PaseoApi } from '@getpaseo/client';
 import type { Teller } from '../inbox/tell';
-import type { Team } from '../model';
+import { orchestratorMember, type Team } from '../model';
 import type { TaskService } from '../tasks';
 import { memberProvider } from './launch';
 import type { ModelCatalog } from './modelCatalog';
@@ -124,7 +124,9 @@ export class ModelWatch {
     const told: string[] = [];
     for (const team of this.deps.store.list().filter(t => !t.endedAt)) {
       const found = new Map<string, string[]>();
-      for (const entry of team.members) {
+      const orchestrator = orchestratorMember(team);
+      const agents = [...team.members, ...(orchestrator && !team.members.some(m => m.agentId === orchestrator.agentId) ? [orchestrator] : [])];
+      for (const entry of agents) {
         if (!entry.agentId) continue;
         try {
           const ref = paseo.agents.ref(entry.agentId);
