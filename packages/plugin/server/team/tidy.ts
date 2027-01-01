@@ -1,12 +1,13 @@
 // `ateam project tidy`: the orchestrator's regular cleanup of its project, so what finished goals leave behind does not grow the context it reads.
 // The record's side (specs, outcomes, memory, change log) is model/tidy.ts; this is the files: the reports of finished goals move to reports/archive/,
-// and the sizes before and after. The change is made under the team's lock (`TeamStore.update`), so the plugin in the daemon sees it.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+// and the sizes before and after. Planned, moved and recorded under the team's lock (`TeamStore.update`), so the plugin in the daemon sees it. Nothing is
+// deleted: what leaves the record is written to reports/archive/tidy-<time>.md first (the goal files are rendered from the record, as goals/G<n>.md was).
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { activeGoals, DEFAULT_KEEP_CHANGES, tidyProject, type Team, type TidyResult } from '../model';
+import { basename, join } from 'node:path';
+import { DEFAULT_KEEP_CHANGES, goalSets, tidyProject, type Project, type Team, type TidyResult } from '../model';
 import { appendHistory } from '../worktrees';
-import { renderProject, writeProjectFiles } from './projectFiles';
+import { renderGoalFile, renderProject, writeProjectFiles } from './projectFiles';
 import type { TeamStore } from './store';
 
 /** When the cleanup is due: PROJECT.md or memory.md above these sizes (bytes), or this many reports (or bytes of them) outside reports/archive/. */
@@ -14,8 +15,11 @@ export const TIDY_THRESHOLDS = { projectBytes: 12_000, memoryBytes: 12_000, repo
 /** A report changed within this many days stays, whatever it mentions: its task may still be open. */
 export const DEFAULT_KEEP_DAYS = 1;
 const ARCHIVE = 'archive';
-/** A report is read for the goals it names up to this size; a bigger one is matched by its name only. */
-const READ_LIMIT = 400_000;
+/** A report file is read for the goals it names up to this size; a bigger one (or one that cannot be read) is kept: its goal cannot be established. */
+const READ_LIMIT = 5_000_000;
+/** A report folder is searched this many levels down; what is deeper is kept. */
+const DEPTH = 6;
+const TEXT = /\.(md|txt|json|jsonl|log|csv|ya?ml)$|^[^.]+$/i;
 
 export interface Sizes {
   projectBytes: number;
@@ -34,6 +38,8 @@ export interface TidyReport {
   /** Reports moved (or, in a dry run, that would be) to reports/archive/. */
   archive: string[];
   kept: number;
+  /** The file in reports/archive/ that holds the text taken out of the record (absent when nothing was taken out). */
+  savedTo?: string;
   /** Why the cleanup is due (empty: it is not). Only a check or a dry run says; a run that changed things leaves it empty. */
   due: string[];
 }
@@ -94,28 +100,86 @@ export function dueReasons(sizes: Sizes, plan: { archive: number; record: TidyRe
   ].filter(Boolean);
 }
 
-/** The reports (names in reports/) that stay: one named for an active goal, one that mentions an active goal, one changed in the last `keepDays` days. */
-function plannedArchive(folder: string, active: Set<string>, keepDays: number, now: number): { move: string[]; kept: number } {
-  const names = reportNames(folder);
-  const move: string[] = [];
-  for (const name of names) {
-    const path = join(folder, 'reports', name);
-    let stat;
-    try {
-      stat = statSync(path);
-    } catch {
-      continue;
+interface Scan {
+  /** The latest change of the file, or of any file in the folder. */
+  newest: number;
+  refs: string[];
+  /** Something in it could not be read or is too big to read: its goals cannot be established. */
+  unknown: boolean;
+}
+
+function scan(path: string, depth = 0): Scan {
+  try {
+    const stat = statSync(path);
+    if (stat.isDirectory()) {
+      if (depth >= DEPTH) return { newest: stat.mtimeMs, refs: [], unknown: true };
+      return readdirSync(path).reduce<Scan>((sum, name) => {
+        const inner = scan(join(path, name), depth + 1);
+        return { newest: Math.max(sum.newest, inner.newest), refs: [...sum.refs, ...inner.refs], unknown: sum.unknown || inner.unknown };
+      }, { newest: stat.mtimeMs, refs: [], unknown: false });
     }
-    if (now - stat.mtimeMs < keepDays * 86_400_000) continue;
+    if (!TEXT.test(basename(path))) return { newest: stat.mtimeMs, refs: [], unknown: false };
+    if (stat.size > READ_LIMIT) return { newest: stat.mtimeMs, refs: [], unknown: true };
+    return { newest: stat.mtimeMs, refs: readFileSync(path, 'utf8').match(/\bG\d+\b/g) ?? [], unknown: false };
+  } catch {
+    return { newest: Date.now(), refs: [], unknown: true };
+  }
+}
+
+/**
+ * The reports (names in reports/) that move to the archive: not changed within `keepDays` days (a folder: none of its files), not named for an active
+ * goal, not mentioning one anywhere in their text, and whose goals can be established (one too big to read stays). A name the archive has stays too.
+ */
+export function plannedArchive(folder: string, active: Set<string>, keepDays: number, now: number): string[] {
+  const move: string[] = [];
+  for (const name of reportNames(folder)) {
+    const path = join(folder, 'reports', name);
+    const found = scan(path);
+    if (now - found.newest < keepDays * 86_400_000 || found.unknown) continue;
     const lead = /^G\d+/.exec(name)?.[0];
     if (lead && active.has(lead)) continue;
-    if (stat.isFile() && stat.size <= READ_LIMIT) {
-      const refs = readFileSync(path, 'utf8').match(/\bG\d+\b/g) ?? [];
-      if (refs.some(ref => active.has(ref))) continue;
-    }
+    if (found.refs.some(ref => active.has(ref))) continue;
+    if (existsSync(join(folder, 'reports', ARCHIVE, name))) continue;
     move.push(name);
   }
-  return { move, kept: names.length - move.length };
+  return move;
+}
+
+/** Moves the named reports into reports/archive/ and says which moved: one that cannot be moved stays where it is. */
+function moveToArchive(folder: string, names: string[]): string[] {
+  if (!names.length) return [];
+  const archive = join(folder, 'reports', ARCHIVE);
+  mkdirSync(archive, { recursive: true });
+  const moved: string[] = [];
+  for (const name of names) {
+    try {
+      renameSync(join(folder, 'reports', name), join(archive, name));
+      moved.push(name);
+    } catch {
+      // stays
+    }
+  }
+  return moved;
+}
+
+const stampOf = (at: string): string => at.replace(/[:.]/g, '-');
+const noteName = (at: string): string => `tidy-${stampOf(at)}.md`;
+
+/** reports/archive/tidy-<time>.md: the text the cleanup took out of the record (the goal files, outcomes, context sections, memory entries, change lines), so it loses nothing. */
+function saveDropped(folder: string, before: Project, record: TidyResult, at: string): string | undefined {
+  const { dropped } = record;
+  const parts = [
+    ...record.specs.map(id => `## goals/${id}.md\n\n${renderGoalFile(before, id)}`),
+    ...(dropped.outcomes.length ? [`## Outcomes\n\n${dropped.outcomes.map(o => `- ${o.id}: ${o.text}`).join('\n')}`] : []),
+    ...dropped.context.map(c => `## Context section: ${c.heading}\n\n${c.text}`),
+    ...(dropped.memory.length ? [`## Memory entries\n\n${dropped.memory.map(e => `- ${e.id} (${e.section}${e.goal ? `, ${e.goal}` : ''}): ${e.text}${e.key ? ` [${e.key}]` : ''}${e.quote ? ` ("${e.quote}")` : ''}`).join('\n')}`] : []),
+    ...(dropped.changes.length ? [`## Change log lines\n\n${dropped.changes.map(l => `- ${l}`).join('\n')}`] : []),
+  ];
+  if (!parts.length) return undefined;
+  const archive = join(folder, 'reports', ARCHIVE);
+  mkdirSync(archive, { recursive: true });
+  writeFileSync(join(archive, noteName(at)), `# Taken out of the project by \`ateam project tidy\` at ${at}\n\nNothing here is in force: it is what the record no longer carries.\n\n${parts.join('\n\n')}\n`, { flag: 'wx' });
+  return `reports/${ARCHIVE}/${noteName(at)}`;
 }
 
 export interface TidyRun {
@@ -139,6 +203,8 @@ function projected(team: Team): { projectBytes: number; memoryBytes: number } {
   }
 }
 
+const tookOut = (record: TidyResult): boolean => record.specs.length + record.outcomes.length + record.contextSections.length + record.memory.length + record.changes > 0;
+
 /** Tidies the team's project and folder: see the file's header. Undefined for an unknown team. */
 export function tidyTeam(store: TeamStore, id: string, run: TidyRun = {}): TidyReport | undefined {
   const team = store.get(id);
@@ -146,39 +212,38 @@ export function tidyTeam(store: TeamStore, id: string, run: TidyRun = {}): TidyR
   const folder = store.folder(id);
   const now = run.now ?? new Date();
   const at = now.toISOString();
+  const keepDays = run.keepDays ?? DEFAULT_KEEP_DAYS;
+  const keepChanges = run.keepChanges ?? DEFAULT_KEEP_CHANGES;
   const before = measure(folder);
-  const project = team.project ?? { goals: [], outcomes: [] };
-  const active = activeGoals(project, run.keep);
-  const { move, kept } = plannedArchive(folder, active, run.keepDays ?? DEFAULT_KEEP_DAYS, now.getTime());
-  const options = { keep: run.keep, keepChanges: run.keepChanges ?? DEFAULT_KEEP_CHANGES, also: move.length ? `archived ${move.length} report${move.length === 1 ? '' : 's'} to reports/archive/` : undefined };
-  const reportsAfter = reportNames(folder).filter(name => !move.includes(name)).map(name => treeSize(join(folder, 'reports', name)));
-  const reportFiles = reportsAfter.reduce((sum, r) => sum + r.files, 0);
-  const reportBytes = reportsAfter.reduce((sum, r) => sum + r.bytes, 0);
-  const archivedAfter = before.archived + move.reduce((sum, name) => sum + treeSize(join(folder, 'reports', name)).files, 0);
+  const alsoOf = (count: number) => (count ? `archived ${count} report${count === 1 ? '' : 's'} to reports/archive/` : undefined);
 
   if (run.dryRun) {
+    const move = plannedArchive(folder, goalSets(team.project ?? { goals: [], outcomes: [] }, run.keep).active, keepDays, now.getTime());
     const copy = structuredClone(team);
     copy.project ??= { goals: [], outcomes: [] };
-    const record = tidyProject(copy.project, at, options);
-    return { team: id, dryRun: true, before, after: { ...projected(copy), reportFiles, reportBytes, archived: archivedAfter }, record, archive: move, kept, due: dueReasons(before, { archive: move.length, record }) };
+    const record = tidyProject(copy.project, at, { keep: run.keep, keepChanges, also: alsoOf(move.length), savedTo: `reports/${ARCHIVE}/${noteName(at)}` });
+    const stay = reportNames(folder).filter(name => !move.includes(name)).map(name => treeSize(join(folder, 'reports', name)));
+    const archivedAfter = before.archived + move.reduce((sum, name) => sum + treeSize(join(folder, 'reports', name)).files, 0) + (tookOut(record) ? 1 : 0);
+    const after = { ...projected(copy), reportFiles: stay.reduce((sum, r) => sum + r.files, 0), reportBytes: stay.reduce((sum, r) => sum + r.bytes, 0), archived: archivedAfter };
+    return { team: id, dryRun: true, before, after, record, archive: move, kept: stay.length, due: dueReasons(before, { archive: move.length, record }) };
   }
 
+  // Planned, moved and recorded under the team's lock, from the record as it is then: a goal reopened a moment ago keeps its reports and its spec.
   let record: TidyResult | undefined;
+  let moved: string[] = [];
+  let savedTo: string | undefined;
   store.update(id, current => {
     current.project ??= { goals: [], outcomes: [] };
-    record = tidyProject(current.project, at, options);
+    const planned = plannedArchive(folder, goalSets(current.project, run.keep).active, keepDays, now.getTime());
+    moved = moveToArchive(folder, planned);
+    const snapshot = structuredClone(current.project);
+    record = tidyProject(current.project, at, { keep: run.keep, keepChanges, also: alsoOf(moved.length), savedTo: `reports/${ARCHIVE}/${noteName(at)}` });
+    savedTo = saveDropped(folder, snapshot, record, at);
   });
   if (!record) return undefined;
-  if (move.length) {
-    const archive = join(folder, 'reports', ARCHIVE);
-    mkdirSync(archive, { recursive: true });
-    for (const name of move) {
-      const target = join(archive, name);
-      if (!existsSync(target)) renameSync(join(folder, 'reports', name), target);
-    }
-  }
-  if (record.summary) appendHistory(folder, team.name, `project ${record.summary}`, now);
-  return { team: id, dryRun: false, before, after: measure(folder), record, archive: move, kept, due: [] };
+  const done: TidyResult = record;
+  if (done.summary) appendHistory(folder, team.name, `project ${done.summary}`, now);
+  return { team: id, dryRun: false, before, after: measure(folder), record: done, archive: moved, kept: reportNames(folder).length, due: [], ...(savedTo ? { savedTo } : {}) };
 }
 
 const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1_048_576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1_048_576).toFixed(1)} MB`);
@@ -204,6 +269,7 @@ export function describeTidy(report: TidyReport): string {
     `Goals kept (active): ${record.active.join(', ') || 'none'}.`,
     `Reports: ${archive.length ? `${report.dryRun ? 'would archive' : 'archived'} ${plural(archive.length, 'report')} to reports/archive/` : 'none to archive'}; ${report.kept} stay.`,
     `Record: ${recordLine(record)}`,
+    ...(report.savedTo ? [`The text taken out of the record is kept in ${report.savedTo}.`] : report.dryRun && tookOut(record) ? [`The text taken out of the record would be kept in reports/${ARCHIVE}/tidy-<time>.md.`] : []),
     'Sizes (before -> after):',
     `  PROJECT.md        ${delta(before.projectBytes, after.projectBytes)}`,
     `  project/memory.md ${delta(before.memoryBytes, after.memoryBytes)}`,
@@ -246,8 +312,11 @@ export function runProjectTidy(args: TidyCommand, store: TeamStore, env: NodeJS.
 
   let id: string | undefined;
   if (args.team) {
-    id = store.get(args.team)?.id ?? (args.team.length >= 6 ? store.list().filter(t => t.id.startsWith(args.team as string)).map(t => t.id)[0] : undefined);
-    if (!id) return { code: 1, err: `no team ${args.team}\n` };
+    const wanted = args.team;
+    const starts = wanted.length >= 6 ? store.list().filter(t => t.id.startsWith(wanted)).map(t => t.id) : [];
+    if (!store.get(wanted) && starts.length > 1) return { code: 2, err: `${wanted} starts ${starts.length} teams (${starts.join(', ')}): give more of the id\n` };
+    id = store.get(wanted)?.id ?? starts[0];
+    if (!id) return { code: 1, err: `no team ${wanted}\n` };
   } else {
     const session = env.OPENCODE_SESSION_ID?.trim();
     const agent = env.PASEO_AGENT_ID?.trim();

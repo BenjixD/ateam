@@ -132,7 +132,8 @@ models: the global allowed-models list (~/.config/agent-teams/models.json): the 
 project tidy: the orchestrator's regular cleanup, so what finished goals leave behind does not grow its context. It moves reports that name no active goal
         (and were not changed in the last day) to reports/archive/, drops the spec of a finished goal, the outcomes and context sections that are about finished
         goals only, the answers and lessons of one finished goal, and all but the latest 10 change-log lines, leaves one line in the change log and HISTORY.md, and
-        prints the sizes before and after. Preferences, the glossary and project-wide answers stay. --dry-run shows it without changing anything; --check only
+        prints the sizes before and after. Preferences, the glossary and project-wide answers stay. Nothing is deleted: the text taken out of the record is
+        written to reports/archive/tidy-<time>.md. --dry-run shows it without changing anything; --check only
         says whether it is due. Without --team it is the team this session is the orchestrator of.
 
 templates: the built-in templates and the ones in ~/.config/agent-teams/templates, which override a built-in of the same name.
