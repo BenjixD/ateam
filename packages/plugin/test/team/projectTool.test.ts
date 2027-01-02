@@ -81,6 +81,25 @@ describe('project_update', () => {
       expect(confirm).toMatchObject({ isError: true, text: expect.stringContaining('no revision of its ascertained directive waits') });
     });
 
+    test('a proposal left from manual mode is the orchestrator\'s to settle once the team is on supervised: the read and the next write say so, a confirm needs no yes and is told to the user', async () => {
+      await start('manual');
+      await revise();
+      h.store.update('guess', t => { t.charter!.approval = 'supervised'; });
+      const read = await run('orchestrator', {});
+      expect(read.text).toContain('still waiting (G1): this team is not on manual, so it is yours to settle, not the user\'s. Do not put its question to the user');
+      const other = await run('orchestrator', { context: 'A fast site' });
+      expect(other.text).toContain('still waiting (G1)');
+      const confirmed = await run('orchestrator', { ascertainPending: [{ goal: 'G1', decision: 'confirm' }] });
+      expect(confirmed.isError).toBeUndefined();
+      expect(confirmed.text).toContain('G1 ascertained v1 (climb)');
+      expect(confirmed.text).toContain('tell the user in one line with its source');
+      expect(confirmed.text).not.toContain('still waiting');
+      expect(file()).toContain('Ascertained v1');
+      await run('orchestrator', { ascertain: [{ goal: 'G1', text: 'Pages load fast on mobile, offline too', kind: 'user', quote: 'offline' }] });
+      h.store.update('guess', t => { t.charter!.approval = 'manual'; });
+      expect((await run('orchestrator', {})).text).not.toContain('still waiting');
+    });
+
     test('manual: the revision waits as a proposal, is not in force, and shows in the goal file as waiting', async () => {
       await start('manual');
       const result = await revise();

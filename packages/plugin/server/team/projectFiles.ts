@@ -63,7 +63,7 @@ function pendingLines(project: Project, id: string): string[] {
     ...(pending.implied?.length ? ['', 'Implied concepts:', ...pending.implied.map(item => `- ${oneLine(item)}`)] : []),
     ...(pending.quote ? ['', `The user: "${oneLine(pending.quote)}"`] : []),
     '',
-    'It is not in force: the user confirms it (or not), and the orchestrator then settles it with `ascertainPending`.',
+    'It is not in force: the user confirms it (or not) on a manual team, and on any other the orchestrator settles it itself; either way with `ascertainPending`.',
     '',
   ];
 }
