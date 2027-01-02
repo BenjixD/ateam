@@ -105,9 +105,9 @@ export function projectUpdateTool(store: TeamStore, identity: Identity = new Ide
       let error: string | undefined;
       let carried: AnswerKnown | undefined;
       let saved: ReturnType<typeof store.update>;
-      // The team's approval mode decides who answers a revision of an ascertained directive: under autopilot it applies at once; else
-      // it waits as a proposal, and only the user's yes (read from the orchestrator's conversation, as for approve_team) lets it in.
-      const auto = team.charter?.approval === 'autopilot' || (team.orchestrator === undefined && readTeamMeta(context.agent.metadata as never)?.unattended === true);
+      // The orchestrator answers a revision of an ascertained directive itself under supervised (the default) and autopilot: it applies at once.
+      // Only under manual it waits as a proposal, and only the user's yes (read from the orchestrator's conversation, as for approve_team) lets it in.
+      const auto = team.charter?.approval !== 'manual' || (team.orchestrator === undefined && readTeamMeta(context.agent.metadata as never)?.unattended === true);
       const confirming = (input.ascertainPending ?? []).filter(d => d.decision === 'confirm').map(d => d.goal.toUpperCase());
       let confirmedBy: string | undefined;
       let confirmedRef: { goal: string; pending: string } | undefined;
@@ -161,14 +161,18 @@ export function projectUpdateTool(store: TeamStore, identity: Identity = new Ide
       const queued = Object.keys(project.goalFiles ?? {}).flatMap(id => (goalFileOf(project, id)?.questions ?? []).filter(q => q.status === 'open' || q.status === 'asked').map(q => `${id} ${q.id} ${q.key} [${q.status === 'open' ? 'queued' : 'asked'}]`));
       const proposed = Object.keys(project.goalFiles ?? {}).flatMap(id => { const pending = goalFileOf(project, id)?.ascertainedPending; return pending && pending.proposedAt === at ? [`${id}: ${pending.question}`] : []; });
       const waiting = proposed.length
-        ? `A revision of an ascertained directive waits for the user (the team is not on autopilot). Put its question to the user word for word, as a message of its own with nothing before or after it (one message per goal), and end your turn: ${proposed.join(' | ')}. After their yes call ${PROJECT_TOOL} with ascertainPending {goal, decision: confirm}, one goal per call (decision drop if they say no). `
+        ? `A revision of an ascertained directive waits for the user (the team is on manual). Put its question to the user word for word, as a message of its own with nothing before or after it (one message per goal), and end your turn: ${proposed.join(' | ')}. After their yes call ${PROJECT_TOOL} with ascertainPending {goal, decision: confirm}, one goal per call (decision drop if they say no). `
+        : '';
+      // The revision was the orchestrator's to answer (supervised or autopilot): it is in force now, and the user is told in one line with its source.
+      const applied = auto && (input.ascertain?.length ?? 0) > 0 && did.some(line => / ascertained v\d+ \(/.test(line))
+        ? 'The ascertained directive is in force now: tell the user in one line with its source ("ascertained v<n> from <source>: <the change>"). '
         : '';
       const long = input.context !== undefined && input.context.trim().length > CONTEXT_ADVISED
         ? `The context is ${input.context.trim().length} characters; about ${CONTEXT_ADVISED} is advised. Keep the detail in the goal specs and the memory. `
         : '';
       // The description is frozen (a running opencode server has bound it): what a write answers is told here, in the result, and in the README.
       return {
-        text: `${did.length ? `Project updated: ${did.join(', ')}. ` : ''}${waiting}${long}${queued.length ? `Open questions: ${queued.join('; ')}. ` : ''}(The project is not echoed: call ${PROJECT_TOOL} with no input to read it.)`,
+        text: `${did.length ? `Project updated: ${did.join(', ')}. ` : ''}${applied}${waiting}${long}${queued.length ? `Open questions: ${queued.join('; ')}. ` : ''}(The project is not echoed: call ${PROJECT_TOOL} with no input to read it.)`,
       };
     },
   });
