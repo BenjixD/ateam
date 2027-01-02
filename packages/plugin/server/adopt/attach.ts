@@ -13,6 +13,7 @@ import type { SessionReader } from './session';
 import { adoptLabels, adoptMetadata, type AdoptedTeam, liveTeamsHint, readRequest, teamOf } from './state';
 import { verifyOrchestrator, type Check } from './verify';
 import { ensureBoundary, writeTeam } from './adopt';
+import { archiveSuperseded, describeSuperseded, type SupersededOutcome } from './superseded';
 
 /** How long attach waits for a closed orchestrator it reopened to come back idle. */
 const REOPEN_WAIT_MS = 2 * 60_000;
@@ -50,6 +51,8 @@ export interface AttachOutcome {
   callerSessionId?: string;
   checks: Check[];
   ok: boolean;
+  /** The agents of ended teams that were still active on the session and were archived, so the team's own agent holds it alone. */
+  superseded?: SupersededOutcome['archived'];
 }
 
 export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<AttachOutcome> {
@@ -71,7 +74,9 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
   try {
     const serverId = await paseo.serverId();
     await paseo.ensureProvider();
-    let agent = await paseo.findBySession(sessionId);
+    // An agent of a team that has ended (its unbind gave up, or the session was adopted again) is archived, not left to fail the attach.
+    const cleared = await archiveSuperseded(store, paseo, sessionId, { keep: team.orchestrator.agentId, serverId });
+    let agent = cleared.agent;
     let action: AttachOutcome['action'] = 'none';
     let current: AdoptedTeam = team;
     let reopened = true;
@@ -81,7 +86,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
     const builtNow = () => built.value;
 
     if (agent && !agent.archived && agent.provider !== ADOPT_PROVIDER) throw new Error(`session ${sessionId} is the Paseo agent ${agent.id} on provider ${agent.provider}: not this team's orchestrator, left as it is.`);
-    if (agent && !agent.archived && agent.id !== team.orchestrator.agentId) throw new Error(`session ${sessionId} is the Paseo agent ${agent.id}, but team.json names ${team.orchestrator.agentId}: left as it is. Archive the one that should not be the orchestrator.`);
+    if (agent && !agent.archived && agent.id !== team.orchestrator.agentId) throw new Error(`session ${sessionId} is the Paseo agent ${agent.id}, but team.json names ${team.orchestrator.agentId}: left as it is.${cleared.left?.agentId === agent.id ? ` It was the orchestrator of team ${cleared.left.teamId.slice(0, 8)}, which has ended, but ${cleared.left.reason}.` : ` Archive the one that should not be the orchestrator (\`paseo archive ${agent.id}\`).`}`);
 
     // Importing the session again restores an archived record (same agent id) or creates the agent.
     const restore = async (from: AgentInfo | undefined, imported?: AgentInfo[]): Promise<AgentInfo> => {
@@ -174,7 +179,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
     const fresh: AgentInfo | undefined = await paseo.get(agent.id);
     const checks = verifyOrchestrator({ team: current, agent: fresh, sessionId, sessionDirectory: session.directory, serverId });
     if (!reopened) checks.unshift({ name: 'the reopened session came back idle', ok: false, detail: 'it did not settle after the reload' });
-    return { teamId: team.id, agentId: agent.id, action, sessionId, ...(input.callerSessionId && input.callerSessionId !== sessionId ? { callerSessionId: input.callerSessionId } : {}), checks, ok: checks.every(c => c.ok) };
+    return { teamId: team.id, agentId: agent.id, action, sessionId, ...(cleared.archived.length ? { superseded: cleared.archived } : {}), ...(input.callerSessionId && input.callerSessionId !== sessionId ? { callerSessionId: input.callerSessionId } : {}), checks, ok: checks.every(c => c.ok) };
   } finally {
     await paseo.close();
   }

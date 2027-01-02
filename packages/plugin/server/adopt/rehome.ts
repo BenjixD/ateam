@@ -11,6 +11,7 @@ import { explainImportError, writeTeam } from './adopt';
 import { ADOPT_PROVIDER, type AdoptPaseo } from './paseo';
 import type { SessionReader } from './session';
 import { adoptMetadata, type AdoptedTeam, readRequest, teamOf, writeRequest, LABEL_TEAM } from './state';
+import { archiveSuperseded, type SupersededOutcome } from './superseded';
 import { verifyOrchestrator, type Check } from './verify';
 
 interface RehomeDeps {
@@ -30,7 +31,7 @@ interface RehomeInput {
 
 export type RehomeOutcome =
   | { status: 'move-needed'; teamId: string; directory: string; sessionId: string }
-  | { status: 'rehomed'; teamId: string; sessionId: string; agentId: string; previous: { sessionId: string; agentId: string; archived: boolean }; directory: string; checks: Check[]; warnings: string[] };
+  | { status: 'rehomed'; teamId: string; sessionId: string; agentId: string; previous: { sessionId: string; agentId: string; archived: boolean }; directory: string; checks: Check[]; warnings: string[]; superseded?: SupersededOutcome['archived'] };
 
 const BUSY = new Set(['running', 'initializing']);
 
@@ -68,10 +69,15 @@ export async function rehomeTeam(deps: RehomeDeps, input: RehomeInput): Promise<
     const old = await paseo.get(previous.agentId);
     if (old && !old.archived && BUSY.has(old.status)) throw new Error(`the old orchestrator (agent ${old.id}, session ${previous.sessionId}) is running a turn: it was left as it is. Try again when it is idle, or open it: \`cd ${old.cwd} && opencode -s ${previous.sessionId}\`.`);
 
-    const found = await paseo.findBySession(sessionId);
+    let found = await paseo.findBySession(sessionId);
+    // An active agent of an ended team in another folder would block the import: it is a leftover (its unbind never got to run), so it is archived.
+    const cleared = found && !found.archived && realish(found.cwd) !== realish(session.directory)
+      ? await archiveSuperseded(store, paseo, sessionId, { serverId, only: candidate => realish(candidate.cwd) !== realish(session.directory) })
+      : undefined;
+    if (cleared) found = cleared.agent;
     if (found && !found.archived) {
       if (found.provider !== ADOPT_PROVIDER) throw new Error(`session ${sessionId} is the Paseo agent ${found.id} on provider ${found.provider}: not importable as an orchestrator, left as it is.`);
-      if (realish(found.cwd) !== realish(session.directory)) throw new Error(`session ${sessionId} is the Paseo agent ${found.id} in ${found.cwd}, not in this team's folder ${session.directory}. Unbind it first (\`ateam team end\` of the team it was adopted into, from outside this session), then run rehome again.`);
+      if (realish(found.cwd) !== realish(session.directory)) throw new Error(`session ${sessionId} is the Paseo agent ${found.id} in ${found.cwd}, not in this team's folder ${session.directory}. Unbind it first (\`ateam team end\` of the team it was adopted into, from outside this session), then run rehome again.${cleared?.left?.agentId === found.id ? ` It was the orchestrator of team ${cleared.left.teamId.slice(0, 8)}, which has ended, but ${cleared.left.reason}.` : ''}`);
     }
 
     let agent = found && !found.archived ? found : undefined;
@@ -124,7 +130,7 @@ export async function rehomeTeam(deps: RehomeDeps, input: RehomeInput): Promise<
 
     const fresh = await paseo.get(agent.id);
     const checks = verifyOrchestrator({ team: adopted, agent: fresh, sessionId, sessionDirectory: session.directory, serverId });
-    return { status: 'rehomed', teamId: team.id, sessionId, agentId: agent.id, previous: { sessionId: previous.sessionId, agentId: previous.agentId, archived }, directory: team.directory, checks, warnings };
+    return { status: 'rehomed', teamId: team.id, sessionId, agentId: agent.id, previous: { sessionId: previous.sessionId, agentId: previous.agentId, archived }, directory: team.directory, checks, warnings, ...(cleared?.archived.length ? { superseded: cleared.archived } : {}) };
   } finally {
     await paseo.close();
   }

@@ -64,6 +64,7 @@ attach: after a restart of Paseo, opencode or the session: brings the orchestrat
         active one when idle) and checks agent, session, folder and team.json (exit 1 if a check fails). The team: the team id given, else
         the session ($OPENCODE_SESSION_ID or --session). With both, --session must be the team's own session: another one is refused (it
         says where the live orchestrator is). Run in a session that is not the team's, it says the tools arrive in the team's session.
+        An agent still active on the session whose team has ended (its unbind never ran) is archived first and named; adopt and rehome do the same.
 rehome: an existing team gets this session (or --session) as its orchestrator, instead of \`adopt\` making a new team: the session has
         to be in the team's folder (it says how to move it), the new agent is set up, team.json names it, then the old orchestrator's agent
         is archived (a running one is refused). Use it when the team's own session is lost or replaced.
