@@ -106,18 +106,23 @@ export async function rehomeTeam(deps: RehomeDeps, input: RehomeInput): Promise<
     let archived = false;
     if (old && !old.archived && old.id !== agent.id) {
       try {
-        // Right before the archive, not only at the start: the old session may have been reopened since. The team has to name the new
-        // agent still (it is what makes the old one a leftover), and the old agent must not be in use.
-        const named = teamOf(store, team.id)?.orchestrator;
+        // Right before the archive, not only at the start: the old session may have been reopened since, or another command may have named it
+        // the orchestrator again. team.json is read after the agent's state and with its lock held across the archive, so no other command can
+        // name the old agent between the read and the archive; the agent team.json names is never archived.
         const live = await paseo.get(old.id);
-        if (named?.agentId !== agent.id || named.sessionId !== sessionId) {
-          warnings.push(`the old orchestrator (agent ${old.id}) was not archived: team.json no longer names the new session, so it may be the orchestrator again.`);
-        } else if (live && !live.archived && BUSY.has(live.status)) {
-          warnings.push(`the old orchestrator (agent ${old.id}) was not archived: it is running a turn again. The team already names the new session; archive it when it is idle: \`paseo archive ${old.id}\`.`);
-        } else {
-          await paseo.archive(old.id);
-          archived = true;
-        }
+        await store.exclusive(team.id, async () => {
+          const named = teamOf(store, team.id)?.orchestrator;
+          if (named?.agentId === old.id) {
+            warnings.push(`the old orchestrator (agent ${old.id}) was not archived: team.json names it as the orchestrator again (another command moved the team back to it).`);
+          } else if (named?.agentId !== agent.id || named.sessionId !== sessionId) {
+            warnings.push(`the old orchestrator (agent ${old.id}) was not archived: team.json no longer names the new session, so it may be the orchestrator again.`);
+          } else if (live && !live.archived && BUSY.has(live.status)) {
+            warnings.push(`the old orchestrator (agent ${old.id}) was not archived: it is running a turn again. The team already names the new session; archive it when it is idle: \`paseo archive ${old.id}\`.`);
+          } else {
+            await paseo.archive(old.id);
+            archived = true;
+          }
+        });
       } catch (error) {
         warnings.push(`the old orchestrator (agent ${old.id}) could not be archived (${safeMessage(error)}); the team already names the new session. Archive it yourself: \`paseo archive ${old.id}\`.`);
       }

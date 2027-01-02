@@ -9,6 +9,9 @@ import { PermissionPolicy } from './server/team/permissions';
 import { TidyCheck } from './server/aoo/tidyCheck';
 import { scheduleSweepAfterLoad } from './server/team/sweepAfterLoad';
 import { connectDaemonClient } from './server/adopt/connect';
+import { connectPaseo } from './server/adopt/paseo';
+import { readSession } from './server/adopt/session';
+import { sessionTakeover } from './server/adopt/sessionTakeover';
 import { createPaseoApi } from '@getpaseo/client';
 import { Approvals, permissionTool } from './server/team/approvals';
 import { McpSignIn, mcpAuthTool, opencodeCli } from './server/team/mcpSignIn';
@@ -185,7 +188,10 @@ export default function contribute(server: PluginServerContext) {
     sweep: paseo => permissions.sweep(paseo, store.list()),
     log,
   });
+  // A session opened in a team's project folder takes the team over on its first turn when the team's orchestrator session is lost: no command, no old session id.
+  const takeOver = sessionTakeover({ store, connect: () => connectPaseo(process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws'), readSession, log });
   server.addHook('agent.turn.before', async ({ agent }, { paseo }) => {
+    void safely('session takeover', () => takeOver(agent));
     // First, and waited for (the baseline of the agent's tokens is read once): tokens a fast turn makes are not taken for the baseline.
     plugin.onTeamHook(agent);
     compactor.turnBegan(agent);
