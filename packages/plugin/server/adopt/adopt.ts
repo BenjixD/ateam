@@ -14,6 +14,7 @@ import { importSessionHere, isCwdMismatch, ownsImport } from './import';
 import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from './paseo';
 import type { SessionReader } from './session';
 import { adoptLabels, adoptMetadata, LABEL_NONCE, LABEL_TEAM, type AdoptedTeam, type AdoptRequest, readRequest, teamOf, writeRequest } from './state';
+import { archiveSuperseded, type SupersededOutcome } from './superseded';
 import { verifyOrchestrator, type Check } from './verify';
 
 interface AdoptInput {
@@ -40,7 +41,7 @@ export interface AdoptDeps {
 
 export type AdoptOutcome =
   | { status: 'move-needed'; teamId: string; directory: string }
-  | { status: 'adopted' | 'already-adopted'; teamId: string; directory: string; agentId: string; activation: 'scheduled' | 'none'; checks: Check[] };
+  | { status: 'adopted' | 'already-adopted'; teamId: string; directory: string; agentId: string; activation: 'scheduled' | 'none'; checks: Check[]; superseded?: SupersededOutcome['archived'] };
 
 const sameSecret = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -100,14 +101,16 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
     const serverId = await paseo.serverId();
     await paseo.ensureProvider();
 
-    const found = await paseo.findBySession(sessionId);
+    // An agent of a team that has ended, still active on the session (its unbind never got to run), is archived first: it is no one's orchestrator.
+    const cleared = await archiveSuperseded(store, paseo, sessionId, { keep: known?.orchestrator?.agentId });
+    const found = cleared.agent;
     if (found && !found.archived) {
       if (known?.orchestrator?.agentId === found.id && found.provider === ADOPT_PROVIDER) {
         return await finish('already-adopted', found, await ensureBoundary(deps.store, paseo, known));
       }
       // An earlier attempt of this adoption imported the session and stopped before team.json: finish it, never refuse our own leftovers.
       if (!known?.orchestrator && ownsPartialImport(found, { sessionId, teamId, directory: session.directory, nonce: saved?.nonce })) return await complete(found);
-      throw new Error(`session ${sessionId} is already the Paseo agent ${found.id} (provider ${found.provider}), and not this team's orchestrator. It was left as it is: archive that agent first if it should be replaced.`);
+      throw new Error(`session ${sessionId} is already the Paseo agent ${found.id} (provider ${found.provider}), and not this team's orchestrator. It was left as it is: archive that agent first if it should be replaced${cleared.left?.agentId === found.id ? ` (it was the orchestrator of team ${cleared.left.teamId.slice(0, 8)}, which has ended, but ${cleared.left.reason})` : ''}.`);
     }
     if (found && found.provider !== ADOPT_PROVIDER) throw new Error(`session ${sessionId} has an archived Paseo agent on provider ${found.provider}: importing it as ${ADOPT_PROVIDER} would not work. Restore or delete that agent first.`);
 
@@ -158,7 +161,7 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
       const pending = !readRequest(store, teamId)?.promptSentAt && Boolean(request.template || request.task);
       const activation = status === 'adopted' || pending ? 'scheduled' : 'none';
       if (activation === 'scheduled') deps.scheduleActivation(teamId);
-      return { status, teamId, directory: adopted.directory, agentId: agentInfo.id, activation, checks };
+      return { status, teamId, directory: adopted.directory, agentId: agentInfo.id, activation, checks, ...(cleared.archived.length ? { superseded: cleared.archived } : {}) };
     }
   } finally {
     await paseo.close();
