@@ -9,9 +9,15 @@ import type { AdoptedTeam } from './state';
 
 const BUSY = new Set(['running', 'initializing']);
 
-/** The ended team whose team.json names this agent as its orchestrator, for the agent's session. */
-export function endedOwner(store: TeamStore, agent: AgentInfo): AdoptedTeam | undefined {
-  return (store.list() as AdoptedTeam[]).find(team => team.endedAt && team.orchestrator?.agentId === agent.id && (!agent.sessionId || team.orchestrator.sessionId === agent.sessionId));
+/**
+ * The ended team whose team.json names this agent as its orchestrator, for the agent's session. None when the session is unknown or differs,
+ * and none when a LIVE team names the same agent (Paseo can restore an agent id): an agent that anything alive still owns is never a leftover.
+ */
+export function endedOwner(store: TeamStore, agent: Pick<AgentInfo, 'id' | 'sessionId'>): AdoptedTeam | undefined {
+  if (!agent.sessionId) return undefined;
+  const teams = store.list() as AdoptedTeam[];
+  if (teams.some(team => !team.endedAt && team.orchestrator?.agentId === agent.id)) return undefined;
+  return teams.find(team => team.endedAt && team.orchestrator?.agentId === agent.id && team.orchestrator.sessionId === agent.sessionId);
 }
 
 export interface SupersededOutcome {
@@ -34,6 +40,11 @@ export async function archiveSuperseded(paseo: AdoptPaseo, store: TeamStore, age
       // Asked again right before the archive: it may be in use since the list was read.
       const now = await paseo.get(agent.id);
       if (!now || now.archived) continue;
+      // The proof is checked again on what Paseo says now: the same session, and still no live owner.
+      if (!endedOwner(store, now)) {
+        out.left.push({ agentId: agent.id, why: 'it is no longer on the session an ended team left it on, or a live team names it' });
+        continue;
+      }
       if (BUSY.has(now.status)) {
         out.left.push({ agentId: agent.id, why: `it is ${now.status} now, so it was left alone` });
         continue;

@@ -7,7 +7,11 @@ import { closeSync, openSync, readSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ToolsRecord } from '../autostart/watchdog';
-import { isBridgeError } from './providerFault';
+
+const FAILURE = 'Cannot connect the Paseo tool bridge';
+
+/** The failure of the bind itself. Not "Conflicting Paseo tool definition" (only a server restart cures that) and not a server that cannot be reached at all. */
+export const isBridgeFailure = (message: string): boolean => message.includes(FAILURE) && !message.includes('Cannot reach OpenCode v2 server');
 
 /** How much of the end of the log is read: a stall and its failure are minutes apart, and the log is many megabytes. */
 const TAIL_BYTES = 4_000_000;
@@ -47,11 +51,11 @@ function tailOf(file: string, bytes: number): string {
 function failureIn(text: string): number | undefined {
   let latest: number | undefined;
   for (const line of text.split('\n')) {
-    if (!line.includes('tool bridge') && !line.includes('Conflicting Paseo tool')) continue;
+    if (!line.includes(FAILURE)) continue;
     try {
       const entry = JSON.parse(line) as { time?: unknown; msg?: unknown; error?: unknown };
       const message = [entry.msg, typeof entry.error === 'string' ? entry.error : ''].filter(Boolean).join(' ');
-      if (typeof entry.time === 'number' && isBridgeError(message) && (latest === undefined || entry.time > latest)) latest = entry.time;
+      if (typeof entry.time === 'number' && isBridgeFailure(message) && (latest === undefined || entry.time > latest)) latest = entry.time;
     } catch {
       // the first line of a tail may be cut; the others are whole
     }

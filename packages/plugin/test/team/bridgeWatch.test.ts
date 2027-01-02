@@ -22,6 +22,9 @@ let told: Array<{ team: string; title: string; text?: string }>;
 let logs: string[];
 
 const api = () => h.paseo.api as PaseoApi;
+/** A source that counts how often Paseo was asked for: a pass with nothing due must not connect. */
+let connects: number;
+const lazy = () => async () => { connects++; return api(); };
 const handed = (at: number): ToolsRecord => ({ agentId: ORCH, at: new Date(at).toISOString(), tools: ['task_send', 'tell_user'] });
 const watch = (extra: Partial<ConstructorParameters<typeof BridgeWatch>[0]> = {}) => new BridgeWatch({
   store: h.store, failedAt: () => failedAt, readTools: () => record, now: () => clock, log: m => logs.push(m),
@@ -32,6 +35,7 @@ const watch = (extra: Partial<ConstructorParameters<typeof BridgeWatch>[0]> = {}
 beforeEach(() => {
   h = harness(['coder-1']);
   clock = FAILED + 10_000;
+  connects = 0;
   failedAt = FAILED;
   record = handed(T0);
   told = [];
@@ -58,6 +62,12 @@ describe('bridgeLog', () => {
       line({ time: 4000, msg: 'Background provider refresh failed', error: 'Cannot reach OpenCode v2 server: Cannot connect the Paseo tool bridge' }),
     ].join('\n'));
     expect(lastBridgeFailure(file)).toBe(2000);
+  });
+
+  test('a standalone "Conflicting Paseo tool definition" is not a bind failure', () => {
+    const file = join(dir, 'daemon.log');
+    writeFileSync(file, line({ time: 5, msg: 'agent handleStreamEvent: turn_failed', error: 'Conflicting Paseo tool definition for task_send' }) + '\n');
+    expect(lastBridgeFailure(file)).toBeUndefined();
   });
 
   test('no file, or no failure in it: undefined', () => {
@@ -112,21 +122,21 @@ describe('BridgeWatch.scan', () => {
   test('tools handed out after the last failure (or no failure at all): nothing is done and no client is needed', async () => {
     const w = watch();
     failedAt = T0 - 1;
-    expect(w.needsLook()).toBe(false);
-    expect(await w.scan(api())).toEqual([]);
+    expect(await w.scan(lazy())).toEqual([]);
     failedAt = undefined;
-    expect(await w.scan(api())).toEqual([]);
+    expect(await w.scan(lazy())).toEqual([]);
     expect(h.paseo.calls.reload).toEqual([]);
+    expect(connects).toBe(0);
   });
 
   test('a failure newer than the tools record: the first try waits a minute for Paseo\'s own reconnect, then reopens the orchestrator', async () => {
     const w = watch();
-    expect(w.needsLook()).toBe(true);
     clock = FAILED + 30_000;
-    expect(await w.scan(api())).toEqual([]);
+    expect(await w.scan(lazy())).toEqual([]);
     expect(h.paseo.calls.reload).toEqual([]);
+    expect(connects).toBe(0);
     clock = FAILED + BRIDGE_BACKOFF_MS[0]!;
-    expect(await w.scan(api())).toEqual(['Guess: reopened try 1']);
+    expect(await w.scan(lazy())).toEqual(['Guess: reopened try 1']);
     expect(h.paseo.calls.reload).toEqual([ORCH]);
     expect(logs.join('\n')).toMatch(/lost its paseo_\* tools/);
     expect(told).toEqual([]);
@@ -138,10 +148,10 @@ describe('BridgeWatch.scan', () => {
     const tries: number[] = [];
     for (const gap of BRIDGE_BACKOFF_MS.slice(1)) {
       clock = at;
-      await w.scan(api());
+      await w.scan(lazy());
       tries.push(h.paseo.calls.reload.length);
       clock = at + gap - 1;
-      await w.scan(api());
+      await w.scan(lazy());
       expect(h.paseo.calls.reload.length).toBe(tries.at(-1));
       at += gap;
     }
@@ -151,16 +161,16 @@ describe('BridgeWatch.scan', () => {
   test('a reopen that works (the open hook hands the tools again) ends the outage with one notice, and nothing more', async () => {
     const w = watch();
     clock = FAILED + BRIDGE_BACKOFF_MS[0]!;
-    await w.scan(api());
+    await w.scan(lazy());
     record = handed(clock + 2_000);
     clock += 30_000;
-    expect(await w.scan(api())).toEqual(['Guess: restored after 1']);
+    expect(await w.scan(lazy())).toEqual(['Guess: restored after 1']);
     expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({ team: 'guess', title: 'Guess: the orchestrator\'s tools are back' });
     expect(told[0]!.text).toContain('1 try');
     expect(w.outageOf('guess')).toBeUndefined();
     clock += 60 * 60_000;
-    expect(await w.scan(api())).toEqual([]);
+    expect(await w.scan(lazy())).toEqual([]);
     expect(told).toHaveLength(1);
     expect(h.paseo.calls.reload).toHaveLength(1);
   });
@@ -170,7 +180,7 @@ describe('BridgeWatch.scan', () => {
     h.paseo.agents.get(ORCH)!.reloadError = new Error('Cannot connect the Paseo tool bridge to OpenCode (HTTP 400)');
     for (let i = 0; i < 40; i++) {
       clock += 5 * 60_000;
-      await w.scan(api());
+      await w.scan(lazy());
     }
     expect(h.paseo.calls.reload).toHaveLength(BRIDGE_BACKOFF_MS.length);
     expect(told).toHaveLength(1);
@@ -179,14 +189,21 @@ describe('BridgeWatch.scan', () => {
     expect(w.outageOf('guess')?.gaveUp).toBe(true);
   });
 
-  test('a new failure after giving up starts a new outage with its own tries and notice', async () => {
+  test('after giving up nothing is tried until the tools are back (attach) and a later failure then starts a new outage with its own tries and notice', async () => {
     const w = watch();
     h.paseo.agents.get(ORCH)!.reloadError = new Error('nope');
-    for (let i = 0; i < 40; i++) { clock += 5 * 60_000; await w.scan(api()); }
+    for (let i = 0; i < 40; i++) { clock += 5 * 60_000; await w.scan(lazy()); }
     expect(told).toHaveLength(1);
     failedAt = clock + 1_000;
     clock = failedAt + BRIDGE_BACKOFF_MS[0]!;
-    await w.scan(api());
+    await w.scan(lazy());
+    expect(h.paseo.calls.reload).toHaveLength(BRIDGE_BACKOFF_MS.length);
+    record = handed(clock);
+    await w.scan(lazy());
+    expect(told).toHaveLength(1);
+    failedAt = clock + 1_000;
+    clock = failedAt + BRIDGE_BACKOFF_MS[0]!;
+    await w.scan(lazy());
     expect(h.paseo.calls.reload).toHaveLength(BRIDGE_BACKOFF_MS.length + 1);
   });
 
@@ -194,22 +211,22 @@ describe('BridgeWatch.scan', () => {
     const w = watch();
     h.paseo.agents.get(ORCH)!.status = 'running';
     clock = FAILED + BRIDGE_BACKOFF_MS[0]!;
-    await w.scan(api());
+    await w.scan(lazy());
     expect(h.paseo.calls.reload).toEqual([]);
     expect(w.outageOf('guess')?.attempts).toBe(0);
     h.paseo.agents.get(ORCH)!.status = 'idle';
     clock += 30_000;
-    await w.scan(api());
+    await w.scan(lazy());
     expect(h.paseo.calls.reload).toEqual([ORCH]);
   });
 
   test('a failure that scrolled out of the log is still the outage\'s: the tools are not taken for back, and no notice is told', async () => {
     const w = watch();
     clock = FAILED + BRIDGE_BACKOFF_MS[0]!;
-    await w.scan(api());
+    await w.scan(lazy());
     failedAt = undefined;
     clock += BRIDGE_BACKOFF_MS[1]!;
-    await w.scan(api());
+    await w.scan(lazy());
     expect(h.paseo.calls.reload).toHaveLength(2);
     expect(told).toEqual([]);
   });
@@ -218,20 +235,73 @@ describe('BridgeWatch.scan', () => {
     const w = watch();
     h.paseo.agents.get(ORCH)!.archivedAt = '2026-12-31T06:00:00Z';
     clock = FAILED + BRIDGE_BACKOFF_MS[0]!;
-    await w.scan(api());
+    await w.scan(lazy());
     expect(h.paseo.calls.reload).toEqual([]);
+    expect(w.outageOf('guess')?.gaveUp).toBe(true);
+    expect(told).toEqual([]);
+    const opened = connects;
+    for (let i = 0; i < 10; i++) { clock += 60 * 60_000; await w.scan(lazy()); }
+    expect(connects).toBe(opened);
+    expect(h.paseo.calls.reload).toEqual([]);
+  });
+
+  test('a team that ends during an outage drops it, and no connection is opened for it', async () => {
+    const w = watch();
+    clock = FAILED + 30_000;
+    await w.scan(lazy());
+    expect(w.outageOf('guess')).toBeDefined();
+    h.store.update('guess', team => { team.endedAt = '2026-12-31T06:00:00Z'; });
+    clock += 60 * 60_000;
+    await w.scan(lazy());
     expect(w.outageOf('guess')).toBeUndefined();
+    expect(connects).toBe(0);
+  });
+
+  test('more failure lines while the tools are not back are the same outage: the tries already made still count, so the tries end', async () => {
+    const w = watch();
+    h.paseo.agents.get(ORCH)!.reloadError = new Error('nope');
+    for (let i = 0; i < 60; i++) {
+      clock += 3 * 60_000;
+      failedAt = clock - 1_000;
+      await w.scan(lazy());
+    }
+    expect(h.paseo.calls.reload).toHaveLength(BRIDGE_BACKOFF_MS.length);
+    expect(told).toHaveLength(1);
+    expect(w.outageOf('guess')?.gaveUp).toBe(true);
+  });
+
+  test('waiting for the next try, giving up and a quiet log open no connection', async () => {
+    const w = watch();
+    clock = FAILED + BRIDGE_BACKOFF_MS[0]!;
+    await w.scan(lazy());
+    expect(connects).toBe(1);
+    clock += 1_000;
+    await w.scan(lazy());
+    expect(connects).toBe(1);
+    h.paseo.agents.get(ORCH)!.reloadError = new Error('nope');
+    for (let i = 0; i < 40; i++) { clock += 5 * 60_000; await w.scan(lazy()); }
+    const done = connects;
+    for (let i = 0; i < 10; i++) { clock += 5 * 60_000; await w.scan(lazy()); }
+    expect(connects).toBe(done);
+  });
+
+  test('two passes at once do not both act', async () => {
+    const w = watch();
+    clock = FAILED + BRIDGE_BACKOFF_MS[0]!;
+    await Promise.all([w.scan(lazy()), w.scan(lazy())]);
+    expect(h.paseo.calls.reload).toHaveLength(1);
   });
 
   test('a team that has ended, and a team whose record names no tools for this agent, are left alone', async () => {
     const w = watch();
     record = undefined;
     clock = FAILED + BRIDGE_BACKOFF_MS[0]!;
-    await w.scan(api());
+    await w.scan(lazy());
     record = handed(T0);
     h.store.update('guess', team => { team.endedAt = '2026-12-31T06:00:00Z'; });
-    await w.scan(api());
+    await w.scan(lazy());
     expect(h.paseo.calls.reload).toEqual([]);
+    expect(connects).toBe(0);
   });
 
   test('a failure of the Paseo call for one team is logged and does not stop the pass', async () => {
@@ -254,38 +324,61 @@ describe('BridgeWatch.sweepSuperseded', () => {
   test('the agent an ended team left on the session a live team holds is archived, once', async () => {
     live('ses_same');
     ended('a-old', 'ses_same');
-    h.paseo.addAgent('a-old').status = 'idle';
+    h.paseo.addAgent('a-old', { sessionId: 'ses_same' }).status = 'idle';
     failedAt = undefined;
     const w = watch();
-    expect(w.needsLook()).toBe(true);
-    expect(await w.sweepSuperseded(api())).toEqual(['a-old']);
+    expect(await w.sweepSuperseded(lazy())).toEqual(['a-old']);
     expect(h.paseo.calls.archive).toEqual(['a-old']);
-    expect(await w.sweepSuperseded(api())).toEqual([]);
+    expect(await w.sweepSuperseded(lazy())).toEqual([]);
     expect(h.paseo.calls.archive).toEqual(['a-old']);
-    expect(w.needsLook()).toBe(false);
+    expect(connects).toBe(1);
   });
 
   test('a different session, a running agent and an agent that is the live team\'s own are not archived', async () => {
     live('ses_same');
     ended('a-old', 'ses_other');
     const w = watch();
-    expect(await w.sweepSuperseded(api())).toEqual([]);
+    expect(await w.sweepSuperseded(lazy())).toEqual([]);
     ended('a-old', 'ses_same');
-    h.paseo.addAgent('a-old').status = 'running';
-    expect(await w.sweepSuperseded(api())).toEqual([]);
+    h.paseo.addAgent('a-old', { sessionId: 'ses_same' }).status = 'running';
+    expect(await w.sweepSuperseded(lazy())).toEqual([]);
+    const opened = connects;
+    clock += 60_000;
+    expect(await w.sweepSuperseded(lazy())).toEqual([]);
+    expect(connects).toBe(opened);
     ended(ORCH, 'ses_same');
-    expect(await w.sweepSuperseded(api())).toEqual([]);
+    expect(await w.sweepSuperseded(lazy())).toEqual([]);
+    expect(h.paseo.calls.archive).toEqual([]);
+  });
+
+  test('an agent that a live team names too (the same id restored) is never archived, even with another live team on the session', async () => {
+    live('ses_same');
+    h.paseo.addAgent('a-old', { sessionId: 'ses_same' });
+    ended('a-old', 'ses_same');
+    h.store.save({ ...structuredClone(h.store.get('guess')!), id: 'third', name: 'Third', orchestrator: { sessionId: 'ses_same', agentId: 'a-old', serverId: 'srv_1', adoptedAt: 'now', boundarySeq: 1 } } as never);
+    h.store.save({ ...structuredClone(h.store.get('guess')!), id: 'fourth', name: 'Fourth', orchestrator: { sessionId: 'ses_same', agentId: 'a-other', serverId: 'srv_1', adoptedAt: 'now', boundarySeq: 1 } } as never);
+    const w = watch();
+    expect(await w.sweepSuperseded(lazy())).toEqual([]);
+    expect(h.paseo.calls.archive).toEqual([]);
+  });
+
+  test('an agent whose session is not the one the ended team left it on is not archived', async () => {
+    live('ses_same');
+    ended('a-old', 'ses_same');
+    h.paseo.addAgent('a-old', { sessionId: 'ses_moved' });
+    const w = watch();
+    expect(await w.sweepSuperseded(lazy())).toEqual([]);
     expect(h.paseo.calls.archive).toEqual([]);
   });
 
   test('an archive that fails is logged once and not retried in a loop', async () => {
     live('ses_same');
     ended('a-old', 'ses_same');
-    h.paseo.addAgent('a-old');
+    h.paseo.addAgent('a-old', { sessionId: 'ses_same' });
     h.paseo.archiveError = new Error('busy');
     const w = watch();
-    expect(await w.sweepSuperseded(api())).toEqual([]);
-    expect(await w.sweepSuperseded(api())).toEqual([]);
+    expect(await w.sweepSuperseded(lazy())).toEqual([]);
+    expect(await w.sweepSuperseded(lazy())).toEqual([]);
     expect(logs.filter(l => l.includes('could not archive a-old'))).toHaveLength(1);
   });
 });

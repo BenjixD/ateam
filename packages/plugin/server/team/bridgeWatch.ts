@@ -25,6 +25,8 @@ import type { TeamStore } from './store';
 export const BRIDGE_BACKOFF_MS = [60_000, 2 * 60_000, 5 * 60_000, 15 * 60_000];
 /** An orchestrator that is running a turn is not reopened; it is looked at again this soon. */
 const BUSY_RECHECK_MS = 30_000;
+/** A leftover that is running a turn is looked at again this soon. */
+const SWEEP_RECHECK_MS = 5 * 60_000;
 const BUSY = new Set(['running', 'initializing']);
 
 export interface BridgeWatchDeps {
@@ -38,6 +40,9 @@ export interface BridgeWatchDeps {
   now?: () => number;
 }
 
+/** A client, or how to open one: opened only when a pass needs Paseo. */
+export type PaseoSource = PaseoApi | (() => Promise<PaseoApi>);
+
 interface Outage {
   failedAt: number;
   attempts: number;
@@ -50,6 +55,10 @@ export class BridgeWatch {
   private readonly outages = new Map<string, Outage>();
   /** Leftover agents already archived or refused by the sweep, so a refusal is logged once. */
   private readonly swept = new Set<string>();
+  /** A leftover that was busy: not looked at again before this time (epoch ms). */
+  private readonly sweepAt = new Map<string, number>();
+  private scanning = false;
+  private sweeping = false;
 
   constructor(private readonly deps: BridgeWatchDeps) {}
 
@@ -66,41 +75,55 @@ export class BridgeWatch {
     return this.outages.get(teamId);
   }
 
-  /** Whether a pass has anything to do: a team that lost its tools, an outage still open, or a leftover agent to archive. Reads files only, so a quiet machine costs no connection. */
-  needsLook(): boolean {
-    if (this.outages.size) return true;
-    const failedAt = this.deps.failedAt();
-    const read = this.deps.readTools ?? readToolsRecord;
-    const teams = this.deps.store.list();
-    const stale = teams.some(t => {
-      const orchestrator = !t.endedAt ? orchestratorOf(t) : undefined;
-      return orchestrator !== undefined && bridgeVerdict(read(this.deps.store.folder(t.id)), orchestrator.agentId, failedAt).state === 'stale';
+  /** The live teams that have an orchestrator. */
+  private live(): Array<{ team: Team; agentId: string }> {
+    return this.deps.store.list().filter(t => !t.endedAt).flatMap(team => {
+      const orchestrator = orchestratorOf(team);
+      return orchestrator ? [{ team, agentId: orchestrator.agentId }] : [];
     });
-    return stale || this.leftovers(teams).length > 0;
   }
 
   private leftovers(teams: Team[]): Array<{ ended: Team; holder: Team }> {
     const out: Array<{ ended: Team; holder: Team }> = [];
-    for (const ended of teams.filter(t => t.endedAt && t.orchestrator && !this.swept.has(t.orchestrator.agentId))) {
-      const holder = teams.find(t => !t.endedAt && t.orchestrator?.sessionId === ended.orchestrator!.sessionId && t.orchestrator.agentId !== ended.orchestrator!.agentId);
+    for (const ended of teams.filter(t => t.endedAt && t.orchestrator && !this.swept.has(t.orchestrator.agentId) && (this.sweepAt.get(t.orchestrator.agentId) ?? 0) <= this.now())) {
+      const old = ended.orchestrator!;
+      // A live team that names the same agent owns it: never a leftover.
+      if (teams.some(t => !t.endedAt && t.orchestrator?.agentId === old.agentId)) continue;
+      const holder = teams.find(t => !t.endedAt && t.orchestrator?.sessionId === old.sessionId && t.orchestrator.agentId !== old.agentId);
       if (holder) out.push({ ended, holder });
     }
     return out;
   }
 
-  /** One pass over the running teams. Never throws for one team's trouble; returns what it did, one line each. */
-  async scan(paseo: PaseoApi): Promise<string[]> {
+  /**
+   * One pass over the running teams, from files only: which outages begin, go on or end, and which notices are due. Paseo is asked for (`paseo`,
+   * opened on the first need) only for a team whose next try is due and for a leftover to archive, so a quiet or waiting machine opens no
+   * connection. Never throws for one team's trouble; returns what it did, one line each. Passes do not overlap.
+   */
+  async scan(paseo: PaseoSource): Promise<string[]> {
+    if (this.scanning) return [];
+    this.scanning = true;
+    try {
+      return await this.pass(paseo);
+    } finally {
+      this.scanning = false;
+    }
+  }
+
+  private async pass(source: PaseoSource): Promise<string[]> {
     const did: string[] = [];
     const failedAt = this.deps.failedAt();
     const backoff = this.deps.backoffMs ?? BRIDGE_BACKOFF_MS;
     const read = this.deps.readTools ?? readToolsRecord;
-    for (const team of this.deps.store.list().filter(t => !t.endedAt)) {
-      const orchestrator = orchestratorOf(team);
-      if (!orchestrator) continue;
+    let api: PaseoApi | undefined;
+    const client = async (): Promise<PaseoApi> => (api ??= typeof source === 'function' ? await source() : source);
+    const live = this.live();
+    for (const id of [...this.outages.keys()]) if (!live.some(l => l.team.id === id)) this.outages.delete(id);
+    for (const { team, agentId } of live) {
       try {
         const outage = this.outages.get(team.id);
-        // An outage is judged by its own failure too: the log may no longer show it (it scrolled out), which is no sign the tools are back.
-        const verdict = bridgeVerdict(read(this.deps.store.folder(team.id)), orchestrator.agentId, Math.max(failedAt ?? 0, outage?.failedAt ?? 0) || undefined);
+        // An outage is judged by the newest failure it has seen too: the log may no longer show it (it scrolled out), which is no sign the tools are back.
+        const verdict = bridgeVerdict(read(this.deps.store.folder(team.id)), agentId, Math.max(failedAt ?? 0, outage?.failedAt ?? 0) || undefined);
         if (verdict.state !== 'stale') {
           if (outage && verdict.state === 'bound') {
             this.outages.delete(team.id);
@@ -109,16 +132,20 @@ export class BridgeWatch {
           continue;
         }
         let current = outage;
-        if (!current || current.failedAt !== verdict.failedAt) {
+        if (!current) {
           current = { failedAt: verdict.failedAt, attempts: 0, nextAt: verdict.failedAt + (backoff[0] ?? 0) };
           this.outages.set(team.id, current);
-          this.log(`${team.name}: the tool bridge failed at ${new Date(verdict.failedAt).toISOString()}, after the tools were handed out at ${new Date(verdict.handedAt).toISOString()}; its orchestrator has lost its paseo_* tools`);
+          this.log(`${team.name}: the daemon log shows the tool bridge failing at ${new Date(verdict.failedAt).toISOString()}, after the tools were handed out at ${new Date(verdict.handedAt).toISOString()} (the line names no session, so any orchestrator may have lost its paseo_* tools)`);
+        } else if (verdict.failedAt > current.failedAt) {
+          // Another failure line while the tools are still not back is the same outage: the tries already made still count.
+          current.failedAt = verdict.failedAt;
         }
         if (current.gaveUp || this.now() < current.nextAt) continue;
-        const ref = paseo.agents.ref(orchestrator.agentId);
+        const ref = (await client()).agents.ref(agentId);
         await ref.refresh();
         if (ref.archivedAt) {
-          this.outages.delete(team.id);
+          current.gaveUp = true;
+          this.log(`${team.name}: the orchestrator agent is archived; not reopened`);
           continue;
         }
         // Reopening ends a turn: not while one runs, and a wait for it is no try.
@@ -150,13 +177,13 @@ export class BridgeWatch {
   }
 
   private async restored(teamId: string, name: string, outage: Outage): Promise<string> {
-    const line = `The Paseo tool bridge lost the orchestrator's tools at ${new Date(outage.failedAt).toISOString()}; the plugin reopened it (${outage.attempts} ${outage.attempts === 1 ? 'try' : 'tries'}) and its team tools are back. Nothing to do.`;
+    const line = `The Paseo daemon logged a tool bridge failure at ${new Date(outage.failedAt).toISOString()} (it names no session) and the orchestrator's tools were older than that; the plugin reopened it (${outage.attempts} ${outage.attempts === 1 ? 'try' : 'tries'}) and its team tools are back. Nothing to do.`;
     await this.tell(teamId, name, `${name}: the orchestrator's tools are back`, line);
     return `${name}: restored after ${outage.attempts}`;
   }
 
   private async gaveUp(teamId: string, name: string, outage: Outage): Promise<string> {
-    const line = `The Paseo tool bridge lost the orchestrator's tools at ${new Date(outage.failedAt).toISOString()} and ${outage.attempts} reopens did not bring them back${outage.lastError ? ` (last error: ${outage.lastError.slice(0, 200)})` : ''}. Run \`ateam team attach ${teamId}\` (it reopens the session and checks the bridge), or open the orchestrator's session. The plugin tries again only after the next bridge failure.`;
+    const line = `The Paseo daemon logged a tool bridge failure at ${new Date(outage.failedAt).toISOString()} (it names no session); the orchestrator's tools were older than that and ${outage.attempts} reopens did not bring them back${outage.lastError ? ` (last error: ${outage.lastError.slice(0, 200)})` : ''}. Run \`ateam team attach ${teamId}\` (it reopens the session and checks the bridge), or open the orchestrator's session. The plugin tries again only after the next bridge failure.`;
     await this.tell(teamId, name, `${name}: the orchestrator has no team tools`, line);
     return `${name}: gave up after ${outage.attempts}`;
   }
@@ -173,27 +200,43 @@ export class BridgeWatch {
    * A session a live team holds while an ENDED team's orchestrator agent is still active on it (an adopt over the same session, or a team
    * that ended without its agent archived): team.json names the leftover, so it is archived. Attach and adopt do the same on demand.
    */
-  async sweepSuperseded(paseo: PaseoApi): Promise<string[]> {
-    const done: string[] = [];
-    for (const { ended, holder } of this.leftovers(this.deps.store.list())) {
-      const old = ended.orchestrator!;
-      try {
-        const ref = paseo.agents.ref(old.agentId);
-        await ref.refresh();
-        if (ref.archivedAt) {
+  async sweepSuperseded(source: PaseoSource): Promise<string[]> {
+    if (this.sweeping) return [];
+    this.sweeping = true;
+    try {
+      const done: string[] = [];
+      let api: PaseoApi | undefined;
+      for (const { ended, holder } of this.leftovers(this.deps.store.list())) {
+        const old = ended.orchestrator!;
+        try {
+          api ??= typeof source === 'function' ? await source() : source;
+          const ref = api.agents.ref(old.agentId);
+          await ref.refresh();
+          if (ref.archivedAt) {
+            this.swept.add(old.agentId);
+            continue;
+          }
+          // The proof, checked on what Paseo says now: it is on the session the ended team left it on, and no live team has taken it since.
+          if (ref.runtimeInfo?.sessionId !== old.sessionId || this.deps.store.list().some(t => !t.endedAt && t.orchestrator?.agentId === old.agentId)) {
+            this.swept.add(old.agentId);
+            continue;
+          }
+          if (BUSY.has(String(ref.status))) {
+            this.sweepAt.set(old.agentId, this.now() + SWEEP_RECHECK_MS);
+            continue;
+          }
+          await ref.archive();
           this.swept.add(old.agentId);
-          continue;
+          this.log(`archived ${old.agentId}, the orchestrator agent the ended team ${ended.name} left on session ${old.sessionId}, which ${holder.name} holds now`);
+          done.push(old.agentId);
+        } catch (error) {
+          this.swept.add(old.agentId);
+          this.log(`could not archive ${old.agentId} (left by the ended team ${ended.name}; not tried again until the plugin reloads): ${(error as Error).message}`);
         }
-        if (BUSY.has(String(ref.status))) continue;
-        await ref.archive();
-        this.swept.add(old.agentId);
-        this.log(`archived ${old.agentId}, the orchestrator agent the ended team ${ended.name} left on session ${old.sessionId}, which ${holder.name} holds now`);
-        done.push(old.agentId);
-      } catch (error) {
-        this.swept.add(old.agentId);
-        this.log(`could not archive ${old.agentId} (left by the ended team ${ended.name}; not tried again until the plugin reloads): ${(error as Error).message}`);
       }
+      return done;
+    } finally {
+      this.sweeping = false;
     }
-    return done;
   }
 }

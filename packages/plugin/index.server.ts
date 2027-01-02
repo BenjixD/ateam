@@ -280,13 +280,16 @@ export default function contribute(server: PluginServerContext) {
   // unless one of them has something to do.
   const bridgeWatch = new BridgeWatch({ store, failedAt: watchedBridgeFailure(), teller, log });
   const watchBridge = (): void => void safely('bridge watch', async () => {
-    if (!bridgeWatch.needsLook()) return;
-    const daemon = await connectDaemonClient(process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws');
+    let daemon: Awaited<ReturnType<typeof connectDaemonClient>> | undefined;
+    let api: ReturnType<typeof createPaseoApi> | undefined;
+    const open = async () => {
+      daemon ??= await connectDaemonClient(process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws');
+      return (api ??= createPaseoApi(daemon));
+    };
     try {
-      const api = createPaseoApi(daemon);
-      await bridgeWatch.scan(api);
-      await bridgeWatch.sweepSuperseded(api);
-    } finally { await daemon.close().catch(() => undefined); }
+      await bridgeWatch.scan(open);
+      await bridgeWatch.sweepSuperseded(open);
+    } finally { await daemon?.close().catch(() => undefined); }
   });
   const bridgeFirst = setTimeout(watchBridge, BRIDGE_WATCH_FIRST_MS);
   const bridgeEvery = setInterval(watchBridge, BRIDGE_WATCH_EVERY_MS);

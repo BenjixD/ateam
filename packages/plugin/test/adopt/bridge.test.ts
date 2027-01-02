@@ -132,6 +132,17 @@ describe('a leftover agent of an ended team on the session (the fragile link, 1)
     expect(outcome.left.map(l => l.agentId)).toEqual(['ag_old']);
   });
 
+  test('an agent that a live team also names, or that sits on another session than the ended team left it on, is not archived', async () => {
+    const paseo = await adopted();
+    leftBehind(paseo, 'ag_old');
+    store.save({ ...structuredClone(store.get(ID)!), id: 'live-two', name: 'live two', endedAt: undefined, orchestrator: { ...store.get(ID)!.orchestrator!, agentId: 'ag_old' } } as never);
+    expect((await archiveSuperseded(paseo, store, await paseo.listBySession(SES), 'ag_1')).archived).toEqual([]);
+    store.update('live-two', team => { (team.orchestrator as never as { agentId: string }).agentId = 'ag_x'; });
+    paseo.agents.get('ag_old')!.sessionId = 'ses_elsewhere';
+    expect((await archiveSuperseded(paseo, store, await paseo.listBySession(SES), 'ag_1')).archived).toEqual([]);
+    expect(paseo.calls.filter(c => c.startsWith('archive'))).toEqual([]);
+  });
+
   test('adopting a session over the agent an ended team left archives it and the adoption goes on', async () => {
     const paseo = new FlowPaseo();
     paseo.agents.set('ag_old', { id: 'ag_old', provider: ADOPT_PROVIDER, cwd: project, workspaceId: 'ws_old', status: 'idle', archived: false, sessionId: SES, labels: {}, metadata: {} });

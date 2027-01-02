@@ -48,7 +48,7 @@ export function bridgeCheck(facts: BridgeFacts | undefined, agentId: string | un
     return { name: BRIDGE_NAME, ok: false, detail: `the plugin has no record of handing tools to this agent: the session has not been opened since the plugin loaded, or the plugin is not loaded (\`paseo plugin ls\`); ${again} after fixing that` };
   }
   if (verdict.state === 'stale') {
-    return { name: BRIDGE_NAME, ok: false, detail: `the daemon log shows the tool bridge failing at ${at(verdict.failedAt)}, after the tools were handed out at ${at(verdict.handedAt)}: the session has lost its paseo_* tools. Reopen it with \`paseo agent reload ${agentId}\` (the plugin also retries by itself), then ${again}` };
+    return { name: BRIDGE_NAME, ok: false, detail: `the daemon log shows the tool bridge failing at ${at(verdict.failedAt)}, after the tools were handed out at ${at(verdict.handedAt)}: the log line names no session, so this one may have lost its paseo_* tools. Reopen it with \`paseo agent reload ${agentId}\` (the plugin also retries by itself), then ${again}` };
   }
   if (facts.reopenedAt !== undefined && verdict.handedAt < facts.reopenedAt) {
     return { name: BRIDGE_NAME, ok: false, detail: `the tools were last handed out at ${at(verdict.handedAt)}, before this attach reopened the session: the reopen did not reach the plugin; ${again}` };
