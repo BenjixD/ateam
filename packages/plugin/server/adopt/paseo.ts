@@ -15,6 +15,8 @@ export interface AgentInfo {
   /** Paseo's status: `idle`, `running`, `initializing`, `error`, `closed`. */
   status: string;
   archived: boolean;
+  /** When Paseo last saw the agent change (ISO): how long an idle agent has been quiet. */
+  updatedAt?: string;
   sessionId?: string;
   /** The session id the running provider reports (`runtimeInfo`), when it has one. */
   runtimeSessionId?: string;
@@ -54,6 +56,7 @@ function toAgentInfo(agent: PaseoAgent): AgentInfo {
     workspaceId: agent.workspaceId ?? '',
     status: agent.status,
     archived: Boolean(agent.archivedAt),
+    ...(typeof (agent as { updatedAt?: unknown }).updatedAt === 'string' ? { updatedAt: (agent as { updatedAt: string }).updatedAt } : {}),
     ...(agent.persistence?.sessionId ? { sessionId: agent.persistence.sessionId } : {}),
     ...(agent.runtimeInfo?.sessionId ? { runtimeSessionId: agent.runtimeInfo.sessionId } : {}),
     ...(agent.lastError ? { lastError: redactSecrets(String(typeof agent.lastError === 'string' ? agent.lastError : JSON.stringify(agent.lastError))) } : {}),

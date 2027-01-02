@@ -15,7 +15,8 @@ import { prMerge } from '../server/team/prMerge';
 import { describeApproval, setApprovalViaDaemon } from '../server/team/approvalClient';
 import { APPROVAL_MODES, readApproval } from '../server/model';
 import { runAdopt, runActivate, runAttach, runMigrate, runProceed, runRehome, runUnbind, unbindAfterEnd, type CliResult } from '../server/adopt/command';
-import { runTakeover } from '../server/adopt/takeoverCommand';
+import { autoTakeover, runTakeover } from '../server/adopt/takeoverCommand';
+import { SESSION_ID } from '../server/adopt/ids';
 import { callTimeoutMs, closeQuietly, connectTimeoutMs, connectWithin, withDeadline } from '../server/adopt/connect';
 import { checkProjectDir } from '../server/adopt/dirs';
 import { randomUUID } from 'node:crypto';
@@ -40,7 +41,6 @@ const USAGE = `A-team: \`ateam\` (\`agent-teams\` is an alias for it).
 Usage: ateam team adopt [<template>] [options]     (the session you are in becomes the orchestrator)
        ateam team attach [<team id>] [--session <ses_...>] [--recover] [--url <ws-url>] [--json]
        ateam team rehome <team id> [--session <ses_...>] [--url <ws-url>] [--json]
-       ateam team takeover [<team id>] [--session <ses_...>] [--dry-run] [--force] [--url <ws-url>] [--json]
        ateam team start [<template>] [--spawn] [options]
        ateam team end [<team>] [--yes] [--url <ws-url>] [--json]
        ateam team pane <team> <member> [--url <ws-url>] [--json]
@@ -56,7 +56,7 @@ Usage: ateam team adopt [<template>] [options]     (the session you are in becom
        ateam autostart install|uninstall|status [--dry-run] [--json]
        ateam templates list|show <name>|copy <name> [--to <folder>] [--force] [--templates <folder>]
 
-adopt:  run from an opencode session ($OPENCODE_SESSION_ID): that session, not a new one, becomes the team's orchestrator. Two runs:
+adopt:  run from an opencode session ($OPENCODE_SESSION_ID): that session, not a new one, becomes the team's orchestrator. In the project folder of a team whose orchestrator session is lost it takes that team over instead of making a new one (running members kept; a live orchestrator is never taken). Two runs:
         the first creates ~/.agent-teams/projects/<id> (<id> is a UUID made from the session id) and says to move the session there
         with the opencode session.move tool (exit 3); the second, once the session is there, imports it into Paseo, records it in
         team.json and arranges for it to be reopened when idle. Repeating it is safe. Nothing is stolen from another Paseo agent.
@@ -280,9 +280,14 @@ async function main(argv: string[]): Promise<number> {
       process.stderr.write('team start adopts the opencode session you run it from, and there is none ($OPENCODE_SESSION_ID is not set). Run it from an opencode session, or use --spawn to start a separate orchestrator (unattended runs, Claude Code, Codex).\n');
       return 2;
     }
+    const task = values.task || values['task-file'] ? values.task ?? readFileSync(values['task-file']!, 'utf8') : undefined;
+    // A session opened in the project folder of a team whose orchestrator session is lost takes that team over, not a new one.
+    const sessionId = (values.session ?? process.env.OPENCODE_SESSION_ID)?.trim();
+    const taken = action === 'adopt' && sessionId && SESSION_ID.test(sessionId) ? await autoTakeover({ task, dir: values.dir }, sessionId, context) : undefined;
+    if (taken) return print(taken, values.json);
     return print(await runAdopt({
       template, session: values.session, name: values.name, dir: values.dir, allowDir: values['allow-dir'],
-      ...(values.task || values['task-file'] ? { task: values.task ?? readFileSync(values['task-file']!, 'utf8') } : {}),
+      ...(task !== undefined ? { task } : {}),
     }, context), values.json);
   }
 

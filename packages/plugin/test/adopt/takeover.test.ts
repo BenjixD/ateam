@@ -9,7 +9,7 @@ import { adoptTeam } from '../../server/adopt/adopt';
 import { teamIdForSession } from '../../server/adopt/ids';
 import type { AgentInfo } from '../../server/adopt/paseo';
 import { readRequest, teamOf } from '../../server/adopt/state';
-import { type TakeoverDeps, takeoverTeam, teamForDirectory } from '../../server/adopt/takeover';
+import { autoTarget, type TakeoverDeps, takeoverTeam, teamForDirectory } from '../../server/adopt/takeover';
 import { describeTakeover } from '../../server/adopt/takeoverCommand';
 import { projectDir } from '../../server/shared';
 import { TaskStore } from '../../server/tasks/TaskStore';
@@ -83,13 +83,17 @@ async function teamWithMembers(paseo: FlowPaseo) {
   return { dir, oldAgent: teamOf(store, OLD_ID)!.orchestrator!.agentId };
 }
 
+/** The old orchestrator changed five minutes ago (by the test's clock): it answers. */
+const answering = (paseo: FlowPaseo, agentId: string) => { paseo.agents.get(agentId)!.updatedAt = '2026-12-29T23:55:00Z'; };
+
 const snapshot = () => ['team.json', 'PROJECT.md'].map(f => readFileSync(join(store.folder(OLD_ID), f), 'utf8')).join('\n----\n');
 const tasksOf = () => new TaskStore(id => store.folder(id)).list(OLD_ID).map(t => `${t.id}:${t.status.state}`).sort();
 
 describe('team takeover', () => {
   test('--dry-run changes nothing anywhere and says what a real run would do, and what it would be refused for', async () => {
     const paseo = new FlowPaseo();
-    await teamWithMembers(paseo);
+    const { oldAgent } = await teamWithMembers(paseo);
+    answering(paseo, oldAgent);
     const before = snapshot();
     const tasks = tasksOf();
     paseo.calls.length = 0;
@@ -97,7 +101,7 @@ describe('team takeover', () => {
     const outcome = await takeoverTeam(deps(paseo), { teamId: OLD_ID.slice(0, 8), sessionId: NEW, dryRun: true });
     expect(outcome.status).toBe('dry-run');
     if (outcome.status !== 'dry-run') return;
-    expect(outcome.refusal).toMatch(/still live.*--force/);
+    expect(outcome.refusal).toMatch(/already has an orchestrator that answers.*opencode -s/);
     expect(outcome.plan.members.map(m => [m.label, m.state, m.action])).toEqual([
       ['coder-1', 'alive', 'none'], ['coder-2', 'dead', 'resume_member'], ['reviewer', 'retired', 'none'], ['coder-3', 'planned', 'launch_member'],
     ]);
@@ -114,15 +118,17 @@ describe('team takeover', () => {
     expect(text).toContain('launch_member("coder-3")');
   });
 
-  test('an idle old orchestrator is refused without --force (nothing changed); a running one is refused even with it', async () => {
+  test('an old orchestrator that answers is refused with one line naming its session (nothing changed); a running one is refused even with --force', async () => {
     const paseo = new FlowPaseo();
     const { oldAgent } = await teamWithMembers(paseo);
+    answering(paseo, oldAgent);
     const before = snapshot();
     paseo.calls.length = 0;
 
     const idle = await takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW });
-    expect(idle).toMatchObject({ status: 'refused', reason: expect.stringContaining('--force') });
+    expect(idle).toMatchObject({ status: 'refused', reason: expect.stringContaining(`session ${OLD} (active 5 minutes ago)`) });
     expect(describeTakeover(idle)).toContain('Nothing was changed.');
+    expect((idle as { reason: string }).reason.split('\n')).toHaveLength(1);
 
     paseo.agents.get(oldAgent)!.status = 'running';
     const running = await takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW, force: true });
@@ -169,9 +175,12 @@ describe('team takeover', () => {
     expect(text).toContain('resume_member("coder-2")');
   });
 
-  test('--force takes over an idle old orchestrator (its agent is archived, its history stays)', async () => {
+  test('an idle old orchestrator that has been quiet is taken as lost, with no --force; --force takes one that answers (its agent is archived, its history stays)', async () => {
     const paseo = new FlowPaseo();
     const { oldAgent } = await teamWithMembers(paseo);
+    paseo.agents.get(oldAgent)!.updatedAt = '2026-12-29T22:00:00Z';
+    expect(await takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW, dryRun: true })).toMatchObject({ status: 'dry-run', plan: { previous: { state: 'idle' } } });
+    answering(paseo, oldAgent);
     const outcome = await takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW, force: true });
     expect(outcome).toMatchObject({ status: 'taken-over', rehome: { previous: { agentId: oldAgent, archived: true } } });
     expect(teamOf(store, OLD_ID)!.orchestrator!.sessionId).toBe(NEW);
@@ -200,7 +209,7 @@ describe('team takeover', () => {
     expect(paseo.mutations).toEqual([]);
     expect(snapshot()).toBe(before);
     expect(describeTakeover(outcome)).toContain('session.move');
-    expect(describeTakeover(outcome)).toContain(`team takeover ${OLD_ID.slice(0, 8)}`);
+    expect(describeTakeover(outcome)).toContain('ateam team adopt');
   });
 
   test('members on another host are not judged from here', async () => {
@@ -319,5 +328,63 @@ describe('team takeover', () => {
     expect(prompt).toContain('resume_member("coder-2")');
     expect(prompt).not.toContain('resume_member("coder-1")');
     expect(paseo.agents.get('ag-coder-1')).toMatchObject({ status: 'running', archived: false });
+  });
+
+  test('a concurrent move back to the old orchestrator while it is being archived: the agent team.json names is never archived', async () => {
+    const paseo = new FlowPaseo();
+    const { oldAgent } = await teamWithMembers(paseo);
+    paseo.agents.get(oldAgent)!.status = 'closed';
+    const original = paseo.get.bind(paseo);
+    paseo.get = async (id: string) => {
+      const found = await original(id);
+      // another command (rehome to the old session) commits its binding after this one's, while this one reads the agent
+      if (id === oldAgent && teamOf(store, OLD_ID)?.orchestrator?.sessionId === NEW) {
+        store.update(OLD_ID, team => { team.orchestrator = { ...team.orchestrator!, sessionId: OLD, agentId: oldAgent }; });
+      }
+      return found;
+    };
+    const outcome = await takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW });
+    expect(outcome).toMatchObject({ status: 'taken-over', rehome: { previous: { archived: false } } });
+    if (outcome.status === 'taken-over') expect(outcome.rehome.warnings.join(' ')).toContain('names it as the orchestrator again');
+    expect(teamOf(store, OLD_ID)!.orchestrator!.agentId).toBe(oldAgent);
+    expect(paseo.agents.get(oldAgent)!.archived).toBe(false);
+  });
+
+  test('the hand-over is on disk before team.json changes: a command that stops after the change is finished by a rerun from the new session', async () => {
+    const paseo = new FlowPaseo();
+    const { oldAgent } = await teamWithMembers(paseo);
+    paseo.agents.get(oldAgent)!.status = 'closed';
+    const original = paseo.get.bind(paseo);
+    paseo.get = async (id: string) => {
+      // the last read of rehome, after team.json was written and the old agent archived, fails
+      if (teamOf(store, OLD_ID)?.orchestrator?.sessionId === NEW && paseo.agents.get(oldAgent)!.archived) throw new Error('daemon went away');
+      return original(id);
+    };
+    await expect(takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW })).rejects.toThrow(/daemon went away/);
+    expect(teamOf(store, OLD_ID)!.orchestrator!.sessionId).toBe(NEW);
+    expect(readRequest(store, OLD_ID)!.prompt).toContain('[takeover]');
+    paseo.get = original;
+    helpers.length = 0;
+    expect((await takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW })).status).toBe('hand-over-resent');
+    expect(helpers).toEqual([{ id: OLD_ID, sendRequest: true }]);
+  });
+
+  test('what the user said when they opened the session goes with the hand-over', async () => {
+    const paseo = new FlowPaseo();
+    const { oldAgent } = await teamWithMembers(paseo);
+    paseo.agents.get(oldAgent)!.status = 'closed';
+    await takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW, task: 'pick up G20 where we left it' });
+    expect(readRequest(store, OLD_ID)!.prompt).toContain('"pick up G20 where we left it"');
+  });
+
+  test('adopt in a folder: a team found there is taken over, this session\'s own pending team is not, a session that already took one over does not make another', async () => {
+    const paseo = new FlowPaseo();
+    const { dir } = await teamWithMembers(paseo);
+    const ownId = teamIdForSession(NEW);
+    expect(autoTarget(store, dir, NEW, ownId)).toMatchObject({ kind: 'team', team: { id: OLD_ID } });
+    expect(autoTarget(store, join(root, 'elsewhere'), NEW, ownId)).toEqual({ kind: 'none' });
+    expect(autoTarget(store, dir, OLD, teamIdForSession(OLD))).toEqual({ kind: 'none' });
+    store.update(OLD_ID, team => { team.orchestrator = { ...team.orchestrator!, sessionId: NEW }; });
+    expect(autoTarget(store, dir, NEW, ownId)).toMatchObject({ kind: 'team', team: { id: OLD_ID } });
   });
 });

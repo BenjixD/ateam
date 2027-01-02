@@ -5,7 +5,8 @@ import { SESSION_ID } from './ids';
 import { connectPaseo } from './paseo';
 import { readSession } from './session';
 import { liveTeamsHint } from './state';
-import { memberLine, type TakeoverOutcome, type TakeoverPlan, takeoverTeam, teamForDirectory } from './takeover';
+import { teamIdForSession } from './ids';
+import { memberLine, type TakeoverOutcome, type TakeoverPlan, autoTarget, takeoverTeam, teamForDirectory } from './takeover';
 
 const NO_SESSION = 'no opencode session: run this from the session that should become the orchestrator ($OPENCODE_SESSION_ID is set there), or pass --session <ses_...>.';
 
@@ -21,14 +22,14 @@ const bringBack = (plan: TakeoverPlan): string[] => plan.members.filter(m => m.a
 
 export function describeTakeover(outcome: TakeoverOutcome, args: { team?: string } = {}): string {
   const short = (id: string) => id.slice(0, 8);
-  if (outcome.status === 'refused') return [...planLines(outcome.plan), '', `Not taken over: ${outcome.reason}`, 'Nothing was changed.', ''].join('\n');
+  if (outcome.status === 'refused') return [`Not taken over: ${outcome.reason}`, 'Nothing was changed. Tell the user that in one line and go on as a plain session: do not adopt or start a team.', ''].join('\n');
   if (outcome.status === 'move-needed') {
     return [
       `team: ${outcome.teamId}`,
       `folder: ${outcome.directory}`,
-      `Session ${outcome.sessionId} has to be in the team's folder first (the orchestrator tools only bind there); nothing was changed yet. Two things are left:`,
+      `This folder belongs to the team "${short(outcome.teamId)}" that has no orchestrator session answering. Session ${outcome.sessionId} has to be in the team's folder first (the orchestrator tools only bind there); nothing was changed yet. Two things are left:`,
       `1. In this turn, call the opencode session.move tool with directory "${outcome.directory}" (in execute: \`await tools.opencode.session.move({ directory: ${JSON.stringify(outcome.directory)} })\`) and do nothing that depends on the new folder in that call. The move takes effect when this turn ends.`,
-      `2. End this turn with one short line to the user, saying that the team moves here when they write next. In that next turn run \`ateam team takeover ${short(args.team ?? outcome.teamId)}\` again (add --force if it said so).`,
+      `2. End this turn with one short line to the user, saying that the team moves here when they write next. In that next turn run \`ateam team adopt\` again (with the same arguments): this session is in the team's folder then, so it takes the team over.`,
       '',
     ].join('\n');
   }
@@ -47,7 +48,7 @@ export function describeTakeover(outcome: TakeoverOutcome, args: { team?: string
   const bring = bringBack(outcome.plan);
   if (outcome.status === 'hand-over-resent') return [...planLines(outcome.plan), '', 'The hand-over had not been sent: a helper sends it once the session is idle. End your turn now and run nothing else.', ''].join('\n');
   return [
-    `Taken over: session ${outcome.rehome.sessionId} is now the orchestrator of team ${outcome.plan.teamId} "${outcome.plan.name}" (agent ${outcome.rehome.agentId}).`,
+    `This folder is the project of the team "${outcome.plan.name}" (${outcome.plan.teamId}), whose orchestrator session was lost: no new team was made. Taken over: session ${outcome.rehome.sessionId} is now its orchestrator (agent ${outcome.rehome.agentId}).`,
     `Old orchestrator: session ${outcome.rehome.previous.sessionId} (agent ${outcome.rehome.previous.agentId}), ${outcome.rehome.previous.archived ? 'archived: a plain session again (its history stays)' : 'still bound'}.`,
     ...outcome.rehome.warnings.map(w => `Warning: ${w}`),
     'Members:', ...outcome.plan.members.map(memberLine),
@@ -60,7 +61,28 @@ export function describeTakeover(outcome: TakeoverOutcome, args: { team?: string
   ].join('\n');
 }
 
-interface TakeoverArgs { team?: string; session?: string; dryRun?: boolean; force?: boolean }
+/**
+ * The usual adopt path in the project folder of a team: nobody has to know a command. The team whose folder this session was opened in
+ * is taken over instead of a new team being made, when its orchestrator session is lost; one that answers keeps the team.
+ * Returns nothing when adopt goes on as it always did (no team here, this session's own team, or a folder or task adopt was told).
+ */
+export async function autoTakeover(args: { task?: string; dir?: string }, sessionId: string, ctx: CommandContext): Promise<CliResult | undefined> {
+  if (args.dir) return undefined;
+  const store = adoptStore(ctx.env);
+  let session;
+  try {
+    session = await readSession(sessionId);
+  } catch {
+    return undefined;
+  }
+  if (session.parentId) return undefined;
+  const target = autoTarget(store, session.directory, sessionId, teamIdForSession(sessionId));
+  if (target.kind === 'ambiguous') return { code: 1, err: `More than one team lives in ${session.directory}: ${target.candidates.map(t => `${t.id.slice(0, 8)} "${t.name}"`).join(', ')}. Tell the user and ask which project they mean.\n` };
+  if (target.kind === 'none') return undefined;
+  return takeoverResult({ team: target.team.id, session: sessionId, task: args.task }, ctx);
+}
+
+interface TakeoverArgs { team?: string; session?: string; dryRun?: boolean; force?: boolean; task?: string }
 
 export async function runTakeover(args: TakeoverArgs, ctx: CommandContext): Promise<CliResult> {
   const sessionId = (args.session ?? ctx.env.OPENCODE_SESSION_ID)?.trim() || undefined;
@@ -81,13 +103,25 @@ export async function runTakeover(args: TakeoverArgs, ctx: CommandContext): Prom
       }
       teamId = found.team.id;
     }
-    const outcome = await takeoverTeam({
-      readSession, connect: () => connectPaseo(ctx.url), store,
-      scheduleActivation: (teamId, options) => spawnActivation(ctx, teamId, options),
-    }, { teamId, sessionId, dryRun: args.dryRun, force: args.force });
-    const code = outcome.status === 'move-needed' ? 3 : outcome.status === 'refused' ? 1 : outcome.status === 'taken-over' && outcome.rehome.checks.some(c => !c.ok) ? 1 : 0;
-    return { code, out: describeTakeover(outcome, { team: teamId }), json: outcome };
+    return await takeover(store, teamId, sessionId, args, ctx);
   } catch (error) {
     return { code: 1, err: `${safeMessage(error)}\n` };
   }
+}
+
+const takeoverResult = async (args: TakeoverArgs & { team: string; session: string }, ctx: CommandContext): Promise<CliResult> => {
+  try {
+    return await takeover(adoptStore(ctx.env), args.team, args.session, args, ctx);
+  } catch (error) {
+    return { code: 1, err: `${safeMessage(error)}\n` };
+  }
+};
+
+async function takeover(store: ReturnType<typeof adoptStore>, teamId: string, sessionId: string, args: TakeoverArgs, ctx: CommandContext): Promise<CliResult> {
+  const outcome = await takeoverTeam({
+    readSession, connect: () => connectPaseo(ctx.url), store,
+    scheduleActivation: (id, options) => spawnActivation(ctx, id, options),
+  }, { teamId, sessionId, dryRun: args.dryRun, force: args.force, ...(args.task ? { task: args.task } : {}) });
+  const code = outcome.status === 'move-needed' ? 3 : outcome.status === 'refused' ? 1 : outcome.status === 'taken-over' && outcome.rehome.checks.some(c => !c.ok) ? 1 : 0;
+  return { code, out: describeTakeover(outcome, { team: teamId }), json: outcome };
 }

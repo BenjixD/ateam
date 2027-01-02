@@ -5,8 +5,8 @@
 // consents and the tasks are never touched: tasks are addressed by label, so the new orchestrator inherits them as they are.
 // The members' agents are not started from here (starting a member needs the plugin's own launch path: the charter, the model list,
 // the worktree and the resume note): the orchestrator's tools do it, and this names exactly which and why.
-import { existsSync } from 'node:fs';
-import { sep } from 'node:path';
+import { existsSync, rmSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { type CharterMember, isRemote, type Team } from '../model';
 import { isTerminalState } from '../protocol';
 import { ORCHESTRATOR_LABEL } from '../shared';
@@ -35,14 +35,15 @@ export interface MemberReport {
   action: 'none' | 'resume_member' | 'launch_member';
 }
 
-export type OrchestratorState = 'missing' | 'archived' | 'closed' | 'error' | 'idle' | 'running' | 'initializing';
+/** `idle` is an agent that has been quiet for a while (its session is taken as lost); `active` is an idle one that changed a moment ago (it answers: it is live). */
+export type OrchestratorState = 'missing' | 'archived' | 'closed' | 'error' | 'idle' | 'active' | 'running' | 'initializing';
 
 export interface TakeoverPlan {
   teamId: string;
   name: string;
   directory: string;
   sessionId: string;
-  previous: { sessionId: string; agentId: string; state: OrchestratorState };
+  previous: { sessionId: string; agentId: string; state: OrchestratorState; /** How long the agent has been quiet, when Paseo says. */ quietFor?: number };
   members: MemberReport[];
   /** Open tasks addressed to the orchestrator: the new orchestrator answers them. */
   openForOrchestrator: string[];
@@ -61,6 +62,8 @@ export interface TakeoverDeps {
   store: TeamStore;
   scheduleActivation: (teamId: string, options: { sendRequest: boolean }) => void;
   now?: () => Date;
+  /** How long an idle orchestrator agent has to be quiet before its session is taken as lost (default 30 minutes). */
+  quietMs?: number;
 }
 
 export interface TakeoverInput {
@@ -69,22 +72,32 @@ export interface TakeoverInput {
   dryRun?: boolean;
   /** Takes over although the old orchestrator's agent is idle (it may be the session the user still has open elsewhere). A running one is never taken. */
   force?: boolean;
+  /** What the user said when they opened this session: the new orchestrator gets it with the hand-over, it is their request now. */
+  task?: string;
 }
 
-const LIVE_ORCHESTRATOR = new Set<OrchestratorState>(['idle', 'running', 'initializing']);
+export const QUIET_MS = 30 * 60_000;
+const LIVE_ORCHESTRATOR = new Set<OrchestratorState>(['active', 'running', 'initializing']);
 
-function orchestratorState(agent: { archived: boolean; status: string } | undefined): OrchestratorState {
+function orchestratorState(agent: { archived: boolean; status: string; updatedAt?: string } | undefined, now: number, quietMs: number): OrchestratorState {
   if (!agent) return 'missing';
   if (agent.archived) return 'archived';
-  return ['closed', 'error', 'idle', 'running', 'initializing'].includes(agent.status) ? agent.status as OrchestratorState : 'idle';
+  if (agent.status === 'idle') {
+    const changed = agent.updatedAt ? Date.parse(agent.updatedAt) : NaN;
+    return Number.isFinite(changed) && now - changed < quietMs ? 'active' : 'idle';
+  }
+  return ['closed', 'error', 'running', 'initializing'].includes(agent.status) ? agent.status as OrchestratorState : 'idle';
 }
 
-/** Why the old orchestrator may not be taken over now, if it may not. */
+const ago = (ms: number) => ms < 90_000 ? 'a moment ago' : `${Math.round(ms / 60_000)} minutes ago`;
+
+/** Why the old orchestrator may not be taken over now, if it may not: one line that says which session leads the team. */
 function refusal(previous: TakeoverPlan['previous'], team: Team, force?: boolean): string | undefined {
   if (!LIVE_ORCHESTRATOR.has(previous.state)) return undefined;
-  if (previous.state !== 'idle') return `the old orchestrator is running a turn now (agent ${previous.agentId}, session ${previous.sessionId}): it is never taken over while it works, --force does not change that. Try again when it is idle, or stop it: \`paseo agent stop ${previous.agentId.slice(0, 8)}\`.`;
+  const open = `cd ${team.directory} && opencode -s ${previous.sessionId}`;
+  if (previous.state !== 'active') return `team "${team.name}" has a live orchestrator: session ${previous.sessionId} is running a turn now, so it stays the orchestrator (open it with \`${open}\`; this session stays a plain one).`;
   if (force) return undefined;
-  return `the old orchestrator is still live: its agent ${previous.agentId} (session ${previous.sessionId}) is idle in Paseo, and Paseo cannot tell a session that is lost from one you still have open. If it is lost, run this again with --force (its agent is archived; its history stays). If it is open somewhere, use that one: \`cd ${team.directory} && opencode -s ${previous.sessionId}\`.`;
+  return `team "${team.name}" already has an orchestrator that answers: session ${previous.sessionId} (active ${previous.quietFor === undefined ? 'just now' : ago(previous.quietFor)}). Open it with \`${open}\`; this session stays a plain one. If that session is lost, ask again once it has been quiet for ${Math.round(QUIET_MS / 60_000)} minutes.`;
 }
 
 const inside = (path: string, root: string) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
@@ -103,10 +116,22 @@ export function teamForDirectory(store: TeamStore, directory: string, sessionId:
   return { candidates: pick, ...(pick.length === 1 ? { team: pick[0] } : {}), ...(own ? { own } : {}) };
 }
 
+export type AutoTarget = { kind: 'none' } | { kind: 'team'; team: Team } | { kind: 'ambiguous'; candidates: Team[] };
+
+/** What adopt does in this folder: take over a team found here, stop because several are, or go on as always (`ownId` is the team adopt would make for this session). */
+export function autoTarget(store: TeamStore, directory: string, sessionId: string, ownId: string): AutoTarget {
+  const found = teamForDirectory(store, directory, sessionId);
+  // This session leads a team it took over (its id is not the one adopt would make): adopt must not make another.
+  if (found.own && found.own.id !== ownId) return { kind: 'team', team: found.own };
+  if (found.candidates.length > 1) return { kind: 'ambiguous', candidates: found.candidates };
+  if (!found.team || found.team.id === ownId) return { kind: 'none' };
+  return { kind: 'team', team: found.team };
+}
+
 const charterOf = (team: Team, label: string): CharterMember | undefined => team.charter?.members.find(m => m.label === label);
 
 /** Reads the team and Paseo, changes nothing. */
-export async function surveyTeam(deps: Pick<TakeoverDeps, 'store'>, paseo: AdoptPaseo, team: Team, sessionId: string): Promise<TakeoverPlan> {
+export async function surveyTeam(deps: Pick<TakeoverDeps, 'store' | 'now' | 'quietMs'>, paseo: AdoptPaseo, team: Team, sessionId: string): Promise<TakeoverPlan> {
   const previous = team.orchestrator!;
   const tasks = new TaskStore(id => deps.store.folder(id));
   const open = (label: string): string[] => {
@@ -141,9 +166,10 @@ export async function surveyTeam(deps: Pick<TakeoverDeps, 'store'>, paseo: Adopt
   }
 
   const old = await paseo.get(previous.agentId);
+  const now = (deps.now?.() ?? new Date()).getTime();
   return {
     teamId: team.id, name: team.name, directory: team.directory, sessionId,
-    previous: { sessionId: previous.sessionId, agentId: previous.agentId, state: orchestratorState(old) },
+    previous: { sessionId: previous.sessionId, agentId: previous.agentId, state: orchestratorState(old, now, deps.quietMs ?? QUIET_MS), ...(old?.updatedAt && Number.isFinite(Date.parse(old.updatedAt)) ? { quietFor: Math.max(0, now - Date.parse(old.updatedAt)) } : {}) },
     members, openForOrchestrator: open(ORCHESTRATOR_LABEL),
   };
 }
@@ -157,7 +183,7 @@ export const memberLine = (m: MemberReport): string => {
 };
 
 /** The first message of the new orchestrator. It says what is kept and what to do now, and nothing the tools do not back. */
-export function handoverPrompt(plan: TakeoverPlan, paths: { teamFile: string; projectFile: string }): string {
+export function handoverPrompt(plan: TakeoverPlan, paths: { teamFile: string; projectFile: string }, task?: string): string {
   const bring = plan.members.filter(m => m.action !== 'none');
   return [
     `[takeover] You are now the orchestrator of the team "${plan.name}" (${plan.teamId.slice(0, 8)}). The session that led it (${plan.previous.sessionId}) was lost or replaced; this is a hand-over, not a new team: the user's approval of the team stands, do not propose a team or call approve_team again.`,
@@ -172,6 +198,7 @@ export function handoverPrompt(plan: TakeoverPlan, paths: { teamFile: string; pr
       : '2. Every member is alive or retired: there is nothing to bring back. Do not restart a member that is working.',
     '3. Call task_list for the open tasks; answer the ones addressed to you, and do not resend or cancel a task a live member holds.',
     '4. Your first reply to the user is a where-we-are summary built from team_state, in a few lines: each goal and how far it is, each member (kept running, brought back, retired) and what it holds, what waits on the user. It is not a setup dialogue: ask nothing unless you are blocked. Then carry on with the project. Work a member did is never redone by you.',
+    ...(task?.trim() ? [`The user opened this session with: ${JSON.stringify(task.trim().slice(0, 4000))}. It is their request now: answer it after step 3, within the team's work.`] : []),
     'What is not carried over: the previous orchestrator\'s conversation (read PROJECT.md and the team state instead), and folder grants the user gave in that session (a member that needs one asks again).',
   ].join('\n');
 }
@@ -203,14 +230,21 @@ export async function takeoverTeam(deps: TakeoverDeps, input: TakeoverInput): Pr
   if (reason) return { status: 'refused', reason, plan: found };
   if (moveNeeded) return { status: 'move-needed', teamId: team.id, directory: team.directory, sessionId };
 
-  // rehome does the part that changes the team; its own helper is not started here: the hand-over prompt goes with the activation below.
-  const rehome = await rehomeTeam({ readSession: deps.readSession, connect: deps.connect, store, scheduleActivation: () => undefined, ...(deps.now ? { now: deps.now } : {}) }, { teamId: team.id, sessionId });
-  if (rehome.status !== 'rehomed') return { status: 'move-needed', teamId: rehome.teamId, directory: rehome.directory, sessionId };
-
-  // Written after team.json names the new session; a failure from here on leaves a team that works (rerun: the same session gets the hand-over).
-  const request = { ...(readRequest(store, team.id) ?? { sessionId, directory: team.directory, name: team.name, createdAt: team.createdAt }) };
-  delete request.promptSentAt;
-  writeRequest(store, team.id, { ...request, sessionId, directory: team.directory, prompt: handoverPrompt(found, { teamFile: store.teamFilePath(team.id), projectFile: store.projectFilePath(team.id) }) });
+  // The hand-over is written before rehome changes team.json, so a command that stops after the change still finds it to send (rerun: the same session gets it).
+  // rehome keeps the request's other fields; its own helper is not started here: the hand-over goes with the activation below.
+  const before = readRequest(store, team.id);
+  const { promptSentAt: _sent, ...rest } = before ?? { sessionId, directory: team.directory, name: team.name, createdAt: team.createdAt } as NonNullable<typeof before>;
+  writeRequest(store, team.id, { ...rest, sessionId, directory: team.directory, prompt: handoverPrompt(found, { teamFile: store.teamFilePath(team.id), projectFile: store.projectFilePath(team.id) }, input.task) });
+  const undo = () => { if (before) writeRequest(store, team.id, before); else rmSync(join(store.folder(team.id), 'request.json'), { force: true }); };
+  let rehome: Awaited<ReturnType<typeof rehomeTeam>>;
+  try {
+    rehome = await rehomeTeam({ readSession: deps.readSession, connect: deps.connect, store, scheduleActivation: () => undefined, ...(deps.now ? { now: deps.now } : {}) }, { teamId: team.id, sessionId });
+  } catch (error) {
+    // Stopped after team.json already names the new session: the hand-over stays, a rerun from this session sends it.
+    if (teamOf(store, team.id)?.orchestrator?.sessionId !== sessionId) undo();
+    throw error;
+  }
+  if (rehome.status !== 'rehomed') { undo(); return { status: 'move-needed', teamId: rehome.teamId, directory: rehome.directory, sessionId }; }
   deps.scheduleActivation(team.id, { sendRequest: true });
   return { status: 'taken-over', plan: found, rehome, handover: 'scheduled' };
 }

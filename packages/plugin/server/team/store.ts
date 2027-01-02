@@ -187,6 +187,17 @@ export class TeamStore {
     });
   }
 
+  /** `run` (which may wait on other things) with the team's lock held: no other process can change team.json meanwhile. Keep it short: the lock is dead after 30 s. */
+  async exclusive<T>(id: string, run: () => Promise<T>): Promise<T> {
+    mkdirSync(this.folder(id), { recursive: true });
+    const lock = this.lock(id);
+    try {
+      return await run();
+    } finally {
+      lock.release();
+    }
+  }
+
   private write(team: Team): void {
     mkdirSync(this.folder(team.id), { recursive: true });
     writeFileAtomic(join(this.folder(team.id), 'team.json'), JSON.stringify(team, null, 2) + '\n');
