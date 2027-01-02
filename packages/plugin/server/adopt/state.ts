@@ -18,6 +18,8 @@ export interface AdoptRequest {
   name?: string;
   createdAt: string;
   promptSentAt?: string;
+  /** Sent verbatim as the first prompt instead of the one built from `template` and `task` (`team takeover`: the hand-over). */
+  prompt?: string;
   /** Single use: random, written (mode 0600) before the import and put on the import's labels. Only an agent that carries it is taken as this adoption's own; removed when team.json is committed. */
   nonce?: string;
 }

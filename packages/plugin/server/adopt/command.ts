@@ -24,7 +24,7 @@ export interface CliResult {
   json?: unknown;
 }
 
-interface CommandContext {
+export interface CommandContext {
   env: NodeJS.ProcessEnv;
   cwd: string;
   url: string;
@@ -32,10 +32,10 @@ interface CommandContext {
   bundle?: string;
 }
 
-const adoptStore = (env: NodeJS.ProcessEnv = process.env) => new TeamStore(teamsDir(env));
+export const adoptStore = (env: NodeJS.ProcessEnv = process.env) => new TeamStore(teamsDir(env));
 
 /** Starts `team activate` detached, so it outlives the turn that asked for it; it logs to `<team folder>/activate.log`. */
-function spawnActivation(ctx: CommandContext, teamId: string, options: { sendRequest: boolean; unbind?: boolean; proceed?: boolean }): boolean {
+export function spawnActivation(ctx: CommandContext, teamId: string, options: { sendRequest: boolean; unbind?: boolean; proceed?: boolean }): boolean {
   if (!ctx.bundle) return false;
   const folder = adoptStore(ctx.env).folder(teamId);
   mkdirSync(folder, { recursive: true });

@@ -15,6 +15,7 @@ import { prMerge } from '../server/team/prMerge';
 import { describeApproval, setApprovalViaDaemon } from '../server/team/approvalClient';
 import { APPROVAL_MODES, readApproval } from '../server/model';
 import { runAdopt, runActivate, runAttach, runMigrate, runProceed, runRehome, runUnbind, unbindAfterEnd, type CliResult } from '../server/adopt/command';
+import { runTakeover } from '../server/adopt/takeoverCommand';
 import { callTimeoutMs, closeQuietly, connectTimeoutMs, connectWithin, withDeadline } from '../server/adopt/connect';
 import { checkProjectDir } from '../server/adopt/dirs';
 import { randomUUID } from 'node:crypto';
@@ -39,6 +40,7 @@ const USAGE = `A-team: \`ateam\` (\`agent-teams\` is an alias for it).
 Usage: ateam team adopt [<template>] [options]     (the session you are in becomes the orchestrator)
        ateam team attach [<team id>] [--session <ses_...>] [--recover] [--url <ws-url>] [--json]
        ateam team rehome <team id> [--session <ses_...>] [--url <ws-url>] [--json]
+       ateam team takeover <team id> [--session <ses_...>] [--dry-run] [--force] [--url <ws-url>] [--json]
        ateam team start [<template>] [--spawn] [options]
        ateam team end [<team>] [--yes] [--url <ws-url>] [--json]
        ateam team pane <team> <member> [--url <ws-url>] [--json]
@@ -242,7 +244,7 @@ async function main(argv: string[]): Promise<number> {
     if (err) process.stderr.write(err);
     return code;
   }
-  const TEAM_ACTIONS = ['start', 'end', 'adopt', 'attach', 'rehome', 'activate', 'unbind', 'migrate', 'proceed', 'pane', 'approval'];
+  const TEAM_ACTIONS = ['start', 'end', 'adopt', 'attach', 'rehome', 'takeover', 'activate', 'unbind', 'migrate', 'proceed', 'pane', 'approval'];
   if (values.help || group !== 'team' || !TEAM_ACTIONS.includes(action) || extra.length > (action === 'pane' || action === 'approval' ? 1 : 0) || ((action === 'pane' || action === 'approval') && !extra.length)) {
     process.stderr.write(USAGE);
     return values.help ? 0 : 2;
@@ -257,6 +259,7 @@ async function main(argv: string[]): Promise<number> {
   if (action === 'unbind') return (await runUnbind({ team: template }, context)).code;
   if (action === 'migrate') return print(runMigrate({ team: template, all: values.all, dryRun: values['dry-run'] }, context), values.json);
   if (action === 'attach') return print(await runAttach({ team: template, session: values.session, recover: values.recover }, context), values.json);
+  if (action === 'takeover') return print(await runTakeover({ team: template, session: values.session, dryRun: values['dry-run'], force: values.force }, context), values.json);
   if (action === 'rehome') return print(await runRehome({ team: template, session: values.session }, context), values.json);
   if (action === 'activate') return (await runActivate({ team: template, sendRequest: !values['no-request'] }, context)).code;
 

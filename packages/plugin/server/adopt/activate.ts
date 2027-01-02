@@ -54,7 +54,7 @@ export async function activate(options: ActivateOptions): Promise<'activated' | 
 
   const request = readRequest(store, teamId);
   if (options.sendRequest !== false && request && !request.promptSentAt) {
-    const prompt = firstPrompt(request.template, request.task);
+    const prompt = request.prompt ?? firstPrompt(request.template, request.task);
     if (prompt) {
       await paseo.send(orchestrator.agentId, prompt);
       writeRequest(store, teamId, { ...request, promptSentAt: (options.now?.() ?? new Date()).toISOString() });
