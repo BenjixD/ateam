@@ -40,7 +40,7 @@ export interface AdoptDeps {
 }
 
 export type AdoptOutcome =
-  | { status: 'move-needed'; teamId: string; directory: string }
+  | { status: 'move-needed'; teamId: string; directory: string; superseded?: SupersededOutcome['archived'] }
   | { status: 'adopted' | 'already-adopted'; teamId: string; directory: string; agentId: string; activation: 'scheduled' | 'none'; checks: Check[]; superseded?: SupersededOutcome['archived'] };
 
 const sameSecret = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -117,7 +117,7 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
     if (realish(session.directory) !== realish(directory)) {
       mkdirSync(directory, { recursive: true });
       writeRequest(store, teamId, request);
-      return { status: 'move-needed', teamId, directory };
+      return { status: 'move-needed', teamId, directory, ...(cleared.archived.length ? { superseded: cleared.archived } : {}) };
     }
 
     // The request is on disk before the import, so a run that dies in between is found and finished by the next one.

@@ -187,6 +187,17 @@ describe('adopt and rehome over a session an ended team left active', () => {
     expect(describeAdopt(outcome)).toMatch(/Archived agent ag_stale/);
   });
 
+  test('adopt in the session\'s old folder archives the leftover and still tells so on the move-needed turn, in both texts', async () => {
+    const dir = projectDir(ADOPTED, env);
+    sessions[SES] = join(root, 'elsewhere');
+    const paseo = new FlowPaseo('srv_1', [agent('ag_stale', SES, join(root, 'elsewhere'))]);
+    team(ENDED, 'ag_stale', SES, '2026-12-29T22:36:56.618Z');
+    const outcome = await adoptTeam(deps(paseo), { sessionId: SES, env });
+    expect(outcome).toMatchObject({ status: 'move-needed', directory: dir, superseded: [{ agentId: 'ag_stale', teamId: ENDED }] });
+    expect(describeAdopt(outcome)).toMatch(/Archived agent ag_stale/);
+    expect(describeAdopt(outcome, { helper: true })).toMatch(/Archived agent ag_stale/);
+  });
+
   test('adopt still refuses an agent of a team that has not ended', async () => {
     const dir = projectDir(ADOPTED, env);
     mkdirSync(dir, { recursive: true });

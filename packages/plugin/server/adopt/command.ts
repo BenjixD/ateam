@@ -62,6 +62,7 @@ export function describeAdopt(outcome: AdoptOutcome, options: { helper?: boolean
       `Team ${outcome.teamId} is prepared. One thing is left for you, and the rest happens by itself:`,
       `1. In this turn, call the opencode session.move tool with directory "${outcome.directory}" (in execute: \`await tools.opencode.session.move({ directory: ${JSON.stringify(outcome.directory)} })\`) and do nothing that depends on the new folder in that call. The move takes effect when this turn ends.`,
       '2. End this turn with one short line to the user, for example: "Moving into the team folder; the team continues by itself in a moment. If nothing happens in about a minute, say continue." Do not run `ateam team adopt` again unless the user says continue: a helper is already waiting for the move, imports the session and sends you the request, with no message from the user.',
+      ...describeSuperseded(outcome.superseded ?? []),
       '',
     ].join('\n');
   }
@@ -72,6 +73,7 @@ export function describeAdopt(outcome: AdoptOutcome, options: { helper?: boolean
       `Team ${outcome.teamId} is prepared. Two things are left:`,
       `1. In this turn, call the opencode session.move tool with directory "${outcome.directory}" (in execute: \`await tools.opencode.session.move({ directory: ${JSON.stringify(outcome.directory)} })\`) and do nothing that depends on the new folder in that call. The move takes effect when this turn ends.`,
       '2. End this turn with one short line to the user, saying that the team continues when they write next. In that next turn run `ateam team adopt` again, with no arguments: it continues from here.',
+      ...describeSuperseded(outcome.superseded ?? []),
       '',
     ].join('\n');
   }
