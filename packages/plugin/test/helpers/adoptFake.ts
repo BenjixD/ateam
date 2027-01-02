@@ -46,7 +46,6 @@ export class FlowPaseo implements AdoptPaseo {
 
   async serverId() { return this.server; }
   async ensureProvider() { this.calls.push('ensureProvider'); await this.onEnsureProvider?.(); }
-  async listBySession(sessionId: string) { return [...this.agents.values()].filter(a => a.sessionId === sessionId); }
   async findBySession(sessionId: string) {
     const hits = [...this.agents.values()].filter(a => a.sessionId === sessionId);
     return hits.find(a => !a.archived) ?? hits[0];

@@ -6,6 +6,7 @@ import { legacyTeamsDir, safeMessage, teamsDir } from '../shared';
 import { TeamStore } from '../team/store';
 import { activate, unbind } from './activate';
 import { adoptTeam, type AdoptOutcome } from './adopt';
+import { describeSuperseded } from './superseded';
 import { attachTeam, type AttachInput, type AttachOutcome } from './attach';
 import { lockHeld } from './lock';
 import { migrateTeams, type MigrateResult } from './migrate';
@@ -63,6 +64,7 @@ export function describeAdopt(outcome: AdoptOutcome, options: { helper?: boolean
       `Team ${outcome.teamId} is prepared. One thing is left for you, and the rest happens by itself:`,
       `1. In this turn, call the opencode session.move tool with directory "${outcome.directory}" (in execute: \`await tools.opencode.session.move({ directory: ${JSON.stringify(outcome.directory)} })\`) and do nothing that depends on the new folder in that call. The move takes effect when this turn ends.`,
       '2. End this turn with one short line to the user, for example: "Moving into the team folder; the team continues by itself in a moment. If nothing happens in about a minute, say continue." Do not run `ateam team adopt` again unless the user says continue: a helper is already waiting for the move, imports the session and sends you the request, with no message from the user.',
+      ...describeSuperseded(outcome.superseded ?? []),
       '',
     ].join('\n');
   }
@@ -73,6 +75,7 @@ export function describeAdopt(outcome: AdoptOutcome, options: { helper?: boolean
       `Team ${outcome.teamId} is prepared. Two things are left:`,
       `1. In this turn, call the opencode session.move tool with directory "${outcome.directory}" (in execute: \`await tools.opencode.session.move({ directory: ${JSON.stringify(outcome.directory)} })\`) and do nothing that depends on the new folder in that call. The move takes effect when this turn ends.`,
       '2. End this turn with one short line to the user, saying that the team continues when they write next. In that next turn run `ateam team adopt` again, with no arguments: it continues from here.',
+      ...describeSuperseded(outcome.superseded ?? []),
       '',
     ].join('\n');
   }
@@ -83,6 +86,7 @@ export function describeAdopt(outcome: AdoptOutcome, options: { helper?: boolean
       : `Already adopted: this session is the orchestrator of team ${outcome.teamId} (agent ${outcome.agentId}, folder ${outcome.directory}).`,
     failed.length ? `These checks failed, run \`ateam team attach\` to repair:\n${failed.join('\n')}` : 'The checks the CLI can make passed.',
     ...(notChecked(outcome.checks).length ? [`Not checked:\n${notChecked(outcome.checks).join('\n')}`] : []),
+    ...describeSuperseded(outcome.superseded ?? []),
     outcome.activation === 'scheduled'
       ? 'End your turn now and run nothing else. A helper reopens this session once it is idle (a few seconds) and sends you the request; the orchestrator tools arrive with it. If they do not, reopen the session or run `ateam team attach`.'
       : 'Nothing more to do.',
@@ -94,8 +98,8 @@ export function describeAttach(outcome: AttachOutcome): string {
   const lines = [`Team ${outcome.teamId}: ${outcome.action === 'none' ? 'nothing needed doing' : outcome.action.replace('-', ' ')}${outcome.agentId ? ` (agent ${outcome.agentId})` : ''}.`];
   for (const check of outcome.checks) lines.push(check.notChecked ? `  n/a  ${check.name}: NOT CHECKED, ${check.notChecked}` : `  ${check.ok ? 'ok  ' : 'FAIL'} ${check.name}${check.ok || !check.detail ? '' : `: ${check.detail}`}`);
   if (outcome.callerSessionId) lines.push(`Note: this command ran in session ${outcome.callerSessionId}, but the orchestrator of team ${outcome.teamId} is session ${outcome.sessionId}: the tools arrive THERE, not here. Open it with \`opencode -s ${outcome.sessionId}\` from the team's folder, or make this session the orchestrator with \`ateam team rehome ${outcome.teamId.slice(0, 8)}\`.`);
+  lines.push(...describeSuperseded(outcome.superseded ?? []));
   if (outcome.action === 'reload-scheduled') lines.push('The session is busy: a helper reopens it when it is idle. Run attach again afterwards to confirm.');
-  if (outcome.archivedLeftovers?.length) lines.push(...outcome.archivedLeftovers.map(l => `Archived agent ${l.agentId}: the ended team ${l.team} left it on this session, and it was in the way.`));
   const bridge = outcome.checks.find(c => c.name.startsWith('the Paseo bridge'));
   if (bridge?.notChecked && (outcome.action === 'reloaded' || outcome.action === 'restored' || outcome.action === 'imported')) lines.push('The orchestrator tools should be there on the next message; this run could not confirm it.');
   return lines.join('\n') + '\n';
@@ -173,6 +177,7 @@ export function describeRehome(outcome: RehomeOutcome): string {
     `Team ${outcome.teamId} now has session ${outcome.sessionId} as its orchestrator (agent ${outcome.agentId}, folder ${outcome.directory}).`,
     `Before: session ${outcome.previous.sessionId} (agent ${outcome.previous.agentId}), ${outcome.previous.archived ? 'unbound: it is a plain session again (its history stays)' : 'still bound'}.`,
     ...outcome.warnings.map(w => `Warning: ${w}`),
+    ...describeSuperseded(outcome.superseded ?? []),
     failed.length ? `These checks failed, run \`ateam team attach ${outcome.teamId.slice(0, 8)}\` to repair:\n${failed.join('\n')}` : 'The checks the CLI can make passed.',
     ...(notChecked(outcome.checks).length ? [`Not checked:\n${notChecked(outcome.checks).join('\n')}`] : []),
     'End your turn now and run nothing else. A helper reopens this session once it is idle (a few seconds); the orchestrator tools arrive with it. If they do not, say so and run `ateam team attach`.',

@@ -64,8 +64,8 @@ attach: after a restart of Paseo, opencode or the session: brings the orchestrat
         active one when idle) and checks agent, session, folder and team.json (exit 1 if a check fails). The team: the team id given, else
         the session ($OPENCODE_SESSION_ID or --session). With both, --session must be the team's own session: another one is refused (it
         says where the live orchestrator is). Run in a session that is not the team's, it says the tools arrive in the team's session.
-        An agent an ENDED team left on the session (team.json names it) is archived; any other active agent there is named, with the
-        \`paseo archive <id>\` that clears it. The Paseo bridge is judged, not skipped: the plugin's record of the tools it handed out
+        An agent still active on the session whose team has ended (its unbind never ran) is archived first and named; adopt and rehome do the same.
+        The Paseo bridge is judged, not skipped: the plugin's record of the tools it handed out
         (orchestrator-tools.json) must be newer than the reopen, and the daemon log (~/.paseo/daemon.log) must show no bridge failure
         since. While the orchestrator runs a turn the check waits: run attach again afterwards.
 rehome: an existing team gets this session (or --session) as its orchestrator, instead of \`adopt\` making a new team: the session has

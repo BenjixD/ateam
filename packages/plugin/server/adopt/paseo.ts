@@ -29,8 +29,6 @@ export interface AdoptPaseo {
   ensureProvider(): Promise<void>;
   /** The agent whose provider session is `sessionId`: an active one before an archived one. */
   findBySession(sessionId: string): Promise<AgentInfo | undefined>;
-  /** Every agent whose provider session is `sessionId`, active and archived: a session can have more than one. */
-  listBySession(sessionId: string): Promise<AgentInfo[]>;
   get(agentId: string): Promise<AgentInfo | undefined>;
   /** Imports (or, for an archived record, restores) the session. Throws Paseo's own error text when it is imported or bound already. */
   importSession(input: { sessionId: string; cwd: string; labels: Record<string, string> }): Promise<AgentInfo>;
@@ -95,9 +93,6 @@ export function adoptPaseoOver(daemon: DaemonPieces, paseo: ReturnType<typeof cr
     async findBySession(sessionId) {
       const hits = (await all()).filter(a => a.sessionId === sessionId);
       return hits.find(a => !a.archived) ?? hits[0];
-    },
-    async listBySession(sessionId) {
-      return (await all()).filter(a => a.sessionId === sessionId);
     },
     async get(agentId) {
       return (await all()).find(a => a.id === agentId);
