@@ -216,8 +216,14 @@ export async function takeoverTeam(deps: TakeoverDeps, input: TakeoverInput): Pr
     const request = readRequest(store, team.id);
     if (!request?.prompt || request.promptSentAt) throw new Error(`session ${sessionId} already is the orchestrator of team ${team.id} and has its hand-over: run \`ateam team attach ${team.id.slice(0, 8)}\` to reopen it.`);
     if (input.dryRun) return { status: 'dry-run', plan: await plan(deps, team, sessionId), moveNeeded: false };
+    const found = await plan(deps, team, sessionId);
+    // The text on disk was written for another session (a takeover that lost the race wrote it last): this session's own takes its place.
+    if (request.promptFor !== undefined && request.promptFor !== sessionId) {
+      const { promptSentAt: _sent, ...rest } = request;
+      writeRequest(store, team.id, { ...rest, prompt: handoverPrompt(found, { teamFile: store.teamFilePath(team.id), projectFile: store.projectFilePath(team.id) }, input.task), promptFor: sessionId });
+    }
     deps.scheduleActivation(team.id, { sendRequest: true });
-    return { status: 'hand-over-resent', plan: await plan(deps, team, sessionId) };
+    return { status: 'hand-over-resent', plan: found };
   }
 
   const session = await deps.readSession(sessionId);
@@ -231,11 +237,20 @@ export async function takeoverTeam(deps: TakeoverDeps, input: TakeoverInput): Pr
   if (moveNeeded) return { status: 'move-needed', teamId: team.id, directory: team.directory, sessionId };
 
   // The hand-over is written before rehome changes team.json, so a command that stops after the change still finds it to send (rerun: the same session gets it).
-  // rehome keeps the request's other fields; its own helper is not started here: the hand-over goes with the activation below.
+  // It is marked with the session it is for: two takeovers at once share request.json, and only the one team.json ends up naming may send (activate checks), or undo.
   const before = readRequest(store, team.id);
-  const { promptSentAt: _sent, ...rest } = before ?? { sessionId, directory: team.directory, name: team.name, createdAt: team.createdAt } as NonNullable<typeof before>;
-  writeRequest(store, team.id, { ...rest, sessionId, directory: team.directory, prompt: handoverPrompt(found, { teamFile: store.teamFilePath(team.id), projectFile: store.projectFilePath(team.id) }, input.task) });
-  const undo = () => { if (before) writeRequest(store, team.id, before); else rmSync(join(store.folder(team.id), 'request.json'), { force: true }); };
+  const text = handoverPrompt(found, { teamFile: store.teamFilePath(team.id), projectFile: store.projectFilePath(team.id) }, input.task);
+  const writeMine = () => {
+    const current = readRequest(store, team.id) ?? before ?? { sessionId, directory: team.directory, name: team.name, createdAt: team.createdAt };
+    const { promptSentAt: _sent, ...rest } = current;
+    writeRequest(store, team.id, { ...rest, sessionId, directory: team.directory, prompt: text, promptFor: sessionId });
+  };
+  writeMine();
+  const undo = () => {
+    // Only what this command wrote: another takeover that got further owns the request now.
+    if (readRequest(store, team.id)?.promptFor !== sessionId) return;
+    if (before) writeRequest(store, team.id, before); else rmSync(join(store.folder(team.id), 'request.json'), { force: true });
+  };
   let rehome: Awaited<ReturnType<typeof rehomeTeam>>;
   try {
     rehome = await rehomeTeam({ readSession: deps.readSession, connect: deps.connect, store, scheduleActivation: () => undefined, ...(deps.now ? { now: deps.now } : {}) }, { teamId: team.id, sessionId });
@@ -245,6 +260,11 @@ export async function takeoverTeam(deps: TakeoverDeps, input: TakeoverInput): Pr
     throw error;
   }
   if (rehome.status !== 'rehomed') { undo(); return { status: 'move-needed', teamId: rehome.teamId, directory: rehome.directory, sessionId }; }
+  // team.json names this session now. Another takeover may have overwritten request.json between the write above and the commit: put this session's hand-over back.
+  await store.exclusive(team.id, async () => {
+    const current = readRequest(store, team.id);
+    if (teamOf(store, team.id)?.orchestrator?.sessionId === sessionId && current?.promptFor !== sessionId) writeMine();
+  });
   deps.scheduleActivation(team.id, { sendRequest: true });
   return { status: 'taken-over', plan: found, rehome, handover: 'scheduled' };
 }

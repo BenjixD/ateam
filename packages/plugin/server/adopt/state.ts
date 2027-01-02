@@ -20,6 +20,8 @@ export interface AdoptRequest {
   promptSentAt?: string;
   /** Sent verbatim as the first prompt instead of the one built from `template` and `task` (`team takeover`: the hand-over). */
   prompt?: string;
+  /** The session `prompt` was written for (a takeover's hand-over): only that session's activation sends it, so a losing takeover's text never reaches the winner. */
+  promptFor?: string;
   /** Single use: random, written (mode 0600) before the import and put on the import's labels. Only an agent that carries it is taken as this adoption's own; removed when team.json is committed. */
   nonce?: string;
 }

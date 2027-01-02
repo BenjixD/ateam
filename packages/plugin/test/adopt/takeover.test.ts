@@ -8,7 +8,8 @@ import { activate } from '../../server/adopt/activate';
 import { adoptTeam } from '../../server/adopt/adopt';
 import { teamIdForSession } from '../../server/adopt/ids';
 import type { AgentInfo } from '../../server/adopt/paseo';
-import { readRequest, teamOf } from '../../server/adopt/state';
+import { readRequest, teamOf, writeRequest } from '../../server/adopt/state';
+import { sessionTakeover, type SessionTakeoverAgent } from '../../server/adopt/sessionTakeover';
 import { autoTarget, type TakeoverDeps, takeoverTeam, teamForDirectory } from '../../server/adopt/takeover';
 import { describeTakeover } from '../../server/adopt/takeoverCommand';
 import { projectDir } from '../../server/shared';
@@ -18,6 +19,7 @@ import { FlowPaseo } from '../helpers/adoptFake';
 
 const OLD = 'ses_d8087a0aeffeF7R9plmHWOF0SV';
 const NEW = 'ses_d76071501ffdisjZaxtKWWb9p8';
+const OTHER = 'ses_e9198b1bfffgjkAybLuXCa0c9q';
 const OLD_ID = teamIdForSession(OLD);
 
 let root: string;
@@ -386,5 +388,122 @@ describe('team takeover', () => {
     expect(autoTarget(store, dir, OLD, teamIdForSession(OLD))).toEqual({ kind: 'none' });
     store.update(OLD_ID, team => { team.orchestrator = { ...team.orchestrator!, sessionId: NEW }; });
     expect(autoTarget(store, dir, NEW, ownId)).toMatchObject({ kind: 'team', team: { id: OLD_ID } });
+  });
+
+  test('two takeovers at once: the session team.json names sends its own hand-over, never the other one\'s', async () => {
+    const paseo = new FlowPaseo();
+    const { oldAgent, dir } = await teamWithMembers(paseo);
+    sessions[OTHER] = dir;
+    paseo.agents.get(oldAgent)!.status = 'closed';
+    const original = paseo.get.bind(paseo);
+    let raced = false;
+    paseo.get = async (id: string) => {
+      // the other takeover writes its hand-over into the shared request.json after this one did, before this one commits
+      if (!raced && id === oldAgent && readRequest(store, OLD_ID)?.promptFor === NEW) {
+        raced = true;
+        writeRequest(store, OLD_ID, { ...readRequest(store, OLD_ID)!, sessionId: OTHER, prompt: 'THE OTHER SESSION\'S HAND-OVER', promptFor: OTHER });
+      }
+      return original(id);
+    };
+    const outcome = await takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW });
+    expect(outcome.status).toBe('taken-over');
+    expect(raced).toBe(true);
+    expect(teamOf(store, OLD_ID)!.orchestrator!.sessionId).toBe(NEW);
+    expect(readRequest(store, OLD_ID)).toMatchObject({ sessionId: NEW, promptFor: NEW, prompt: expect.stringContaining('[takeover]') });
+    paseo.get = original;
+    await activate({ store, paseo, teamId: OLD_ID, pollMs: 1, timeoutMs: 50, sleep: async () => {} });
+    const sent = paseo.calls.filter(c => c.startsWith('send '));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toContain('THE OTHER SESSION');
+  });
+
+  test('activation never sends a hand-over written for another session', async () => {
+    const paseo = new FlowPaseo();
+    await teamWithMembers(paseo);
+    paseo.agents.get(teamOf(store, OLD_ID)!.orchestrator!.agentId)!.status = 'closed';
+    await takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW });
+    writeRequest(store, OLD_ID, { ...readRequest(store, OLD_ID)!, prompt: 'FOR SOMEONE ELSE', promptFor: OTHER });
+    paseo.calls.length = 0;
+    await activate({ store, paseo, teamId: OLD_ID, pollMs: 1, timeoutMs: 50, sleep: async () => {} });
+    expect(paseo.calls.filter(c => c.startsWith('send '))).toEqual([]);
+    expect(readRequest(store, OLD_ID)!.promptSentAt).toBeUndefined();
+    // a rerun from the session team.json names writes its own hand-over back
+    expect((await takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW })).status).toBe('hand-over-resent');
+    expect(readRequest(store, OLD_ID)).toMatchObject({ promptFor: NEW, prompt: expect.stringContaining('[takeover]') });
+  });
+
+  test('a takeover that loses the binding does not undo the winner\'s request', async () => {
+    const paseo = new FlowPaseo();
+    const { oldAgent, dir } = await teamWithMembers(paseo);
+    sessions[OTHER] = dir;
+    paseo.agents.get(oldAgent)!.status = 'closed';
+    const original = paseo.get.bind(paseo);
+    let raced = false;
+    paseo.get = async (id: string) => {
+      // the winner commits (team.json names it, its hand-over is the request) while this one is still setting up
+      if (!raced && id === oldAgent && readRequest(store, OLD_ID)?.promptFor === NEW) {
+        raced = true;
+        store.update(OLD_ID, team => { team.orchestrator = { ...team.orchestrator!, sessionId: OTHER, agentId: 'ag-winner' }; });
+        writeRequest(store, OLD_ID, { ...readRequest(store, OLD_ID)!, sessionId: OTHER, prompt: 'WINNER\'S HAND-OVER', promptFor: OTHER });
+      }
+      return original(id);
+    };
+    await expect(takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW })).rejects.toThrow();
+    expect(raced).toBe(true);
+    expect(readRequest(store, OLD_ID)).toMatchObject({ promptFor: OTHER, prompt: 'WINNER\'S HAND-OVER' });
+  });
+});
+
+describe('a session the daemon opens in the team folder takes the team over by itself', () => {
+  const fresh = (dir: string, extra: Partial<SessionTakeoverAgent> = {}): SessionTakeoverAgent => ({ id: 'ag-fresh', provider: 'opencode-team/openrouter/x', cwd: dir, parentAgentId: null, background: false, metadata: {}, ...extra });
+  const hook = (paseo: FlowPaseo) => sessionTakeover({ store, connect: async () => paseo, readSession: deps(paseo).readSession, activation: (id, options) => { helpers.push({ id, sendRequest: options.sendRequest }); }, now: deps(paseo).now });
+
+  test('its first turn: the team is named for the new session, the old agent archived, running members left alone, the hand-over scheduled', async () => {
+    const paseo = new FlowPaseo();
+    const { dir, oldAgent } = await teamWithMembers(paseo);
+    paseo.agents.get(oldAgent)!.status = 'closed';
+    paseo.agents.set('ag-fresh', agent('ag-fresh', 'running', { cwd: dir, sessionId: NEW }));
+    const turn = hook(paseo);
+    expect(await turn(fresh(dir))).toBe('taken-over');
+    expect(teamOf(store, OLD_ID)!.orchestrator).toMatchObject({ sessionId: NEW, agentId: 'ag-fresh' });
+    expect(paseo.agents.get(oldAgent)!.archived).toBe(true);
+    expect(paseo.calls.filter(c => c.includes('ag-coder-1'))).toEqual([]);
+    expect(helpers).toEqual([{ id: OLD_ID, sendRequest: true }]);
+    expect(readRequest(store, OLD_ID)).toMatchObject({ promptFor: NEW, prompt: expect.stringContaining('[takeover]') });
+    // the next turn of the same session does nothing
+    paseo.calls.length = 0;
+    expect(await turn(fresh(dir))).toBe('skipped');
+    expect(paseo.calls).toEqual([]);
+  });
+
+  test('an orchestrator that answers keeps the team and the session is looked at again on its next turn; a lost one is then taken over', async () => {
+    const paseo = new FlowPaseo();
+    const { dir, oldAgent } = await teamWithMembers(paseo);
+    answering(paseo, oldAgent);
+    paseo.agents.set('ag-fresh', agent('ag-fresh', 'idle', { cwd: dir, sessionId: NEW }));
+    paseo.calls.length = 0;
+    const before = snapshot();
+    const turn = hook(paseo);
+    expect(await turn(fresh(dir))).toBe('refused');
+    expect(snapshot()).toBe(before);
+    expect(paseo.mutations).toEqual([]);
+    paseo.agents.get(oldAgent)!.status = 'closed';
+    expect(await turn(fresh(dir))).toBe('taken-over');
+  });
+
+  test('team members, helpers, subagents, other folders, other providers and the orchestrator itself are left alone', async () => {
+    const paseo = new FlowPaseo();
+    const { dir, oldAgent } = await teamWithMembers(paseo);
+    paseo.agents.get(oldAgent)!.status = 'closed';
+    paseo.agents.set('ag-fresh', agent('ag-fresh', 'running', { cwd: dir, sessionId: NEW }));
+    paseo.calls.length = 0;
+    const turn = hook(paseo);
+    for (const other of [
+      fresh(dir, { metadata: { team: { id: OLD_ID, label: 'coder-1' } } }), fresh(dir, { background: true }), fresh(dir, { parentAgentId: 'ag-x' }),
+      fresh(join(dir, 'sub')), fresh(join(root, 'elsewhere')), fresh(dir, { provider: 'claude/claude-opus-5-5' }),
+    ]) expect(await turn(other)).toBe('skipped');
+    expect(await turn({ ...fresh(dir), id: oldAgent })).toBe('skipped');
+    expect(paseo.mutations).toEqual([]);
+    expect(teamOf(store, OLD_ID)!.orchestrator!.sessionId).toBe(OLD);
   });
 });

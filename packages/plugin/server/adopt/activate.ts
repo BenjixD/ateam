@@ -54,7 +54,9 @@ export async function activate(options: ActivateOptions): Promise<'activated' | 
 
   const request = readRequest(store, teamId);
   if (options.sendRequest !== false && request && !request.promptSentAt) {
-    const prompt = request.prompt ?? firstPrompt(request.template, request.task);
+    // A hand-over written for another session (a takeover that lost the race) is not this orchestrator's.
+    const foreign = request.prompt !== undefined && request.promptFor !== undefined && request.promptFor !== orchestrator.sessionId;
+    const prompt = foreign ? undefined : request.prompt ?? firstPrompt(request.template, request.task);
     if (prompt) {
       await paseo.send(orchestrator.agentId, prompt);
       writeRequest(store, teamId, { ...request, promptSentAt: (options.now?.() ?? new Date()).toISOString() });
