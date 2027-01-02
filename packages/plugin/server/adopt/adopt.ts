@@ -102,7 +102,7 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
     await paseo.ensureProvider();
 
     // An agent of a team that has ended, still active on the session (its unbind never got to run), is archived first: it is no one's orchestrator.
-    const cleared = await archiveSuperseded(store, paseo, sessionId, { keep: known?.orchestrator?.agentId });
+    const cleared = await archiveSuperseded(store, paseo, sessionId, { keep: known?.orchestrator?.agentId, serverId });
     const found = cleared.agent;
     if (found && !found.archived) {
       if (known?.orchestrator?.agentId === found.id && found.provider === ADOPT_PROVIDER) {

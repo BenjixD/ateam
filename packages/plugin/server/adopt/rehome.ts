@@ -71,7 +71,9 @@ export async function rehomeTeam(deps: RehomeDeps, input: RehomeInput): Promise<
 
     let found = await paseo.findBySession(sessionId);
     // An active agent of an ended team in another folder would block the import: it is a leftover (its unbind never got to run), so it is archived.
-    const cleared = found && !found.archived && realish(found.cwd) !== realish(session.directory) ? await archiveSuperseded(store, paseo, sessionId) : undefined;
+    const cleared = found && !found.archived && realish(found.cwd) !== realish(session.directory)
+      ? await archiveSuperseded(store, paseo, sessionId, { serverId, only: candidate => realish(candidate.cwd) !== realish(session.directory) })
+      : undefined;
     if (cleared) found = cleared.agent;
     if (found && !found.archived) {
       if (found.provider !== ADOPT_PROVIDER) throw new Error(`session ${sessionId} is the Paseo agent ${found.id} on provider ${found.provider}: not importable as an orchestrator, left as it is.`);

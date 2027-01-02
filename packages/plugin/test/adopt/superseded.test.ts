@@ -133,6 +133,33 @@ describe('what counts as a leftover is team.json, not a label', () => {
     expect(dir).toBeTruthy();
   });
 
+  test('an ended record is no proof while a team that has not ended names the same agent (a restored import keeps its agent id)', async () => {
+    const { paseo, own } = await adoptedWithLeftover();
+    store.update(ENDED, t => { t.orchestrator!.agentId = own; });
+    paseo.agents.get('ag_stale')!.id = own;
+    paseo.agents.delete(own);
+    paseo.agents.set(own, { ...paseo.agents.get('ag_stale')!, id: own });
+    expect((await archiveSuperseded(store, paseo, SES)).archived).toEqual([]);
+    expect(paseo.calls.filter(c => c.startsWith('archive'))).toEqual([]);
+  });
+
+  test('another Paseo host, a runtime session that differs, and an agent that is gone or archived when asked again, are not archived', async () => {
+    const { paseo } = await adoptedWithLeftover();
+    expect((await archiveSuperseded(store, paseo, SES, { serverId: 'srv_other' })).archived).toEqual([]);
+    paseo.agents.get('ag_stale')!.runtimeSessionId = OTHER;
+    expect((await archiveSuperseded(store, paseo, SES, { serverId: 'srv_1' })).archived).toEqual([]);
+    delete paseo.agents.get('ag_stale')!.runtimeSessionId;
+    const get = paseo.get.bind(paseo);
+    paseo.get = async (id: string) => (id === 'ag_stale' ? undefined : get(id));
+    expect((await archiveSuperseded(store, paseo, SES, { serverId: 'srv_1' })).archived).toEqual([]);
+    paseo.get = async (id: string) => { const found = await get(id); return found && id === 'ag_stale' ? { ...found, sessionId: OTHER } : found; };
+    expect((await archiveSuperseded(store, paseo, SES, { serverId: 'srv_1' })).archived).toEqual([]);
+    paseo.get = async (id: string) => { const found = await get(id); return found && id === 'ag_stale' ? { ...found, archived: true } : found; };
+    expect((await archiveSuperseded(store, paseo, SES, { serverId: 'srv_1' })).archived).toEqual([]);
+    paseo.get = get;
+    expect((await archiveSuperseded(store, paseo, SES, { serverId: 'srv_1' })).archived).toEqual([{ agentId: 'ag_stale', teamId: ENDED }]);
+  });
+
   test('an archive that does not take, and one that fails, are reported with the command, not looped on', async () => {
     const { paseo } = await adoptedWithLeftover();
     paseo.archive = async (id: string) => { paseo.calls.push(`archive ${id}`); };
@@ -187,6 +214,24 @@ describe('adopt and rehome over a session an ended team left active', () => {
     expect(paseo.calls.indexOf('archive ag_stale')).toBeLessThan(paseo.calls.lastIndexOf('import'));
     if (outcome.status === 'rehomed') expect(paseo.agents.get(outcome.agentId)).toMatchObject({ cwd: dir, archived: false, sessionId: SES });
     expect([...paseo.agents.values()].filter(x => x.sessionId === SES && !x.archived)).toHaveLength(1);
+  });
+
+  test('rehome archives a leftover in another folder, and stops at the next agent that is in the team\'s folder: that one it reuses', async () => {
+    const dir = projectDir(LIVE, env);
+    mkdirSync(dir, { recursive: true });
+    const paseo = new FlowPaseo();
+    sessions[OTHER] = join(root, 'elsewhere');
+    await adoptTeam(deps(paseo), { sessionId: OTHER, env });
+    sessions[OTHER] = dir;
+    await adoptTeam(deps(paseo), { sessionId: OTHER, env });
+    paseo.agents.set('ag_far', agent('ag_far', SES, join(root, 'elsewhere')));
+    paseo.agents.set('ag_near', agent('ag_near', SES, dir));
+    team(ENDED, 'ag_far', SES, '2026-12-29T22:36:56.618Z');
+    team('6f6f6f6f-2391-5231-b478-bc130b1aa742', 'ag_near', SES, '2026-12-29T22:00:00.000Z');
+    sessions[SES] = dir;
+    const outcome = await rehomeTeam(deps(paseo), { teamId: LIVE, sessionId: SES });
+    expect(outcome).toMatchObject({ status: 'rehomed', agentId: 'ag_near', superseded: [{ agentId: 'ag_far', teamId: ENDED }] });
+    expect(paseo.agents.get('ag_near')!.archived).toBe(false);
   });
 
   test('rehome still refuses an agent of a team that has not ended in another folder', async () => {

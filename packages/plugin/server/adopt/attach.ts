@@ -75,7 +75,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
     const serverId = await paseo.serverId();
     await paseo.ensureProvider();
     // An agent of a team that has ended (its unbind gave up, or the session was adopted again) is archived, not left to fail the attach.
-    const cleared = await archiveSuperseded(store, paseo, sessionId, { keep: team.orchestrator.agentId });
+    const cleared = await archiveSuperseded(store, paseo, sessionId, { keep: team.orchestrator.agentId, serverId });
     let agent = cleared.agent;
     let action: AttachOutcome['action'] = 'none';
     let current: AdoptedTeam = team;
