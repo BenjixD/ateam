@@ -2,6 +2,7 @@
 // that waits for the session to be idle, and gives up when it never is), and the session was adopted or attached again, so two agents claim it.
 // The proof that it is a leftover is team.json, never a label: an ended team whose orchestrator is exactly this agent and this session.
 import { safeMessage } from '../shared';
+import { orchestratorOf } from '../model';
 import type { TeamStore } from '../team/store';
 import type { AdoptPaseo, AgentInfo } from './paseo';
 import type { AdoptedTeam } from './state';
@@ -18,7 +19,7 @@ const MOST = 5;
 export function endedTeamOf(store: TeamStore, agent: Pick<AgentInfo, 'id' | 'sessionId' | 'runtimeSessionId'>, sessionId: string, serverId?: string): AdoptedTeam | undefined {
   if (agent.sessionId !== sessionId || (agent.runtimeSessionId !== undefined && agent.runtimeSessionId !== sessionId)) return undefined;
   const teams = store.list();
-  if (teams.some(team => !team.endedAt && team.orchestrator?.agentId === agent.id)) return undefined;
+  if (teams.some(team => !team.endedAt && orchestratorOf(team)?.agentId === agent.id)) return undefined;
   return teams.find(team => team.endedAt && team.orchestrator?.agentId === agent.id && team.orchestrator.sessionId === sessionId && (serverId === undefined || team.orchestrator.serverId === serverId)) as AdoptedTeam | undefined;
 }
 

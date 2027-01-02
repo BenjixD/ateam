@@ -285,6 +285,20 @@ describe('BridgeWatch.scan', () => {
     expect(connects).toBe(done);
   });
 
+  test('the give-up is settled from the files: a daemon that cannot be reached or a busy agent cannot hold back its one notice', async () => {
+    const w = watch();
+    h.paseo.agents.get(ORCH)!.reloadError = new Error('nope');
+    while (h.paseo.calls.reload.length < BRIDGE_BACKOFF_MS.length) { clock += 60_000; await w.scan(lazy()); }
+    expect(told).toEqual([]);
+    clock += 16 * 60_000;
+    const last = connects;
+    const down = async (): Promise<PaseoApi> => { connects++; throw new Error('daemon unreachable'); };
+    await w.scan(down);
+    expect(told).toHaveLength(1);
+    expect(connects).toBe(last);
+    expect(w.outageOf('guess')?.gaveUp).toBe(true);
+  });
+
   test('two passes at once do not both act', async () => {
     const w = watch();
     clock = FAILED + BRIDGE_BACKOFF_MS[0]!;
@@ -360,6 +374,18 @@ describe('BridgeWatch.sweepSuperseded', () => {
     const w = watch();
     expect(await w.sweepSuperseded(lazy())).toEqual([]);
     expect(h.paseo.calls.archive).toEqual([]);
+  });
+
+  test('a live team of the legacy roster format that names the agent keeps it', async () => {
+    live('ses_same');
+    ended('a-old', 'ses_same');
+    h.paseo.addAgent('a-old', { sessionId: 'ses_same' });
+    h.store.save({ id: 'legacy', name: 'Legacy', workspaceId: 'w', directory: '/r', serverId: 'srv_1', createdAt: 'then',
+      members: [{ label: 'orchestrator', serverId: 'srv_1', agentId: 'a-old', provider: 'opencode', addedAt: 'then' }] } as never);
+    const w = watch();
+    expect(await w.sweepSuperseded(lazy())).toEqual([]);
+    expect(h.paseo.calls.archive).toEqual([]);
+    expect(connects).toBe(0);
   });
 
   test('an agent whose session is not the one the ended team left it on is not archived', async () => {

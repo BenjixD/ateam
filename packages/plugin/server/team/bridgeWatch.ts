@@ -88,7 +88,7 @@ export class BridgeWatch {
     for (const ended of teams.filter(t => t.endedAt && t.orchestrator && !this.swept.has(t.orchestrator.agentId) && (this.sweepAt.get(t.orchestrator.agentId) ?? 0) <= this.now())) {
       const old = ended.orchestrator!;
       // A live team that names the same agent owns it: never a leftover.
-      if (teams.some(t => !t.endedAt && t.orchestrator?.agentId === old.agentId)) continue;
+      if (teams.some(t => !t.endedAt && orchestratorOf(t)?.agentId === old.agentId)) continue;
       const holder = teams.find(t => !t.endedAt && t.orchestrator?.sessionId === old.sessionId && t.orchestrator.agentId !== old.agentId);
       if (holder) out.push({ ended, holder });
     }
@@ -141,6 +141,12 @@ export class BridgeWatch {
           current.failedAt = verdict.failedAt;
         }
         if (current.gaveUp || this.now() < current.nextAt) continue;
+        // The last try has had its wait and the tools are still old: settled from the files alone, with no call to Paseo that could fail or be busy.
+        if (current.attempts >= backoff.length) {
+          current.gaveUp = true;
+          did.push(await this.gaveUp(team.id, team.name, current));
+          continue;
+        }
         const ref = (await client()).agents.ref(agentId);
         await ref.refresh();
         if (ref.archivedAt) {
@@ -151,11 +157,6 @@ export class BridgeWatch {
         // Reopening ends a turn: not while one runs, and a wait for it is no try.
         if (BUSY.has(String(ref.status))) {
           current.nextAt = this.now() + BUSY_RECHECK_MS;
-          continue;
-        }
-        if (current.attempts >= backoff.length) {
-          current.gaveUp = true;
-          did.push(await this.gaveUp(team.id, team.name, current));
           continue;
         }
         current.attempts++;
@@ -183,7 +184,7 @@ export class BridgeWatch {
   }
 
   private async gaveUp(teamId: string, name: string, outage: Outage): Promise<string> {
-    const line = `The Paseo daemon logged a tool bridge failure at ${new Date(outage.failedAt).toISOString()} (it names no session); the orchestrator's tools were older than that and ${outage.attempts} reopens did not bring them back${outage.lastError ? ` (last error: ${outage.lastError.slice(0, 200)})` : ''}. Run \`ateam team attach ${teamId}\` (it reopens the session and checks the bridge), or open the orchestrator's session. The plugin tries again only after the next bridge failure.`;
+    const line = `The Paseo daemon logged a tool bridge failure at ${new Date(outage.failedAt).toISOString()} (it names no session); the orchestrator's tools were older than that and ${outage.attempts} reopens did not bring them back${outage.lastError ? ` (last error: ${outage.lastError.slice(0, 200)})` : ''}. Run \`ateam team attach ${teamId}\` (it reopens the session and checks the bridge), or open the orchestrator's session. The plugin tries again only after the orchestrator's tools have been handed out again (after attach) and the bridge fails once more.`;
     await this.tell(teamId, name, `${name}: the orchestrator has no team tools`, line);
     return `${name}: gave up after ${outage.attempts}`;
   }
@@ -217,7 +218,7 @@ export class BridgeWatch {
             continue;
           }
           // The proof, checked on what Paseo says now: it is on the session the ended team left it on, and no live team has taken it since.
-          if (ref.runtimeInfo?.sessionId !== old.sessionId || this.deps.store.list().some(t => !t.endedAt && t.orchestrator?.agentId === old.agentId)) {
+          if (ref.runtimeInfo?.sessionId !== old.sessionId || this.deps.store.list().some(t => !t.endedAt && orchestratorOf(t)?.agentId === old.agentId)) {
             this.swept.add(old.agentId);
             continue;
           }
