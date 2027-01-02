@@ -48,6 +48,7 @@ class FakePaseo implements AdoptPaseo {
   next = 1;
   async serverId() { return this.server; }
   async ensureProvider() { if (this.providerError) throw new Error(this.providerError); }
+  async listBySession(sessionId: string) { return [...this.agents.values()].filter(a => a.sessionId === sessionId); }
   async findBySession(sessionId: string) {
     const hits = [...this.agents.values()].filter(a => a.sessionId === sessionId);
     return hits.find(a => !a.archived) ?? hits[0];

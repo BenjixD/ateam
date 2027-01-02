@@ -15,6 +15,7 @@ import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from './paseo';
 import type { SessionReader } from './session';
 import { adoptLabels, adoptMetadata, LABEL_NONCE, LABEL_TEAM, type AdoptedTeam, type AdoptRequest, readRequest, teamOf, writeRequest } from './state';
 import { verifyOrchestrator, type Check } from './verify';
+import { archiveSuperseded } from './stale';
 
 interface AdoptInput {
   sessionId: string;
@@ -100,13 +101,18 @@ export async function adoptTeam(deps: AdoptDeps, input: AdoptInput): Promise<Ado
     const serverId = await paseo.serverId();
     await paseo.ensureProvider();
 
-    const found = await paseo.findBySession(sessionId);
+    let found = await paseo.findBySession(sessionId);
     if (found && !found.archived) {
       if (known?.orchestrator?.agentId === found.id && found.provider === ADOPT_PROVIDER) {
         return await finish('already-adopted', found, await ensureBoundary(deps.store, paseo, known));
       }
       // An earlier attempt of this adoption imported the session and stopped before team.json: finish it, never refuse our own leftovers.
       if (!known?.orchestrator && ownsPartialImport(found, { sessionId, teamId, directory: session.directory, nonce: saved?.nonce })) return await complete(found);
+      // The orchestrator agent an ENDED team left on this session (team.json says so) is the one this adoption supersedes: archived, and the adoption goes on.
+      const cleared = await archiveSuperseded(paseo, deps.store, await paseo.listBySession(sessionId), known?.orchestrator?.agentId);
+      if (cleared.archived.length) found = await paseo.findBySession(sessionId);
+    }
+    if (found && !found.archived) {
       throw new Error(`session ${sessionId} is already the Paseo agent ${found.id} (provider ${found.provider}), and not this team's orchestrator. It was left as it is: archive that agent first if it should be replaced.`);
     }
     if (found && found.provider !== ADOPT_PROVIDER) throw new Error(`session ${sessionId} has an archived Paseo agent on provider ${found.provider}: importing it as ${ADOPT_PROVIDER} would not work. Restore or delete that agent first.`);

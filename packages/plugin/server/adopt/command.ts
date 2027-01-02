@@ -13,6 +13,8 @@ import { connectPaseo } from './paseo';
 import { proceed } from './proceed';
 import { rehomeTeam, type RehomeOutcome } from './rehome';
 import { readSession } from './session';
+import { readToolsRecord } from '../autostart/watchdog';
+import { daemonLogFile, lastBridgeFailure } from '../team/bridgeLog';
 import { SESSION_ID, teamIdForSession } from './ids';
 import type { Check } from './verify';
 
@@ -93,7 +95,9 @@ export function describeAttach(outcome: AttachOutcome): string {
   for (const check of outcome.checks) lines.push(check.notChecked ? `  n/a  ${check.name}: NOT CHECKED, ${check.notChecked}` : `  ${check.ok ? 'ok  ' : 'FAIL'} ${check.name}${check.ok || !check.detail ? '' : `: ${check.detail}`}`);
   if (outcome.callerSessionId) lines.push(`Note: this command ran in session ${outcome.callerSessionId}, but the orchestrator of team ${outcome.teamId} is session ${outcome.sessionId}: the tools arrive THERE, not here. Open it with \`opencode -s ${outcome.sessionId}\` from the team's folder, or make this session the orchestrator with \`ateam team rehome ${outcome.teamId.slice(0, 8)}\`.`);
   if (outcome.action === 'reload-scheduled') lines.push('The session is busy: a helper reopens it when it is idle. Run attach again afterwards to confirm.');
-  if (outcome.action === 'reloaded' || outcome.action === 'restored' || outcome.action === 'imported') lines.push('The orchestrator tools should be there on the next message; the CLI cannot confirm it.');
+  if (outcome.archivedLeftovers?.length) lines.push(...outcome.archivedLeftovers.map(l => `Archived agent ${l.agentId}: the ended team ${l.team} left it on this session, and it was in the way.`));
+  const bridge = outcome.checks.find(c => c.name.startsWith('the Paseo bridge'));
+  if (bridge?.notChecked && (outcome.action === 'reloaded' || outcome.action === 'restored' || outcome.action === 'imported')) lines.push('The orchestrator tools should be there on the next message; this run could not confirm it.');
   return lines.join('\n') + '\n';
 }
 
@@ -197,9 +201,11 @@ export async function runAttach(args: { team?: string; session?: string; recover
   if (!input.sessionId && !input.teamId) return { code: 2, err: `${NO_SESSION}\n` };
   if (input.sessionId && !SESSION_ID.test(input.sessionId)) return { code: 2, err: `"${input.sessionId}" is not an opencode session id (ses_...)\n` };
   try {
+    const store = adoptStore(ctx.env);
     const outcome = await attachTeam({
-      readSession, connect: () => connectPaseo(ctx.url), store: adoptStore(ctx.env),
+      readSession, connect: () => connectPaseo(ctx.url), store,
       scheduleActivation: (teamId, options) => spawnActivation(ctx, teamId, options),
+      readBridge: team => ({ record: readToolsRecord(store.folder(team.id)), failedAt: lastBridgeFailure(daemonLogFile(ctx.env)) }),
     }, input);
     return { code: outcome.ok ? 0 : 1, out: describeAttach(outcome), json: outcome };
   } catch (error) {

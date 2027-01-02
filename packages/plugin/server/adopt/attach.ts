@@ -11,7 +11,8 @@ import { ORCHESTRATOR_LABEL } from '../shared';
 import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from './paseo';
 import type { SessionReader } from './session';
 import { adoptLabels, adoptMetadata, type AdoptedTeam, liveTeamsHint, readRequest, teamOf } from './state';
-import { verifyOrchestrator, type Check } from './verify';
+import { verifyOrchestrator, type BridgeFacts, type Check } from './verify';
+import { archiveSuperseded, leftoverHelp, type SupersededOutcome } from './stale';
 import { ensureBoundary, writeTeam } from './adopt';
 
 /** How long attach waits for a closed orchestrator it reopened to come back idle. */
@@ -38,6 +39,10 @@ export interface AttachDeps {
   scheduleActivation: (teamId: string, options: { sendRequest: boolean }) => void;
   now?: () => Date;
   timing?: { timeoutMs?: number; pollMs?: number; sleep?: (ms: number) => Promise<void> };
+  /** The plugin's record of the tools for the team's orchestrator and the daemon log's last bridge failure: what the bridge check is judged by. Unset: the bridge is reported as not checked. */
+  readBridge?: (team: AdoptedTeam) => Pick<BridgeFacts, 'record' | 'failedAt'>;
+  /** How long attach waits for the plugin to hand the tools after it reopened the session (default 10 s). */
+  bridgeWaitMs?: number;
 }
 
 export interface AttachOutcome {
@@ -50,10 +55,13 @@ export interface AttachOutcome {
   callerSessionId?: string;
   checks: Check[];
   ok: boolean;
+  /** Agents an ended team left on the session, archived by this attach. */
+  archivedLeftovers?: SupersededOutcome['archived'];
 }
 
 export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<AttachOutcome> {
   const { store } = deps;
+  const startedAt = (deps.now?.() ?? new Date()).getTime();
   const team = input.teamId ? teamOf(store, input.teamId) : input.sessionId ? teamOf(store, teamIdForSession(input.sessionId)) : undefined;
   if (!team?.orchestrator && input.sessionId && readRequest(store, teamIdForSession(input.sessionId))) throw new Error('the adoption of this session is unfinished (it was started, but team.json has no orchestrator yet): run `ateam team adopt` with no arguments to finish it; it picks up what was imported.');
   if (!team?.orchestrator) {
@@ -71,7 +79,12 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
   try {
     const serverId = await paseo.serverId();
     await paseo.ensureProvider();
-    let agent = await paseo.findBySession(sessionId);
+    const pick = (list: AgentInfo[]) => list.find(a => !a.archived && a.id === team.orchestrator!.agentId) ?? list.find(a => !a.archived) ?? list[0];
+    let onSession = await paseo.listBySession(sessionId);
+    // An agent an ended team left on this session is archived here (team.json proves it is a leftover); any other is named below.
+    const superseded: SupersededOutcome = await archiveSuperseded(paseo, store, onSession, team.orchestrator.agentId);
+    if (superseded.archived.length) onSession = await paseo.listBySession(sessionId);
+    let agent = pick(onSession);
     let action: AttachOutcome['action'] = 'none';
     let current: AdoptedTeam = team;
     let reopened = true;
@@ -81,7 +94,7 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
     const builtNow = () => built.value;
 
     if (agent && !agent.archived && agent.provider !== ADOPT_PROVIDER) throw new Error(`session ${sessionId} is the Paseo agent ${agent.id} on provider ${agent.provider}: not this team's orchestrator, left as it is.`);
-    if (agent && !agent.archived && agent.id !== team.orchestrator.agentId) throw new Error(`session ${sessionId} is the Paseo agent ${agent.id}, but team.json names ${team.orchestrator.agentId}: left as it is. Archive the one that should not be the orchestrator.`);
+    if (agent && !agent.archived && agent.id !== team.orchestrator.agentId) throw new Error(`session ${sessionId} is the Paseo agent ${agent.id}, but team.json names ${team.orchestrator.agentId}: left as it is. ${leftoverHelp(superseded.left) || `If ${agent.id} is not the orchestrator, archive it: \`paseo archive ${agent.id}\``} (${team.orchestrator.agentId} is the one team.json names: keep it.)`);
 
     // Importing the session again restores an archived record (same agent id) or creates the agent.
     const restore = async (from: AgentInfo | undefined, imported?: AgentInfo[]): Promise<AgentInfo> => {
@@ -172,11 +185,34 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
     }
 
     const fresh: AgentInfo | undefined = await paseo.get(agent.id);
-    const checks = verifyOrchestrator({ team: current, agent: fresh, sessionId, sessionDirectory: session.directory, serverId });
+    const bridge = await bridgeFacts(deps, current, action, startedAt);
+    const checks = verifyOrchestrator({ team: current, agent: fresh, sessionId, sessionDirectory: session.directory, serverId, ...(bridge ? { bridge } : {}) });
+    // Two active agents on one session confuse the bridge (one binding per session): attach does not guess which to archive, it says.
+    const others = agent ? (await paseo.listBySession(sessionId)).filter(a => !a.archived && a.id !== agent!.id) : [];
+    if (others.length) checks.push({ name: 'no other Paseo agent is active on the session', ok: false, detail: others.map(a => superseded.left.find(l => l.agentId === a.id) ? leftoverHelp(superseded.left.filter(l => l.agentId === a.id)) : `${a.id}: archive it with \`paseo archive ${a.id}\` if it should not be the orchestrator`).join('; ') });
     if (!reopened) checks.unshift({ name: 'the reopened session came back idle', ok: false, detail: 'it did not settle after the reload' });
-    return { teamId: team.id, agentId: agent.id, action, sessionId, ...(input.callerSessionId && input.callerSessionId !== sessionId ? { callerSessionId: input.callerSessionId } : {}), checks, ok: checks.every(c => c.ok) };
+    return { teamId: team.id, agentId: agent.id, action, sessionId, ...(input.callerSessionId && input.callerSessionId !== sessionId ? { callerSessionId: input.callerSessionId } : {}), checks, ok: checks.every(c => c.ok), ...(superseded.archived.length ? { archivedLeftovers: superseded.archived } : {}) };
   } finally {
     await paseo.close();
+  }
+}
+
+/**
+ * What the bridge check is judged by. After a reopen the plugin hands the tools while the session opens, so the record is waited for a
+ * moment (it is the same machine's clock); a session attach did not reopen is judged by the record it has.
+ */
+async function bridgeFacts(deps: AttachDeps, team: AdoptedTeam, action: AttachOutcome['action'], startedAt: number): Promise<BridgeFacts | undefined> {
+  if (!deps.readBridge) return undefined;
+  if (action === 'reload-scheduled') return { pending: true };
+  const reopenedAt = action === 'none' ? undefined : startedAt;
+  const sleep = deps.timing?.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const now = () => (deps.now?.() ?? new Date()).getTime();
+  const deadline = now() + (deps.bridgeWaitMs ?? 10_000);
+  for (let polls = 0; ; polls++) {
+    const facts = deps.readBridge(team);
+    const handed = facts.record ? Date.parse(facts.record.at) : undefined;
+    if (reopenedAt === undefined || (handed !== undefined && handed >= reopenedAt) || now() >= deadline || polls >= Math.ceil((deps.bridgeWaitMs ?? 10_000) / 500)) return { ...facts, ...(reopenedAt !== undefined ? { reopenedAt } : {}) };
+    await sleep(Math.min(500, Math.max(0, deadline - now())));
   }
 }
 
