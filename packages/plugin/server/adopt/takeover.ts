@@ -6,6 +6,7 @@
 // The members' agents are not started from here (starting a member needs the plugin's own launch path: the charter, the model list,
 // the worktree and the resume note): the orchestrator's tools do it, and this names exactly which and why.
 import { existsSync } from 'node:fs';
+import { sep } from 'node:path';
 import { type CharterMember, isRemote, type Team } from '../model';
 import { isTerminalState } from '../protocol';
 import { ORCHESTRATOR_LABEL } from '../shared';
@@ -86,6 +87,22 @@ function refusal(previous: TakeoverPlan['previous'], team: Team, force?: boolean
   return `the old orchestrator is still live: its agent ${previous.agentId} (session ${previous.sessionId}) is idle in Paseo, and Paseo cannot tell a session that is lost from one you still have open. If it is lost, run this again with --force (its agent is archived; its history stays). If it is open somewhere, use that one: \`cd ${team.directory} && opencode -s ${previous.sessionId}\`.`;
 }
 
+const inside = (path: string, root: string) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
+
+/**
+ * The team a session opened in a project folder belongs to: the one whose folder holds the session's, when the user does not know the old session id.
+ * A team that has ended, or that this very session already leads, is not a candidate.
+ */
+export function teamForDirectory(store: TeamStore, directory: string, sessionId: string): { team?: Team; candidates: Team[]; own?: Team } {
+  const dir = realish(directory);
+  const hits = store.list().filter(team => team.orchestrator && !team.endedAt && inside(dir, realish(team.directory)));
+  const own = hits.find(team => team.orchestrator!.sessionId === sessionId);
+  const others = hits.filter(team => team !== own);
+  const exact = others.filter(team => realish(team.directory) === dir);
+  const pick = exact.length ? exact : others;
+  return { candidates: pick, ...(pick.length === 1 ? { team: pick[0] } : {}), ...(own ? { own } : {}) };
+}
+
 const charterOf = (team: Team, label: string): CharterMember | undefined => team.charter?.members.find(m => m.label === label);
 
 /** Reads the team and Paseo, changes nothing. */
@@ -149,12 +166,12 @@ export function handoverPrompt(plan: TakeoverPlan, paths: { teamFile: string; pr
     ...plan.members.map(memberLine),
     plan.openForOrchestrator.length ? `Open tasks addressed to you (members wait for your answer): ${plan.openForOrchestrator.join(' ')}.` : 'No open task is addressed to you.',
     'Do this now, in order, and keep each report to one line:',
-    `1. Read TEAM.md and PROJECT.md, and call team_state; the goals and follow-ups there are where the work stands.`,
+    `1. Read TEAM.md and PROJECT.md, and call team_state: the goals, the members and the open work there are where the team stands.`,
     bring.length
       ? `2. Bring back the members marked above: ${bring.map(m => `${m.action}("${m.label}")`).join(', ')}. resume_member reloads a dead agent, else restores its own conversation, else starts a fresh one of the same label on its worktree and branch with a note of what it did and its open tasks; it hands those open tasks over itself, so do not resend them.`
       : '2. Every member is alive or retired: there is nothing to bring back. Do not restart a member that is working.',
     '3. Call task_list for the open tasks; answer the ones addressed to you, and do not resend or cancel a task a live member holds.',
-    '4. Tell the user in a few lines: what you took over, which members you brought back, what is open. Then carry on with the project. Work a member did is never redone by you.',
+    '4. Your first reply to the user is a where-we-are summary built from team_state, in a few lines: each goal and how far it is, each member (kept running, brought back, retired) and what it holds, what waits on the user. It is not a setup dialogue: ask nothing unless you are blocked. Then carry on with the project. Work a member did is never redone by you.',
     'What is not carried over: the previous orchestrator\'s conversation (read PROJECT.md and the team state instead), and folder grants the user gave in that session (a member that needs one asks again).',
   ].join('\n');
 }

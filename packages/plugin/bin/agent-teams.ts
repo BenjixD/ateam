@@ -40,7 +40,7 @@ const USAGE = `A-team: \`ateam\` (\`agent-teams\` is an alias for it).
 Usage: ateam team adopt [<template>] [options]     (the session you are in becomes the orchestrator)
        ateam team attach [<team id>] [--session <ses_...>] [--recover] [--url <ws-url>] [--json]
        ateam team rehome <team id> [--session <ses_...>] [--url <ws-url>] [--json]
-       ateam team takeover <team id> [--session <ses_...>] [--dry-run] [--force] [--url <ws-url>] [--json]
+       ateam team takeover [<team id>] [--session <ses_...>] [--dry-run] [--force] [--url <ws-url>] [--json]
        ateam team start [<template>] [--spawn] [options]
        ateam team end [<team>] [--yes] [--url <ws-url>] [--json]
        ateam team pane <team> <member> [--url <ws-url>] [--json]

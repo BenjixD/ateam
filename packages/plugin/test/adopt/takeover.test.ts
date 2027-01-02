@@ -9,7 +9,7 @@ import { adoptTeam } from '../../server/adopt/adopt';
 import { teamIdForSession } from '../../server/adopt/ids';
 import type { AgentInfo } from '../../server/adopt/paseo';
 import { readRequest, teamOf } from '../../server/adopt/state';
-import { type TakeoverDeps, takeoverTeam } from '../../server/adopt/takeover';
+import { type TakeoverDeps, takeoverTeam, teamForDirectory } from '../../server/adopt/takeover';
 import { describeTakeover } from '../../server/adopt/takeoverCommand';
 import { projectDir } from '../../server/shared';
 import { TaskStore } from '../../server/tasks/TaskStore';
@@ -257,5 +257,67 @@ describe('team takeover', () => {
     expect(helpers).toEqual([]);
     expect(paseo.agents.get(oldAgent)!.archived).toBe(false);
   });
-});
 
+  test('C1: losing the session loses nothing but the chat: everything but the orchestrator binding is as it was, and the tasks too', async () => {
+    const paseo = new FlowPaseo();
+    const { oldAgent } = await teamWithMembers(paseo);
+    paseo.agents.get(oldAgent)!.status = 'closed';
+    const unbound = (team: NonNullable<ReturnType<typeof teamOf>>) => { const { orchestrator, ...rest } = team; return { ...rest, members: team.members.filter(m => m.label !== 'orchestrator') }; };
+    const before = unbound(teamOf(store, OLD_ID)!);
+    const tasks = tasksOf();
+    await takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW });
+    expect(teamOf(store, OLD_ID)!.orchestrator).toMatchObject({ sessionId: NEW });
+    expect(unbound(teamOf(store, OLD_ID)!)).toEqual(before);
+    expect(tasksOf()).toEqual(tasks);
+  });
+
+  test('C5: a member\'s update to the orchestrator sent while none is bound is kept and reaches the new one', async () => {
+    const paseo = new FlowPaseo();
+    const { oldAgent } = await teamWithMembers(paseo);
+    paseo.agents.get(oldAgent)!.status = 'closed';
+    paseo.agents.get(oldAgent)!.archived = true;
+    new TaskStore(id => store.folder(id)).create(OLD_ID, { from: 'coder-1', to: 'orchestrator', message: 'PR is up' });
+    await takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW });
+    expect(readRequest(store, OLD_ID)!.prompt).toContain('Open tasks addressed to you (members wait for your answer): T-2 T-4');
+  });
+
+  test('C6: the hand-over makes the first reply a where-we-are summary from team_state, not a setup dialogue', async () => {
+    const paseo = new FlowPaseo();
+    const { oldAgent } = await teamWithMembers(paseo);
+    paseo.agents.get(oldAgent)!.status = 'closed';
+    await takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW });
+    const prompt = readRequest(store, OLD_ID)!.prompt!;
+    expect(prompt).toContain('call team_state');
+    expect(prompt).toMatch(/first reply to the user is a where-we-are summary built from team_state/);
+    expect(prompt).toContain('not a setup dialogue');
+  });
+
+  test('C2: a session opened in the project folder finds the team without knowing the old session id; elsewhere, or when it already leads it, it does not', async () => {
+    const paseo = new FlowPaseo();
+    const { dir } = await teamWithMembers(paseo);
+    expect(teamForDirectory(store, dir, NEW).team?.id).toBe(OLD_ID);
+    mkdirSync(join(dir, 'sub'), { recursive: true });
+    expect(teamForDirectory(store, join(dir, 'sub'), NEW).team?.id).toBe(OLD_ID);
+    expect(teamForDirectory(store, join(root, 'elsewhere'), NEW).candidates).toEqual([]);
+    const own = teamForDirectory(store, dir, OLD);
+    expect(own.team).toBeUndefined();
+    expect(own.own?.id).toBe(OLD_ID);
+    store.update(OLD_ID, team => { team.endedAt = 'x'; });
+    expect(teamForDirectory(store, dir, NEW).candidates).toEqual([]);
+  });
+
+  test('C3: members that are running are not touched: no call reaches their agents, only dead ones are named for resume', async () => {
+    const paseo = new FlowPaseo();
+    const { oldAgent } = await teamWithMembers(paseo);
+    paseo.agents.get(oldAgent)!.status = 'closed';
+    paseo.agents.get('ag-coder-1')!.status = 'running';
+    paseo.calls.length = 0;
+    const outcome = await takeoverTeam(deps(paseo), { teamId: OLD_ID, sessionId: NEW });
+    expect(outcome.status).toBe('taken-over');
+    expect(paseo.calls.filter(c => c.includes('ag-coder'))).toEqual([]);
+    const prompt = readRequest(store, OLD_ID)!.prompt!;
+    expect(prompt).toContain('resume_member("coder-2")');
+    expect(prompt).not.toContain('resume_member("coder-1")');
+    expect(paseo.agents.get('ag-coder-1')).toMatchObject({ status: 'running', archived: false });
+  });
+});

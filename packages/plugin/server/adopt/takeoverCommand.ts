@@ -4,7 +4,8 @@ import { adoptStore, type CliResult, type CommandContext, spawnActivation } from
 import { SESSION_ID } from './ids';
 import { connectPaseo } from './paseo';
 import { readSession } from './session';
-import { memberLine, type TakeoverOutcome, type TakeoverPlan, takeoverTeam } from './takeover';
+import { liveTeamsHint } from './state';
+import { memberLine, type TakeoverOutcome, type TakeoverPlan, takeoverTeam, teamForDirectory } from './takeover';
 
 const NO_SESSION = 'no opencode session: run this from the session that should become the orchestrator ($OPENCODE_SESSION_ID is set there), or pass --session <ses_...>.';
 
@@ -63,16 +64,29 @@ interface TakeoverArgs { team?: string; session?: string; dryRun?: boolean; forc
 
 export async function runTakeover(args: TakeoverArgs, ctx: CommandContext): Promise<CliResult> {
   const sessionId = (args.session ?? ctx.env.OPENCODE_SESSION_ID)?.trim() || undefined;
-  if (!args.team) return { code: 2, err: 'Usage: ateam team takeover <team id> [--session <ses_...>] [--dry-run] [--force]  (run it in the session that should become the orchestrator)\n' };
   if (!sessionId) return { code: 2, err: `${NO_SESSION}\n` };
   if (!SESSION_ID.test(sessionId)) return { code: 2, err: `"${sessionId}" is not an opencode session id (ses_...)\n` };
   try {
+    const store = adoptStore(ctx.env);
+    let teamId = args.team;
+    if (!teamId) {
+      // No team id: the session is in a project folder, and the team whose folder it is is the one to take over.
+      const session = await readSession(sessionId);
+      const found = teamForDirectory(store, session.directory, sessionId);
+      if (found.candidates.length > 1) return { code: 1, err: `More than one team lives in ${session.directory}; say which: ateam team takeover <team id>\n${found.candidates.map(t => `  ${t.id.slice(0, 8)} "${t.name}" (orchestrator session ${t.orchestrator!.sessionId})`).join('\n')}\n` };
+      if (!found.team) {
+        const hint = liveTeamsHint(store);
+        const own = found.own ? `This session already is the orchestrator of team ${found.own.id.slice(0, 8)} "${found.own.name}": \`ateam team attach\` reopens it.\n` : '';
+        return { code: found.own ? 1 : 4, err: `${own}${found.own ? '' : `No team to take over here: ${session.directory} is not the folder of a team that has an orchestrator. Open the session in the team's project folder, or name the team: ateam team takeover <team id>.\n${hint ? `Teams:\n${hint}\n` : ''}`}` };
+      }
+      teamId = found.team.id;
+    }
     const outcome = await takeoverTeam({
-      readSession, connect: () => connectPaseo(ctx.url), store: adoptStore(ctx.env),
+      readSession, connect: () => connectPaseo(ctx.url), store,
       scheduleActivation: (teamId, options) => spawnActivation(ctx, teamId, options),
-    }, { teamId: args.team, sessionId, dryRun: args.dryRun, force: args.force });
+    }, { teamId, sessionId, dryRun: args.dryRun, force: args.force });
     const code = outcome.status === 'move-needed' ? 3 : outcome.status === 'refused' ? 1 : outcome.status === 'taken-over' && outcome.rehome.checks.some(c => !c.ok) ? 1 : 0;
-    return { code, out: describeTakeover(outcome, args), json: outcome };
+    return { code, out: describeTakeover(outcome, { team: teamId }), json: outcome };
   } catch (error) {
     return { code: 1, err: `${safeMessage(error)}\n` };
   }
