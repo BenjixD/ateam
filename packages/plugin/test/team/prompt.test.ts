@@ -228,8 +228,9 @@ describe('goals engineering (phase 1a, prompt only)', () => {
     expect(GOAL_RULES).toContain('a criterion (kind criterion, ref its id)');
     expect(GOAL_RULES).toContain('their own words (kind user, with their quote; this is also how they undo a revision)');
     expect(GOAL_RULES).toContain('Who answers a revision follows the team\'s approval mode');
-    expect(GOAL_RULES).toContain('under autopilot it applies at once');
-    expect(GOAL_RULES).toContain('under any other mode (supervised is the default) `project_update` keeps it as a proposal that is not in force');
+    expect(GOAL_RULES).toContain('under supervised (the default) and autopilot the plugin\'s question is yours to answer, not the user\'s: the revision applies at once (the first draft too)');
+    expect(GOAL_RULES).toContain('only under manual mode `project_update` keeps it as a proposal that is not in force');
+    expect(GOAL_RULES).not.toContain('under any other mode');
     expect(GOAL_RULES).toContain('`ascertainPending` {goal, decision: confirm}');
     expect(GOAL_RULES).toContain('the result gives you its question: put it to the user word for word as a message of its own (one per goal)');
     expect(GOAL_RULES).toContain('never stands in for the directive');
@@ -248,13 +249,23 @@ describe('goals engineering (phase 1a, prompt only)', () => {
   });
 
   test.each([
-    ['autopilot', 'under autopilot it blocks once written'],
-    ['supervised (any other mode)', 'under any other mode (supervised is the default) it is a note until the user has confirmed that ascertained version'],
+    ['supervised and autopilot', 'under supervised (the default) and autopilot it blocks once written'],
+    ['manual', 'under manual it is a note until the user has confirmed that ascertained version'],
   ])('G12 C6, %s: the rule for an ascertained point that can block is in the goal rules, the orchestrator prompt and the team-status skill', (_mode, sentence) => {
     for (const text of [GOAL_RULES, read('skills/team-status/SKILL.md')]) {
       expect(text).toContain('An ascertained point can block under the same approval mode as a revision of it');
       expect(text).toContain(sentence);
     }
+  });
+
+  test('the spec approval is the orchestrator\'s own under supervised and autopilot; only manual waits for the user\'s yes', () => {
+    for (const text of [GOAL_RULES, read('skills/team-status/SKILL.md')]) {
+      expect(text).toContain('under supervised (the default) and autopilot the approval is yours to give: write the spec as approved');
+      expect(text).toContain('Under supervised (the default) and autopilot you give that yes yourself when you write the spec, so its other criteria are approved at once; only under manual do they stay drafts until the user\'s yes.');
+      expect(text).toContain('Under manual, on the user\'s next message: a plain yes, and only that first message, sets the spec to approved');
+      expect(text).toContain('you have approved the spec yourself and the hand-over says so ("Approved by me")');
+    }
+    expect(read('skills/team-start/SKILL.md')).toContain('you have approved the spec yourself: say so in that line ("Approved by me")');
   });
 
   test('G12 C6: in both modes a blocking ascertained point cites its source (the user\'s words, a project rule, an earlier answer, or a failure shown at this head (the coder\'s output or a reviewer\'s probe)); one that cites neither is a note, as is a gap against an item that cannot block', () => {
