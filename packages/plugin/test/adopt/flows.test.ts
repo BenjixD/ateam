@@ -178,7 +178,7 @@ describe('restart and attach', () => {
     const text = describeAttach(out);
     expect(text).toMatch(/n\/a {2}the Paseo bridge is bound and the session has its orchestrator tools: NOT CHECKED/);
     expect(text).not.toMatch(/ok {2}the Paseo bridge/);
-    expect(text).toContain('cannot confirm it');
+    expect(text).toContain('could not confirm it');
   });
 
   test('"already imported" alone is not success: an active agent that is not the recorded one is refused and nothing is changed', async () => {

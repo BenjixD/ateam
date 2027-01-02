@@ -11,7 +11,7 @@ import { ORCHESTRATOR_LABEL } from '../shared';
 import { ADOPT_PROVIDER, type AdoptPaseo, type AgentInfo } from './paseo';
 import type { SessionReader } from './session';
 import { adoptLabels, adoptMetadata, type AdoptedTeam, liveTeamsHint, readRequest, teamOf } from './state';
-import { verifyOrchestrator, type Check } from './verify';
+import { verifyOrchestrator, type BridgeFacts, type Check } from './verify';
 import { ensureBoundary, writeTeam } from './adopt';
 import { archiveSuperseded, describeSuperseded, type SupersededOutcome } from './superseded';
 
@@ -39,6 +39,10 @@ export interface AttachDeps {
   scheduleActivation: (teamId: string, options: { sendRequest: boolean }) => void;
   now?: () => Date;
   timing?: { timeoutMs?: number; pollMs?: number; sleep?: (ms: number) => Promise<void> };
+  /** The plugin's record of the tools for the team's orchestrator and the daemon log's last bridge failure: what the bridge check is judged by. Unset: the bridge is reported as not checked. */
+  readBridge?: (team: AdoptedTeam) => Pick<BridgeFacts, 'record' | 'failedAt'>;
+  /** How long attach waits for the plugin to hand the tools after it reopened the session (default 10 s). */
+  bridgeWaitMs?: number;
 }
 
 export interface AttachOutcome {
@@ -57,6 +61,7 @@ export interface AttachOutcome {
 
 export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<AttachOutcome> {
   const { store } = deps;
+  const startedAt = (deps.now?.() ?? new Date()).getTime();
   const team = input.teamId ? teamOf(store, input.teamId) : input.sessionId ? teamOf(store, teamIdForSession(input.sessionId)) : undefined;
   if (!team?.orchestrator && input.sessionId && readRequest(store, teamIdForSession(input.sessionId))) throw new Error('the adoption of this session is unfinished (it was started, but team.json has no orchestrator yet): run `ateam team adopt` with no arguments to finish it; it picks up what was imported.');
   if (!team?.orchestrator) {
@@ -177,11 +182,31 @@ export async function attachTeam(deps: AttachDeps, input: AttachInput): Promise<
     }
 
     const fresh: AgentInfo | undefined = await paseo.get(agent.id);
-    const checks = verifyOrchestrator({ team: current, agent: fresh, sessionId, sessionDirectory: session.directory, serverId });
+    const bridge = await bridgeFacts(deps, current, action, startedAt);
+    const checks = verifyOrchestrator({ team: current, agent: fresh, sessionId, sessionDirectory: session.directory, serverId, ...(bridge ? { bridge } : {}) });
     if (!reopened) checks.unshift({ name: 'the reopened session came back idle', ok: false, detail: 'it did not settle after the reload' });
     return { teamId: team.id, agentId: agent.id, action, sessionId, ...(cleared.archived.length ? { superseded: cleared.archived } : {}), ...(input.callerSessionId && input.callerSessionId !== sessionId ? { callerSessionId: input.callerSessionId } : {}), checks, ok: checks.every(c => c.ok) };
   } finally {
     await paseo.close();
+  }
+}
+
+/**
+ * What the bridge check is judged by. After a reopen the plugin hands the tools while the session opens, so the record is waited for a
+ * moment (it is the same machine's clock); a session attach did not reopen is judged by the record it has.
+ */
+async function bridgeFacts(deps: AttachDeps, team: AdoptedTeam, action: AttachOutcome['action'], startedAt: number): Promise<BridgeFacts | undefined> {
+  if (!deps.readBridge) return undefined;
+  if (action === 'reload-scheduled') return { pending: true };
+  const reopenedAt = action === 'none' ? undefined : startedAt;
+  const sleep = deps.timing?.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const now = () => (deps.now?.() ?? new Date()).getTime();
+  const deadline = now() + (deps.bridgeWaitMs ?? 10_000);
+  for (let polls = 0; ; polls++) {
+    const facts = deps.readBridge(team);
+    const handed = facts.record ? Date.parse(facts.record.at) : undefined;
+    if (reopenedAt === undefined || (handed !== undefined && handed >= reopenedAt) || now() >= deadline || polls >= Math.ceil((deps.bridgeWaitMs ?? 10_000) / 500)) return { ...facts, ...(reopenedAt !== undefined ? { reopenedAt } : {}) };
+    await sleep(Math.min(500, Math.max(0, deadline - now())));
   }
 }
 

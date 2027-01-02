@@ -28,6 +28,8 @@ import { Metrics, opencodeCompactionUsage, opencodeTokens, ratesFromFile } from 
 import { PrStates } from './server/team/prStates';
 import { ModelCatalog } from './server/team/modelCatalog';
 import { ModelWatch } from './server/team/modelWatch';
+import { BridgeWatch } from './server/team/bridgeWatch';
+import { watchedBridgeFailure } from './server/team/bridgeLog';
 import { TeamNotes, TeamState } from './server/team/teamState';
 import { prReviewTool, prVerdictTool } from './server/team/prReview';
 import { teamStateTool } from './server/team/teamStateTool';
@@ -58,6 +60,9 @@ const NOTE_SWEEP_EVERY_MS = 10 * 60_000;
 /** The first looks at the models' catalog (the daemon's list is short for a few seconds after a start, and two looks 30 s apart confirm a miss), then every few minutes. */
 const MODEL_SCAN_AT_MS = [30_000, 65_000];
 const MODEL_SCAN_EVERY_MS = 5 * 60_000;
+/** The bridge watch looks 45 s after the load (a reload strips the tools too, and the always-on repair has its own pass) and then every 30 s: a look is a few file reads. */
+const BRIDGE_WATCH_FIRST_MS = 45_000;
+const BRIDGE_WATCH_EVERY_MS = 30_000;
 const MODEL_CONFIRM_AFTER_MS = 35_000;
 const LATE_CHARGE_CHECKS_MS = [2 * 60_000, 10 * 60_000];
 const STARTUP_SETTLE_MS = 30_000;
@@ -270,6 +275,27 @@ export default function contribute(server: PluginServerContext) {
   for (const timer of modelScans) timer.unref();
   modelScanEvery.unref();
 
+  // An orchestrator whose tools went when Paseo's tool bridge lost its binding is reopened by the plugin, with no model turn and no
+  // message from the user; a leftover agent an ended team left on a session a live team holds is archived. A look costs a few file reads
+  // unless one of them has something to do.
+  const bridgeWatch = new BridgeWatch({ store, failedAt: watchedBridgeFailure(), teller, log });
+  const watchBridge = (): void => void safely('bridge watch', async () => {
+    let daemon: Awaited<ReturnType<typeof connectDaemonClient>> | undefined;
+    let api: ReturnType<typeof createPaseoApi> | undefined;
+    const open = async () => {
+      daemon ??= await connectDaemonClient(process.env.PASEO_URL ?? 'ws://127.0.0.1:6767/ws');
+      return (api ??= createPaseoApi(daemon));
+    };
+    try {
+      await bridgeWatch.scan(open);
+      await bridgeWatch.sweepSuperseded(open);
+    } finally { await daemon?.close().catch(() => undefined); }
+  });
+  const bridgeFirst = setTimeout(watchBridge, BRIDGE_WATCH_FIRST_MS);
+  const bridgeEvery = setInterval(watchBridge, BRIDGE_WATCH_EVERY_MS);
+  bridgeFirst.unref();
+  bridgeEvery.unref();
+
   // `ateam aoo install|uninstall|enable|disable` run in a terminal, not in this plugin: they leave a signal the plugin is woken by.
   const unwatchAoo = watchAoo(() => aoo.ensure(true));
 
@@ -290,6 +316,8 @@ export default function contribute(server: PluginServerContext) {
     clearInterval(sweepEvery);
     for (const timer of modelScans) clearTimeout(timer);
     clearInterval(modelScanEvery);
+    clearTimeout(bridgeFirst);
+    clearInterval(bridgeEvery);
     if (repair) clearTimeout(repair);
     unwatchAoo();
     aoo.stop();

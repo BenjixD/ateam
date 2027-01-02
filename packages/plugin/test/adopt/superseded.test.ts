@@ -172,6 +172,16 @@ describe('what counts as a leftover is team.json, not a label', () => {
   });
 });
 
+describe('a live team of the legacy roster format still owns its agent', () => {
+  test('a live team that names the orchestrator only in its roster (no team.orchestrator) vetoes the archive', async () => {
+    const { paseo } = await adoptedWithLeftover();
+    store.save({ id: 'legacy', name: 'legacy', workspaceId: 'w', directory: '/a', serverId: 'srv_1', createdAt: 'x',
+      members: [{ label: 'orchestrator', serverId: 'srv_1', agentId: 'ag_stale', provider: 'opencode', addedAt: 'x' }] } as never);
+    expect((await archiveSuperseded(store, paseo, SES)).archived).toEqual([]);
+    expect(paseo.calls.filter(c => c.startsWith('archive'))).toEqual([]);
+  });
+});
+
 describe('adopt and rehome over a session an ended team left active', () => {
   const ADOPTED = teamIdForSession(SES);
 
