@@ -98,8 +98,9 @@ export class BridgeWatch {
       const orchestrator = orchestratorOf(team);
       if (!orchestrator) continue;
       try {
-        const verdict = bridgeVerdict(read(this.deps.store.folder(team.id)), orchestrator.agentId, failedAt);
         const outage = this.outages.get(team.id);
+        // An outage is judged by its own failure too: the log may no longer show it (it scrolled out), which is no sign the tools are back.
+        const verdict = bridgeVerdict(read(this.deps.store.folder(team.id)), orchestrator.agentId, Math.max(failedAt ?? 0, outage?.failedAt ?? 0) || undefined);
         if (verdict.state !== 'stale') {
           if (outage && verdict.state === 'bound') {
             this.outages.delete(team.id);
